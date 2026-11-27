@@ -27,6 +27,7 @@ cargo run --release -p cloudime-dict-convert -- word-bank --chinese data/generat
 | `english-frequency.tsv` | 英文词频表 |
 | `brand.tsv` | 品牌词（云朵输入法）：`lexicon --extra-words` 并入基础词库 |
 | `mixed_words.tsv` | 中英混杂词（C盘 / B站 / U盘 / T恤）：`lexicon --extra-words` 并入，语言模型走 `bigram --brand` |
+| `SHENGBI.md` | 声笔输入法码表来源、作者授权、beta.1 数据范围与转换规则 |
 
 英文的字段、来源与许可见 [英文词库说明](05_english/README.md)。
 
