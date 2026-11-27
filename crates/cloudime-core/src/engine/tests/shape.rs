@@ -49,6 +49,7 @@ z\t走\t1
         digits_as_code: true,
         name_plate: false,
         pinyin_v_mode_shortcuts: true,
+        phrase_abbreviation: false,
     };
     let (table, problems) = crate::shape::Table::parse_with_options(source, 4, options);
     assert!(problems.is_empty(), "{problems:?}");

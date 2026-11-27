@@ -263,6 +263,10 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
         digits_as_code: flag("DigitsAsCode", false),
         name_plate: flag("NamePlate", true),
         pinyin_v_mode_shortcuts: flag("PinyinVModeShortcuts", false),
+        phrase_abbreviation: section(&root, "Options")
+            .ok()
+            .and_then(|options| optional(options, "PhraseAbbreviation"))
+            .is_some_and(|value| super::flag_of(&value)),
     };
     let table_path = dir.join(table_name.trim());
     let source = std::fs::read_to_string(&table_path).map_err(|source| ShapeSchemeError::Read {
@@ -959,6 +963,25 @@ mod tests {
     }
 
     #[test]
+    fn phrase_abbreviation_is_a_scheme_option() {
+        let root = temp_dir("phrase-abbreviation");
+        let dir = root.join("wubi");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(SCHEME_FILE),
+            "[Info]\nName = \"五笔86\"\nVersion = \"1.0\"\n\n\
+             [Shape]\nTable = \"table.tsv\"\n\n\
+             [Options]\nPhraseAbbreviation = true\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("table.tsv"), "a\t工\t1\n").unwrap();
+        let scheme = load(&dir).unwrap();
+        assert!(scheme.options.phrase_abbreviation);
+        assert!(scheme.table.phrase_abbreviation());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn the_bundled_shengbi_scheme_loads() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../InputSchemes/ShapeCode/shengbi-feidan");
@@ -975,6 +998,10 @@ mod tests {
         assert!(scheme.options.digits_as_code);
         assert!(!scheme.options.name_plate);
         assert!(scheme.options.pinyin_v_mode_shortcuts);
+        assert!(
+            !scheme.options.phrase_abbreviation,
+            "长码缩写是五笔功能，声笔不声明"
+        );
         assert_eq!(
             scheme.table.candidates("b'a", 10)[0].text.as_ref(),
             "边缘",

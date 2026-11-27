@@ -4,12 +4,12 @@ use super::*;
 use crate::custom_phrase;
 
 impl Engine {
-    /// 形码（五笔）里输入码超过 4 个字母的短语可以只敲「前 3 + 最后一个字母」；
-    /// z 模式是临时拼音，v / u / i 面板也不走码表，仍按完整输入码匹配。
+    /// 形码（五笔）里输入码超过 4 个字母的短语可以只敲「前 3 + 最后一个字母」；这是五笔方案的能力，
+    /// 由 `[Options] PhraseAbbreviation` 打开。z 模式是临时拼音，v / u / i 面板也不走码表，仍按完整输入码匹配。
     fn abbreviates_phrase_code(&self) -> bool {
         self.shape
             .as_ref()
-            .is_some_and(|table| table.alphabet().is_default())
+            .is_some_and(|table| table.phrase_abbreviation())
             && !self.shape_z_mode()
             && !self.forced_expression
             && !self.panel_mode

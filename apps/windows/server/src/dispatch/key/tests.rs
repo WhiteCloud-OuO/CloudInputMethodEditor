@@ -3063,7 +3063,7 @@ fn shape_router(unique: bool, fifth: bool, mixture: bool) -> Router {
     r
 }
 
-/// 声笔飞单测试路由器：符号 / 数字编码、关闭 z 模式与通配、四码唯一 / 第五码关闭。
+/// 声笔飞单测试路由器：符号 / 数字编码、关闭 z 模式与通配；四码唯一 / 第五码顶字是五笔功能，不启用。
 fn shengbi_router() -> Router {
     let options = cloudime_core::shape::TableOptions {
         alphabet: cloudime_core::shape::CodeAlphabet::new(
@@ -3075,6 +3075,7 @@ fn shengbi_router() -> Router {
         digits_as_code: true,
         name_plate: false,
         pinyin_v_mode_shortcuts: true,
+        phrase_abbreviation: false,
     };
     let table = cloudime_core::shape::Table::parse_with_options(
         "d\t的\t1\ny\t一\t1\nb'\t巴\t1\nb'a\t边缘\t1\nb,\t百\t1\nb,a\t报纸\t1\nb,aa\t班级\t1\n0\t零\t1\nz\t走\t1\n",

@@ -83,13 +83,6 @@ impl Default for CodeAlphabet {
     }
 }
 
-impl CodeAlphabet {
-    /// 是不是缺省的 `a`–`z`（五笔的长码缩写只在纯字母码表上启用）。
-    pub fn is_default(&self) -> bool {
-        self.chars.as_ref() == DEFAULT_CODE_ALPHABET
-    }
-}
-
 /// 码表之外的方案行为开关（`scheme.toml` 的 `[Shape]`）；不写时取五笔的缺省。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TableOptions {
@@ -110,6 +103,10 @@ pub struct TableOptions {
 
     /// 形码 V 模式的日期 / 时间是否用拼音 `rq` / `sj` / `xq` / `xz`（声笔）。
     pub pinyin_v_mode_shortcuts: bool,
+
+    /// 是否启用五笔的长码缩写（输入码超过 4 个字母时只敲前 3 + 最后一个字母）。
+    /// 这是五笔方案的功能，缺省关；五笔的 `scheme.toml` 显式打开。
+    pub phrase_abbreviation: bool,
 }
 
 impl Default for TableOptions {
@@ -121,6 +118,17 @@ impl Default for TableOptions {
             digits_as_code: false,
             name_plate: true,
             pinyin_v_mode_shortcuts: false,
+            phrase_abbreviation: false,
+        }
+    }
+}
+
+impl TableOptions {
+    /// 五笔的缺省：`a-z`、z 模式 / 通配、无数字编码、接取名 / 车牌、长码缩写开。
+    fn wubi() -> Self {
+        Self {
+            phrase_abbreviation: true,
+            ..Self::default()
         }
     }
 }
@@ -173,7 +181,7 @@ impl Table {
     /// 解析码表（缺省编码字符集 `a`–`z`）。`#` 开头的注释行与空行忽略；格式不对的行跳过，
     /// 原因收在返回的第二个值里。
     pub fn parse(source: &str, max_code_length: usize) -> (Self, Vec<String>) {
-        Self::parse_with_options(source, max_code_length, TableOptions::default())
+        Self::parse_with_options(source, max_code_length, TableOptions::wubi())
     }
 
     /// 解析码表，指定合法编码字符集，其余行为取五笔缺省。
@@ -187,7 +195,7 @@ impl Table {
             max_code_length,
             TableOptions {
                 alphabet,
-                ..TableOptions::default()
+                ..TableOptions::wubi()
             },
         )
     }
@@ -363,6 +371,11 @@ impl Table {
     /// 形码 V 模式的日期 / 时间是否用拼音 `rq` / `sj` / `xq` / `xz`。
     pub fn pinyin_v_mode_shortcuts(&self) -> bool {
         self.options.pinyin_v_mode_shortcuts
+    }
+
+    /// 是否启用五笔的长码缩写。
+    pub fn phrase_abbreviation(&self) -> bool {
+        self.options.phrase_abbreviation
     }
 
     /// 编码符合 `pattern` 的候选，按权重降序排、最多 `limit` 条。
