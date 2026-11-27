@@ -7,7 +7,12 @@ impl Engine {
     /// 形码（五笔）里输入码超过 4 个字母的短语可以只敲「前 3 + 最后一个字母」；
     /// z 模式是临时拼音，v / u / i 面板也不走码表，仍按完整输入码匹配。
     fn abbreviates_phrase_code(&self) -> bool {
-        self.shape.is_some() && !self.shape_z_mode() && !self.forced_expression && !self.panel_mode
+        self.shape
+            .as_ref()
+            .is_some_and(|table| table.alphabet().is_default())
+            && !self.shape_z_mode()
+            && !self.forced_expression
+            && !self.panel_mode
     }
 
     /// 当前输入是否命中这条短语的输入码（拼音只认完整码，五笔可走长码缩写）。

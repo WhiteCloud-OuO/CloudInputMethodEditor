@@ -369,7 +369,7 @@ impl Engine {
         if code.is_empty() {
             return Vec::new();
         }
-        let Some(pattern) = super::shape_v_pattern(code) else {
+        let Some(pattern) = super::shape_v_pattern(table, code) else {
             return Vec::new();
         };
         table

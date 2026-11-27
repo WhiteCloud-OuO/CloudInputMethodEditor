@@ -123,9 +123,9 @@ fn name_query(scope: &str) -> Option<&str> {
 }
 
 /// 形码方案里时间类快捷候选：用「时间 / 日期 / 星期 / 现在」在码表里的全码映射，
-/// 不再认拼音的 `rq` / `sj` / `xq` / `xz`。body 里的 `z` 当通配一位；开头是 z 直接吞键（这里不匹配）。
+/// 不再认拼音的 `rq` / `sj` / `xq` / `xz`。启用 `z` 模式时 body 里的 `z` 当通配一位，开头是 z 直接吞键。
 fn shape_time_kind(table: &crate::shape::Table, body: &str) -> Option<shortcut::TimeShortcut> {
-    if body.is_empty() || body.starts_with('z') {
+    if body.is_empty() || (table.z_modes() && body.starts_with('z')) {
         return None;
     }
     let mut hit = None;
@@ -138,7 +138,7 @@ fn shape_time_kind(table: &crate::shape::Table, body: &str) -> Option<shortcut::
         let Some(code) = table.code_of(word) else {
             continue;
         };
-        if !shape_code_matches(body, code) {
+        if !shape_code_matches(table, body, code) {
             continue;
         }
         // 一个通配模式同时命中多个词时不猜，交给运算 / 中文数字分支。
@@ -150,21 +150,24 @@ fn shape_time_kind(table: &crate::shape::Table, body: &str) -> Option<shortcut::
     hit
 }
 
-/// 五笔 V 模式里的编码：开头不能是 z（吞键），中间 / 末尾的 z 当通配一位（`*`）。
-fn shape_v_pattern(code: &str) -> Option<String> {
-    if code.is_empty() || code.starts_with('z') {
+/// 形码 V 模式里的编码：启用 `z` 模式时开头不能是 z（吞键），中间 / 末尾的 z 当通配一位（`*`）。
+fn shape_v_pattern(table: &crate::shape::Table, code: &str) -> Option<String> {
+    if code.is_empty() || (table.z_modes() && code.starts_with('z')) {
         return None;
     }
-    Some(code.replace('z', "*"))
+    Some(if table.wildcard() {
+        code.replace('z', "*")
+    } else {
+        code.to_owned()
+    })
 }
 
-/// 五笔通配：`z`（或内部转成的 `*`）对任意一位字母。
-fn shape_code_matches(pattern: &str, code: &str) -> bool {
+/// 形码通配：启用通配时 `z`（或内部转成的 `*`）对任意一位字符；否则按原样比。
+fn shape_code_matches(table: &crate::shape::Table, pattern: &str, code: &str) -> bool {
     pattern.len() == code.len()
-        && pattern
-            .bytes()
-            .zip(code.bytes())
-            .all(|(pattern, code)| pattern == b'z' || pattern == b'*' || pattern == code)
+        && pattern.bytes().zip(code.bytes()).all(|(pattern, code)| {
+            pattern == code || (table.wildcard() && (pattern == b'z' || pattern == b'*'))
+        })
 }
 
 impl Engine {
@@ -259,7 +262,7 @@ impl Engine {
             Some((code, rest)) => (code, rest.chars().find(char::is_ascii_alphanumeric)),
             None => (query, None),
         };
-        let Some(pattern) = shape_v_pattern(code) else {
+        let Some(pattern) = shape_v_pattern(table, code) else {
             return Vec::new();
         };
         let provinces: Vec<char> = table
@@ -518,19 +521,24 @@ impl Engine {
         keys: &str,
         typed: &str,
     ) -> Result<Query, ParseError> {
-        if let Some(rest_keys) = keys.strip_prefix('z') {
-            // 进 z 模式：记下会话，选中一个词后剩下的拼音没有 `z` 前缀了，也还按拼音查
-            self.z_session.set(true);
-            return self.query_shape_z(table, rest_keys, typed);
+        if table.z_modes() {
+            if let Some(rest_keys) = keys.strip_prefix('z') {
+                // 进 z 模式：记下会话，选中一个词后剩下的拼音没有 `z` 前缀了，也还按拼音查
+                self.z_session.set(true);
+                return self.query_shape_z(table, rest_keys, typed);
+            }
+            if self.z_session.get() {
+                // z 模式的后续（选完第一个词、剩下的拼音继续匹配）：整串都当拼音
+                return self.query_shape_z(table, keys, typed);
+            }
         }
-        if self.z_session.get() {
-            // z 模式的后续（选完第一个词、剩下的拼音继续匹配）：整串都当拼音
-            return self.query_shape_z(table, keys, typed);
-        }
-        let pattern: String = keys
-            .chars()
-            .map(|key| if key == 'z' { '*' } else { key })
-            .collect();
+        let pattern: String = if table.wildcard() {
+            keys.chars()
+                .map(|key| if key == 'z' { '*' } else { key })
+                .collect()
+        } else {
+            keys.to_owned()
+        };
         let started = Instant::now();
         let entries = table.candidates(&pattern, crate::shape::MAX_CANDIDATES);
         let mut items: Vec<Candidate> =
@@ -1301,7 +1309,11 @@ impl Engine {
             .strip_prefix(shortcut::EXPRESSION_PREFIX)
             .unwrap_or(scope);
         let time_kind = if let Some(table) = &self.shape {
-            shape_time_kind(table, body)
+            if table.pinyin_v_mode_shortcuts() {
+                shortcut::TimeShortcut::from_pinyin(body)
+            } else {
+                shape_time_kind(table, body)
+            }
         } else {
             shortcut::TimeShortcut::from_pinyin(body)
         };
@@ -1311,10 +1323,24 @@ impl Engine {
             &jiff::Zoned::now(),
             self.v_mode_time_seconds,
         );
-        if let Some(body) = name_query(scope) {
-            items.extend(self.name_candidates(body));
-        } else if let Some(query) = plate_query(scope) {
-            items.extend(self.plate_candidates(query));
+        let name_plate = self.shape.as_ref().is_none_or(|table| table.name_plate());
+        if name_plate {
+            if let Some(body) = name_query(scope) {
+                items.extend(self.name_candidates(body));
+            } else if let Some(query) = plate_query(scope) {
+                items.extend(self.plate_candidates(query));
+            } else if let Some(word) = self.english.as_ref().and_then(|english| english.get(scope))
+            {
+                items.push(Candidate {
+                    text: word.to_owned(),
+                    display: None,
+                    kind: CandidateKind::English,
+                    syllables: Vec::new(),
+                    reading: None,
+                    auxiliary: None,
+                    auxiliary_typed: None,
+                });
+            }
         } else if let Some(word) = self.english.as_ref().and_then(|english| english.get(scope)) {
             items.push(Candidate {
                 text: word.to_owned(),

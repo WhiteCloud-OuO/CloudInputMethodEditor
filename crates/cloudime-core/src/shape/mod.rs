@@ -83,6 +83,48 @@ impl Default for CodeAlphabet {
     }
 }
 
+impl CodeAlphabet {
+    /// 是不是缺省的 `a`–`z`（五笔的长码缩写只在纯字母码表上启用）。
+    pub fn is_default(&self) -> bool {
+        self.chars.as_ref() == DEFAULT_CODE_ALPHABET
+    }
+}
+
+/// 码表之外的方案行为开关（`scheme.toml` 的 `[Shape]`）；不写时取五笔的缺省。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableOptions {
+    /// 合法编码字符集。
+    pub alphabet: CodeAlphabet,
+
+    /// 是否启用 `z` 开头的 z 模式 / z 通配。
+    pub z_modes: bool,
+
+    /// 是否把 `z` 当通配一位。
+    pub wildcard: bool,
+
+    /// 数字键是否优先作为编码（而不是选候选）。
+    pub digits_as_code: bool,
+
+    /// 形码 V 模式是否接 `v#` / `v@`。
+    pub name_plate: bool,
+
+    /// 形码 V 模式的日期 / 时间是否用拼音 `rq` / `sj` / `xq` / `xz`（声笔）。
+    pub pinyin_v_mode_shortcuts: bool,
+}
+
+impl Default for TableOptions {
+    fn default() -> Self {
+        Self {
+            alphabet: CodeAlphabet::default(),
+            z_modes: true,
+            wildcard: true,
+            digits_as_code: false,
+            name_plate: true,
+            pinyin_v_mode_shortcuts: false,
+        }
+    }
+}
+
 /// 一次查询最多回多少条候选：一两个键的前缀能命中几千条，收窄到前几百条足够翻好几页。
 pub const MAX_CANDIDATES: usize = 500;
 
@@ -116,8 +158,8 @@ pub struct Table {
 
     max_code_length: usize,
 
-    /// 合法编码字符集；缺省 `a`–`z`。
-    alphabet: CodeAlphabet,
+    /// 方案行为开关（编码字符集、z 模式、数字编码等）。
+    options: TableOptions,
 
     /// 文字 → 代表它的那条「完整码」在 `entries` 里的下标（z 模式反查用：
     /// 同一个字有简码与全码时优先给最长的完整码）。
@@ -131,15 +173,31 @@ impl Table {
     /// 解析码表（缺省编码字符集 `a`–`z`）。`#` 开头的注释行与空行忽略；格式不对的行跳过，
     /// 原因收在返回的第二个值里。
     pub fn parse(source: &str, max_code_length: usize) -> (Self, Vec<String>) {
-        Self::parse_with_alphabet(source, max_code_length, CodeAlphabet::default())
+        Self::parse_with_options(source, max_code_length, TableOptions::default())
     }
 
-    /// 解析码表，指定合法编码字符集。`max_code_length` 取方案文件的 `MaxCodeLength`（五笔 4），
-    /// 超过它的编码按写错处理，免得一条 5 位的怪编码让前缀查询多出一层。
+    /// 解析码表，指定合法编码字符集，其余行为取五笔缺省。
     pub fn parse_with_alphabet(
         source: &str,
         max_code_length: usize,
         alphabet: CodeAlphabet,
+    ) -> (Self, Vec<String>) {
+        Self::parse_with_options(
+            source,
+            max_code_length,
+            TableOptions {
+                alphabet,
+                ..TableOptions::default()
+            },
+        )
+    }
+
+    /// 解析码表，指定全部方案行为开关。`max_code_length` 取方案文件的 `MaxCodeLength`（五笔 4），
+    /// 超过它的编码按写错处理，免得一条 5 位的怪编码让前缀查询多出一层。
+    pub fn parse_with_options(
+        source: &str,
+        max_code_length: usize,
+        options: TableOptions,
     ) -> (Self, Vec<String>) {
         let max_code_length = max_code_length.max(1);
         let mut entries: Vec<Entry> = Vec::new();
@@ -152,11 +210,11 @@ impl Table {
             let mut fields = line.split('\t');
             let code = fields.next().map(str::trim).unwrap_or_default();
             let text = fields.next().map(str::trim).unwrap_or_default();
-            if !is_valid_code(code, max_code_length, &alphabet) {
+            if !is_valid_code(code, max_code_length, &options.alphabet) {
                 problems.push(format!(
                     "第 {} 行：编码 `{code}` 只认 `{}`、1–{max_code_length} 位，已跳过",
                     index + 1,
-                    alphabet.as_str()
+                    options.alphabet.as_str()
                 ));
                 continue;
             }
@@ -205,7 +263,7 @@ impl Table {
             Self {
                 entries,
                 max_code_length,
-                alphabet,
+                options,
                 by_text,
                 level_one: HashMap::new(),
             },
@@ -279,7 +337,32 @@ impl Table {
 
     /// 合法编码字符集。
     pub fn alphabet(&self) -> &CodeAlphabet {
-        &self.alphabet
+        &self.options.alphabet
+    }
+
+    /// 是否启用 `z` 开头的 z 模式 / z 通配。
+    pub fn z_modes(&self) -> bool {
+        self.options.z_modes
+    }
+
+    /// 是否把 `z` 当通配一位。
+    pub fn wildcard(&self) -> bool {
+        self.options.wildcard
+    }
+
+    /// 数字键是否优先作为编码。
+    pub fn digits_as_code(&self) -> bool {
+        self.options.digits_as_code
+    }
+
+    /// 形码 V 模式是否接 `v#` / `v@`。
+    pub fn name_plate(&self) -> bool {
+        self.options.name_plate
+    }
+
+    /// 形码 V 模式的日期 / 时间是否用拼音 `rq` / `sj` / `xq` / `xz`。
+    pub fn pinyin_v_mode_shortcuts(&self) -> bool {
+        self.options.pinyin_v_mode_shortcuts
     }
 
     /// 编码符合 `pattern` 的候选，按权重降序排、最多 `limit` 条。

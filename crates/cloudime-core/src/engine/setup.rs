@@ -78,10 +78,12 @@ impl Engine {
         self.shape_mixture_input
     }
 
-    /// 形码当前是不是 z 模式：挂着形码表、且作用域以 `z` 开头（临时拼音 + 五笔反查）。
+    /// 形码当前是不是 z 模式：挂着形码表、方案启用了 `z` 模式、且作用域以 `z` 开头（临时拼音 + 五笔反查）。
     /// 选中一个词后剩下的拼音已经没有 `z` 前缀，但 `z_session` 还开着，仍算 z 模式。
     pub fn shape_z_mode(&self) -> bool {
-        self.shape.is_some()
+        self.shape
+            .as_ref()
+            .is_some_and(crate::shape::Table::z_modes)
             && !self.forced_expression
             && !self.panel_mode
             && (self.z_session.get() || self.composition.scope().starts_with('z'))
@@ -92,15 +94,15 @@ impl Engine {
     /// 壳用它判断四码是否敲满（四码唯一自动上屏 / 第五码顶字上屏）；`Ctrl+Alt+V` 的 v 模式也返回 `None`，
     /// 否则 `v` 加三个字母就会被当成四码敲满，把表达式面板里的输入顶掉。
     pub fn shape_code_len(&self) -> Option<usize> {
-        if self.shape.is_none() || self.shape_z_mode() || self.panel_mode || self.forced_expression
-        {
+        let table = self.shape.as_ref()?;
+        if self.shape_z_mode() || self.panel_mode || self.forced_expression {
             return None;
         }
         Some(
             self.composition
                 .scope()
                 .chars()
-                .filter(char::is_ascii_alphabetic)
+                .filter(|c| table.alphabet().accepts(*c))
                 .count(),
         )
     }

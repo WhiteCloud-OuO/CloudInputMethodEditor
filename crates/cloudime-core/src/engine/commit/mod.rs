@@ -417,6 +417,10 @@ impl Engine {
             // 学习用的键用拼音那段（不带 `z`），跟普通拼音一致
             return (offset + consumed, choice_key(pinyin, consumed));
         }
+        // 纯形码：候选覆盖整段编码（声笔的 `'` / 标点不能交给拼音的 `align` 按分隔符切）。
+        if self.shape.is_some() {
+            return self.whole_scope();
+        }
         // 双键拼音：敲的不是拼音本身（`vhgo` → `zhong'guo`），按「两键一个音节（+ 辅助码）」
         // 把候选的音节数换算回按键字节数 —— 否则选完候选，拼音串里原来那些按键还留着。
         // 候选**末音节只按了第一个键**时（`yzd` 的「云朵」：`d` 是「朵」的声母）按键也还没按全，

@@ -354,7 +354,10 @@ impl Engine {
     /// 取名（`v#`）里每段编码以 `'` 分隔，`'` 后面的第一个 z 也算新一段的开头；
     /// `v@` 的 `'` 后面是车牌字母，不吞（z 可能是合法字母）。
     fn v_mode_leading_z(&self) -> bool {
-        if self.shape.is_none() || !self.expression_mode() {
+        let Some(table) = &self.shape else {
+            return false;
+        };
+        if !table.z_modes() || !self.expression_mode() {
             return false;
         }
         let text = self.composition.text();

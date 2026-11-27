@@ -27,6 +27,35 @@ fn shape_engine() -> Engine {
     engine
 }
 
+/// 声笔飞单的最小码表：符号 / 数字编码、关闭 z 模式与通配、V 模式用拼音日期。
+fn shengbi_engine() -> Engine {
+    let mut engine = Engine::new(Dictionary::parse("云朵\tyun duo\t9000\n").unwrap());
+    let source = "\
+d\t的\t1
+y\t一\t1
+b'\t巴\t1
+b'a\t边缘\t1
+b,\t百\t1
+b,a\t报纸\t1
+b,aa\t班级\t1
+0\t零\t1
+z\t走\t1
+";
+    let options = crate::shape::TableOptions {
+        alphabet: crate::shape::CodeAlphabet::new("abcdefghijklmnopqrstuvwxyz';,./0123456789")
+            .unwrap(),
+        z_modes: false,
+        wildcard: false,
+        digits_as_code: true,
+        name_plate: false,
+        pinyin_v_mode_shortcuts: true,
+    };
+    let (table, problems) = crate::shape::Table::parse_with_options(source, 4, options);
+    assert!(problems.is_empty(), "{problems:?}");
+    engine.set_shape(Some(table));
+    engine
+}
+
 fn candidates(engine: &Engine) -> Vec<String> {
     engine
         .query()
@@ -36,6 +65,60 @@ fn candidates(engine: &Engine) -> Vec<String> {
         .into_iter()
         .map(|candidate| candidate.text)
         .collect()
+}
+
+#[test]
+fn shengbi_symbols_and_digits_are_code_keys() {
+    let mut engine = shengbi_engine();
+    engine.set_input("d");
+    assert_eq!(candidates(&engine), ["的"]);
+    engine.set_input("b'");
+    assert_eq!(candidates(&engine), ["巴", "边缘"]);
+    engine.set_input("b'a");
+    assert_eq!(candidates(&engine), ["边缘"]);
+    engine.set_input("b,");
+    assert_eq!(candidates(&engine), ["百", "报纸", "班级"]);
+    engine.set_input("b,aa");
+    assert_eq!(candidates(&engine), ["班级"]);
+    engine.set_input("0");
+    assert_eq!(candidates(&engine), ["零"]);
+}
+
+#[test]
+fn shengbi_z_is_a_literal_code_not_a_mode() {
+    let mut engine = shengbi_engine();
+    engine.set_input("z");
+    assert_eq!(candidates(&engine), ["走"]);
+    assert!(!engine.shape_z_mode(), "声笔关闭 z 模式");
+    engine.set_input("zyun");
+    assert!(!engine.shape_z_mode(), "z 开头也不进 z 模式");
+}
+
+#[test]
+fn shengbi_commits_the_whole_code_with_apostrophes() {
+    let mut engine = shengbi_engine();
+    engine.set_input("b'a");
+    assert_eq!(engine.shape_code_len(), Some(3), "`'` 也算一位编码");
+    let candidate = engine.query().unwrap().candidates.items[0].clone();
+    assert_eq!(candidate.text, "边缘");
+    assert_eq!(engine.commit(&candidate).as_deref(), Some("边缘"));
+    assert!(engine.composition().is_empty(), "整段 b'a 都要被吃掉");
+}
+
+#[test]
+fn shengbi_v_mode_uses_pinyin_date_shortcuts() {
+    let mut engine = shengbi_engine();
+    engine.start_expression();
+    engine.push('r');
+    engine.push('q');
+    let items = engine.query().unwrap().candidates.items;
+    assert!(!items.is_empty(), "vrq 应该出日期候选");
+    assert!(
+        items
+            .iter()
+            .all(|candidate| candidate.kind == CandidateKind::Shortcut),
+        "声笔 V 模式日期走拼音快捷候选"
+    );
 }
 
 #[test]
