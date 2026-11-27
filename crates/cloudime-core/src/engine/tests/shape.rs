@@ -50,6 +50,7 @@ z\t走\t1
         name_plate: false,
         pinyin_v_mode_shortcuts: true,
         phrase_abbreviation: false,
+        top_immediate: vec![2, 3, 4],
     };
     let (table, problems) = crate::shape::Table::parse_with_options(source, 4, options);
     assert!(problems.is_empty(), "{problems:?}");

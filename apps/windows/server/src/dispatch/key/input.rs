@@ -51,6 +51,38 @@ pub(crate) fn reserved_combo(event: &KeyEvent) -> bool {
     cloudime_script::is_reserved_combination(event.modifiers.mask() as u8, event.virtual_key)
 }
 
+/// 声笔的声母集合（不含 aeuio 五个笔画元音）。
+fn is_shape_initials(c: char) -> bool {
+    matches!(
+        c,
+        'b' | 'p'
+            | 'm'
+            | 'f'
+            | 'd'
+            | 't'
+            | 'n'
+            | 'l'
+            | 'g'
+            | 'k'
+            | 'h'
+            | 'j'
+            | 'q'
+            | 'x'
+            | 'z'
+            | 'c'
+            | 's'
+            | 'r'
+            | 'y'
+            | 'w'
+            | 'v'
+    )
+}
+
+/// 声笔的笔画元音。
+fn is_shape_vowel(c: char) -> bool {
+    matches!(c, 'a' | 'e' | 'i' | 'o' | 'u')
+}
+
 impl Router {
     /// 功能键靠键码，其余靠字符。带 Ctrl / Alt / Win 的键归应用。
     /// 表达式计算面板里按回车要上屏的文本：`算式=结果`（`5*6` → `5*6=30`）。
@@ -542,6 +574,10 @@ impl Router {
         }
         if c.is_ascii_alphabetic() {
             if !event.modifiers.caps {
+                // 飞单等方案：达到配置的码长后，下一声母键把首选顶上屏
+                if let Some(commit) = self.shape_immediate_top(c) {
+                    return Effect::Changed(commit);
+                }
                 // 形码：四码敲满再按第五个字母 → 先顶掉当前首选，再把这一个字母当新一段编码
                 if let Some(commit) = self.shape_fifth_key(c) {
                     return Effect::Changed(commit);
@@ -791,6 +827,59 @@ impl Router {
                     _ => false,
                 })
         })
+    }
+
+    /// 飞单的即时顶功：当前码长达到方案配置的 `[Top] Immediate`，再敲一个**小写声母**时，
+    /// 把首选顶上屏，再把这一键当作新一段编码的开头。
+    ///
+    /// 规则按 sbsrf 的 `table_popping`：
+    ///
+    /// - 二码：首码是声母、第二码是任意字母时，下一声母顶；
+    /// - 三码及以上：首码声母、第二码任意、其余都是笔画元音 `aeuio` 时，下一声母顶。
+    ///
+    /// 大写键不顶（大写第二 / 第三码是词组入口），已含大写字母的编码也不顶。
+    fn shape_immediate_top(&mut self, c: char) -> Option<Option<String>> {
+        if !c.is_ascii_lowercase() || !is_shape_initials(c) {
+            return None;
+        }
+        let table = self.engine.shape()?;
+        if self.engine.composition().has_shifted() {
+            return None;
+        }
+        let length = self.engine.shape_code_len()?;
+        if !table.tops_immediately(length) {
+            return None;
+        }
+        let scope = self.engine.composition().scope();
+        if !scope.bytes().all(|byte| byte.is_ascii_lowercase()) {
+            return None;
+        }
+        let mut letters = scope.chars();
+        let first = letters.next()?;
+        if !is_shape_initials(first) {
+            return None;
+        }
+        if length == 2 {
+            // 二码：第二码任意字母
+        } else if length >= 3 {
+            // 三码起：第二码任意，其余必须是笔画元音
+            if !letters.skip(1).all(is_shape_vowel) {
+                return None;
+            }
+        } else {
+            return None;
+        }
+        let candidate = self
+            .engine
+            .query()
+            .ok()
+            .and_then(|query| query.candidates.items.first().cloned())?;
+        if candidate.kind != CandidateKind::Chinese {
+            return None;
+        }
+        let commit = self.engine.commit(&candidate)?;
+        self.engine.push(c);
+        Some(Some(commit))
     }
 
     /// 形码第五码顶字：四码已经敲满时再按一个字母，先把当前首选上屏，再把这一个字母当新一段编码。

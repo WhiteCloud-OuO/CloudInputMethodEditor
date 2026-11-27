@@ -267,6 +267,7 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
             .ok()
             .and_then(|options| optional(options, "PhraseAbbreviation"))
             .is_some_and(|value| super::flag_of(&value)),
+        top_immediate: top_immediate(&root)?,
     };
     let table_path = dir.join(table_name.trim());
     let source = std::fs::read_to_string(&table_path).map_err(|source| ShapeSchemeError::Read {
@@ -357,6 +358,43 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
         options,
         table,
     })
+}
+
+/// 读 `[Top] Immediate = [2, 3, 4]`：即时顶功的码长列表。
+fn top_immediate(root: &toml::Value) -> Result<Vec<usize>, ShapeSchemeError> {
+    let Ok(top) = section(root, "Top") else {
+        return Ok(Vec::new());
+    };
+    let Some((_, value)) = top
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("Immediate"))
+    else {
+        return Ok(Vec::new());
+    };
+    let Some(values) = value.as_array() else {
+        return Err(ShapeSchemeError::Invalid(
+            "Top.Immediate 必须是码长数组，例如 [2, 3, 4]".to_owned(),
+        ));
+    };
+    let mut lengths = Vec::new();
+    for value in values {
+        let Some(length) = value.as_integer() else {
+            return Err(ShapeSchemeError::Invalid(
+                "Top.Immediate 里只能写整数".to_owned(),
+            ));
+        };
+        let length = usize::try_from(length).unwrap_or(0);
+        if !(1..=8).contains(&length) {
+            return Err(ShapeSchemeError::Invalid(format!(
+                "Top.Immediate 的码长 `{length}` 不合规：写 1–8"
+            )));
+        }
+        if !lengths.contains(&length) {
+            lengths.push(length);
+        }
+    }
+    lengths.sort_unstable();
+    Ok(lengths)
 }
 
 /// 读 `[Options]` 里这个方案支持的用户级开关；节不在 / 没写就是全不支持。
@@ -982,6 +1020,27 @@ mod tests {
     }
 
     #[test]
+    fn immediate_top_lengths_are_read_from_the_top_section() {
+        let root = temp_dir("top-immediate");
+        let dir = root.join("shengbi");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(SCHEME_FILE),
+            "[Info]\nName = \"声笔飞单\"\nVersion = \"11.0\"\n\n\
+             [Shape]\nTable = \"table.tsv\"\n\n\
+             [Top]\nImmediate = [2, 3, 4]\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("table.tsv"), "a\t工\t1\n").unwrap();
+        let scheme = load(&dir).unwrap();
+        assert_eq!(scheme.options.top_immediate, [2, 3, 4]);
+        assert!(scheme.table.tops_immediately(2));
+        assert!(scheme.table.tops_immediately(4));
+        assert!(!scheme.table.tops_immediately(1));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn the_bundled_shengbi_scheme_loads() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../InputSchemes/ShapeCode/shengbi-feidan");
@@ -1002,6 +1061,7 @@ mod tests {
             !scheme.options.phrase_abbreviation,
             "长码缩写是五笔功能，声笔不声明"
         );
+        assert_eq!(scheme.options.top_immediate, [2, 3, 4]);
         assert_eq!(
             scheme.table.candidates("b'a", 10)[0].text.as_ref(),
             "边缘",

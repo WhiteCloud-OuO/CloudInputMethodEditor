@@ -3076,9 +3076,10 @@ fn shengbi_router() -> Router {
         name_plate: false,
         pinyin_v_mode_shortcuts: true,
         phrase_abbreviation: false,
+        top_immediate: vec![2, 3, 4],
     };
     let table = cloudime_core::shape::Table::parse_with_options(
-        "d\t的\t1\ny\t一\t1\nb'\t巴\t1\nb'a\t边缘\t1\nb,\t百\t1\nb,a\t报纸\t1\nb,aa\t班级\t1\n0\t零\t1\nz\t走\t1\n",
+        "d\t的\t1\ny\t一\t1\nb'\t巴\t1\nb'a\t边缘\t1\nb,\t百\t1\nb,a\t报纸\t1\nb,aa\t班级\t1\n0\t零\t1\nz\t走\t1\nbe\t把\t100\nbm\t本\t90\ndy\t调\t80\ndye\t顶\t70\n",
         4,
         options,
     )
@@ -3101,6 +3102,47 @@ fn shengbi_router() -> Router {
         protocol: PROTOCOL_VERSION,
     });
     r
+}
+
+#[test]
+fn shengbi_two_and_three_code_top_on_next_consonant() {
+    let normal = KeyModifiers::default();
+
+    // 二码：be → 把，按 d 顶上屏，d 成为新一段编码
+    let mut r = shengbi_router();
+    for c in "be".chars() {
+        key(&mut r, c as u32, Some(c), normal);
+    }
+    assert_eq!(r.engine.composition().text(), "be");
+    assert_eq!(r.engine.query().unwrap().candidates.items[0].text, "把");
+    let (_, commit, _) = key(&mut r, 0x44, Some('d'), normal);
+    assert_eq!(commit.as_deref(), Some("把"));
+    assert_eq!(r.engine.composition().text(), "d");
+
+    // 三码：dye → 顶，按 s 顶上屏
+    let mut r = shengbi_router();
+    for c in "dye".chars() {
+        key(&mut r, c as u32, Some(c), normal);
+    }
+    assert_eq!(r.engine.composition().text(), "dye");
+    let (_, commit, _) = key(&mut r, 0x53, Some('s'), normal);
+    assert_eq!(commit.as_deref(), Some("顶"));
+    assert_eq!(r.engine.composition().text(), "s");
+}
+
+#[test]
+fn shengbi_uppercase_code_does_not_trigger_top() {
+    let mut r = shengbi_router();
+    let normal = KeyModifiers::default();
+    let shift = KeyModifiers {
+        shift: true,
+        ..KeyModifiers::default()
+    };
+    key(&mut r, 0x42, Some('b'), normal);
+    key(&mut r, 0x45, Some('E'), shift);
+    let (_, commit, _) = key(&mut r, 0x44, Some('d'), normal);
+    assert_eq!(commit, None, "大写第二码是词组入口，不顶屏");
+    assert_eq!(r.engine.composition().text(), "bed");
 }
 
 #[test]

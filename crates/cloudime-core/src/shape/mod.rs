@@ -107,6 +107,9 @@ pub struct TableOptions {
     /// 是否启用五笔的长码缩写（输入码超过 4 个字母时只敲前 3 + 最后一个字母）。
     /// 这是五笔方案的功能，缺省关；五笔的 `scheme.toml` 显式打开。
     pub phrase_abbreviation: bool,
+
+    /// 即时顶功：当前码长等于这些值时，下一声母键把首选顶上屏（飞单 `[2,3,4]`）。
+    pub top_immediate: Vec<usize>,
 }
 
 impl Default for TableOptions {
@@ -119,6 +122,7 @@ impl Default for TableOptions {
             name_plate: true,
             pinyin_v_mode_shortcuts: false,
             phrase_abbreviation: false,
+            top_immediate: Vec::new(),
         }
     }
 }
@@ -376,6 +380,11 @@ impl Table {
     /// 是否启用五笔的长码缩写。
     pub fn phrase_abbreviation(&self) -> bool {
         self.options.phrase_abbreviation
+    }
+
+    /// 当前码长是否触发即时顶功。
+    pub fn tops_immediately(&self, length: usize) -> bool {
+        self.options.top_immediate.contains(&length)
     }
 
     /// 编码符合 `pattern` 的候选，按权重降序排、最多 `limit` 条。

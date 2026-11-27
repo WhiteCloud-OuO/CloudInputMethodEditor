@@ -12,3 +12,7 @@ Wildcard = false
 DigitsAsCode = true
 NamePlate = false
 PinyinVModeShortcuts = true
+
+[Top]
+# 飞单：二码起即时顶屏；当前码长达到 2 / 3 / 4 后，下一声母键把首选顶上屏。
+Immediate = [2, 3, 4]
