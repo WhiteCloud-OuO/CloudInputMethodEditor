@@ -43,6 +43,9 @@ Wildcard = false
 DigitsAsCode = true
 NamePlate = false
 PinyinVModeShortcuts = true
+
+[Top]
+Immediate = [2, 3, 4]
 ```
 
 新增字段的语义：
@@ -55,6 +58,7 @@ PinyinVModeShortcuts = true
 | `DigitsAsCode` | 组句时数字键优先作为编码，而不是选候选；声笔为 `true` |
 | `NamePlate` | 形码 V 模式是否接 `v#` / `v@`；声笔为 `false` |
 | `PinyinVModeShortcuts` | 形码 V 模式的日期 / 时间用拼音 `rq` / `sj` / `xq` / `xz`；声笔为 `true`，五笔用五笔全码、不写（缺省 `false`） |
+| `[Top] Immediate` | 即时顶功的码长列表；飞单为 `[2, 3, 4]`，达到码长后下一小写声母把首选顶上屏 |
 
 `[Options]` 不声明 `UniqueCommit` / `FifthKeyCommit` / `MixtureInput` / `KeyMap` / `PhraseAbbreviation`：
 这些是五笔方案的功能，声笔方案不声明、设置页不显示，服务端也不会因为 `.cfg` 缺省值去执行四码唯一、
@@ -122,6 +126,15 @@ b,a	报纸	1
 - 用户在脚本里注册的 V 模式候选也会出现，但只按 `body == prefix` 精确匹配，不做前缀联想；
 - `NamePlate = false` 时 V 模式不处理 `v#` / `v@`；
 - 不改变 Wubi 与双拼的 z / V 行为。
+
+### 5.4 顶功（beta.2.1a）
+
+- `[Top] Immediate = [2, 3, 4]`；
+- 码长达到 2 / 3 / 4 后，下一小写声母把首选顶上屏，并把这一键当作新一段编码；
+- 二码：首码声母、第二码任意；三码及以上：首码声母、第二码任意、其余是笔画元音 `aeuio`；
+- 大写键不顶（大写第二 / 第三码是词组入口），当前编码含大写也不顶；
+- 没有候选时不顶，按键照常进编码；
+- 延迟顶、标点 / 数字顶、大写词在后续阶段。
 
 ## 6. 排序与数据取舍
 

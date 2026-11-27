@@ -175,6 +175,10 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 不走声笔全码）。长码缩写是五笔方案的能力（`[Options] PhraseAbbreviation = true`），声笔不声明，`phrase_abbreviation` 保持关闭。
 码表由 `dict-convert shengbi-feidan --source <sbsrf>` 生成：`sbfd.dict.yaml` + `sbf.dict.yaml`，合并后
 48,161 条 `(文字, 编码)`、43,283 个文字、最大码长 4、权重 0 → 1。
+**飞单顶功（beta.2.1a，2026-11-27）**：`scheme.toml` 的 `[Top] Immediate = [2,3,4]` 由 `TableOptions.top_immediate`
+读入；Server 的 `Router::shape_immediate_top` 在当前码长命中、新键是小写声母、编码全是小写字母且无大写标记时，
+上屏首选并把新键当下一段编码。规则按 `table_popping`：二码首码声母、第二码任意；三码起首码声母、第二码任意、
+其余是 `aeuio`。大写第二 / 第三码（`sbfm.extended` 4 码前缀）与延迟顶、标点 / 数字顶未做。
 形码目录 `.cfg` 的用户级开关由 `ShapeOptions`（`read_options` / `set_option` / `current_options`）读写：
 `mixture_input`（英文混输，缺省关）、`unique_commit`（四码唯一自动上屏，缺省开）、
 `fifth_key_commit`（第五码顶字，缺省开）。`ShapeCapabilities` 读 `scheme.toml` 的 `[Options]`
