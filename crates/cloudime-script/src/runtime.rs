@@ -82,6 +82,44 @@ enum Handover {
     Callback,
 }
 
+/// 脚本 V 模式注册表里的一条：一个前缀 + 一组静态候选。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VModeEntry {
+    /// `v` 之后要敲的前缀（1–16 位小写字母）。
+    pub prefix: String,
+
+    /// 候选；查询时只读这一份数据。
+    pub candidates: Vec<VModeCandidate>,
+}
+
+/// 脚本 V 模式的一条候选。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VModeCandidate {
+    /// 上屏文本。
+    pub text: String,
+
+    /// 候选窗显示内容；`None` 时显示 `text`。
+    pub display: Option<String>,
+
+    /// 只在脚本候选之间排序；越大越靠前。
+    pub priority: i64,
+}
+
+/// V 模式前缀最长多少位。
+const V_MODE_MAX_PREFIX: usize = 16;
+
+/// 一个前缀最多几条候选。
+const V_MODE_MAX_CANDIDATES: usize = 128;
+
+/// 整个运行时最多几条候选（所有脚本加起来）。
+const V_MODE_MAX_TOTAL: usize = 8192;
+
+/// 候选 `text` / `display` 最多几个字符。
+const V_MODE_MAX_TEXT: usize = 256;
+
+/// 与内置 V 模式冲突、不允许脚本注册的前缀。
+const V_MODE_RESERVED: [&str; 4] = ["rq", "sj", "xq", "xz"];
+
 /// 清单里的 `trigger_condition`：这个脚本**由什么触发**；Server 只按它派对应的事件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TriggerCondition {
@@ -792,6 +830,9 @@ pub struct Runtime {
     /// 处理函数登记序号（同 priority 之间保持登记顺序）。
     seq: Rc<Cell<u64>>,
 
+    /// 加载期登记、查询期只读的 V 模式前缀 / 候选。
+    v_mode_entries: Rc<RefCell<Vec<VModeEntry>>>,
+
     /// 异步请求那套共享状态（`http_get` / `http_post`）。
     requests: Rc<Requests>,
 
@@ -911,6 +952,7 @@ impl Runtime {
             loading: Rc::new(Cell::new(false)),
             limits: Rc::new(Cell::new((0, INSTRUCTION_BUDGET, Instant::now()))),
             seq: Rc::new(Cell::new(0)),
+            v_mode_entries: Rc::new(RefCell::new(Vec::new())),
             requests: Rc::new(Requests::new()),
             mcp_servers: Rc::new(RefCell::new(Vec::new())),
             mcp_requests: Rc::new(RefCell::new(None)),
@@ -1087,6 +1129,7 @@ impl Runtime {
             }
         };
         let first_new_seq = self.seq.get() + 1;
+        let first_new_v_mode = self.v_mode_entries.borrow().len();
         *self.current.borrow_mut() = name.clone();
         *self.script_dir.borrow_mut() = Some(folder.to_path_buf());
         *self.manifest.borrow_mut() = None;
@@ -1117,6 +1160,7 @@ impl Runtime {
                 );
             }
             self.retract_handlers(first_new_seq);
+            self.v_mode_entries.borrow_mut().truncate(first_new_v_mode);
             return;
         };
         tracing::info!(
@@ -1310,6 +1354,11 @@ impl Runtime {
     /// 加载成功的脚本名（清单里的 `name`；日志 / 设置页显示用）。
     pub fn scripts(&self) -> &[String] {
         &self.scripts
+    }
+
+    /// 加载期登记的 V 模式前缀与候选（纯数据快照；查询期不再碰 Lua）。
+    pub fn v_mode_entries(&self) -> Vec<VModeEntry> {
+        self.v_mode_entries.borrow().clone()
     }
 
     /// 加载成功的脚本信息，顺序与 [`Self::scripts`] 一致（按脚本文件夹名排序）。
@@ -1792,6 +1841,7 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
     let config_hook = &runtime.config_hook;
     let app_hook = &runtime.app_hook;
     let host = &runtime.host;
+    let v_mode_entries = &runtime.v_mode_entries;
     let table = lua.create_table()?;
     // 光标前文：第一次派发前也能读到（空串），不用先判断 nil
     table.set("context", "")?;
@@ -1918,6 +1968,56 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
             Ok(())
         })?,
     )?;
+    // `cloudime.v_mode.register`：加载期登记静态候选。查询期只读注册表，不执行 Lua。
+    let v_mode_state = v_mode_entries.clone();
+    let v_mode_loading = loading.clone();
+    let v_mode_current = current.clone();
+    let v_mode = lua.create_table()?;
+    v_mode.set(
+        "register",
+        lua.create_function(move |_, (prefix, candidates): (String, Table)| {
+            let script = v_mode_current.borrow().clone();
+            if !v_mode_loading.get() {
+                tracing::warn!(script = %script, "cloudime.v_mode.register 只能在加载期调");
+                return Ok(false);
+            }
+            let entry = match parse_v_mode_entry(&prefix, &candidates) {
+                Ok(entry) => entry,
+                Err(reason) => {
+                    tracing::warn!(script = %script, prefix = %prefix, %reason, "V 模式注册被拒绝");
+                    return Ok(false);
+                }
+            };
+            let mut entries = v_mode_state.borrow_mut();
+            if entries.iter().any(|entry| entry.prefix == prefix) {
+                tracing::warn!(script = %script, prefix = %prefix, "V 模式前缀已经注册过");
+                return Ok(false);
+            }
+            let total: usize = entries
+                .iter()
+                .map(|entry| entry.candidates.len())
+                .sum::<usize>();
+            if total + entry.candidates.len() > V_MODE_MAX_TOTAL {
+                tracing::warn!(
+                    script = %script,
+                    prefix = %prefix,
+                    total,
+                    limit = V_MODE_MAX_TOTAL,
+                    "V 模式候选总数超过上限"
+                );
+                return Ok(false);
+            }
+            tracing::debug!(
+                script = %script,
+                prefix = %prefix,
+                candidates = entry.candidates.len(),
+                "脚本登记了 V 模式候选"
+            );
+            entries.push(entry);
+            Ok(true)
+        })?,
+    )?;
+    table.set("v_mode", v_mode)?;
     // 候选窗口的命名空间：`cloudime.candidate.redraw()` —— 请求 Server 把当前这一屏重算一遍
     // （会重新派发 `candidates` 事件）再重画。脚本在异步回调里改了自己的状态之后用它；
     // 它只是置一个「脏」标记，真正的重算/重画在 Server 那一拍结束前做。
@@ -2872,6 +2972,74 @@ fn time_table(lua: &Lua) -> mlua::Result<Table> {
     Ok(fields)
 }
 
+/// 校验 `cloudime.v_mode.register` 的参数，转成纯数据。
+fn parse_v_mode_entry(prefix: &str, candidates: &Table) -> Result<VModeEntry, String> {
+    if prefix.is_empty() {
+        return Err("前缀不能是空的".to_owned());
+    }
+    if prefix.chars().count() > V_MODE_MAX_PREFIX {
+        return Err(format!("前缀最多 {V_MODE_MAX_PREFIX} 位"));
+    }
+    if !prefix.chars().all(|c| c.is_ascii_lowercase()) {
+        return Err("前缀只认小写字母 a-z".to_owned());
+    }
+    if V_MODE_RESERVED.contains(&prefix) {
+        return Err("前缀被内置 V 模式占用（rq / sj / xq / xz）".to_owned());
+    }
+    let count = candidates.raw_len();
+    if count == 0 {
+        return Err("候选表不能是空的".to_owned());
+    }
+    if count > V_MODE_MAX_CANDIDATES {
+        return Err(format!("一个前缀最多 {V_MODE_MAX_CANDIDATES} 条候选"));
+    }
+    let mut parsed = Vec::with_capacity(count);
+    for value in candidates.sequence_values::<Table>() {
+        let candidate = value.map_err(|error| format!("候选必须是表：{error}"))?;
+        let text = candidate
+            .get::<Option<String>>("text")
+            .map_err(|error| format!("text 必须是字符串：{error}"))?
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| "候选缺少 text".to_owned())?;
+        if text.chars().count() > V_MODE_MAX_TEXT {
+            return Err(format!("text 最多 {V_MODE_MAX_TEXT} 个字符"));
+        }
+        if text.chars().any(char::is_control) {
+            return Err("text 不能含换行 / 制表 / 控制字符".to_owned());
+        }
+        let display = candidate
+            .get::<Option<String>>("display")
+            .map_err(|error| format!("display 必须是字符串：{error}"))?
+            .filter(|display| !display.is_empty());
+        if display
+            .as_ref()
+            .is_some_and(|display| display.chars().count() > V_MODE_MAX_TEXT)
+        {
+            return Err(format!("display 最多 {V_MODE_MAX_TEXT} 个字符"));
+        }
+        if display
+            .as_ref()
+            .is_some_and(|display| display.chars().any(char::is_control))
+        {
+            return Err("display 不能含换行 / 制表 / 控制字符".to_owned());
+        }
+        let priority = candidate
+            .get::<Option<i64>>("priority")
+            .map_err(|error| format!("priority 必须是整数：{error}"))?
+            .unwrap_or(0)
+            .clamp(-1000, 1000);
+        parsed.push(VModeCandidate {
+            text,
+            display,
+            priority,
+        });
+    }
+    Ok(VModeEntry {
+        prefix: prefix.to_owned(),
+        candidates: parsed,
+    })
+}
+
 fn parse_manifest(
     options: &Table,
     default_name: &str,
@@ -3494,6 +3662,105 @@ mod tests {
             "跑出安装目录该报错"
         );
         let _ = std::fs::remove_file(outside);
+    }
+
+    #[test]
+    fn v_mode_register_collects_static_candidates() {
+        let install = script_dir("v-mode");
+        let scripts = install.join("Scripts");
+        write_script(
+            &scripts,
+            "unit.lua",
+            r#"
+local ok = cloudime.v_mode.register("unit", {
+    { text = "米", display = "米 (m)", priority = 10 },
+    { text = "千米", priority = 5 },
+})
+assert(ok, "注册应成功")
+"#,
+        );
+        let runtime = Runtime::load(&scripts, &[]);
+        let entries = runtime.v_mode_entries();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].prefix, "unit");
+        assert_eq!(entries[0].candidates.len(), 2);
+        assert_eq!(entries[0].candidates[0].text, "米");
+        assert_eq!(entries[0].candidates[0].display.as_deref(), Some("米 (m)"));
+        assert_eq!(entries[0].candidates[0].priority, 10);
+        assert_eq!(entries[0].candidates[1].text, "千米");
+        assert_eq!(entries[0].candidates[1].display, None);
+        let _ = std::fs::remove_dir_all(install);
+    }
+
+    #[test]
+    fn v_mode_register_rejects_invalid_prefixes_and_duplicates() {
+        let install = script_dir("v-mode-invalid");
+        let scripts = install.join("Scripts");
+        write_script(
+            &scripts,
+            "bad.lua",
+            r#"
+first = cloudime.v_mode.register("unit", { { text = "米" } })
+duplicate = cloudime.v_mode.register("unit", { { text = "千米" } })
+upper = cloudime.v_mode.register("Unit", { { text = "米" } })
+empty = cloudime.v_mode.register("", { { text = "米" } })
+reserved = cloudime.v_mode.register("rq", { { text = "米" } })
+bad_text = cloudime.v_mode.register("line", { { text = "米\n" } })
+"#,
+        );
+        let runtime = Runtime::load(&scripts, &[]);
+        assert_eq!(runtime.v_mode_entries().len(), 1);
+        let globals = runtime.lua().globals();
+        assert!(globals.get::<bool>("first").unwrap());
+        for name in ["duplicate", "upper", "empty", "reserved", "bad_text"] {
+            assert!(!globals.get::<bool>(name).unwrap(), "{name} 应被拒绝");
+        }
+        let late: bool = runtime
+            .lua()
+            .load(r#"return cloudime.v_mode.register("late", { { text = "米" } })"#)
+            .eval()
+            .unwrap();
+        assert!(!late, "运行期不能再注册");
+        let _ = std::fs::remove_dir_all(install);
+    }
+
+    #[test]
+    fn v_mode_entries_are_removed_when_the_script_is_invalid() {
+        let install = script_dir("v-mode-broken");
+        let scripts = install.join("Scripts");
+        write_raw_script(
+            &scripts,
+            "boom.lua",
+            &format!(
+                "{MANIFEST}\
+cloudime.v_mode.register('unit', {{ {{ text = '米' }} }})\n\
+error('boom')\n"
+            ),
+        );
+        let runtime = Runtime::load(&scripts, &[]);
+        assert!(runtime.v_mode_entries().is_empty(), "无效脚本的注册要撤回");
+        let _ = std::fs::remove_dir_all(install);
+    }
+
+    #[test]
+    fn a_later_script_cannot_take_an_existing_v_mode_prefix() {
+        let install = script_dir("v-mode-conflict");
+        let scripts = install.join("Scripts");
+        write_script(
+            &scripts,
+            "a.lua",
+            r#"assert(cloudime.v_mode.register("unit", { { text = "米" } }))"#,
+        );
+        write_script(
+            &scripts,
+            "b.lua",
+            r#"second = cloudime.v_mode.register("unit", { { text = "千米" } })"#,
+        );
+        let runtime = Runtime::load(&scripts, &[]);
+        assert_eq!(runtime.v_mode_entries().len(), 1);
+        assert_eq!(runtime.v_mode_entries()[0].candidates[0].text, "米");
+        assert!(!runtime.lua().globals().get::<bool>("second").unwrap());
+        let _ = std::fs::remove_dir_all(install);
     }
 
     /// `shared_path` / `layout_path` / `dll_path` 只认**当前脚本文件夹**的对应子目录；
