@@ -1,6 +1,6 @@
 # 英文拼写纠错设计
 
-状态：D3 设计（2026-11-27），待评审
+状态：D3 已确认（2026-11-27）：缺省关闭；基本纠错只在拼音不像话时生效，强化纠错只要没有精确英文词就生效。
 父设计：[0.1.4-beta.md](../plan/0.1.4-beta.md)
 英文词库：[assets/lexicon/05_english/README.md](../../assets/lexicon/05_english/README.md)
 现有英文候选实现：`crates/cloudime-core/src/english/mod.rs`、`crates/cloudime-core/src/engine/query/mod.rs`（`push_english`）
@@ -23,21 +23,23 @@
 
 ```toml
 # 中文输入 + 中英混合输入时，英文词的拼写纠错。
-# off / typos / typos_edit；缺省 typos。
-english_correction = "typos"
+# off / basic / strong；缺省 off。
+english_correction = "off"
 ```
 
-| 值 | 行为 |
-|---|---|
-| `off` | 不纠错，只保留精确词与前缀补全 |
-| `typos`（缺省） | 只认 `english-typos.tsv` 里的确定误拼映射 |
-| `typos_edit`（实验） | 在 `typos` 基础上，长度 5–20 的输入允许一处编辑（换位 / 替换 / 多敲 / 少敲） |
+| 值 | 设置页名称 | 行为 |
+|---|---|---|
+| `off`（缺省） | 关闭纠错 | 不纠错，只保留精确词与前缀补全 |
+| `basic` | 基本纠错 | 只在**拼音不像话**时纠错：`unlikely_pinyin` 为真、长度 ≥ 3，只认 `english-typos.tsv` 的确定误拼映射 |
+| `strong` | 强化纠错 | 只要**没有精确英文词**就纠错，不要求拼音不像话；先查误拼表，没有时再试一处编辑（长度 5–20） |
 
-设置页「输入」页、中英混合输入下方一个下拉：
+设置页位置：**输入 → 全键拼音 → 中英文混合输入下方**，控件是单选按钮组：
 
-- 关闭；
-- 只纠正常见误拼（推荐）；
-- 常见误拼 + 一处编辑（实验）。
+- 关闭纠错（缺省）
+- 基本纠错
+- 强化纠错
+
+配置项是全局的：双键拼音开着 `use_input_scheme.cfg` 的 `mixture_input` 时，也按这一档执行。
 
 配置热加载只替换 `Engine` 里的档位，不重读纠错表。
 
@@ -95,13 +97,16 @@ pub struct Typos {
 
 再按档位：
 
-| 档位 | 条件 |
-|---|---|
-| `typos` | `unlikely_pinyin` 为真，输入长度 ≥ 3，`Typos` 里有这个误拼 |
-| `typos_edit` | 先查 `Typos`；没有才试一处编辑：`unlikely_pinyin`、长度 5–20、生成变体后能在英文词表里找到词 |
+| 档位 | 触发条件 | 候选来源 |
+|---|---|---|
+| `basic` | `unlikely_pinyin` 为真，输入长度 ≥ 3 | 只查 `Typos` 误拼映射 |
+| `strong` | 没有精确英文词（**不要求** `unlikely_pinyin`） | 先查 `Typos`（长度 ≥ 3）；没有再试一处编辑，长度 5–20 |
 
-`unlikely_pinyin` 与英文前缀补全用的是同一个判断（`correction::unlikely_pinyin`）：
+`basic` 的 `unlikely_pinyin` 与英文前缀补全用的是同一个判断（`correction::unlikely_pinyin`）：
 一段完全能读成通顺拼音的输入不会被英文纠错抢走。
+
+`strong` 是显式的「更积极」档，缺省关闭：拼音能读通的串也可能出现英文纠错候选，
+因此它只排在补全之后，且最多 3 条。
 
 英文模式（`query_english`）**不调用**这份逻辑；`split_english_tail` 也不用纠错表，尾段只认精确词。
 
@@ -176,12 +181,14 @@ pub struct Typos {
 
 | 指标 | 目标 |
 |---|---|
-| `typos` recall@1 | ≥ 80% |
-| `typos` recall@3 | ≥ 92% |
-| `typos_edit` recall@3 | 比 `typos` 提升 ≥ 8 个百分点 |
+| `basic` recall@1 | ≥ 70% |
+| `basic` recall@3 | ≥ 85% |
+| `strong` recall@3 | ≥ 92% |
 | 常用词误纠率 | 0%（精确词命中即不纠错） |
-| 技术词误纠率 | ≤ 0.5%（只统计不在误拼表里的词） |
+| 技术词误纠率 | `basic` 0%；`strong` ≤ 1%（只统计不在误拼表里的词） |
 | 混合整句评测 | 首选 / 字准确率相对 alpha 回退 ≤ 0.2 个百分点 |
+
+缺省 `off` 必须与 alpha 完全一致；上面的指标分别按档位记录，不混在一起算。
 
 命令（设计与实现阶段共用）：
 
@@ -194,20 +201,21 @@ cargo run --release -p cloudime-cli -- --eval-text data/eval/sentences.tsv
 
 ## 8. 性能
 
-- `typos` 档：一次哈希查找，几十纳秒级；
-- `typos_edit` 档：长度 5 时约 290 个变体、长度 20 时约 1,100 个变体，每个一次词表哈希查找；
-  只在 `unlikely_pinyin`、无精确词、`typos` 未命中时才跑；
+- `basic` 档：一次哈希查找，几十纳秒级；
+- `strong` 档：长度 5 时约 290 个变体、长度 20 时约 1,100 个变体，每个一次词表哈希查找；
+  只在没有精确词、误拼表未命中时才跑，**不要求** `unlikely_pinyin`；
 - 每键额外开销预算 < 1 ms，实测用 `cloudime-cli --typing` 对比 alpha；
 - 纠错表只读，加载后不分配、不改写。
 
 ## 9. 验收
 
-- `helo` → hello、`recieve` → receive、`teh` → the；
-- `helo` 在 `typos_edit` 下不会既出 hello 又出 help / hell 这类噪声（最多 3 条）；
+- `helo` → hello、`recieve` → receive、`teh` → the（`basic` / `strong` 都出）；
+- `helo` 在 `strong` 下不会既出 hello 又出 help / hell 这类噪声（最多 3 条）；
+- 构造一个拼音能读通、但属于误拼表的串：`basic` 不出纠错，`strong` 出；
 - `kubectl`、`VSCode`、`vscode` 精确命中，不出现纠错候选；
 - 英文模式下 `helo` 不出 hello；
 - `mixture_input = false` 时 `helo` 不出任何英文候选；
-- `english_correction = "off"` 时与 alpha 行为一致；
+- `english_correction = "off"`（缺省）时与 alpha 行为一致；
 - `english-typos.tsv` 缺失时退化为 `off` 并记一条日志；
 - 混合整句评测不回退；
 - 纠错候选上屏只出建议词，拼音行与上屏段与现有英文候选一致。
