@@ -281,7 +281,18 @@ callback(result, candidates)
 ```text
 cloudime.script{ … }               -- 清单，必须最先调一次（见第 3 节）
 cloudime.on(事件名, function(载荷) … end)   -- 登记处理函数，只能在加载期调
+cloudime.v_mode.register(前缀, 候选表)      -- 登记 V 模式静态候选，只能在加载期调
 ```
+
+`cloudime.v_mode.register(前缀, 候选表)`：
+
+- `前缀`：`v` 之后要敲的串，1–16 位小写字母 `a-z`；不能是 `rq` / `sj` / `xq` / `xz`；
+- `候选表`：1–128 条，每条 `{ text = "上屏文本", display = "显示文本", priority = 10 }`，
+  只有 `text` 必填；`priority` 越大越靠前，缺省 `0`；
+- 返回 `true` / `false`（被拒绝时写日志，不影响脚本本身）；
+- 同一前缀只能注册一次（先注册者生效）；敲 `v` + 前缀时，脚本候选排在内置候选之后；
+- 查询只读静态表，不执行 Lua；只对全键 / 双键拼音的 V 模式生效，形码 V 模式不接。
+- 详细规则见 `docs/design/v-mode-scripts.md`。
 
 ### 随时可用
 
@@ -1334,12 +1345,39 @@ end)
 要点：`Enter` 必须**由脚本吃**（`commit`），不能「放行 `Enter` 再插文本」—— 那样会先换行、序号再插到下一行；
 `\r\n` 是 TSF 文档里的换行。只对多行编辑框有意义（单行框里换行会被忽略或变空格）。
 
+### 12.14 给 V 模式加自己的前缀（`cloudime.v_mode.register`）
+
+加载期登记一组静态候选，敲 `vunit` 时排在内置的日期 / 算式候选之后：
+
+```lua
+cloudime.script{
+    name              = "单位换算",
+    api               = 2,
+    trigger_condition = "manual",
+    description       = "V 模式单位候选",
+    timeout           = 200,
+    sync              = true,
+    handover          = "return",
+    on_error          = false,
+}
+
+cloudime.v_mode.register("unit", {
+    { text = "米",   display = "米 (m)",   priority = 10 },
+    { text = "千米", display = "千米 (km)", priority = 5 },
+    { text = "厘米", display = "厘米 (cm)" },
+})
+```
+
+要点：注册必须在加载期；查询不执行 Lua。前缀 1–16 位小写字母，不能占用内置的
+`rq` / `sj` / `xq` / `xz`；同一前缀只能注册一次。只对全键 / 双键拼音的 V 模式生效。
+
 ## 13. 版本与边界
 
 - **API 版本是 `2`**（清单里的 `api`）。2026-10-17 的触发条件改版（五种触发：组合键 / 时间段 /
   候选窗拼音 / 光标所在程序 / 手动）把 `api` 升到了 `2`：写 `api = 1` 的旧脚本会被判无效
   （而不是悄悄按别的方式工作）—— 旧的 `key` / `sys_time` 请改成 `combination_key`（单键用
   `combination_modifiers = "none"`）/ `time_range`。将来不兼容的改动还会继续升版本号。
+  2026-11-27 新增的 `cloudime.v_mode.register` 是纯增量接口，不改变 `api = 2`。
 - **不做热重载**：改脚本 → 重启输入法服务。
 - **还没做的**（设计文档里记着）：惰性 Lua 状态（没脚本时不建状态）、
   改组句里「已选文本」的内容、把翻译 Tip 交给脚本写（现在是内置的本地词典 Tip + 独立的 `online` 行）、
