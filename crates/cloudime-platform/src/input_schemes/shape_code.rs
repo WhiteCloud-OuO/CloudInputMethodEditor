@@ -775,6 +775,20 @@ pub fn current_extended() -> Option<ExtendedTable> {
     current()?.extended
 }
 
+/// **当前方案**的码表 + extended：启动 / 热加载一次读完，避免把方案读两遍。
+pub fn current_table_and_extended() -> Option<(Table, Option<ExtendedTable>)> {
+    let scheme = current()?;
+    tracing::info!(
+        name = %scheme.name,
+        version = %scheme.version,
+        rows = scheme.table.len(),
+        extended = scheme.extended.as_ref().map_or(0, ExtendedTable::len),
+        path = %scheme.table_path.display(),
+        "形码方案已加载"
+    );
+    Some((scheme.table, scheme.extended))
+}
+
 /// 读方案目录 `use_input_scheme.cfg` 里的形码开关；没写就是 [`ShapeOptions::default`]。
 pub fn read_options(dir: &Path) -> ShapeOptions {
     let config = super::read_config(dir);

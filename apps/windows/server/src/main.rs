@@ -239,16 +239,16 @@ fn main() {
     engine.set_shuangpin_mixture_input(cloudime_platform::input_schemes::mixture_input());
     // 形码输入：配置里选了它就把当前方案（`use_input_scheme.cfg` 指的那份）的码表挂上；
     // 方案目录空 / 码表读不出来 → `None`，这一轮退回全键拼音
-    engine.set_shape(
-        (config.input.input_schemes == cloudime_platform::InputScheme::ShapeCode)
-            .then(cloudime_platform::input_schemes::current_shape_table)
-            .flatten(),
-    );
-    engine.set_shape_extended(
-        (config.input.input_schemes == cloudime_platform::InputScheme::ShapeCode)
-            .then(cloudime_platform::input_schemes::current_shape_extended)
-            .flatten(),
-    );
+    if let Some((table, extended)) = (config.input.input_schemes
+        == cloudime_platform::InputScheme::ShapeCode)
+        .then(cloudime_platform::input_schemes::current_shape_table_and_extended)
+        .flatten()
+    {
+        engine.set_shape(Some(table));
+        engine.set_shape_extended(extended);
+    } else {
+        engine.set_shape(None);
+    }
     // 形码的英文混输（方案目录 `.cfg` 的 `mixture_input`，缺省关）
     engine.set_shape_mixture_input(
         config.input.input_schemes == cloudime_platform::InputScheme::ShapeCode

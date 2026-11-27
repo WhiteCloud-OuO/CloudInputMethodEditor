@@ -23,9 +23,10 @@ pub use shape_code::{
     current_extended as current_shape_extended,
     current_key_map_layout as current_shape_key_map_layout,
     current_options as current_shape_options, current_root_font as current_shape_root_font,
-    current_table as current_shape_table, list as list_shapes, read_options as read_shape_options,
-    resolve_current as resolve_shape_current, set_current as set_shape_current,
-    set_key_map_hotkey as set_shape_key_map_hotkey,
+    current_table as current_shape_table,
+    current_table_and_extended as current_shape_table_and_extended, list as list_shapes,
+    read_options as read_shape_options, resolve_current as resolve_shape_current,
+    set_current as set_shape_current, set_key_map_hotkey as set_shape_key_map_hotkey,
     set_key_map_reference as set_shape_key_map_reference, set_option as set_shape_option,
     shape_code_dir,
 };
