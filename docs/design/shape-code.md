@@ -57,6 +57,7 @@ MixtureInput = true
 UniqueCommit = true
 FifthKeyCommit = true
 KeyMap = true
+PhraseAbbreviation = true
 ```
 
 | 节 / 键 | 必填 | 类型 | 说明 |
@@ -78,9 +79,10 @@ KeyMap = true
 | `[Shape] NamePlate` | 否 | bool | 形码 V 模式是否接 `v#` / `v@`；缺省 `true` |
 | `[Shape] PinyinVModeShortcuts` | 否 | bool | 形码 V 模式的日期 / 时间用拼音 `rq/sj/xq/xz`；缺省 `false`（五笔用五笔全码） |
 | `[Options] MixtureInput` | 否 | bool | 支持「英文混输」这一项（五笔特有；没写 = 不支持） |
-| `[Options] UniqueCommit` | 否 | bool | 支持「四码唯一时自动上屏」 |
-| `[Options] FifthKeyCommit` | 否 | bool | 支持「第五码顶字上屏」 |
+| `[Options] UniqueCommit` | 否 | bool | 支持「四码唯一时自动上屏」（五笔特有） |
+| `[Options] FifthKeyCommit` | 否 | bool | 支持「第五码顶字上屏」（五笔特有） |
 | `[Options] KeyMap` | 否 | bool | 支持「键位映射参考」（辅助窗口画字根） |
+| `[Options] PhraseAbbreviation` | 否 | bool | 支持五笔的长码缩写（前 3 + 末字母）；缺省关，仅五笔方案打开 |
 
 - 节名、键名**大小写不敏感**（`[info]` / `name` 也认）。
 - `Name` / `Version` 缺失、`MaxCodeLength` 不是 1–8 的整数、码表读不出来或一条能用的条目都没有 → 该方案读不出来

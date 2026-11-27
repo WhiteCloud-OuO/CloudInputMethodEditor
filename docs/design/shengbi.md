@@ -23,7 +23,8 @@ InputSchemes/ShapeCode/shengbi-feidan/
   NOTICE.md
 ```
 
-不提供 `level1.tsv` / `roots.tsv` / 字根字体；beta.1 不做一级简码与键位映射参考。
+不提供 `level1.tsv` / `roots.tsv` / 字根字体；一级简码、字根与键位映射参考都是五笔方案的功能，
+声笔 beta.1 不提供。
 
 ## 3. `scheme.toml`
 
@@ -55,7 +56,9 @@ PinyinVModeShortcuts = true
 | `NamePlate` | 形码 V 模式是否接 `v#` / `v@`；声笔为 `false` |
 | `PinyinVModeShortcuts` | 形码 V 模式的日期 / 时间用拼音 `rq` / `sj` / `xq` / `xz`；声笔为 `true`，五笔用五笔全码、不写（缺省 `false`） |
 
-`[Options]` 不声明 `UniqueCommit` / `FifthKeyCommit` / `MixtureInput` / `KeyMap`：声笔 beta.1 不显示这些开关，服务端也不得因为 `.cfg` 缺省值而执行四码唯一自动上屏或第五码顶字。
+`[Options]` 不声明 `UniqueCommit` / `FifthKeyCommit` / `MixtureInput` / `KeyMap` / `PhraseAbbreviation`：
+这些是五笔方案的功能，声笔方案不声明、设置页不显示，服务端也不会因为 `.cfg` 缺省值去执行四码唯一、
+第五码顶字或英文混输。
 
 ## 4. 码表
 
@@ -109,7 +112,7 @@ b,a	报纸	1
 3. 单字排在多字词前，组内按权重降序、编码短者优先；
 4. 最多 500 条。
 
-不做四码唯一自动上屏、第五码顶字、一级简码、英文混输。
+四码唯一自动上屏、第五码顶字、一级简码、长码缩写、英文混输都是五笔方案的功能，声笔方案不提供。
 
 ### 5.3 z 模式 / V 模式
 
@@ -139,7 +142,7 @@ b,a	报纸	1
   - `b,a` → 报纸
   - `b,aa` → 班级
 - 数字键不再选候选；Space / 方向键可选；
-- 不触发四码唯一 / 第五码顶字；
+- 四码唯一 / 第五码顶字 / 一级简码 / 长码缩写 / 英文混输属于五笔方案，声笔不涉及；
 - V 模式 `v#` / `v@` 不出声笔取名 / 车牌候选；
 - V 模式 `vrq` / `vsj` / `vxq` / `vxz` 出日期 / 时间，`v1+2` 出算式结果；
 - V 模式脚本候选只在输入完全等于注册前缀时出现，`vunitx` 不出现；

@@ -172,7 +172,7 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 **声笔飞单**（2026-11-27，`shengbi-feidan`）：`TableOptions` 里 `CodeAlphabet` 收 `a-z`、`'`、`;`、`,`、`.`、`/`、`0-9`，
 `ZModes = false` / `Wildcard = false`（`z` 是普通编码）、`DigitsAsCode = true`（数字进编码，壳不再用数字选词）、
 `NamePlate = false`（V 模式不接 `v#` / `v@`）、`PinyinVModeShortcuts = true`（V 模式日期用 `vrq` / `vsj` / `vxq` / `vxz`，
-不走声笔全码）。纯 a-z 之外的长码缩写关闭（`abbreviates_phrase_code` 要求 `CodeAlphabet::is_default`）。
+不走声笔全码）。长码缩写是五笔方案的能力（`[Options] PhraseAbbreviation = true`），声笔不声明，`phrase_abbreviation` 保持关闭。
 码表由 `dict-convert shengbi-feidan --source <sbsrf>` 生成：`sbfd.dict.yaml` + `sbf.dict.yaml`，合并后
 48,161 条 `(文字, 编码)`、43,283 个文字、最大码长 4、权重 0 → 1。
 形码目录 `.cfg` 的用户级开关由 `ShapeOptions`（`read_options` / `set_option` / `current_options`）读写：
