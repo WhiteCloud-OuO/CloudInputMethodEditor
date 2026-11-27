@@ -53,6 +53,24 @@ pub fn assemble(spec: &AssemblySpec) -> Result<Engine, ServerError> {
             }
         }
     }
+    if let Some(path) = &spec.typos {
+        match std::fs::read_to_string(path) {
+            Ok(source) => {
+                let typos = cloudime_core::english::Typos::parse(&source);
+                tracing::info!(
+                    path = %path.display(),
+                    entries = typos.len(),
+                    "英文误拼表已加载"
+                );
+                engine = engine.with_typos(typos);
+            }
+            Err(error) => tracing::warn!(
+                %error,
+                path = %path.display(),
+                "英文误拼表读不出来，英文纠错不可用"
+            ),
+        }
+    }
     if !rare.is_empty() {
         tracing::info!(
             words = rare.len(),
@@ -164,6 +182,7 @@ mod tests {
 
         let degraded = AssemblySpec {
             language_model: Some(LanguageModelFiles::Packed(language_model)),
+            typos: Some(dir.join("missing-typos.tsv")),
             ..AssemblySpec::new(sample)
         };
         assert!(assemble(&degraded).is_ok());
@@ -173,6 +192,22 @@ mod tests {
         std::fs::write(&broken_dict, unreadable).unwrap();
         assert!(assemble(&AssemblySpec::new(broken_dict)).is_err());
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_present_typos_file_is_loaded() {
+        let dir = std::env::temp_dir().join(format!("cloudime-typos-asm-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let typos = dir.join("english-typos.tsv");
+        std::fs::write(&typos, "helo\thello\nadress\taddress\n").unwrap();
+        let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/sample/dict.tsv");
+        let spec = AssemblySpec {
+            typos: Some(typos),
+            ..AssemblySpec::new(sample)
+        };
+        let engine = assemble(&spec).unwrap();
+        assert_eq!(engine.typo_count(), Some(2));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

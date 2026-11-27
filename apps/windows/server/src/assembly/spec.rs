@@ -15,6 +15,9 @@ pub struct AssemblySpec {
     /// 车牌对照表 `data/plates.qj`；没有就少 `@` 车牌候选。
     pub plates: Option<PathBuf>,
 
+    /// 英文误拼表 `data/generated/english-typos.tsv`；没有就只剩精确词与前缀补全。
+    pub typos: Option<PathBuf>,
+
     /// 取名用的姓氏 / 名字表（安装目录 `data\` 下两份 TSV）；缺一个就都不装。
     pub names: Option<NameFiles>,
 
@@ -41,6 +44,7 @@ impl AssemblySpec {
             dict: dict.into(),
             language_model: None,
             plates: None,
+            typos: None,
             names: None,
             word_bank: None,
             user_dir: None,

@@ -200,6 +200,7 @@ fn main() {
     let spec = AssemblySpec {
         language_model: LanguageModelFiles::find(&root.join("data/generated")),
         plates: Some(root.join("data/plates.qj")).filter(|path| path.is_file()),
+        typos: Some(root.join("data/generated/english-typos.tsv")).filter(|path| path.is_file()),
         names: name_files(&root),
         word_bank: Some(word_bank.clone()),
         user_dir: user_dir(),
@@ -261,6 +262,15 @@ fn main() {
         config.input.simp_trad_chinese_chars_toggle == cloudime_platform::SimpTrad::Traditional,
     );
     engine.set_v_mode_time_seconds(config.input.v_mode_time_seconds);
+    engine.set_english_correction(config.input.english_correction);
+    if config.input.english_correction != cloudime_core::english::EnglishCorrection::Off
+        && engine.typo_count().is_none()
+    {
+        tracing::warn!(
+            mode = config.input.english_correction.key(),
+            "英文误拼表没装，英文纠错按关闭处理"
+        );
+    }
     engine.set_learning(config.general.learning);
     engine.set_context_memory(config.candidate.context_memory_seconds);
     // 生僻项（词库稀有组）缺省不查，由 [word_bank] rare_items 决定；热加载同款

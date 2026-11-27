@@ -203,6 +203,8 @@ impl Router {
         );
         self.engine
             .set_v_mode_time_seconds(config.input.v_mode_time_seconds);
+        self.engine
+            .set_english_correction(config.input.english_correction);
         self.engine.set_learning(config.general.learning);
         self.engine
             .set_context_memory(config.candidate.context_memory_seconds);
