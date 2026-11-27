@@ -41,6 +41,7 @@ ZModes = false
 Wildcard = false
 DigitsAsCode = true
 NamePlate = false
+PinyinVModeShortcuts = true
 ```
 
 新增字段的语义：
@@ -52,6 +53,7 @@ NamePlate = false
 | `Wildcard` | 是否把 `z` 当通配一位；声笔为 `false` |
 | `DigitsAsCode` | 组句时数字键优先作为编码，而不是选候选；声笔为 `true` |
 | `NamePlate` | 形码 V 模式是否接 `v#` / `v@`；声笔为 `false` |
+| `PinyinVModeShortcuts` | 形码 V 模式的日期 / 时间用拼音 `rq` / `sj` / `xq` / `xz`；声笔为 `true`，五笔用五笔全码、不写（缺省 `false`） |
 
 `[Options]` 不声明 `UniqueCommit` / `FifthKeyCommit` / `MixtureInput` / `KeyMap`：声笔 beta.1 不显示这些开关，服务端也不得因为 `.cfg` 缺省值而执行四码唯一自动上屏或第五码顶字。
 
@@ -113,6 +115,7 @@ b,a	报纸	1
 
 - beta.1 声笔不提供 z 模式（`z` 是编码键）；
 - V 模式仍用 `Ctrl+Alt+V` 进入，内置部分只保留表达式与通用日期 / 数字候选；
+  日期 / 时间用拼音 `vrq` / `vsj` / `vxq` / `vxz`，不用声笔码；
 - 用户在脚本里注册的 V 模式候选也会出现，但只按 `body == prefix` 精确匹配，不做前缀联想；
 - `NamePlate = false` 时 V 模式不处理 `v#` / `v@`；
 - 不改变 Wubi 与双拼的 z / V 行为。
@@ -138,6 +141,7 @@ b,a	报纸	1
 - 数字键不再选候选；Space / 方向键可选；
 - 不触发四码唯一 / 第五码顶字；
 - V 模式 `v#` / `v@` 不出声笔取名 / 车牌候选；
+- V 模式 `vrq` / `vsj` / `vxq` / `vxz` 出日期 / 时间，`v1+2` 出算式结果；
 - V 模式脚本候选只在输入完全等于注册前缀时出现，`vunitx` 不出现；
 - 与 Wubi / 双拼 / 拼音模式互不影响。
 

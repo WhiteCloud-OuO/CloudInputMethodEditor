@@ -71,6 +71,12 @@ KeyMap = true
 | `[Shape] RootFont` | 否 | 字符串 | 可选的字根字体文件，相对方案目录；不写 / 文件不在 = 没有字根字体 |
 | `[Shape] RootFontFamily` | 否 | 字符串 | 字根字体的字族名；缺省 `云朵字根`。只在该字体里找，不装系统字体 |
 | `[Shape] MaxCodeLength` | 否 | 整数 | 最长编码长度，1–8；缺省 4（五笔 4 键） |
+| `[Shape] CodeAlphabet` | 否 | 字符串 | 合法编码字符集；缺省 `a-z`。码表校验与输入层都用它 |
+| `[Shape] ZModes` | 否 | bool | 是否启用 `z` 开头 z 模式 / z 通配；缺省 `true`（五笔） |
+| `[Shape] Wildcard` | 否 | bool | 是否把 `z` 当通配一位；缺省 `true`（五笔） |
+| `[Shape] DigitsAsCode` | 否 | bool | 组句时数字键优先作为编码；缺省 `false` |
+| `[Shape] NamePlate` | 否 | bool | 形码 V 模式是否接 `v#` / `v@`；缺省 `true` |
+| `[Shape] PinyinVModeShortcuts` | 否 | bool | 形码 V 模式的日期 / 时间用拼音 `rq/sj/xq/xz`；缺省 `false`（五笔用五笔全码） |
 | `[Options] MixtureInput` | 否 | bool | 支持「英文混输」这一项（五笔特有；没写 = 不支持） |
 | `[Options] UniqueCommit` | 否 | bool | 支持「四码唯一时自动上屏」 |
 | `[Options] FifthKeyCommit` | 否 | bool | 支持「第五码顶字上屏」 |
@@ -93,7 +99,7 @@ wqvb	您好	10
 ggll	一	20
 ```
 
-- **编码**：小写 `a`–`z`，长度 1–`MaxCodeLength`；大写 / 超长 / 空编码的行跳过并记一条 `warn`。
+- **编码**：`CodeAlphabet` 内的字符（缺省小写 `a`–`z`），长度 1–`MaxCodeLength`；集合外 / 超长 / 空编码的行跳过并记一条 `warn`。
 - **文字**：单字或词组，空的行跳过。
 - **权重**：非负整数，越大越靠前；不写按 `1`；不是整数跳过。
 - `#` 开头的行与空行忽略。
@@ -198,6 +204,8 @@ RootFontFamily = "云朵字根"
 5. **单键先放一级简码**（§3.2）；英文混输开着时再在中文候选后面追加英文词（§4.4）。
 
 ### 4.2 通配键 `z`
+
+> 本节与 §4.3 只适用于 `[Shape] ZModes` / `Wildcard` 为 `true` 的方案（五笔）。声笔这类方案两项都写 `false`，`z` 是普通编码键，不进 z 模式、不当通配。
 
 - 编码中间 / 末尾的 `z` 是**通配一位**：`fc*s` 命中 `fccs` / `fcis` 等以 `fc` 开头、第四位是 `s` 的编码。
   只通配一位，不能“零位或多位”；模式比编码短时仍按前缀算（`aaa*` 能命中 `aaaa`）。
