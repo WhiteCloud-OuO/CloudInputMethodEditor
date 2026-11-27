@@ -1,6 +1,6 @@
 # 英文拼写纠错设计
 
-状态：D3 已确认（2026-11-27）：缺省关闭；基本纠错只在拼音不像话时生效，强化纠错只要没有精确英文词就生效。
+状态：D3 已实现（2026-11-27）：缺省关闭；基本纠错只在拼音不像话时生效，强化纠错只要没有精确英文词就生效。
 父设计：[0.1.4-beta.md](../plan/0.1.4-beta.md)
 英文词库：[assets/lexicon/05_english/README.md](../../assets/lexicon/05_english/README.md)
 现有英文候选实现：`crates/cloudime-core/src/english/mod.rs`、`crates/cloudime-core/src/engine/query/mod.rs`（`push_english`）

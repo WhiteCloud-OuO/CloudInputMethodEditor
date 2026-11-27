@@ -46,6 +46,8 @@ CLAUDE.md 只保留目录地图与规则，每个 crate / app / tool 的实现�
 
 切分展示：解析器先按音节数 / 残缺数 / 长音节给出候选切分；`query_reading` 查完词库后再按“有没有正好覆盖整个切分的词”重排一次，词库能证明更像词的切分排到最前（`shangou` 的 `shan gou` / 山沟 压过 `shang ou`），拼音行和整句都用这份顺序。单字候选不乘按字累计的全局用户权重，只保留当前输入串的 `choice_weight`，避免常选 `de` 的「的」把罕见读音 `di` 一起抬高。表达式：`shortcut::v_mode_candidates` 以固定前缀 `v`（`EXPRESSION_PREFIX`）认 V 模式，算四则运算与中文数字，并出 `vrq` / `vsj` / `vxq` / `vxz` 的日期 / 时间 / 星期 / 现在候选（`[input] v_mode_time_seconds` 控制秒数）；形码方案改由 `shape_time_kind` 把「时间 / 日期 / 星期 / 现在」在码表里的全码（`jfuj` / `jjad` / `jtad` / `gmdh`）映射到同一套候选，不再认拼音缩写。候选是 `CandidateKind::Shortcut`，上屏吃掉整段作用域。普通输入不再插这些日期 / 时间快捷候选。`Engine::expression_mode` 决定组句中数字与运算符进缓冲区还是选词。
 
+**脚本 V 模式**（2026-11-27）：`cloudime.v_mode.register(prefix, candidates)` 在脚本加载期登记纯数据（`cloudime-script` 的 `VModeEntry`），Server 在 `Router::new` 映射成 `cloudime_core::shortcut::ScriptVMode` 后调 `Engine::set_script_v_mode`；查询只读 `ScriptVModeSet`，不执行 Lua。前缀 1–16 位小写 `a-z`，保留 `rq/sj/xq/xz`，同一前缀先注册者生效；单前缀最多 128 条、整运行时最多 8192 条。候选按 `priority` 降序、同优先级保持数组顺序，与内置候选同文本的跳过。`query_expression` 取 `v` 之后的 `body` **完全相等**才追加，全键 / 双键 / 形码 V 模式都接；选中走 `CandidateKind::Shortcut` 的整段上屏。
+
 **V 模式取名**（`name` + `engine/query/name.rs`）：`v#` 后面是「姓拼音 + 名拼音」连写，**一段一段地取**：还没选姓时只出**姓氏**候选（`v#lixiuqin` → 李 / 黎 / 厉…），选中姓氏后只出名字**第一段**的字（`xiu` → 李秀 / 李修…），选中名字字后剩下的拼音接着取（`qin` → 李秀琴），最后一段选中就整名上屏 —— 选姓之后不会再把后面几段拼成整名（不会出现「李 + xiuqin」）。分段按完整音节切（`lixiuqin` → `li` / `xiu` / `qin`，取最长的音节前缀），用户用 `'` 隔开音节时（`li'xiu'qin`）以它为准。姓氏按 `NameTables` 的排名匹配、复姓拼音长的优先；名字先出名字表里的字（表内行序），**再补 `all_dictionaries()` 里同读音的其余单字**（罕见名字用字，按词频，排在后面）。表里没有完整对上的姓氏时才退回词库兜底（罕姓 / 复姓）——表里已经有完整姓氏时不再把词库单字当姓（`zhangwei` 里的「张伟」「长」都不是姓）。`v#wang` 这类只打了姓氏时出的是「姓」候选，壳在 `commit_index` 里用 `Engine::name_part_after` 算出选中后的组句（姓氏永远不直接上屏，`v#wang` → `v#王`）；名字字在还有下一段时同样留着（`v#王weijian` 选 `王伟` → `v#王伟jian`），最后一段选中才上屏。姓氏 / 名字表是安装目录 `data\姓氏大全.tsv` / `data\名字大全.tsv`，Server 装配时读入（缺一个就整个功能关掉）；`NameTables::from_tsv` 兼容 CRLF、BOM、重复字（留第一次出现）与复姓空格拼音。姓氏表 413 条常见姓之后另有一批罕见姓（复姓 `万俟` / `轩辕` / `公孙`…，单姓 `隗` / `禤` / `蒯` / `爨`…），排名接在后面，所以它们能候选到、只是排在后面。名字候选最多 120 条。形码方案里 `v#` / `v@` 改吃五笔编码：每字一段、用 `'` 隔开（`v#xtay'wfnh` → 张伟、`v@iynt'c` → 沪C）；取名第一段只出姓氏表里的字（没有就退回该码的单字），后面每段出该码的单字（名字表里的字排前），多字词不参与；选中姓名段时 `select_name_part` 会重新置回 `forced_expression`，否则形码里 `set_input` 起新段会把 v 模式清掉。V 模式里 `z` 在 `v` / `v#` / `v@` 的 body 开头（取名 `'` 后的新段开头也算）由 `Engine::push` 的 `v_mode_leading_z` 直接吞掉（不进缓冲区）；`v@` 的 `'` 后是车牌字母，不吞。不在开头的 `z` 由 `shape_v_pattern` 换成 `*`，按五笔通配一位参与取名 / 车牌 / 时间码匹配（`v#xtaz` → 张、`v@iyzt'c` → 沪C、`vjfuz` → 时间）。双拼方案里 `v#` / `v@` 走 `shuangpin_name_candidates` / `shuangpin_plate_candidates`：`Table::expand` 把按键解成音节（`Expansion::to_pinyin`），选中时用 `typed_covered` 把音节换回按键数、剩余按键原样留在组句，不用手动 `'`；`v@` 用完整音节的拼音加尾部单个字母查车牌。`select_name_part` 对双拼也会重设 `forced_expression`。
 
 `shortcut::evaluator` 是**复数内核**（实部 + 虚部，`Complex`）：`+ - * / % ^ ! @`、括号、一元正负号，
@@ -117,9 +119,14 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 一种解法都没有（按键不是这套方案的键、开了辅助码还大小写混用）就是
 `ParseError::NoSegmentation` —— **按键一律不按全拼再读一遍**（双拼的按键不是拼音字母，按全拼读就是「另一种解释」）；
 这一支在开着中英混输时按原始按键查一遍英文词（走 `english_only_query`：整段英文词 + 前缀补全，查得到就只出英文候选）。
-`push_english` 只管「整段英文词 + 前缀补全」两件事（`hallo` 不出 hello），要不要调用由调用方传的 `english` 决定
-（全键拼音是 `[input] mixture_input`、双键拼音是 `.cfg` 那份）；英文模式（`english::suggest`）同样不做纠错 ——
-`english/edit.rs` 与 `MIN_CORRECTION_LETTERS` 已删，`suggest` 只剩精确词与前缀补全。
+`push_english` 依次给「整段英文词 → 前缀补全 → 拼写纠错」，要不要调用由调用方传的 `english` 决定
+（全键拼音是 `[input] mixture_input`、双键拼音是 `.cfg` 那份）。纠错按 `[input] english_correction`
+三档：`off` 不纠（缺省）；`basic` 只在 `unlikely_pinyin` 时查 `Typos` 误拼表；`strong` 不要求拼音不像话，
+误拼表没命中且长度 5–20 时用 `correction::variants` 试一处编辑。纠错候选是 `CandidateKind::English`，
+`PoolRank` 用 `exact = false`、`tier = 2`（排在精确词与补全之后），最多 3 条；折扣复用
+`correction::TRANSPOSE_FACTOR` / `SUBSTITUTE_FACTOR` / `EXTRA_MISSING_FACTOR`，误拼表直接命中乘 0.85。
+精确词命中时不纠；英文模式（`english::suggest`）只用精确词与前缀补全，永不纠错。
+`Typos` 是 `english/mod.rs` 里的只读 HashMap，Server 从 `data/generated/english-typos.tsv` 装配（缺失降级 `off`）。
 `raw_commit_text` 按 `Engine::show_raw_input`（配置 `[input] show_raw_input`，缺省开）决定回车上屏原始按键还是展开后的拼音；
 拼音行同理：开着走 `Table::typed_marked`（按音节补半角 `'`：`vhgo` → `vh'go`，辅助码贴在那个音节上），
 关掉时显示展开后的完整拼音并置 `Query::expanded_pinyin`（光标按这段显示算，`es` → `shou|`；Shift 那套按按键长度切的显示串这时候不能顶上来）。
@@ -2276,6 +2283,10 @@ DLL 不读文件、不查 mtime。`SessionOpened` 只回过协议版本对得上
   `dicts/<领域>.tsv` + `.db`（11 本、13 万条，`--domain-keep-min`），流程见 `assets/lexicon/CLOUDIME.md`；`--extra-words` 并入人工挑的领域词 `assets/lexicon/domain_words.tsv`。单字 `kHanyuPinlu` 没列出的次要读音只用独立的 `MINOR_READING_SHARE` 权重，不乘常见读音的 top 频次，避免少见读音借到常见读音的量级。
 - `english`：转 `assets/lexicon/05_english/00_all_words.tsv`；同编码优先保留含大写的专名写法（Windows ≠ windows），
   展示写法补充表 `07_display_forms.tsv` 后置读入。中英混杂词源在 `assets/lexicon/mixed_words.tsv`（`lexicon --extra-words`）。
+  `--tech` 给技术词来源文件、`--tech-floor`（缺省 1000）：这些文件里的编码词频为 0 时写底值，避免 `kubectl` 沉底。
+- `english-typos`：`assets/lexicon/05_english/06_misspellings.tsv` + `data/generated/english.tsv` →
+  `data/generated/english-typos.tsv`（`误拼<TAB>建议词`，全小写）。只留纯字母、非自映射、建议词在词表里的行；
+  每个误拼最多 5 条，按「误拼 → 建议词」排序。当前 98,393 对（跳过 1,312）。
 - `shengbi-feidan`：读 `sbsrf` 的 `sbfd.dict.yaml` + `sbf.dict.yaml` → `InputSchemes/ShapeCode/shengbi-feidan/table.tsv`。
   YAML 头到 `...` 之后按 `文字<TAB>编码<TAB>权重[<TAB>stem]` 读；权重省略按 1、0 改 1，同一 `(文字, 编码)` 取最大，
   源文件顺序保留；字符集 `a-z ' ; , . / 0-9`、最长 4 码。当前合并 48,161 条 / 43,283 个文字。

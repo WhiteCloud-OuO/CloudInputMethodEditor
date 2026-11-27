@@ -1,6 +1,6 @@
 # V 模式脚本扩展设计
 
-状态：D2 已确认（2026-11-27）：所有 V 模式都接脚本候选，统一 `body == prefix` 精确匹配。
+状态：D2 已实现（2026-11-27）：所有 V 模式都接脚本候选，统一 `body == prefix` 精确匹配。
 父设计：[0.1.4-beta.md](../plan/0.1.4-beta.md)
 脚本总设计：[script.md](script.md)
 V / U / I 模式：[input-modes.md](input-modes.md)

@@ -1,6 +1,6 @@
 # 声笔飞单静态接入设计（beta.1）
 
-状态：D1 已确认（2026-11-27）：接受数字作为编码键、声笔不启用 z 模式 / z 通配；`Shift+数字` 等替代选词键在 beta.2 做顶功时再评估。
+状态：D1 已实现（2026-11-27）：接受数字作为编码键、声笔不启用 z 模式 / z 通配；`Shift+数字` 等替代选词键在 beta.2 做顶功时再评估。
 父设计：[0.1.4-beta.md](../plan/0.1.4-beta.md)
 数据与许可：[assets/lexicon/SHENGBI.md](../../assets/lexicon/SHENGBI.md)
 

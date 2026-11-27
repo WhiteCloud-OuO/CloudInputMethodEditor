@@ -192,6 +192,8 @@ Source: "{#Repo}\apps\windows\server\src\ui\status\icons-arrangement.cfg"; DestD
 Source: "{#Repo}\apps\windows\server\src\ui\status\icons\*.svg";           DestDir: "{app}\data\icons"; Flags: ignoreversion
 ; 车牌对照表：生成到 data/generated/plates.qj，安装到 {app}\data\plates.qj（Server 按 exe 位置读）
 Source: "{#Repo}\data\generated\plates.qj"; DestDir: "{app}\data"; Flags: ignoreversion skipifsourcedoesntexist
+; 英文误拼表：生成到 data/generated/english-typos.tsv，装到 {app}\data\generated\（Server 启动时读）
+Source: "{#Repo}\data\generated\english-typos.tsv"; DestDir: "{app}\data\generated"; Flags: ignoreversion skipifsourcedoesntexist
 ; 取名数据：姓氏 / 名字 TSV 装到 {app}\data\（Server 启动时读，V 模式 # 取名用）
 Source: "{#Repo}\assets\names\*.tsv"; DestDir: "{app}\data"; Flags: ignoreversion
 ; —— 用户可写的缺省配置：智能符号规则 ——
