@@ -133,21 +133,23 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 5 个键算不出 4 个音节 → `typed_covered` 返回 0）按**整段**吃掉（`whole_scope()`，与英文词 / 快捷候选同一档）——
 不然选完候选拼音串原样留着（`不受影响buesy`）。
 
-**形码输入**（`shape/mod.rs`，2026-11-23；设计见 `docs/design/shape-code.md`）：`Table::parse(source, max_code_length)`
-读「编码\t文字\t权重」三列（`#` 注释、空行忽略；编码只认小写 a–z、1–max 位；坏行跳过并在返回值里列原因），
-条目按编码升序、同码按权重降序存；`candidates(pattern, limit)` 用 `partition_point` 定位固定前缀范围，
+**形码输入**（`shape/mod.rs`，2026-11-23；设计见 `docs/design/shape-code.md`）：`Table::parse(source, max_code_length)` /
+`parse_with_options(source, max, TableOptions)` 读「编码\t文字\t权重」三列（`#` 注释、空行忽略；编码只认
+`CodeAlphabet` 里的字符、1–max 位；坏行跳过并在返回值里列原因），条目按编码升序、同码按权重降序存；`candidates(pattern, limit)` 用 `partition_point` 定位固定前缀范围，
 再按 `*`（一位通配）逐个对位，按**文字去重**（一个字在多个编码下命中只留权重最高的一条，同权重取源文件靠前的），
 再按「**单字优先** → 权重降序 → 编码短者优先 → 源文件顺序」排，最多 `MAX_CANDIDATES = 500` 条（`SHAPE_MAX_CANDIDATES`）。
 `Engine::set_shape` / `shape` 挂表；`query_inner` 的顺序是英文模式 → 双键拼音 → 形码 → 表达式 / 英文直输 / 全拼，
 `query_shape` 直接把敲的整串当前缀查（`segmentations` 为空、`tail` = 敲的原文，拼音行原样显示编码），
 一个候选都没有就是 `ParseError::NoSegmentation`。候选是 `CandidateKind::Chinese`，`syllables` 只有一项
-（命中的那条完整编码）—— 上屏走 `consumed_by` 的全拼对齐：编码是敲的键的前缀就把整段吃掉。
+（命中的那条完整编码）—— 上屏走 `consumed_by` 的纯形码分支：直接吃掉整个作用域（声笔码里的 `'` / 标点
+不能交给拼音的 `align` 按分隔符切）。
 `Engine::expression_mode` 见到形码表返回 `false`（`v` / `u` / `i` 只是编码键）；`push` 里 Shift 敲的大写
 和双键拼音一样按小写进缓冲区（`push_shifted`），拼音行按原样显示。形码候选目前只按静态权重排，
 `Learner` 的用户权重没接进排序。`shape_code.rs`（platform）读 `InputSchemes\ShapeCode\`：
 一个子目录一个方案（必须有 `scheme.toml`），`scheme.toml` 的 `[Info] Name / Version / Author` 与
-`[Shape] Table / MaxCodeLength`（节名 / 键名大小写不敏感，`Name` / `Version` 必填，`Table` 缺省 `table.tsv`、
-`MaxCodeLength` 1–8 缺省 4）；`use_input_scheme.cfg` 的 `scheme` 指子目录名，指不到就取目录名升序第一个可用方案并重建该行
+`[Shape] Table / MaxCodeLength / CodeAlphabet / ZModes / Wildcard / DigitsAsCode / NamePlate / PinyinVModeShortcuts`
+（节名 / 键名大小写不敏感，`Name` / `Version` 必填，`Table` 缺省 `table.tsv`、`MaxCodeLength` 1–8 缺省 4）；
+`use_input_scheme.cfg` 的 `scheme` 指子目录名，指不到就取目录名升序第一个可用方案并重建该行
 （`resolve_current` / `write_current`，别的行原样保留）。`current_table()` 把码表交给 Server / CLI 的 `Engine::set_shape`。
 `candidates(pattern, limit)` 里的 `*` 是**一位通配**（纯五笔把敲的 `z` 换成 `*`，`fc*s` 命中 `fccs` / `fcis`；
 拼音行也按 `typed_display` 显示成 `*`）。`Table::load_level_one` 读 `[Shape] LevelOne`（缺省 `level1.tsv`，
@@ -158,8 +160,14 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 `auxiliary`（`云朵 [fcms]`）；`consumed_by` 在 z 模式下按候选的音节在拼音串上对齐、只吃覆盖到的字节
 （`zyun'duo'shu'ru'fa` 选「云朵」只吃 `zyun'duo`，剩下 `shu'ru'fa` 继续匹配）；`accepted_typos` 对形码一律不记；
 纯五笔不加用户短语、不自动造词。z 模式因为走 `query_phonetic`，**模糊音与一处编辑的纠错读法照常生效**（与拼音同一条 `query_reading` 管线，`fuzzy.expand` + `correction_hits`）；`accepted_typos` 对形码（含 z 模式）仍不记敲错学习。z 模式**本地模型照常生效**：`rerank_choices` 与
-`push_sentences` 会把作用域里前导的 `z` 去掉再对齐 / 算结构键，别让模式键算进拼音；纯五笔查询自己拼候选、
+`push_sentences` 会把作用域里前导的 `z` 去掉再对齐 / 算结构键，别让模式键算进结构键；纯五笔查询自己拼候选、
 不调模型，码表顺序固定。
+**声笔飞单**（2026-11-27，`shengbi-feidan`）：`TableOptions` 里 `CodeAlphabet` 收 `a-z`、`'`、`;`、`,`、`.`、`/`、`0-9`，
+`ZModes = false` / `Wildcard = false`（`z` 是普通编码）、`DigitsAsCode = true`（数字进编码，壳不再用数字选词）、
+`NamePlate = false`（V 模式不接 `v#` / `v@`）、`PinyinVModeShortcuts = true`（V 模式日期用 `vrq` / `vsj` / `vxq` / `vxz`，
+不走声笔全码）。纯 a-z 之外的长码缩写关闭（`abbreviates_phrase_code` 要求 `CodeAlphabet::is_default`）。
+码表由 `dict-convert shengbi-feidan --source <sbsrf>` 生成：`sbfd.dict.yaml` + `sbf.dict.yaml`，合并后
+48,161 条 `(文字, 编码)`、43,283 个文字、最大码长 4、权重 0 → 1。
 形码目录 `.cfg` 的用户级开关由 `ShapeOptions`（`read_options` / `set_option` / `current_options`）读写：
 `mixture_input`（英文混输，缺省关）、`unique_commit`（四码唯一自动上屏，缺省开）、
 `fifth_key_commit`（第五码顶字，缺省开）。`ShapeCapabilities` 读 `scheme.toml` 的 `[Options]`
@@ -2268,6 +2276,9 @@ DLL 不读文件、不查 mtime。`SessionOpened` 只回过协议版本对得上
   `dicts/<领域>.tsv` + `.db`（11 本、13 万条，`--domain-keep-min`），流程见 `assets/lexicon/CLOUDIME.md`；`--extra-words` 并入人工挑的领域词 `assets/lexicon/domain_words.tsv`。单字 `kHanyuPinlu` 没列出的次要读音只用独立的 `MINOR_READING_SHARE` 权重，不乘常见读音的 top 频次，避免少见读音借到常见读音的量级。
 - `english`：转 `assets/lexicon/05_english/00_all_words.tsv`；同编码优先保留含大写的专名写法（Windows ≠ windows），
   展示写法补充表 `07_display_forms.tsv` 后置读入。中英混杂词源在 `assets/lexicon/mixed_words.tsv`（`lexicon --extra-words`）。
+- `shengbi-feidan`：读 `sbsrf` 的 `sbfd.dict.yaml` + `sbf.dict.yaml` → `InputSchemes/ShapeCode/shengbi-feidan/table.tsv`。
+  YAML 头到 `...` 之后按 `文字<TAB>编码<TAB>权重[<TAB>stem]` 读；权重省略按 1、0 改 1，同一 `(文字, 编码)` 取最大，
+  源文件顺序保留；字符集 `a-z ' ; , . / 0-9`、最长 4 码。当前合并 48,161 条 / 43,283 个文字。
 - `bigram`：统计语料；`--phrases` 给短语层、`--brand` 给品牌词（`assets/lexicon/brand.tsv`，云朵输入法 210）与中英混杂词（`mixed_words.tsv`，C盘 / B站：合成计数要成分词在语料里，C 不是 token，只能直接给一元，次数对着真词与整句候选定），领域词也走合成计数（语料里只有几十次的词当 token 统计会吸走成分词的二元证据）。
   词尾后缀（`这样子` / `孩子们` / `木头`）另派生一份「词干 → 后缀」的二元，次数等于该词的出现次数（`split_trailing_suffix`，日志里看 `suffix_pairs`）：
   分词器把这类词当一个 token，`这样 → 子` 这种接续在语料里只剩零星几次，整句里后缀字撑不起来（2026-11-11 `就是这样子` 输给 `就是这样字`）。

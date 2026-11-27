@@ -1,0 +1,14 @@
+[Info]
+Name = "声笔飞单"
+Version = "11.0"
+Author = "戴石麟 / 云朵输入法"
+
+[Shape]
+Table = "table.tsv"
+MaxCodeLength = 4
+CodeAlphabet = "abcdefghijklmnopqrstuvwxyz';,./0123456789"
+ZModes = false
+Wildcard = false
+DigitsAsCode = true
+NamePlate = false
+PinyinVModeShortcuts = true

@@ -959,6 +959,30 @@ mod tests {
     }
 
     #[test]
+    fn the_bundled_shengbi_scheme_loads() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../InputSchemes/ShapeCode/shengbi-feidan");
+        let scheme = load(&dir).unwrap();
+        assert_eq!(scheme.name, "声笔飞单");
+        assert_eq!(scheme.version, "11.0");
+        assert_eq!(scheme.table.len(), 48_161);
+        assert_eq!(
+            scheme.options.alphabet.as_str(),
+            "abcdefghijklmnopqrstuvwxyz';,./0123456789"
+        );
+        assert!(!scheme.options.z_modes);
+        assert!(!scheme.options.wildcard);
+        assert!(scheme.options.digits_as_code);
+        assert!(!scheme.options.name_plate);
+        assert!(scheme.options.pinyin_v_mode_shortcuts);
+        assert_eq!(
+            scheme.table.candidates("b'a", 10)[0].text.as_ref(),
+            "边缘",
+            "符号编码能查到"
+        );
+    }
+
+    #[test]
     fn the_current_file_points_at_a_scheme_and_is_rebuilt_when_missing() {
         let root = temp_dir("current");
         write_scheme(&root.join("wubi"), "五笔86");
