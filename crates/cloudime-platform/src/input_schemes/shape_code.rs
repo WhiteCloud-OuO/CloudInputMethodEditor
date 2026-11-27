@@ -17,7 +17,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use cloudime_core::shape::Table;
+use cloudime_core::shape::{CodeAlphabet, DEFAULT_CODE_ALPHABET, Table, TableOptions};
 
 use super::key_map::KEYBOARD_ROWS;
 use super::{KeyCap, KeyMapLayout};
@@ -153,6 +153,9 @@ pub struct ShapeScheme {
     /// 码表文件（`[Shape] Table` 相对方案目录）。
     pub table_path: PathBuf,
 
+    /// 方案行为开关（编码字符集、z 模式、数字编码等）。
+    pub options: TableOptions,
+
     /// 解析好的码表。
     pub table: Table,
 }
@@ -241,12 +244,33 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
         },
         None => DEFAULT_MAX_CODE_LENGTH,
     };
+    let alphabet_text = shape
+        .and_then(|shape| optional(shape, "CodeAlphabet"))
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| DEFAULT_CODE_ALPHABET.to_owned());
+    let alphabet = CodeAlphabet::new(&alphabet_text).map_err(|error| {
+        ShapeSchemeError::Invalid(format!("CodeAlphabet = `{alphabet_text}` 不合规：{error}"))
+    })?;
+    let flag = |key: &str, default: bool| {
+        shape
+            .and_then(|shape| optional(shape, key))
+            .map_or(default, |value| super::flag_of(&value))
+    };
+    let options = TableOptions {
+        alphabet,
+        z_modes: flag("ZModes", true),
+        wildcard: flag("Wildcard", true),
+        digits_as_code: flag("DigitsAsCode", false),
+        name_plate: flag("NamePlate", true),
+        pinyin_v_mode_shortcuts: flag("PinyinVModeShortcuts", false),
+    };
     let table_path = dir.join(table_name.trim());
     let source = std::fs::read_to_string(&table_path).map_err(|source| ShapeSchemeError::Read {
         path: table_path.clone(),
         source,
     })?;
-    let (mut table, problems) = Table::parse(&source, max_code_length);
+    let (mut table, problems) =
+        Table::parse_with_options(&source, max_code_length, options.clone());
     if !problems.is_empty() {
         tracing::warn!(
             path = %table_path.display(),
@@ -326,6 +350,7 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
         capabilities,
         roots,
         table_path,
+        options,
         table,
     })
 }
@@ -874,6 +899,62 @@ mod tests {
         assert_eq!(scheme.author, "测试");
         assert_eq!(scheme.max_code_length, 4);
         assert_eq!(scheme.table.len(), 3);
+        assert_eq!(
+            scheme.options.alphabet.as_str(),
+            DEFAULT_CODE_ALPHABET,
+            "没写 CodeAlphabet 时是五笔的 a-z"
+        );
+        assert!(scheme.options.z_modes);
+        assert!(scheme.options.wildcard);
+        assert!(!scheme.options.digits_as_code);
+        assert!(scheme.options.name_plate);
+        assert!(!scheme.options.pinyin_v_mode_shortcuts);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn shape_options_and_symbol_alphabet_are_read() {
+        let root = temp_dir("shengbi-options");
+        let dir = root.join("shengbi-feidan");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(SCHEME_FILE),
+            "[Info]\nName = \"声笔飞单\"\nVersion = \"11.0\"\n\n\
+             [Shape]\nTable = \"table.tsv\"\nMaxCodeLength = 4\n\
+             CodeAlphabet = \"ab';,0123456789\"\nZModes = false\nWildcard = false\n\
+             DigitsAsCode = true\nNamePlate = false\nPinyinVModeShortcuts = true\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("table.tsv"), "b'\t巴\t1\nb,\t百\t1\n").unwrap();
+
+        let scheme = load(&dir).unwrap();
+        assert_eq!(scheme.options.alphabet.as_str(), "ab';,0123456789");
+        assert!(!scheme.options.z_modes);
+        assert!(!scheme.options.wildcard);
+        assert!(scheme.options.digits_as_code);
+        assert!(!scheme.options.name_plate);
+        assert!(scheme.options.pinyin_v_mode_shortcuts);
+        assert_eq!(scheme.table.len(), 2);
+        assert_eq!(scheme.table.candidates("b", 10).len(), 2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_invalid_code_alphabet_is_rejected() {
+        let root = temp_dir("bad-alphabet");
+        let dir = root.join("bad");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(SCHEME_FILE),
+            "[Info]\nName = \"坏方案\"\nVersion = \"1.0\"\n\n\
+             [Shape]\nTable = \"table.tsv\"\nCodeAlphabet = \"ab*\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("table.tsv"), "a\t工\t1\n").unwrap();
+
+        let error = load(&dir).unwrap_err().to_string();
+        assert!(error.contains("CodeAlphabet"), "{error}");
+        assert!(error.contains('*'), "{error}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
