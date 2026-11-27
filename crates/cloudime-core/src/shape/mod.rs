@@ -1,14 +1,87 @@
 //! 形码输入（五笔 / 仓颉 / 声笔）：一张「编码 → 文字」的码表。
 //!
-//! 码表一行 `编码<TAB>文字<TAB>权重`，编码只认小写 `a`–`z`、最长 [`Table::max_code_length`] 位
-//! （方案文件里写）。查询是**前缀匹配**：敲 1–4 键都拿已经敲的整串当前缀，命中所有以它开头的编码；
-//! 同一个文字会出现在好几个编码下（五笔的一级到三级简码与全码），同一页里只留权重最高的那一条。
+//! 码表一行 `编码<TAB>文字<TAB>权重`，编码只认方案 [CodeAlphabet] 里的字符（缺省小写 `a`–`z`）、
+//! 最长 [`Table::max_code_length`] 位（方案文件里写）。查询是**前缀匹配**：敲 1–4 键都拿已经敲的整串当前缀，
+//! 命中所有以它开头的编码；同一个文字会出现在好几个编码下（五笔的一级到三级简码与全码），同一页里只留权重最高的那一条。
 //! 候选**单字优先**（单字全排在多字词前），组内再按静态权重排。
 //!
 //! 形码没有拼音切分、没有整句转换，候选只按静态权重排；码表由平台层从方案目录读出来，
 //! Core 不碰文件（与双键拼音的键位表同一条分工）。
 
 use std::collections::HashMap;
+
+/// 缺省编码字符集：小写 `a`–`z`（五笔）。
+pub const DEFAULT_CODE_ALPHABET: &str = "abcdefghijklmnopqrstuvwxyz";
+
+/// 合法编码字符集（声笔要收 `'` / `;` / 数字等）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeAlphabet {
+    chars: Box<str>,
+}
+
+/// 编码字符集不合法。
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum CodeAlphabetError {
+    /// 一个字符都没有。
+    #[error("编码字符集不能是空的")]
+    Empty,
+
+    /// 含空白、控制字符或非 ASCII 字符。
+    #[error("编码字符集只能包含 ASCII 可打印字符，收到 `{0}`")]
+    NotPrintable(char),
+
+    /// 含通配位 `*`（通配由查询层生成，不能是正式编码字符）。
+    #[error("编码字符集不能包含通配位 `*`")]
+    Wildcard,
+
+    /// 同一个字符写了两遍。
+    #[error("编码字符集里 `{0}` 重复")]
+    Duplicate(char),
+}
+
+impl CodeAlphabet {
+    /// 校验并建立字符集：ASCII 可打印、不含 `*`、不重复。
+    pub fn new(chars: &str) -> Result<Self, CodeAlphabetError> {
+        if chars.is_empty() {
+            return Err(CodeAlphabetError::Empty);
+        }
+        let mut seen = [false; 128];
+        for c in chars.chars() {
+            if c == '*' {
+                return Err(CodeAlphabetError::Wildcard);
+            }
+            if !c.is_ascii_graphic() {
+                return Err(CodeAlphabetError::NotPrintable(c));
+            }
+            let index = c as usize;
+            if seen[index] {
+                return Err(CodeAlphabetError::Duplicate(c));
+            }
+            seen[index] = true;
+        }
+        Ok(Self {
+            chars: chars.into(),
+        })
+    }
+
+    /// 这个字符能不能出现在编码里。
+    pub fn accepts(&self, c: char) -> bool {
+        c.is_ascii() && self.chars.as_bytes().contains(&(c as u8))
+    }
+
+    /// 原始字符集（日志 / 错误信息用）。
+    pub fn as_str(&self) -> &str {
+        &self.chars
+    }
+}
+
+impl Default for CodeAlphabet {
+    fn default() -> Self {
+        Self {
+            chars: DEFAULT_CODE_ALPHABET.into(),
+        }
+    }
+}
 
 /// 一次查询最多回多少条候选：一两个键的前缀能命中几千条，收窄到前几百条足够翻好几页。
 pub const MAX_CANDIDATES: usize = 500;
@@ -43,6 +116,9 @@ pub struct Table {
 
     max_code_length: usize,
 
+    /// 合法编码字符集；缺省 `a`–`z`。
+    alphabet: CodeAlphabet,
+
     /// 文字 → 代表它的那条「完整码」在 `entries` 里的下标（z 模式反查用：
     /// 同一个字有简码与全码时优先给最长的完整码）。
     by_text: HashMap<Box<str>, usize>,
@@ -52,11 +128,19 @@ pub struct Table {
 }
 
 impl Table {
-    /// 解析码表。`#` 开头的注释行与空行忽略；格式不对的行跳过，原因收在返回的第二个值里。
-    ///
-    /// `max_code_length` 取方案文件的 `MaxCodeLength`（五笔 4），超过它的编码按写错处理，
-    /// 免得一条 5 位的怪编码让前缀查询多出一层。
+    /// 解析码表（缺省编码字符集 `a`–`z`）。`#` 开头的注释行与空行忽略；格式不对的行跳过，
+    /// 原因收在返回的第二个值里。
     pub fn parse(source: &str, max_code_length: usize) -> (Self, Vec<String>) {
+        Self::parse_with_alphabet(source, max_code_length, CodeAlphabet::default())
+    }
+
+    /// 解析码表，指定合法编码字符集。`max_code_length` 取方案文件的 `MaxCodeLength`（五笔 4），
+    /// 超过它的编码按写错处理，免得一条 5 位的怪编码让前缀查询多出一层。
+    pub fn parse_with_alphabet(
+        source: &str,
+        max_code_length: usize,
+        alphabet: CodeAlphabet,
+    ) -> (Self, Vec<String>) {
         let max_code_length = max_code_length.max(1);
         let mut entries: Vec<Entry> = Vec::new();
         let mut problems = Vec::new();
@@ -68,10 +152,11 @@ impl Table {
             let mut fields = line.split('\t');
             let code = fields.next().map(str::trim).unwrap_or_default();
             let text = fields.next().map(str::trim).unwrap_or_default();
-            if !is_valid_code(code, max_code_length) {
+            if !is_valid_code(code, max_code_length, &alphabet) {
                 problems.push(format!(
-                    "第 {} 行：编码 `{code}` 只认小写 a–z、1–{max_code_length} 位，已跳过",
-                    index + 1
+                    "第 {} 行：编码 `{code}` 只认 `{}`、1–{max_code_length} 位，已跳过",
+                    index + 1,
+                    alphabet.as_str()
                 ));
                 continue;
             }
@@ -120,6 +205,7 @@ impl Table {
             Self {
                 entries,
                 max_code_length,
+                alphabet,
                 by_text,
                 level_one: HashMap::new(),
             },
@@ -191,6 +277,11 @@ impl Table {
         self.max_code_length
     }
 
+    /// 合法编码字符集。
+    pub fn alphabet(&self) -> &CodeAlphabet {
+        &self.alphabet
+    }
+
     /// 编码符合 `pattern` 的候选，按权重降序排、最多 `limit` 条。
     ///
     /// `pattern` 里 `*` 是**通配一位**（用户敲的 `z`）：`fc*s` 命中 `fccs` / `fcis` 这些以 `fc` 开头、
@@ -254,11 +345,9 @@ impl Table {
     }
 }
 
-/// 编码只认小写 `a`–`z`，长度 1 到 `max_code_length`。
-fn is_valid_code(code: &str, max_code_length: usize) -> bool {
-    !code.is_empty()
-        && code.len() <= max_code_length
-        && code.bytes().all(|byte| byte.is_ascii_lowercase())
+/// 编码字符都来自 `alphabet`，长度 1 到 `max_code_length`。
+fn is_valid_code(code: &str, max_code_length: usize, alphabet: &CodeAlphabet) -> bool {
+    !code.is_empty() && code.len() <= max_code_length && code.chars().all(|c| alphabet.accepts(c))
 }
 
 /// `code` 的前 `pattern.len()` 位是否符合 `pattern`（`*` 任意一位）。编码比模式短就不算命中。
@@ -415,5 +504,59 @@ ab\t文本\t5
         assert_eq!(table.level_one('g'), Some("一"));
         assert_eq!(table.level_one('f'), Some("地"));
         assert_eq!(table.level_one('z'), None, "z 不占一级简码");
+    }
+
+    #[test]
+    fn code_alphabet_validates_characters() {
+        assert_eq!(CodeAlphabet::new(""), Err(CodeAlphabetError::Empty));
+        assert_eq!(
+            CodeAlphabet::new("ab*"),
+            Err(CodeAlphabetError::Wildcard),
+            "通配位不能是正式编码字符"
+        );
+        assert_eq!(
+            CodeAlphabet::new("a b"),
+            Err(CodeAlphabetError::NotPrintable(' '))
+        );
+        assert_eq!(
+            CodeAlphabet::new("aé"),
+            Err(CodeAlphabetError::NotPrintable('é'))
+        );
+        assert_eq!(
+            CodeAlphabet::new("aba"),
+            Err(CodeAlphabetError::Duplicate('a'))
+        );
+        let alphabet = CodeAlphabet::new("ab';,./0123456789").unwrap();
+        assert!(alphabet.accepts(';'));
+        assert!(alphabet.accepts('0'));
+        assert!(!alphabet.accepts('z'));
+    }
+
+    #[test]
+    fn custom_alphabet_parses_and_queries_symbol_codes() {
+        let alphabet = CodeAlphabet::new("ab';,./0123456789").unwrap();
+        let source = "\
+b'\t巴\t1
+b'a\t边缘\t1
+b,\t百\t1
+b,aa\t班级\t1
+0\t零\t1
+";
+        let (table, problems) = Table::parse_with_alphabet(source, 4, alphabet);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(
+            texts(table.candidates("b", 10)),
+            ["巴", "百", "边缘", "班级"]
+        );
+        assert_eq!(texts(table.candidates("b'", 10)), ["巴", "边缘"]);
+        assert_eq!(texts(table.candidates("b,", 10)), ["百", "班级"]);
+        assert_eq!(texts(table.candidates("0", 10)), ["零"]);
+    }
+
+    #[test]
+    fn default_alphabet_rejects_symbol_codes() {
+        let (table, problems) = Table::parse("b'\t巴\t1\nb,\t百\t1\n", 4);
+        assert!(table.is_empty());
+        assert_eq!(problems.len(), 2, "{problems:?}");
     }
 }
