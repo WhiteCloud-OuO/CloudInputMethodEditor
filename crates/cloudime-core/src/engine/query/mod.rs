@@ -1823,10 +1823,9 @@ impl Engine {
         hits
     }
 
-    /// 中英混输：整段输入是英文词就加进候选池，拼音不像话时顺带给出前缀补全。
-    /// 权重是英文词频 ×(1+用户选择次数)，没有词频的按 1.0。
+    /// 中英混输：整段输入是英文词就加进候选池，拼音不像话时顺带给出前缀补全；按配置档位
+    /// 追加拼写纠错（`Off` / `Basic` / `Strong`）。权重是英文词频 ×(1+用户选择次数)。
     ///
-    /// **不做拼错纠正**（`hallo` 不会出 hello）—— 只在词表里找整段那个词与它的前缀补全；
     /// 要不要调用由调用方定（`query_reading` 的 `english`：全键拼音读 `[input] mixture_input`、
     /// 双键拼音读 `use_input_scheme.cfg` 的 `mixture_input`）。
     pub(super) fn push_english(
@@ -1867,12 +1866,40 @@ impl Engine {
                     (full, abbreviated, full_last, exact, 0, weight, 0),
                 ));
             };
+        let push_correction =
+            |pool: &mut Vec<(Candidate, PoolRank)>, word: &str, frequency: u32, factor: f64| {
+                let text = case.apply(word);
+                if pool.iter().any(|(candidate, _)| {
+                    candidate.kind == CandidateKind::English
+                        && candidate.text.eq_ignore_ascii_case(&text)
+                }) {
+                    return;
+                }
+                let weight = f64::from(frequency.max(1))
+                    * (1.0 + f64::from(self.learner.weight(&text)))
+                    * factor;
+                pool.push((
+                    Candidate {
+                        text,
+                        display: None,
+                        kind: CandidateKind::English,
+                        syllables: Vec::new(),
+                        reading: None,
+                        auxiliary: None,
+                        auxiliary_typed: None,
+                    },
+                    // 纠错排在精确词与补全之后，与拼音的一处编辑纠错同层
+                    (full, abbreviated, full_last, false, 2, weight, 0),
+                ));
+            };
+        let mut exact_hit = false;
         if let Some((word, frequency)) = lists.iter().find_map(|words| {
             words
                 .get(text)
                 .map(|word| (word.to_owned(), words.frequency(text).unwrap_or(0)))
         }) {
             push(pool, &word, frequency, true);
+            exact_hit = true;
         }
         // 英文补全：拼音不像话时（`compa` 切成 co'm'pa），整段多半是在打英文词的前面几个字母，补全紧跟在精确词之后；
         // 个人词表在前，两张表里都有的只出一次。
@@ -1893,6 +1920,59 @@ impl Engine {
                 }
                 if budget == 0 {
                     break;
+                }
+            }
+        }
+        // 拼写纠错：精确词命中时不纠；基本档只在拼音不像话时查误拼表，强化档不要求拼音不像话。
+        if self.english_correction != crate::english::EnglishCorrection::Off && !exact_hit {
+            let strong = self.english_correction == crate::english::EnglishCorrection::Strong;
+            let use_map = strong || unlikely_pinyin;
+            let mut map_hit = false;
+            if use_map
+                && text.len() >= MIN_TYPO_LETTERS
+                && let Some(typos) = &self.typos
+            {
+                let mut budget = ENGLISH_CORRECTIONS;
+                for suggestion in typos.suggestions(text) {
+                    if budget == 0 {
+                        break;
+                    }
+                    let Some((word, frequency)) = lists.iter().find_map(|words| {
+                        words
+                            .get(suggestion)
+                            .map(|word| (word, words.frequency(suggestion).unwrap_or(0)))
+                    }) else {
+                        continue;
+                    };
+                    let before = pool.len();
+                    push_correction(pool, word, frequency, ENGLISH_TYPO_FACTOR);
+                    if pool.len() != before {
+                        budget -= 1;
+                        map_hit = true;
+                    }
+                }
+            }
+            if strong
+                && !map_hit
+                && (MIN_EDIT_CORRECTION_LETTERS..=MAX_EDIT_CORRECTION_LETTERS).contains(&text.len())
+            {
+                let mut budget = ENGLISH_CORRECTIONS;
+                for (edit, variant) in crate::correction::variants(text) {
+                    if budget == 0 {
+                        break;
+                    }
+                    let Some((word, frequency)) = lists.iter().find_map(|words| {
+                        words
+                            .get(&variant)
+                            .map(|word| (word, words.frequency(&variant).unwrap_or(0)))
+                    }) else {
+                        continue;
+                    };
+                    let before = pool.len();
+                    push_correction(pool, word, frequency, crate::correction::discount(&edit));
+                    if pool.len() != before {
+                        budget -= 1;
+                    }
                 }
             }
         }

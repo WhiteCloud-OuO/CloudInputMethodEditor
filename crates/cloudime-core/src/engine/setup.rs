@@ -445,6 +445,26 @@ impl Engine {
         self
     }
 
+    /// 挂上英文误拼表（Server 启动时读 `data/generated/english-typos.tsv`）。
+    pub fn with_typos(mut self, typos: crate::english::Typos) -> Self {
+        self.typos = Some(typos);
+        self
+    }
+
+    /// 设置英文拼写纠错档位（配置 `[input] english_correction`）。
+    pub fn set_english_correction(&mut self, mode: crate::english::EnglishCorrection) {
+        self.english_correction = mode;
+    }
+
+    pub fn english_correction(&self) -> crate::english::EnglishCorrection {
+        self.english_correction
+    }
+
+    /// 当前误拼表条数；没装为 `None`。
+    pub fn typo_count(&self) -> Option<usize> {
+        self.typos.as_ref().map(crate::english::Typos::len)
+    }
+
     pub fn with_learner(mut self, learner: Box<dyn Learner>) -> Self {
         self.learner.replace(learner);
         self.forget_span_cache();

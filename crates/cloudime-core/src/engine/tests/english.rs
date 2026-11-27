@@ -3,6 +3,118 @@
 use super::*;
 
 #[test]
+fn english_correction_off_by_default_and_basic_only_corrects_unlikely_pinyin() {
+    use crate::english::{EnglishCorrection, Typos};
+
+    fn corrected(input: &str, mode: EnglishCorrection) -> Vec<String> {
+        let words = WordList::parse(
+            "hello\thello\t4720\naddress\taddress\t900\ndid\tdid\t1000\nkubectl\tkubectl\t0\n",
+        )
+        .unwrap();
+        let typos = Typos::parse("helo\thello\nadress\taddress\ndidi\tdid\n");
+        let mut engine = engine().with_english(words).with_typos(typos);
+        engine.set_english_correction(mode);
+        engine.set_input(input);
+        engine
+            .query()
+            .unwrap()
+            .candidates
+            .items
+            .into_iter()
+            .map(|candidate| candidate.text)
+            .collect()
+    }
+
+    assert!(
+        !corrected("adress", EnglishCorrection::Off).contains(&"address".to_owned()),
+        "关闭档不纠错"
+    );
+    assert!(
+        corrected("adress", EnglishCorrection::Basic).contains(&"address".to_owned()),
+        "基本档在拼音不像话时查误拼表"
+    );
+    assert!(
+        !corrected("didi", EnglishCorrection::Basic).contains(&"did".to_owned()),
+        "didi 能读成 di di，基本档不纠"
+    );
+    assert!(
+        corrected("didi", EnglishCorrection::Strong).contains(&"did".to_owned()),
+        "强化档不要求拼音不像话"
+    );
+    assert!(
+        corrected("helo", EnglishCorrection::Strong).contains(&"hello".to_owned()),
+        "helo 能读成 he lo，只有强化档纠"
+    );
+    let exact = corrected("kubectl", EnglishCorrection::Strong);
+    assert_eq!(
+        exact
+            .iter()
+            .filter(|text| text.as_str() == "kubectl")
+            .count(),
+        1,
+        "精确词只出一次，不额外纠错"
+    );
+}
+
+#[test]
+fn english_correction_strong_tries_one_edit_without_a_typo_map_entry() {
+    use crate::english::EnglishCorrection;
+
+    let words = WordList::parse("receive\treceive\t900\n").unwrap();
+    let mut engine = engine()
+        .with_english(words)
+        .with_typos(crate::english::Typos::parse("# 空表\n"));
+    engine.set_english_correction(EnglishCorrection::Basic);
+    engine.set_input("recieve");
+    assert!(
+        !engine
+            .query()
+            .unwrap()
+            .candidates
+            .items
+            .iter()
+            .any(|candidate| candidate.text == "receive"),
+        "基本档不试一处编辑"
+    );
+
+    engine.set_english_correction(EnglishCorrection::Strong);
+    engine.set_input("recieve");
+    assert!(
+        engine
+            .query()
+            .unwrap()
+            .candidates
+            .items
+            .iter()
+            .any(|candidate| candidate.text == "receive"),
+        "强化档用一处编辑补出 receive"
+    );
+}
+
+#[test]
+fn english_mode_never_corrects() {
+    use crate::english::{EnglishCorrection, Typos};
+
+    let words = WordList::parse("hello\thello\t4720\n").unwrap();
+    let mut engine = engine()
+        .with_english(words)
+        .with_typos(Typos::parse("helo\thello\n"));
+    engine.set_english_correction(EnglishCorrection::Strong);
+    engine.set_english_mode(true);
+    engine.set_input("helo");
+    assert!(
+        engine
+            .query()
+            .unwrap()
+            .candidates
+            .items
+            .iter()
+            .all(|candidate| candidate.text != "hello"),
+        "英文模式不纠错"
+    );
+}
+
+#[test]
 fn english_word_ranks_first_when_input_is_unlikely_pinyin() {
     // 词频是 Zipf×1000，与产品 english.tsv 同一尺度
     let words = WordList::parse(

@@ -20,6 +20,24 @@ pub use edit::{Edit, variants};
 pub use result::Correction;
 pub use typo::TypoKind;
 
+/// 换位读法的权重折扣（拼音与英文共用一个表）。
+pub const TRANSPOSE_FACTOR: f64 = 0.75;
+
+/// 相邻键替换读法的权重折扣。
+pub const SUBSTITUTE_FACTOR: f64 = 0.70;
+
+/// 多敲 / 少敲一个键的权重折扣。
+pub const EXTRA_MISSING_FACTOR: f64 = 0.60;
+
+/// 一处编辑按类别给的权重折扣；英文纠错直接用这张表。
+pub fn discount(edit: &Edit) -> f64 {
+    match edit {
+        Edit::Transpose { .. } => TRANSPOSE_FACTOR,
+        Edit::Substitute { .. } => SUBSTITUTE_FACTOR,
+        Edit::Delete { .. } | Edit::Insert { .. } => EXTRA_MISSING_FACTOR,
+    }
+}
+
 use crate::parser::{self, Segmentation};
 
 /// 少于这么多字母不纠：短串的一处编辑几乎总能凑出别的合法拼音，误纠比不纠更烦。

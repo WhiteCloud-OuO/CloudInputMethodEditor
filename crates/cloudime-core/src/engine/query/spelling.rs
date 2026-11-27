@@ -10,16 +10,9 @@
 //! 只试相邻换位，试不起整串的替换 / 增删变体；拼音真的切不干净时才四类都试。
 
 use super::*;
-use crate::correction::{Correction, Edit};
-
-/// 换位读法的权重折扣（再乘回补时见模块注释）。
-pub(super) const TRANSPOSE_FACTOR: f64 = 0.75;
-
-/// 相邻键替换读法的权重折扣。
-pub(super) const SUBSTITUTE_FACTOR: f64 = 0.70;
-
-/// 多敲 / 少敲一个键的权重折扣。
-pub(super) const EXTRA_MISSING_FACTOR: f64 = 0.60;
+use crate::correction::{
+    Correction, EXTRA_MISSING_FACTOR, Edit, SUBSTITUTE_FACTOR, TRANSPOSE_FACTOR,
+};
 
 /// 一处编辑纠错读法的类别，决定权重折扣。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

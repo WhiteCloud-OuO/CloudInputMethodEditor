@@ -85,6 +85,12 @@ pub struct Engine {
     /// 英文词表，中英混输用；没有就不出英文候选。
     english: Option<WordList>,
 
+    /// 英文误拼表；没有就只剩精确词与前缀补全。
+    typos: Option<crate::english::Typos>,
+
+    /// 英文拼写纠错档位（`[input] english_correction`，缺省关闭）。
+    english_correction: crate::english::EnglishCorrection,
+
     /// 英文模式（壳里 Caps Lock 亮着）：缓冲区里的字母不当拼音，候选来自英文词表的补全与纠正。
     english_mode: bool,
 
@@ -307,6 +313,19 @@ pub struct Engine {
 /// 英文补全最多几条（`compa` → company / compare / …）。
 const ENGLISH_COMPLETIONS: usize = 3;
 
+/// 英文纠错候选最多几条。
+const ENGLISH_CORRECTIONS: usize = 3;
+
+/// 误拼表直接命中时乘的权重折扣。
+const ENGLISH_TYPO_FACTOR: f64 = 0.85;
+
+/// 误拼表命中至少要几个字母。
+const MIN_TYPO_LETTERS: usize = 3;
+
+/// 一处编辑纠错至少 / 最多几个字母。
+const MIN_EDIT_CORRECTION_LETTERS: usize = 5;
+const MAX_EDIT_CORRECTION_LETTERS: usize = 20;
+
 /// 原样上屏的字母串至少几个字母才当英文词学：单字母（`a`、`I`）不值得记。
 const MIN_ENGLISH_WORD_LETTERS: usize = 2;
 
@@ -393,6 +412,8 @@ impl Engine {
             learner: learning::MutedLearner::new(Box::new(NoLearner)),
             composition: Composition::default(),
             english: None,
+            typos: None,
+            english_correction: crate::english::EnglishCorrection::Off,
             english_mode: false,
             punctuation: Punctuation::default(),
             full_width_punctuation: true,

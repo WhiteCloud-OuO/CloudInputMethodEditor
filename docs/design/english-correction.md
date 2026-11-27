@@ -103,7 +103,8 @@ pub struct Typos {
 | `strong` | 没有精确英文词（**不要求** `unlikely_pinyin`） | 先查 `Typos`（长度 ≥ 3）；没有再试一处编辑，长度 5–20 |
 
 `basic` 的 `unlikely_pinyin` 与英文前缀补全用的是同一个判断（`correction::unlikely_pinyin`）：
-一段完全能读成通顺拼音的输入不会被英文纠错抢走。
+一段完全能读成通顺拼音的输入不会被英文纠错抢走。`helo`（he + lo）、`recieve`、`teh` 这类
+在解析器里能读通的误拼只在 `strong` 档出现；`basic` 档要求拼音本身不像话（`adress`、`seperate`）。
 
 `strong` 是显式的「更积极」档，缺省关闭：拼音能读通的串也可能出现英文纠错候选，
 因此它只排在补全之后，且最多 3 条。
@@ -209,7 +210,8 @@ cargo run --release -p cloudime-cli -- --eval-text data/eval/sentences.tsv
 
 ## 9. 验收
 
-- `helo` → hello、`recieve` → receive、`teh` → the（`basic` / `strong` 都出）；
+- `adress` → address、`seperate` → separate（`basic` / `strong` 都出）；
+- `helo` → hello、`recieve` → receive、`teh` → the（解析器能读成拼音，只有 `strong` 出）；
 - `helo` 在 `strong` 下不会既出 hello 又出 help / hell 这类噪声（最多 3 条）；
 - 构造一个拼音能读通、但属于误拼表的串：`basic` 不出纠错，`strong` 出；
 - `kubectl`、`VSCode`、`vscode` 精确命中，不出现纠错候选；

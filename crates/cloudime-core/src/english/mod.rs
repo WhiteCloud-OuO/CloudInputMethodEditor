@@ -4,6 +4,8 @@
 //! 而英文模式下往往是在打标识符或缩写。空格与标点仍原样上屏敲的字母，
 //! 候选只在按 Tab 或方向键选中时才用上，所以候选再多也不碍事。
 
+use std::collections::HashMap;
+
 use cloudime_dictionary::WordList;
 
 /// 英文拼写纠错的档位（`[input] english_correction`）。
@@ -32,6 +34,63 @@ impl EnglishCorrection {
             Self::Basic => "basic",
             Self::Strong => "strong",
         }
+    }
+}
+
+/// 英文误拼表：小写误拼 → 建议词。查询只做一次哈希查找，不执行 Lua。
+#[derive(Debug, Default)]
+pub struct Typos {
+    by_typo: HashMap<String, Vec<String>>,
+}
+
+impl Typos {
+    /// 解析 `误拼<TAB>建议词`（`#` 注释、空行忽略；两列都转小写）。
+    pub fn parse(source: &str) -> Self {
+        let mut by_typo: HashMap<String, Vec<String>> = HashMap::new();
+        for raw in source.lines() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let mut fields = line.split('\t');
+            let Some(typo) = fields.next().map(str::trim).filter(|typo| !typo.is_empty()) else {
+                continue;
+            };
+            let Some(suggestion) = fields
+                .next()
+                .map(str::trim)
+                .filter(|suggestion| !suggestion.is_empty())
+            else {
+                continue;
+            };
+            let typo = typo.to_ascii_lowercase();
+            let suggestion = suggestion.to_ascii_lowercase();
+            if typo == suggestion
+                || !typo.bytes().all(|byte| byte.is_ascii_alphabetic())
+                || !suggestion.bytes().all(|byte| byte.is_ascii_alphabetic())
+            {
+                continue;
+            }
+            let list = by_typo.entry(typo).or_default();
+            if list.len() >= 5 || list.contains(&suggestion) {
+                continue;
+            }
+            list.push(suggestion);
+        }
+        Self { by_typo }
+    }
+
+    /// `typed`（已小写）对应的建议词；没有就是空。
+    pub fn suggestions(&self, typed: &str) -> &[String] {
+        self.by_typo.get(typed).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn len(&self) -> usize {
+        self.by_typo.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_typo.is_empty()
     }
 }
 
@@ -156,5 +215,16 @@ mod tests {
         assert_eq!(suggest(&[&user, &main], "gist", |_| 0, 9), ["gist"]);
         // `gis` 不是精确词，走补全：`gist` 以它开头
         assert_eq!(suggest(&[&main], "gis", |_| 0, 9), ["gist"]);
+    }
+
+    #[test]
+    fn typos_parse_lowercase_and_deduplicate() {
+        let typos = Typos::parse(
+            "# 注释\nhelo\thello\nhelo\tHELLO\nhelo\thealth\na1\taccess\nrecieve\treceive\n",
+        );
+        assert_eq!(typos.suggestions("helo"), ["hello", "health"]);
+        assert_eq!(typos.suggestions("recieve"), ["receive"]);
+        assert!(typos.suggestions("nope").is_empty());
+        assert_eq!(typos.len(), 2);
     }
 }
