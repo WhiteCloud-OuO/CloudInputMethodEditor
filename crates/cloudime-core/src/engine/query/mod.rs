@@ -1324,24 +1324,19 @@ impl Engine {
             self.v_mode_time_seconds,
         );
         let name_plate = self.shape.as_ref().is_none_or(|table| table.name_plate());
+        let mut name_plate_hit = false;
         if name_plate {
             if let Some(body) = name_query(scope) {
                 items.extend(self.name_candidates(body));
+                name_plate_hit = true;
             } else if let Some(query) = plate_query(scope) {
                 items.extend(self.plate_candidates(query));
-            } else if let Some(word) = self.english.as_ref().and_then(|english| english.get(scope))
-            {
-                items.push(Candidate {
-                    text: word.to_owned(),
-                    display: None,
-                    kind: CandidateKind::English,
-                    syllables: Vec::new(),
-                    reading: None,
-                    auxiliary: None,
-                    auxiliary_typed: None,
-                });
+                name_plate_hit = true;
             }
-        } else if let Some(word) = self.english.as_ref().and_then(|english| english.get(scope)) {
+        }
+        if !name_plate_hit
+            && let Some(word) = self.english.as_ref().and_then(|english| english.get(scope))
+        {
             items.push(Candidate {
                 text: word.to_owned(),
                 display: None,
@@ -1351,6 +1346,23 @@ impl Engine {
                 auxiliary: None,
                 auxiliary_typed: None,
             });
+        }
+        // 脚本注册的 V 模式候选：前缀完全相等才出，排在内置候选之后。
+        if let Some(candidates) = self.script_v_mode.candidates(body) {
+            for entry in candidates {
+                if items.iter().any(|candidate| candidate.text == entry.text) {
+                    continue;
+                }
+                items.push(Candidate {
+                    text: entry.text.clone(),
+                    display: entry.display.clone(),
+                    kind: CandidateKind::Shortcut,
+                    syllables: Vec::new(),
+                    reading: None,
+                    auxiliary: None,
+                    auxiliary_typed: None,
+                });
+            }
         }
         Query {
             segmentations: Vec::new(),

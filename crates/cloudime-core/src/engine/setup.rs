@@ -273,6 +273,16 @@ impl Engine {
         self.v_mode_time_seconds = on;
     }
 
+    /// 换上脚本注册的 V 模式前缀 / 候选（传空表就是关闭）。查询只读这份快照。
+    pub fn set_script_v_mode(&mut self, entries: Vec<crate::shortcut::ScriptVMode>) {
+        self.script_v_mode = crate::shortcut::ScriptVModeSet::new(entries);
+    }
+
+    /// 当前脚本 V 模式注册表（测试 / 日志用）。
+    pub fn script_v_mode(&self) -> &crate::shortcut::ScriptVModeSet {
+        &self.script_v_mode
+    }
+
     /// 挂上车牌对照表（Server 启动时读 `data/plates.qj`）。
     pub fn set_plates(&mut self, plates: cloudime_plate::PlateTable) {
         self.plates = Some(plates);

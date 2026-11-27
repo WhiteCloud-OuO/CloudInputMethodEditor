@@ -288,6 +288,9 @@ pub struct Engine {
     /// V 模式的时间 / 现在候选是否带秒数（`sj` / `xz`）。
     v_mode_time_seconds: bool,
 
+    /// 脚本注册的 V 模式前缀与候选（查询只读这份快照）。
+    script_v_mode: crate::shortcut::ScriptVModeSet,
+
     /// 车牌对照表（`data/plates.qj`）；没装就是 `None`。
     plates: Option<cloudime_plate::PlateTable>,
 
@@ -452,6 +455,7 @@ impl Engine {
             fuzzy: FuzzyRules::default(),
             traditional: false,
             v_mode_time_seconds: false,
+            script_v_mode: crate::shortcut::ScriptVModeSet::default(),
             plates: None,
             names: None,
             opencc: None,

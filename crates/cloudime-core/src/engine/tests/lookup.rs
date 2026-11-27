@@ -555,6 +555,58 @@ fn shape_v_mode_name_plate_switch_hides_plate_candidates() {
 }
 
 #[test]
+fn script_v_mode_candidates_are_exact_and_after_builtins() {
+    let mut engine = engine();
+    engine.set_script_v_mode(vec![crate::shortcut::ScriptVMode {
+        prefix: "unit".to_owned(),
+        candidates: vec![
+            crate::shortcut::ScriptVModeCandidate {
+                text: "米".to_owned(),
+                display: Some("米 (m)".to_owned()),
+                priority: 1,
+            },
+            crate::shortcut::ScriptVModeCandidate {
+                text: "千米".to_owned(),
+                display: None,
+                priority: 10,
+            },
+        ],
+    }]);
+    engine.start_expression();
+    for character in "unit".chars() {
+        engine.push(character);
+    }
+    let items = engine.query().unwrap().candidates.items;
+    let texts: Vec<&str> = items
+        .iter()
+        .filter(|candidate| candidate.kind == CandidateKind::Shortcut)
+        .map(|candidate| candidate.text.as_str())
+        .collect();
+    assert_eq!(texts, ["千米", "米"], "脚本候选按 priority 排");
+    assert_eq!(
+        items
+            .iter()
+            .find(|candidate| candidate.text == "米")
+            .and_then(|candidate| candidate.display.as_deref()),
+        Some("米 (m)"),
+        "display 只影响显示"
+    );
+
+    engine.clear();
+    engine.start_expression();
+    for character in "unitx".chars() {
+        engine.push(character);
+    }
+    let items = engine.query().unwrap().candidates.items;
+    assert!(
+        items
+            .iter()
+            .all(|candidate| candidate.text != "米" && candidate.text != "千米"),
+        "前缀必须完全相等"
+    );
+}
+
+#[test]
 fn v_mode_offers_calendar_shortcuts() {
     for (input, count) in [("vrq", 12), ("vsj", 8), ("vxq", 3), ("vxz", 14)] {
         let mut engine = engine();

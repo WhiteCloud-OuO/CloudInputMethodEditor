@@ -122,6 +122,33 @@ fn shengbi_v_mode_uses_pinyin_date_shortcuts() {
 }
 
 #[test]
+fn shengbi_v_mode_also_gets_script_candidates() {
+    let mut engine = shengbi_engine();
+    engine.set_script_v_mode(vec![crate::shortcut::ScriptVMode {
+        prefix: "unit".to_owned(),
+        candidates: vec![crate::shortcut::ScriptVModeCandidate {
+            text: "米".to_owned(),
+            display: None,
+            priority: 0,
+        }],
+    }]);
+    engine.start_expression();
+    for character in "unit".chars() {
+        engine.push(character);
+    }
+    assert!(
+        engine
+            .query()
+            .unwrap()
+            .candidates
+            .items
+            .iter()
+            .any(|candidate| candidate.text == "米"),
+        "形码 V 模式也接脚本候选"
+    );
+}
+
+#[test]
 fn typing_a_prefix_lists_its_candidates_by_weight() {
     let mut engine = shape_engine();
     engine.set_input("a");

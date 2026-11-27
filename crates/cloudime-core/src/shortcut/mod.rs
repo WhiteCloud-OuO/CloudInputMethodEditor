@@ -5,13 +5,14 @@
 //!   `v123` 出中文数字与金额（小写与大写），`v123.5` 出小数读法与金额，同样各有小写与大写
 //!   （一百二十三元五角 / 壹佰贰拾叁元伍角）。表达式模式下缓冲区允许数字与运算符，候选不走拼音解析。
 //!
-//! TODO(v 模式)：把这里的快捷候选接口开放给 Lua 脚本，让脚本能注册自己的 `v` 模式前缀 / 候选，
-//! 不再只依赖 Core 内置的日期、算式与中文数字（见 `docs/design/input-modes.md`）。
+//! V 模式还接受 Lua 脚本在加载期注册的静态前缀与候选（[`ScriptVMode`]，见 `docs/design/v-mode-scripts.md`）：
+//! 查询只读快照，不执行 Lua；前缀完全相等才命中。
 
 mod calendar;
 mod evaluator;
 mod numeral;
 mod radix;
+mod scripted;
 
 use jiff::Zoned;
 
@@ -24,6 +25,7 @@ pub use numeral::{
     chinese_upper,
 };
 pub use radix::conversion_forms;
+pub use scripted::{ScriptVMode, ScriptVModeCandidate, ScriptVModeSet};
 
 /// 表达式模式的固定前缀。`v` 不是任何拼音音节的开头，用它不会和拼音冲突。
 pub const EXPRESSION_PREFIX: char = 'v';
