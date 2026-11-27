@@ -3063,6 +3063,121 @@ fn shape_router(unique: bool, fifth: bool, mixture: bool) -> Router {
     r
 }
 
+/// 声笔飞单测试路由器：符号 / 数字编码、关闭 z 模式与通配、四码唯一 / 第五码关闭。
+fn shengbi_router() -> Router {
+    let options = cloudime_core::shape::TableOptions {
+        alphabet: cloudime_core::shape::CodeAlphabet::new(
+            "abcdefghijklmnopqrstuvwxyz';,./0123456789",
+        )
+        .unwrap(),
+        z_modes: false,
+        wildcard: false,
+        digits_as_code: true,
+        name_plate: false,
+        pinyin_v_mode_shortcuts: true,
+    };
+    let table = cloudime_core::shape::Table::parse_with_options(
+        "d\t的\t1\ny\t一\t1\nb'\t巴\t1\nb'a\t边缘\t1\nb,\t百\t1\nb,a\t报纸\t1\nb,aa\t班级\t1\n0\t零\t1\nz\t走\t1\n",
+        4,
+        options,
+    )
+    .0;
+    let mut engine = Engine::new(Dictionary::parse("你好\tni hao\t100\n").unwrap());
+    engine.set_shape(Some(table));
+    let mut r = Router::new(
+        engine,
+        RouterConfig {
+            page_size: 9,
+            shape_unique_commit: false,
+            shape_fifth_key_commit: false,
+            shape_mixture_input: false,
+            ..Default::default()
+        },
+    );
+    r.handle(ClientMessage::OpenSession {
+        session: SessionId(1),
+        app: None,
+        protocol: PROTOCOL_VERSION,
+    });
+    r
+}
+
+#[test]
+fn shengbi_symbols_and_digits_are_code_keys() {
+    let normal = KeyModifiers::default();
+    let mut r = shengbi_router();
+    for c in "b'a".chars() {
+        key(&mut r, c as u32, Some(c), normal);
+    }
+    assert_eq!(r.engine.composition().text(), "b'a");
+    assert_eq!(
+        r.engine
+            .query()
+            .unwrap()
+            .candidates
+            .items
+            .first()
+            .map(|c| c.text.as_str()),
+        Some("边缘")
+    );
+    let (_, commit, _) = key(&mut r, 0x20, Some(' '), normal);
+    assert_eq!(commit.as_deref(), Some("边缘"));
+
+    // 数字起一段编码，继续按数字仍然进编码，不当选词键
+    let mut r = shengbi_router();
+    let (_, commit, frame) = key(&mut r, 0x30, Some('0'), normal);
+    assert_eq!(commit, None);
+    assert_eq!(r.engine.composition().text(), "0");
+    assert_eq!(
+        frame.candidates.items.first().map(|c| c.text.as_str()),
+        Some("零")
+    );
+    let (_, commit, _) = key(&mut r, 0x31, Some('1'), normal);
+    assert_eq!(commit, None, "第二个数字不该选候选");
+    assert_eq!(r.engine.composition().text(), "01");
+}
+
+#[test]
+fn shengbi_punctuation_keys_start_composition() {
+    let normal = KeyModifiers::default();
+    for c in [';', ',', '.', '/'] {
+        let mut r = shengbi_router();
+        let (_, commit, _) = key(&mut r, c as u32, Some(c), normal);
+        assert_eq!(commit, None, "`{c}` 不该当标点直接上屏");
+        assert_eq!(r.engine.composition().text(), c.to_string());
+    }
+}
+
+#[test]
+fn shengbi_z_is_a_code_key_not_z_mode() {
+    let normal = KeyModifiers::default();
+    let mut r = shengbi_router();
+    key(&mut r, 0x5a, Some('z'), normal);
+    assert_eq!(r.engine.composition().text(), "z");
+    assert!(!r.engine.shape_z_mode());
+    let (_, _, frame) = key(&mut r, 0x59, Some('y'), normal);
+    assert_eq!(r.engine.composition().text(), "zy");
+    assert!(
+        frame
+            .candidates
+            .items
+            .iter()
+            .all(|candidate| candidate.kind != CandidateKind::English),
+        "声笔的 z 不进临时拼音"
+    );
+}
+
+#[test]
+fn wubi_digits_still_select_candidates() {
+    let normal = KeyModifiers::default();
+    let mut r = shape_router(false, false, false);
+    for (key_code, c) in [(0x57, 'w'), (0x51, 'q'), (0x56, 'v'), (0x42, 'b')] {
+        key(&mut r, key_code, Some(c), normal);
+    }
+    let (_, commit, _) = key(&mut r, 0x31, Some('1'), normal);
+    assert_eq!(commit.as_deref(), Some("你好"), "五笔数字仍然选词");
+}
+
 #[test]
 fn shape_four_code_unique_commits_automatically() {
     let mut r = shape_router(true, false, false);

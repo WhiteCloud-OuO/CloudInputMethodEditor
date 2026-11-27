@@ -493,6 +493,19 @@ impl Router {
         }
     }
 
+    /// 这一键是不是形码方案的编码字符（只处理非字母；字母仍走第五码 / 唯一上屏那条路）。
+    ///
+    /// 数字还要方案开了 `DigitsAsCode` 才算：五笔字符集里本来就没有数字，不受影响。
+    fn shape_code_char(&self, c: char) -> bool {
+        if c.is_ascii_alphabetic() {
+            return false;
+        }
+        let Some(table) = self.engine.shape() else {
+            return false;
+        };
+        table.alphabet().accepts(c) && (!c.is_ascii_digit() || table.digits_as_code())
+    }
+
     /// 中文模式：字母进拼音。Shift 敲的大写也收进缓冲区（Core 按小写匹配、原样上屏时还原大小写）；
     /// Caps Lock 亮着的字母仍然直通给应用（应用自己按大小写位插入；全角字符开着时由我们转全角）。
     /// 没在组句时的其他字符走全角标点与全角字符（组句中的标点仍进英文直输段）。
@@ -515,6 +528,16 @@ impl Router {
             && !event.modifiers.caps
         {
             self.enter_u_mode();
+            return Effect::Changed(None);
+        }
+        // 形码方案字符集里的非字母字符（声笔的 `'` / `;` / `,` / 数字）也是编码键：
+        // 组句前能起一段编码，组句中也继续进编码，不走数字选词 / 标点提交。
+        if self.shape_code_char(c)
+            && !self.engine.expression_mode()
+            && !self.engine.calculator()
+            && !self.engine.raw_mode()
+        {
+            self.engine.push(c);
             return Effect::Changed(None);
         }
         if c.is_ascii_alphabetic() {
