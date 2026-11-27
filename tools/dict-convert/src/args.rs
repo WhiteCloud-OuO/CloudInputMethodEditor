@@ -2,6 +2,8 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
 
+use crate::english::DEFAULT_TECH_FLOOR;
+
 #[derive(Debug, Parser)]
 #[command(
     name = "cloudime-dict-convert",
@@ -58,6 +60,29 @@ pub enum Command {
         /// 词频表（`编码\t词频`，`tools/corpus/english_frequency.py` 生成）；给了就写进第三列，前缀补全按它排
         #[arg(long)]
         frequency: Option<PathBuf>,
+
+        /// 技术词来源文件（`05_tech/` 的 TSV，可给多个）：这些文件里的编码词频为 0 时写底值
+        #[arg(long)]
+        tech: Vec<PathBuf>,
+
+        /// 技术词词频底值（缺省 1000，即 Zipf 1.0 × 1000）
+        #[arg(long, default_value_t = DEFAULT_TECH_FLOOR)]
+        tech_floor: u32,
+    },
+
+    /// 英文误拼表：`06_misspellings.tsv` + `english.tsv` → `english-typos.tsv`
+    EnglishTypos {
+        /// 误拼源（`misspelling<TAB>suggestion`，带表头）
+        #[arg(long, default_value = "assets/lexicon/05_english/06_misspellings.tsv")]
+        source: PathBuf,
+
+        /// 英文词表（建议词必须在这里）
+        #[arg(long, default_value = "data/generated/english.tsv")]
+        words: PathBuf,
+
+        /// 输出文件
+        #[arg(long, default_value = "data/generated/english-typos.tsv")]
+        out: PathBuf,
     },
 
     /// 声笔飞单：读 sbsrf 的 sbfd.dict.yaml + sbf.dict.yaml，写方案目录的 table.tsv

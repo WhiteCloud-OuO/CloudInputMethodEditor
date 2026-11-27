@@ -20,6 +20,7 @@
 mod args;
 mod bigram;
 mod english;
+mod english_typos;
 mod error;
 mod glossary_db;
 mod lexicon;
@@ -73,11 +74,21 @@ fn run() -> Result<(), ConvertError> {
             domain_keep_min,
             &args.out_dir,
         ),
-        Command::English { inputs, frequency } => english::convert(
+        Command::English {
+            inputs,
+            frequency,
+            tech,
+            tech_floor,
+        } => english::convert_with_tech(
             &inputs,
             frequency.as_deref(),
+            &tech,
+            tech_floor,
             &args.out_dir.join("english.tsv"),
         ),
+        Command::EnglishTypos { source, words, out } => {
+            english_typos::convert(&source, &words, &out)
+        }
         Command::ShengbiFeidan {
             source,
             out,
