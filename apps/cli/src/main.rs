@@ -46,6 +46,11 @@ fn run() -> Result<(), CliError> {
         print!("{report}");
         return Ok(());
     }
+    if let Some(path) = &args.eval_english_typos {
+        let report = eval::english_typos::run(&mut engine, path, args.misses)?;
+        print!("{report}");
+        return Ok(());
+    }
     if !args.eval_text.is_empty() {
         let report = eval::run(
             &mut engine,
@@ -89,6 +94,27 @@ fn build_engine(args: &Args) -> Result<Engine, CliError> {
     let started = Instant::now();
     let english = english_path.as_ref().map(WordList::from_path).transpose()?;
     let english_load = started.elapsed();
+    let typos_path = args.english_typos.clone().or_else(|| {
+        let path = std::path::PathBuf::from("data/generated/english-typos.tsv");
+        path.is_file().then_some(path)
+    });
+    let typos = typos_path
+        .as_ref()
+        .map(|path| {
+            std::fs::read_to_string(path)
+                .map(|source| cloudime_core::english::Typos::parse(&source))
+        })
+        .transpose()?;
+    let english_correction = match args.english_correction.as_str() {
+        "off" => cloudime_core::english::EnglishCorrection::Off,
+        "basic" => cloudime_core::english::EnglishCorrection::Basic,
+        "strong" => cloudime_core::english::EnglishCorrection::Strong,
+        other => {
+            return Err(CliError::Invalid(format!(
+                "unknown --english-correction: {other}"
+            )));
+        }
+    };
     let learner = match &args.user_dict {
         Some(path) => FrequencyLearner::from_path(path)?,
         None => FrequencyLearner::default(),
@@ -114,6 +140,15 @@ fn build_engine(args: &Args) -> Result<Engine, CliError> {
     }
     if let Some(words) = english {
         engine = engine.with_english(words);
+    }
+    let has_typos = typos.is_some();
+    if let Some(typos) = typos {
+        tracing::info!(pairs = typos.len(), "英文误拼表已加载");
+        engine = engine.with_typos(typos);
+    }
+    engine.set_english_correction(english_correction);
+    if english_correction != cloudime_core::english::EnglishCorrection::Off && !has_typos {
+        tracing::warn!("英文纠错开着，但没加载英文误拼表；纠错实际按关闭处理");
     }
     // 语言模型可选：没有就退化成一元词频整句；打包过的 lm.qj 优先
     let packed = std::path::PathBuf::from("data/generated/lm.qj");

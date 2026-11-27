@@ -32,4 +32,8 @@ pub enum CliError {
 
     #[error(transparent)]
     Tune(#[from] crate::tuning::TuneError),
+
+    /// 参数值不认识（clap 已经挡过一轮，这里是兜底）。
+    #[error("{0}")]
+    Invalid(String),
 }

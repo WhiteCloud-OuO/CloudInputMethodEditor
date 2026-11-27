@@ -11,6 +11,8 @@ mod pair;
 mod report;
 mod transcribe;
 
+pub mod english_typos;
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;

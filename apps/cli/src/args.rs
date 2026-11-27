@@ -36,6 +36,14 @@ pub struct Args {
     #[arg(long)]
     pub english: Option<PathBuf>,
 
+    /// 英文误拼表（`误拼<TAB>建议词`）。缺省：data/generated/english-typos.tsv 存在就用它
+    #[arg(long)]
+    pub english_typos: Option<PathBuf>,
+
+    /// 英文拼写纠错档位：off / basic / strong（缺省 off）
+    #[arg(long, default_value = "off", value_parser = ["off", "basic", "strong"])]
+    pub english_correction: String,
+
     /// 用户词频文件；给了就在退出时写回，不给则只在本次会话内学习
     #[arg(long)]
     pub user_dict: Option<PathBuf>,
@@ -102,6 +110,10 @@ pub struct Args {
     /// 把整句评测用到的句子集写成 `句子\t拼音\t上文` 三列文件，下次直接 `--eval-text` 它，保证比的是同一份句子
     #[arg(long)]
     pub eval_save: Option<PathBuf>,
+
+    /// 英文纠错评测：读 `误拼<TAB>期望建议词`，算 recall@1 / recall@3
+    #[arg(long)]
+    pub eval_english_typos: Option<PathBuf>,
 
     /// 直接查询这些拼音后退出；不给则进入交互模式
     pub inputs: Vec<String>,
