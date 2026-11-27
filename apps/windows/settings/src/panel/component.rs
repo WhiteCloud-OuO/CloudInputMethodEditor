@@ -202,6 +202,15 @@ impl Component for Settings {
                 );
             }
             Message::MixtureInput(on) => self.save("input", "mixture_input", on),
+            Message::EnglishCorrection(Some(index))
+                if index < cloudime_core::english::EnglishCorrection::ALL.len() =>
+            {
+                self.save(
+                    "input",
+                    "english_correction",
+                    cloudime_core::english::EnglishCorrection::ALL[index].key(),
+                );
+            }
             Message::SmartSymbols(on) => self.save("input", "smart_symbols", on),
             Message::OpenSmartSymbols => {
                 let path = self

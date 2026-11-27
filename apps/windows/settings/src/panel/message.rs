@@ -60,6 +60,8 @@ pub(crate) enum Message {
     MoHuYin(usize, bool),
     SimpTrad(Option<usize>),
     MixtureInput(bool),
+    /// 英文纠错档位（`EnglishCorrection::ALL` 的下标；写 `[input] english_correction`）。
+    EnglishCorrection(Option<usize>),
     FullHalfPunctuation(Option<usize>),
     /// 智能符号（`[input] smart_symbols`）。
     SmartSymbols(bool),

@@ -643,6 +643,29 @@ pub(crate) fn view(settings: &Settings, context: &mut ViewContext<Settings>) -> 
                             .on_toggled(context.callback(Message::MixtureInput)),
                     ),
                 ),
+                KeyedView::new(
+                    "english-correction",
+                    field(
+                        "英文纠错",
+                        "只在中英文混合输入开着时生效。基本纠错只在拼音不像话时查常见误拼；\
+                         强化纠错在没有精确英文词时也试一处编辑，可能更积极。",
+                        radio_row(
+                            "english-correction",
+                            ["关闭纠错", "基本纠错", "强化纠错"]
+                                .into_iter()
+                                .enumerate()
+                                .map(|(index, label)| {
+                                    (
+                                        label,
+                                        cloudime_core::english::EnglishCorrection::ALL[index]
+                                            == input.english_correction,
+                                    )
+                                }),
+                            Message::EnglishCorrection,
+                            context,
+                        ),
+                    ),
+                ),
             ],
         )),
         InputScheme::DualKeyPinyin => scheme_card(dual_key_panel(settings, context)),
