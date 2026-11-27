@@ -301,6 +301,9 @@ pub struct InputConfig {
     /// 中英混合输入：中文模式下也出英文词与英文补全（`KALAOK` → 卡拉OK / `hello` → hello）。
     pub mixture_input: bool,
 
+    /// 英文拼写纠错的档位：关闭 / 基本 / 强化。缺省关闭。
+    pub english_correction: cloudime_core::english::EnglishCorrection,
+
     /// 标点符号全 / 半角。
     pub full_half_punctuation_marks_toggle: FullHalfPunctuation,
 
@@ -346,6 +349,7 @@ impl Default for InputConfig {
             mo_hu_yin_list: 0,
             simp_trad_chinese_chars_toggle: SimpTrad::Simplified,
             mixture_input: true,
+            english_correction: cloudime_core::english::EnglishCorrection::Off,
             full_half_punctuation_marks_toggle: FullHalfPunctuation::Follow,
             smart_symbols: false,
             punctuation_marks_mapping: DEFAULT_PUNCTUATION_MAPPING,

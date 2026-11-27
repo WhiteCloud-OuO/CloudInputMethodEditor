@@ -105,6 +105,8 @@ mo_hu_yin_list = 0
 simp_trad_chinese_chars_toggle = "simplified"
 # 中英混合输入：中文模式下也出英文词与英文补全（KALAOK 出「卡拉OK」、hello 出 hello）
 mixture_input = true
+# 英文拼写纠错：off 关闭（缺省）/ basic 基本（只在拼音不像话时纠错）/ strong 强化（没有精确英文词就纠错）
+english_correction = "off"
 # 标点符号全 / 半角：follow 跟随中文 / 英文模式（中文全角、英文半角）/ full 一律全角 / half 一律半角
 full_half_punctuation_marks_toggle = "follow"
 # 数字后标点使用半角：23:06、2.36、25+9 里的标点保持半角
@@ -584,6 +586,23 @@ mod tests {
             config.input.punctuation_marks_mapping,
             DEFAULT_PUNCTUATION_MAPPING
         );
+    }
+
+    #[test]
+    fn english_correction_defaults_off_and_parses_three_levels() {
+        use cloudime_core::english::EnglishCorrection;
+
+        let config: Config = toml::from_str("[input]\n").unwrap();
+        assert_eq!(config.input.english_correction, EnglishCorrection::Off);
+        for (text, expected) in [
+            ("off", EnglishCorrection::Off),
+            ("basic", EnglishCorrection::Basic),
+            ("strong", EnglishCorrection::Strong),
+        ] {
+            let config: Config =
+                toml::from_str(&format!("[input]\nenglish_correction = \"{text}\"\n")).unwrap();
+            assert_eq!(config.input.english_correction, expected);
+        }
     }
 
     #[test]

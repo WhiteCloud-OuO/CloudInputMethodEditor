@@ -6,6 +6,35 @@
 
 use cloudime_dictionary::WordList;
 
+/// 英文拼写纠错的档位（`[input] english_correction`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EnglishCorrection {
+    /// 关闭纠错（缺省）：只保留精确词与前缀补全。
+    #[default]
+    Off,
+
+    /// 基本纠错：只在拼音不像话时查误拼表。
+    Basic,
+
+    /// 强化纠错：只要没有精确英文词就查误拼表，并允许一处编辑。
+    Strong,
+}
+
+impl EnglishCorrection {
+    /// 设置页 / 配置文件里的全部档位（顺序与单选按钮一致）。
+    pub const ALL: [Self; 3] = [Self::Off, Self::Basic, Self::Strong];
+
+    /// 配置里的写法（`off` / `basic` / `strong`）。
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Basic => "basic",
+            Self::Strong => "strong",
+        }
+    }
+}
+
 /// 按敲的字母给英文候选：精确词（按词表里的大小写）第一，然后是前缀补全，
 /// 补全按用户选过的次数、词频排序。大小写跟着敲的走：`Compa` 出 Company，`COMPA` 出 COMPANY。
 ///
