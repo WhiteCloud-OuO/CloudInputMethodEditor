@@ -289,6 +289,25 @@ impl Router {
         }
         // `cloudime.mcp.*`：有 mcp.toml 才接 sidecar 代理；没有就保持不可用。
         crate::mcp::attach(&scripts);
+        // 脚本加载期登记的 V 模式候选：脚本层只给纯数据，这里映射成 Core 的注册表。
+        engine.set_script_v_mode(
+            scripts
+                .v_mode_entries()
+                .into_iter()
+                .map(|entry| cloudime_core::shortcut::ScriptVMode {
+                    prefix: entry.prefix,
+                    candidates: entry
+                        .candidates
+                        .into_iter()
+                        .map(|candidate| cloudime_core::shortcut::ScriptVModeCandidate {
+                            text: candidate.text,
+                            display: candidate.display,
+                            priority: candidate.priority,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        );
         // 脚本的量尺（`cloudime.ui.measure`）：懒加载的渲染器 + 当前字体设置（`apply_config` 会刷新），
         // 装进脚本运行时 —— 量出来的点宽与候选窗画出来的一致。
         let measure = Rc::new(RefCell::new((

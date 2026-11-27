@@ -3248,3 +3248,55 @@ fn shape_fifth_key_is_skipped_with_english_mixed_input() {
     assert_eq!(commit, None, "英文混输开着时不顶字");
     assert_eq!(r.engine.composition().text(), "wqvba");
 }
+
+#[test]
+fn v_mode_script_candidates_are_installed_on_startup() {
+    let root = std::env::temp_dir().join(format!(
+        "cloudime-server-v-mode-script-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    let scripts = root.join("Scripts");
+    write_script(
+        &scripts,
+        "unit.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'manual', timeout = 100, sync = true, handover = 'return', on_error = false }\n\
+         cloudime.v_mode.register('unit', { { text = '米', display = '米 (m)' }, { text = '千米', priority = 10 } })\n",
+    )
+    .unwrap();
+
+    let engine = Engine::new(Dictionary::parse("你\tni\t100\n").unwrap());
+    let mut r = Router::new(
+        engine,
+        RouterConfig {
+            page_size: 9,
+            scripts_dir: Some(scripts),
+            ..Default::default()
+        },
+    );
+    r.handle(ClientMessage::OpenSession {
+        session: SessionId(1),
+        app: None,
+        protocol: PROTOCOL_VERSION,
+    });
+    let normal = KeyModifiers::default();
+    let mut frame = None;
+    for c in "vunit".chars() {
+        let (_, commit, result) = key(&mut r, c as u32, Some(c), normal);
+        assert_eq!(commit, None);
+        frame = Some(result);
+    }
+    let frame = frame.unwrap();
+    let texts: Vec<&str> = frame
+        .candidates
+        .items
+        .iter()
+        .map(|candidate| candidate.text.as_str())
+        .collect();
+    assert_eq!(
+        texts,
+        ["千米", "米"],
+        "脚本候选按 priority 排，且已装进 Engine"
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
