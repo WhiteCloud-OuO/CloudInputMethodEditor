@@ -178,7 +178,9 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 **飞单顶功（beta.2.1a，2026-11-27）**：`scheme.toml` 的 `[Top] Immediate = [2,3,4]` 由 `TableOptions.top_immediate`
 读入；Server 的 `Router::shape_immediate_top` 在当前码长命中、新键是小写声母、编码全是小写字母且无大写标记时，
 上屏首选并把新键当下一段编码。规则按 `table_popping`：二码首码声母、第二码任意；三码起首码声母、第二码任意、
-其余是 `aeuio`。大写第二 / 第三码（`sbfm.extended` 4 码前缀）与延迟顶、标点 / 数字顶未做。
+其余是 `aeuio`。**大写词（2.1b）**：`[Top] Extended = "extended.tsv"` 由 `dict-convert shengbi-extended` 从
+`sbfm.extended.dict.yaml` 取前 4 码生成（1,066,641 条，19.32 MB），`ExtendedTable` 用文字 arena + `code4` 范围索引；
+大写第二码保留 4 字及以上，大写第三码保留 2–3 字，候选排在前缀候选之前。延迟顶、标点 / 数字顶未做。
 形码目录 `.cfg` 的用户级开关由 `ShapeOptions`（`read_options` / `set_option` / `current_options`）读写：
 `mixture_input`（英文混输，缺省关）、`unique_commit`（四码唯一自动上屏，缺省开）、
 `fifth_key_commit`（第五码顶字，缺省开）。`ShapeCapabilities` 读 `scheme.toml` 的 `[Options]`

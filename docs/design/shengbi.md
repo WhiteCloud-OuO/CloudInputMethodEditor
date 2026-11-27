@@ -46,6 +46,7 @@ PinyinVModeShortcuts = true
 
 [Top]
 Immediate = [2, 3, 4]
+Extended = "extended.tsv"
 ```
 
 新增字段的语义：
@@ -59,6 +60,7 @@ Immediate = [2, 3, 4]
 | `NamePlate` | 形码 V 模式是否接 `v#` / `v@`；声笔为 `false` |
 | `PinyinVModeShortcuts` | 形码 V 模式的日期 / 时间用拼音 `rq` / `sj` / `xq` / `xz`；声笔为 `true`，五笔用五笔全码、不写（缺省 `false`） |
 | `[Top] Immediate` | 即时顶功的码长列表；飞单为 `[2, 3, 4]`，达到码长后下一小写声母把首选顶上屏 |
+| `[Top] Extended` | 飞单大写词用的 4 码前缀表文件名；声笔为 `extended.tsv`，由 `dict-convert shengbi-extended` 生成 |
 
 `[Options]` 不声明 `UniqueCommit` / `FifthKeyCommit` / `MixtureInput` / `KeyMap` / `PhraseAbbreviation`：
 这些是五笔方案的功能，声笔方案不声明、设置页不显示，服务端也不会因为 `.cfg` 缺省值去执行四码唯一、
@@ -133,8 +135,10 @@ b,a	报纸	1
 - 码长达到 2 / 3 / 4 后，下一小写声母把首选顶上屏，并把这一键当作新一段编码；
 - 二码：首码声母、第二码任意；三码及以上：首码声母、第二码任意、其余是笔画元音 `aeuio`；
 - 大写键不顶（大写第二 / 第三码是词组入口），当前编码含大写也不顶；
+- 大写第二码：按 `sbfm.extended` 的前 4 码查词，保留 4 字及以上；
+- 大写第三码：同样查 4 码前缀，保留 2–3 字；
 - 没有候选时不顶，按键照常进编码；
-- 延迟顶、标点 / 数字顶、大写词在后续阶段。
+- 延迟顶、标点 / 数字顶在后续阶段。
 
 ## 6. 排序与数据取舍
 
