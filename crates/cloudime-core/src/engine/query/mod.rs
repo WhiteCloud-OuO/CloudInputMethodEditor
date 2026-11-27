@@ -1932,18 +1932,23 @@ impl Engine {
                 && text.len() >= MIN_TYPO_LETTERS
                 && let Some(typos) = &self.typos
             {
+                let mut suggestions: Vec<(&str, u32)> = typos
+                    .suggestions(text)
+                    .iter()
+                    .filter_map(|suggestion| {
+                        lists.iter().find_map(|words| {
+                            words
+                                .get(suggestion)
+                                .map(|word| (word, words.frequency(suggestion).unwrap_or(0)))
+                        })
+                    })
+                    .collect();
+                suggestions.sort_by_key(|(_, frequency)| std::cmp::Reverse(*frequency));
                 let mut budget = ENGLISH_CORRECTIONS;
-                for suggestion in typos.suggestions(text) {
+                for (word, frequency) in suggestions {
                     if budget == 0 {
                         break;
                     }
-                    let Some((word, frequency)) = lists.iter().find_map(|words| {
-                        words
-                            .get(suggestion)
-                            .map(|word| (word, words.frequency(suggestion).unwrap_or(0)))
-                    }) else {
-                        continue;
-                    };
                     let before = pool.len();
                     push_correction(pool, word, frequency, ENGLISH_TYPO_FACTOR);
                     if pool.len() != before {
