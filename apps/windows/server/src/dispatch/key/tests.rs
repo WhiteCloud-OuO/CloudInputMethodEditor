@@ -3086,6 +3086,11 @@ fn shengbi_router() -> Router {
     .0;
     let mut engine = Engine::new(Dictionary::parse("你好\tni hao\t100\n").unwrap());
     engine.set_shape(Some(table));
+    let (extended, problems) = cloudime_core::shape::ExtendedTable::parse(
+        "cmwl\t魑魅魍魉\t5\njsjm\t计算机\t44\njsjm\t计算\t20\n",
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    engine.set_shape_extended(Some(extended));
     let mut r = Router::new(
         engine,
         RouterConfig {
@@ -3143,6 +3148,45 @@ fn shengbi_uppercase_code_does_not_trigger_top() {
     let (_, commit, _) = key(&mut r, 0x44, Some('d'), normal);
     assert_eq!(commit, None, "大写第二码是词组入口，不顶屏");
     assert_eq!(r.engine.composition().text(), "bed");
+}
+
+#[test]
+fn shengbi_uppercase_codes_offer_extended_phrases() {
+    let mut r = shengbi_router();
+    let normal = KeyModifiers::default();
+    let shift = KeyModifiers {
+        shift: true,
+        ..KeyModifiers::default()
+    };
+    // 第二码大写：4 字及以上
+    for (key_code, c, modifiers) in [
+        (0x43, 'c', normal),
+        (0x4d, 'M', shift),
+        (0x57, 'w', normal),
+        (0x4c, 'l', normal),
+    ] {
+        key(&mut r, key_code, Some(c), modifiers);
+    }
+    assert_eq!(
+        r.engine.query().unwrap().candidates.items[0].text,
+        "魑魅魍魉"
+    );
+    let (_, commit, _) = key(&mut r, 0x20, Some(' '), normal);
+    assert_eq!(commit.as_deref(), Some("魑魅魍魉"));
+
+    // 第三码大写：2–3 字
+    let mut r = shengbi_router();
+    for (key_code, c, modifiers) in [
+        (0x4a, 'j', normal),
+        (0x53, 's', normal),
+        (0x4a, 'J', shift),
+        (0x4d, 'm', normal),
+    ] {
+        key(&mut r, key_code, Some(c), modifiers);
+    }
+    assert_eq!(r.engine.query().unwrap().candidates.items[0].text, "计算机");
+    let (_, commit, _) = key(&mut r, 0x20, Some(' '), normal);
+    assert_eq!(commit.as_deref(), Some("计算机"));
 }
 
 #[test]

@@ -16,3 +16,5 @@ PinyinVModeShortcuts = true
 [Top]
 # 飞单：二码起即时顶屏；当前码长达到 2 / 3 / 4 后，下一声母键把首选顶上屏。
 Immediate = [2, 3, 4]
+# 大写第二 / 第三码用的 4 码前缀表（由 dict-convert shengbi-extended 生成）。
+Extended = "extended.tsv"

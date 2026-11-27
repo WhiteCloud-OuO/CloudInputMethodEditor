@@ -10,6 +10,10 @@
 
 use std::collections::HashMap;
 
+mod extended;
+
+pub use extended::ExtendedTable;
+
 /// 缺省编码字符集：小写 `a`–`z`（五笔）。
 pub const DEFAULT_CODE_ALPHABET: &str = "abcdefghijklmnopqrstuvwxyz";
 

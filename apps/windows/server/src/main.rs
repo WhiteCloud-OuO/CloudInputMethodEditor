@@ -244,6 +244,11 @@ fn main() {
             .then(cloudime_platform::input_schemes::current_shape_table)
             .flatten(),
     );
+    engine.set_shape_extended(
+        (config.input.input_schemes == cloudime_platform::InputScheme::ShapeCode)
+            .then(cloudime_platform::input_schemes::current_shape_extended)
+            .flatten(),
+    );
     // 形码的英文混输（方案目录 `.cfg` 的 `mixture_input`，缺省关）
     engine.set_shape_mixture_input(
         config.input.input_schemes == cloudime_platform::InputScheme::ShapeCode

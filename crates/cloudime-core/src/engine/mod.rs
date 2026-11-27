@@ -112,6 +112,9 @@ pub struct Engine {
     /// 表由 `cloudime-platform` 从方案目录（`InputSchemes\ShapeCode\<方案>`）读出来后交进来。
     shape: Option<crate::shape::Table>,
 
+    /// 形码方案的可选 4 码前缀表（飞单大写词）；`None` = 没有 extended。
+    shape_extended: Option<crate::shape::ExtendedTable>,
+
     /// 非全拼用 `Ctrl+Alt+V` 显式进入 v 模式时置位：这时 `v` 按表达式前缀解释，
     /// 不受双键拼音的「v 是按键」规则影响；退出组句时清零。
     forced_expression: bool,
@@ -420,6 +423,7 @@ impl Engine {
             use_jian_pin: true,
             shuangpin: None,
             shape: None,
+            shape_extended: None,
             forced_expression: false,
             auxiliary_codes: None,
             auxiliary_mode: crate::auxiliary::AuxiliaryMode::PerChar,

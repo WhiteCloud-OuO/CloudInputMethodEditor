@@ -541,9 +541,43 @@ impl Engine {
         };
         let started = Instant::now();
         let entries = table.candidates(&pattern, crate::shape::MAX_CANDIDATES);
+        // 飞单大写词：第二码大写 → 4 字及以上；第三码大写 → 2–3 字。
+        let uppercase: Vec<usize> = typed
+            .chars()
+            .enumerate()
+            .filter(|(_, c)| c.is_ascii_uppercase())
+            .map(|(index, _)| index)
+            .collect();
+        let extended_hits = if keys.len() == 4
+            && keys.bytes().all(|byte| byte.is_ascii_lowercase())
+            && let Some(extended) = self.shape_extended.as_ref()
+        {
+            if uppercase.contains(&1) {
+                extended.candidates(keys, 4, None, crate::shape::MAX_CANDIDATES)
+            } else if uppercase.contains(&2) {
+                extended.candidates(keys, 2, Some(3), crate::shape::MAX_CANDIDATES)
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
         let mut items: Vec<Candidate> =
-            Vec::with_capacity(entries.len() + SHAPE_ENGLISH_CANDIDATES);
-        let mut weights = HashMap::with_capacity(entries.len());
+            Vec::with_capacity(extended_hits.len() + entries.len() + SHAPE_ENGLISH_CANDIDATES);
+        let mut weights = HashMap::with_capacity(extended_hits.len() + entries.len());
+        for (text, weight) in extended_hits {
+            let text = text.to_owned();
+            weights.entry(text.clone()).or_insert(f64::from(weight));
+            items.push(Candidate {
+                text,
+                display: None,
+                kind: CandidateKind::Chinese,
+                syllables: vec![keys.to_owned()],
+                reading: None,
+                auxiliary: None,
+                auxiliary_typed: None,
+            });
+        }
         // 一级简码：单键（不是通配）一定排第一，右侧画 `[①]`
         if keys.len() == 1
             && !keys.contains('z')
@@ -600,6 +634,7 @@ impl Engine {
                 });
             }
         }
+        items.truncate(crate::shape::MAX_CANDIDATES);
         if items.is_empty() {
             return Err(ParseError::NoSegmentation);
         }

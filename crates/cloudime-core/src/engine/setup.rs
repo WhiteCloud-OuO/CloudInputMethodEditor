@@ -39,12 +39,24 @@ impl Engine {
         if self.shape.is_some() != table.is_some() {
             self.forget_span_cache();
         }
+        if table.is_none() {
+            self.shape_extended = None;
+        }
         self.shape = table;
     }
 
     /// 当前挂着的形码码表（`None` = 不是形码输入）。
     pub fn shape(&self) -> Option<&crate::shape::Table> {
         self.shape.as_ref()
+    }
+
+    /// 挂上形码方案的可选 4 码前缀表（飞单大写词）；`None` = 没有 extended。
+    pub fn set_shape_extended(&mut self, extended: Option<crate::shape::ExtendedTable>) {
+        self.shape_extended = extended;
+    }
+
+    pub fn shape_extended(&self) -> Option<&crate::shape::ExtendedTable> {
+        self.shape_extended.as_ref()
     }
 
     /// u / i 模式：形码 / 双拼里 `u`、`i` 也是正常按键，但这两模式下的串得按拼音 / 英文查，

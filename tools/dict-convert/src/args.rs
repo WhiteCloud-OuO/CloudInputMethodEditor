@@ -100,6 +100,17 @@ pub enum Command {
         max_code_length: usize,
     },
 
+    /// 声笔飞单大写词：读 sbsrf 的 sbfm.extended.dict.yaml，写 4 码前缀表
+    ShengbiExtended {
+        /// sbsrf 目录（含 sbfm.extended.dict.yaml）
+        #[arg(long)]
+        source: PathBuf,
+
+        /// 方案目录（写出 extended.tsv）
+        #[arg(long, default_value = "InputSchemes/ShapeCode/shengbi-feidan")]
+        out: PathBuf,
+    },
+
     /// 纯文本语料（每行一段）→ lm-unigram.tsv + lm-bigram.tsv：按词库分词后统计词级一元 / 二元计数
     Bigram {
         /// 语料文件（UTF-8 纯文本，简体）

@@ -151,6 +151,36 @@ fn shengbi_v_mode_also_gets_script_candidates() {
 }
 
 #[test]
+fn shengbi_uppercase_codes_use_the_extended_table() {
+    let mut engine = shengbi_engine();
+    let (extended, problems) =
+        crate::shape::ExtendedTable::parse("cmwl\t魑魅魍魉\t5\njsjm\t计算机\t44\njsjm\t计算\t20\n");
+    assert!(problems.is_empty(), "{problems:?}");
+    engine.set_shape_extended(Some(extended));
+
+    // 第二码大写：4 字及以上
+    for c in ['c', 'M', 'w', 'l'] {
+        engine.push(c);
+    }
+    assert_eq!(engine.query().unwrap().candidates.items[0].text, "魑魅魍魉");
+
+    // 第三码大写：2–3 字
+    engine.clear();
+    for c in ['j', 's', 'J', 'm'] {
+        engine.push(c);
+    }
+    let query = engine.query().unwrap();
+    let texts: Vec<&str> = query
+        .candidates
+        .items
+        .iter()
+        .map(|candidate| candidate.text.as_str())
+        .collect();
+    assert!(texts.contains(&"计算机"), "{texts:?}");
+    assert!(!texts.contains(&"魑魅魍魉"), "{texts:?}");
+}
+
+#[test]
 fn typing_a_prefix_lists_its_candidates_by_weight() {
     let mut engine = shape_engine();
     engine.set_input("a");

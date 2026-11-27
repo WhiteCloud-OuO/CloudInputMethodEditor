@@ -20,6 +20,7 @@ pub use shape_code::{
     DEFAULT_LEVEL_ONE, DEFAULT_MAX_CODE_LENGTH, DEFAULT_ROOT_FONT_FAMILY, DEFAULT_ROOTS,
     DEFAULT_ROOTS_PUA, DEFAULT_TABLE, SCHEME_FILE, ShapeCapabilities, ShapeEntry, ShapeOptions,
     ShapeScheme, ShapeSchemeError, current_capabilities as current_shape_capabilities,
+    current_extended as current_shape_extended,
     current_key_map_layout as current_shape_key_map_layout,
     current_options as current_shape_options, current_root_font as current_shape_root_font,
     current_table as current_shape_table, list as list_shapes, read_options as read_shape_options,

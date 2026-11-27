@@ -17,7 +17,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use cloudime_core::shape::{CodeAlphabet, DEFAULT_CODE_ALPHABET, Table, TableOptions};
+use cloudime_core::shape::{
+    CodeAlphabet, DEFAULT_CODE_ALPHABET, ExtendedTable, Table, TableOptions,
+};
 
 use super::key_map::KEYBOARD_ROWS;
 use super::{KeyCap, KeyMapLayout};
@@ -158,6 +160,9 @@ pub struct ShapeScheme {
 
     /// 解析好的码表。
     pub table: Table,
+
+    /// 飞单大写词用的 4 码前缀表；没有就是 `None`。
+    pub extended: Option<ExtendedTable>,
 }
 
 /// 读方案失败的原因。
@@ -347,6 +352,49 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
             });
         }
     }
+    // 飞单大写词的 4 码前缀表可选：`[Top] Extended` 指的文件必须在方案目录里。
+    let extended_name = section(&root, "Top")
+        .ok()
+        .and_then(|top| optional(top, "Extended"))
+        .filter(|value| !value.trim().is_empty());
+    let extended = match extended_name {
+        Some(name) => {
+            let path = dir.join(name.trim());
+            match std::fs::read_to_string(&path) {
+                Ok(source) => {
+                    let (table, problems) = ExtendedTable::parse(&source);
+                    if !problems.is_empty() {
+                        tracing::warn!(
+                            path = %path.display(),
+                            skipped = problems.len(),
+                            first = %problems[0],
+                            "extended 前缀表有格式不对的行，已跳过"
+                        );
+                    }
+                    if table.is_empty() {
+                        tracing::warn!(path = %path.display(), "extended 前缀表是空的");
+                        None
+                    } else {
+                        tracing::info!(
+                            path = %path.display(),
+                            rows = table.len(),
+                            "飞单 extended 前缀表已加载"
+                        );
+                        Some(table)
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    tracing::warn!(path = %path.display(), "extended 前缀表不存在，大写词不可用");
+                    None
+                }
+                Err(error) => {
+                    tracing::warn!(%error, path = %path.display(), "extended 前缀表读不出来");
+                    None
+                }
+            }
+        }
+        None => None,
+    };
     Ok(ShapeScheme {
         name,
         version,
@@ -357,6 +405,7 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
         table_path,
         options,
         table,
+        extended,
     })
 }
 
@@ -721,6 +770,11 @@ pub fn current_table() -> Option<Table> {
     Some(scheme.table)
 }
 
+/// **当前方案**的 extended 4 码前缀表（飞单大写词）；没有就是 `None`。
+pub fn current_extended() -> Option<ExtendedTable> {
+    current()?.extended
+}
+
 /// 读方案目录 `use_input_scheme.cfg` 里的形码开关；没写就是 [`ShapeOptions::default`]。
 pub fn read_options(dir: &Path) -> ShapeOptions {
     let config = super::read_config(dir);
@@ -1041,6 +1095,31 @@ mod tests {
     }
 
     #[test]
+    fn extended_top_table_is_loaded_when_present() {
+        let root = temp_dir("extended");
+        let dir = root.join("shengbi");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(SCHEME_FILE),
+            "[Info]\nName = \"声笔飞单\"\nVersion = \"11.0\"\n\n\
+             [Shape]\nTable = \"table.tsv\"\n\n\
+             [Top]\nImmediate = [2, 3, 4]\nExtended = \"extended.tsv\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("table.tsv"), "a\t工\t1\n").unwrap();
+        std::fs::write(
+            dir.join("extended.tsv"),
+            "jsjm\t计算机\t44\njsjm\t计算\t20\n",
+        )
+        .unwrap();
+        let scheme = load(&dir).unwrap();
+        let extended = scheme.extended.as_ref().unwrap();
+        assert_eq!(extended.len(), 2);
+        assert_eq!(extended.candidates("jsjm", 2, Some(3), 10)[0].0, "计算机");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn the_bundled_shengbi_scheme_loads() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../InputSchemes/ShapeCode/shengbi-feidan");
@@ -1062,6 +1141,8 @@ mod tests {
             "长码缩写是五笔功能，声笔不声明"
         );
         assert_eq!(scheme.options.top_immediate, [2, 3, 4]);
+        let extended = scheme.extended.as_ref().expect("extended.tsv 应随方案加载");
+        assert_eq!(extended.len(), 1_066_641);
         assert_eq!(
             scheme.table.candidates("b'a", 10)[0].text.as_ref(),
             "边缘",
