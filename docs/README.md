@@ -34,6 +34,7 @@ README.md 只介绍项目，所有技术内容放在这里，分四类：前三�
 | [plan/mcp-server.md](plan/mcp-server.md) | 只读 stdio MCP Server（2026-10-28）：给外部 AI 客户端查询词库的边界、工具契约、数据来源、发布与验证 |
 | [plan/0.1.4-beta.1-acceptance.md](plan/0.1.4-beta.1-acceptance.md) | 0.1.4-beta.1 集成与验收（2026-11-27）：冻结范围、数据与构建前置、自动化 / 人工测试矩阵、评测与性能门禁、文档同步清单、本机打包与回滚 |
 | [plan/0.1.4-beta.1-implementation.md](plan/0.1.4-beta.1-implementation.md) | 0.1.4-beta.1 实现计划（2026-11-27）：声笔静态表、V 脚本注册、英文纠错三档的任务拆分、文件清单、测试命令与提交顺序 |
+| [plan/0.1.4-beta.2-feasibility.md](plan/0.1.4-beta.2-feasibility.md) | 0.1.4-beta.2 可行性评估（2026-11-27）：飞单顶功 / 大写模式、飞天 extended 数据规模、辅助能力与建议拆分 |
 | [plan/mcp-client.md](plan/mcp-client.md) | MCP Client（2026-10-28）：独立 sidecar + 命名管道 + Lua 异步调用，配置、生命周期与验收 |
 | [plan/game-compat-tsf-uielement.md](plan/game-compat-tsf-uielement.md) | 游戏兼容 P1/P2 实施计划（2026-11-10）：协议 v24、DLL 帧缓存、UIElement COM、服务端抑制与动作、本地测试宿主；安装方式选择、系统目录/兜底副本、开发脚本、签名门槛与 CS2 验收 |
 | [notes/crate-notes.md](notes/crate-notes.md) | 各 crate / app / tool 的实现要点：入口类型、数据文件、常数、生成命令 |
