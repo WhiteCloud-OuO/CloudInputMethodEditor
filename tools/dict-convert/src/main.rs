@@ -28,6 +28,7 @@ mod pack;
 mod phrases;
 mod plate;
 mod rehead;
+mod shengbi;
 mod wanxiang;
 mod wubi_phrases;
 
@@ -77,6 +78,11 @@ fn run() -> Result<(), ConvertError> {
             frequency.as_deref(),
             &args.out_dir.join("english.tsv"),
         ),
+        Command::ShengbiFeidan {
+            source,
+            out,
+            max_code_length,
+        } => shengbi::convert(&source, &out, max_code_length),
         Command::Bigram {
             corpus,
             dict,

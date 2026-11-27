@@ -60,6 +60,21 @@ pub enum Command {
         frequency: Option<PathBuf>,
     },
 
+    /// 声笔飞单：读 sbsrf 的 sbfd.dict.yaml + sbf.dict.yaml，写方案目录的 table.tsv
+    ShengbiFeidan {
+        /// sbsrf 目录（含 sbfd.dict.yaml / sbf.dict.yaml）
+        #[arg(long)]
+        source: PathBuf,
+
+        /// 方案目录（写出 table.tsv）
+        #[arg(long, default_value = "InputSchemes/ShapeCode/shengbi-feidan")]
+        out: PathBuf,
+
+        /// 最长编码长度（声笔 4）
+        #[arg(long, default_value_t = 4)]
+        max_code_length: usize,
+    },
+
     /// 纯文本语料（每行一段）→ lm-unigram.tsv + lm-bigram.tsv：按词库分词后统计词级一元 / 二元计数
     Bigram {
         /// 语料文件（UTF-8 纯文本，简体）
