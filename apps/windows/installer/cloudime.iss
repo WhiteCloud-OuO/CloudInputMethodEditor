@@ -702,7 +702,14 @@ begin
   if CurUninstallStep = usUninstall then
     RetireServerExe
   else if CurUninstallStep = usPostUninstall then
-    RestartNeededForDlls := RetireLockedDlls
+  begin
+    RestartNeededForDlls := RetireLockedDlls;
+    { SystemDeploy 是 Code 里写的，没有 uninsdeletevalue；顺手把空的 Software\CloudIME 键也清掉。 }
+    RegDeleteValue(HKEY_LOCAL_MACHINE, 'Software\CloudIME', 'SystemDeploy');
+    RegDeleteKeyIfEmpty(HKEY_LOCAL_MACHINE, 'Software\CloudIME');
+    RegDeleteValue(HKEY_LOCAL_MACHINE, 'Software\WOW6432Node\CloudIME', 'SystemDeploy');
+    RegDeleteKeyIfEmpty(HKEY_LOCAL_MACHINE, 'Software\WOW6432Node\CloudIME');
+  end
   else if CurUninstallStep = usDone then
   begin
     if RestartNeededForDlls and (not UninstallSilent) then
