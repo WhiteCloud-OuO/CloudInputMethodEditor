@@ -10,7 +10,7 @@ CodeAlphabet = "abcdefghijklmnopqrstuvwxyz';,./0123456789"
 ZModes = false
 Wildcard = false
 DigitsAsCode = true
-NamePlate = false
+NamePlate = true
 PinyinVModeShortcuts = true
 
 [Top]

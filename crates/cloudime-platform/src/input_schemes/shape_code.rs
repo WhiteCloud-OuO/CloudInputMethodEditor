@@ -1321,6 +1321,7 @@ mod tests {
         );
         assert!(scheme.options.top_delayed);
         assert!(scheme.options.extended_always);
+        assert!(scheme.options.name_plate, "飞天也接 v# 取名 / v@ 车牌");
         assert_eq!(scheme.table.len(), 44_922);
         let extended = scheme.extended.as_ref().expect("extended.tsv 应随方案加载");
         assert_eq!(extended.len(), 1_066_637);
@@ -1346,7 +1347,7 @@ mod tests {
         assert!(!scheme.options.z_modes);
         assert!(!scheme.options.wildcard);
         assert!(scheme.options.digits_as_code);
-        assert!(!scheme.options.name_plate);
+        assert!(scheme.options.name_plate, "声笔也接 v# 取名 / v@ 车牌");
         assert!(scheme.options.pinyin_v_mode_shortcuts);
         assert!(
             !scheme.options.phrase_abbreviation,

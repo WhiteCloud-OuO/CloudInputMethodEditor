@@ -99,6 +99,36 @@ fn compound_surname_wins_over_its_first_character() {
 }
 
 #[test]
+fn shengbi_shape_name_uses_shengbi_codes() {
+    let mut engine = name_engine();
+    let options = crate::shape::TableOptions {
+        alphabet: crate::shape::CodeAlphabet::new("abcdefghijklmnopqrstuvwxyz';,./0123456789")
+            .unwrap(),
+        z_modes: false,
+        wildcard: false,
+        digits_as_code: true,
+        name_plate: true,
+        pinyin_v_mode_shortcuts: true,
+        ..crate::shape::TableOptions::default()
+    };
+    let (table, problems) = crate::shape::Table::parse_with_options(
+        "zt\t张\t10\nwf\t伟\t10\nzs\t张伟\t1000\n",
+        4,
+        options,
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    engine.set_shape(Some(table));
+
+    set_v_input(&mut engine, "#zt'wf");
+    assert_eq!(texts(&engine), ["张"], "只出姓氏编码对应的单字");
+    assert!(engine.select_name_part("张"));
+    assert_eq!(texts(&engine), ["张伟"]);
+
+    let candidate = engine.query().unwrap().candidates.items[0].clone();
+    assert_eq!(engine.commit(&candidate), Some("张伟".to_owned()));
+}
+
+#[test]
 fn shape_name_uses_wubi_codes_separated_by_apostrophes() {
     let mut engine = shape_name_engine();
     set_v_input(&mut engine, "#xtay'wfnh");
