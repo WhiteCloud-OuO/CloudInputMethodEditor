@@ -1417,6 +1417,50 @@ mod tests {
         );
     }
 
+    #[test]
+    fn radio_groups_keep_their_own_animation_and_handlers() {
+        let mut view = View::new(160.0, 80.0);
+        view.set_dpi(96);
+        view.radio_button(
+            "g1-a",
+            RadioButtonStyle {
+                group: "g1".to_owned(),
+                ..RadioButtonStyle::default()
+            },
+        );
+        view.radio_button(
+            "g2-a",
+            RadioButtonStyle {
+                group: "g2".to_owned(),
+                value: true,
+                ..RadioButtonStyle::default()
+            },
+        );
+        let document = view.build(measure);
+        assert!(!document.animating, "首次显示不播动画");
+        let groups: Vec<&str> = document
+            .regions
+            .iter()
+            .filter_map(|region| {
+                region
+                    .handlers
+                    .iter()
+                    .find(|(event, _)| event == "radio_changed")
+                    .map(|(_, group)| group.as_str())
+            })
+            .collect();
+        assert_eq!(groups, ["g1", "g2"]);
+        assert_eq!(
+            document
+                .elements
+                .iter()
+                .filter(|element| matches!(element, Element::Circle { .. }))
+                .count(),
+            5,
+            "g1 未选中 2 个圆，g2 选中 3 个圆"
+        );
+    }
+
     /// 面板里的元素先画背景，再画子项。
     #[test]
     fn panels_draw_before_their_children() {

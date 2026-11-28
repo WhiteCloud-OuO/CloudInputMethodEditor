@@ -49,8 +49,12 @@ struct Demo {
     double_click: Option<String>,
     /// 单选按钮组当前选中的下标（0 / 1 / 2）。
     radio_choice: usize,
+    /// 第二组单选按钮当前选中的下标。
+    radio_choice2: usize,
     /// 最近一次单选按钮状态改变。
     radio_event: Option<String>,
+    /// 第二组最近一次状态改变。
+    radio_event2: Option<String>,
 }
 
 impl Demo {
@@ -92,6 +96,12 @@ impl Application for Demo {
                     {
                         self.radio_choice = index;
                         self.radio_event = Some(format!("{name} → 选中"));
+                    } else if let Some(index) = name
+                        .strip_prefix("radio2-")
+                        .and_then(|index| index.parse::<usize>().ok())
+                    {
+                        self.radio_choice2 = index;
+                        self.radio_event2 = Some(format!("{name} → 选中"));
                     }
                 }
                 AppEvent::RegionClicked(name) if name == "text_wrap" => {
@@ -300,6 +310,23 @@ impl Application for Demo {
                 }
                 row.label(
                     self.radio_event.as_deref().map_or_else(
+                        || "最近改变：—".to_owned(),
+                        |event| format!("最近改变：{event}"),
+                    ),
+                    theme.muted(),
+                );
+            });
+            ui.row(StackStyle::gap(12.0), |row| {
+                row.label("单选按钮 2：", theme.muted());
+                for (index, label) in ["A", "B", "C"].iter().enumerate() {
+                    let mut style = theme.radio_button();
+                    style.group = "demo2".to_owned();
+                    style.value = self.radio_choice2 == index;
+                    row.radio_button(format!("radio2-{index}"), style);
+                    row.label(*label, theme.label());
+                }
+                row.label(
+                    self.radio_event2.as_deref().map_or_else(
                         || "最近改变：—".to_owned(),
                         |event| format!("最近改变：{event}"),
                     ),
