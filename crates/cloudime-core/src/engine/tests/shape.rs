@@ -183,6 +183,38 @@ fn shengbi_uppercase_codes_use_the_extended_table() {
 }
 
 #[test]
+fn shape_multi_char_selection_becomes_a_user_word() {
+    let mut engine =
+        Engine::new(Dictionary::default()).with_learner(Box::new(WordLearner::default()));
+    let options = crate::shape::TableOptions {
+        alphabet: crate::shape::CodeAlphabet::new("ab'").unwrap(),
+        ..crate::shape::TableOptions::default()
+    };
+    let (table, problems) =
+        crate::shape::Table::parse_with_options("b'\t巴\t10\nb'a\t边缘\t5\n", 4, options);
+    assert!(problems.is_empty(), "{problems:?}");
+    engine.set_shape(Some(table));
+
+    engine.set_input("b'a");
+    let edge = engine
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .into_iter()
+        .find(|candidate| candidate.text == "边缘")
+        .expect("边缘");
+    assert_eq!(engine.commit(&edge).as_deref(), Some("边缘"));
+
+    engine.set_input("b'");
+    assert_eq!(
+        engine.query().unwrap().candidates.items[0].text,
+        "边缘",
+        "选过的多字词下次排在前面"
+    );
+}
+
+#[test]
 fn shengbi_stroke_lookup_adds_code_and_radical() {
     let mut engine = Engine::new(Dictionary::default());
     engine.set_shape(Some(crate::shape::Table::parse("d\t的\t10\n", 10).0));

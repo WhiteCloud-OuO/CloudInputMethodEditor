@@ -157,6 +157,20 @@ impl Learner for FrequencyLearner {
         self.user_dictionary.as_ref()
     }
 
+    fn learn_shape_word(&mut self, code: &str, text: &str, weight: f64) {
+        if code.is_empty() || text.is_empty() {
+            return;
+        }
+        let weight = weight.max(1.0).min(f64::from(u32::MAX)) as u32;
+        self.shape_words.learn(code, text, weight);
+        self.shape_dirty = true;
+        tracing::debug!(code, text, weight, "记录形码用户词");
+    }
+
+    fn shape_words(&self) -> Option<&ShapeWordList> {
+        (!self.shape_words.is_empty()).then_some(&self.shape_words)
+    }
+
     fn is_user_word(&self, text: &str) -> bool {
         if self.words.contains_key(text) || self.english.contains_key(&text.to_ascii_lowercase()) {
             return true;
@@ -248,6 +262,10 @@ impl Learner for FrequencyLearner {
             self.bank_dirty |= removed_bank;
             self.rebuild_bank();
         }
+        if self.shape_words.remove(text) {
+            forgotten.user_word = true;
+            self.shape_dirty = true;
+        }
         if self.counts.remove(&*count_key(text)).is_some() {
             forgotten.learning = true;
             self.dirty = true;
@@ -302,6 +320,17 @@ impl Learner for FrequencyLearner {
                 }
                 Err(error) => {
                     tracing::warn!(path = %words_path.display(), %error, "用户词保存失败")
+                }
+            }
+        }
+        if self.shape_dirty {
+            let shape_path = Self::shape_words_path(&path);
+            match self.save_shape_words_to(&shape_path) {
+                Ok(()) => {
+                    tracing::info!(path = %shape_path.display(), entries = self.shape_words.len(), "形码用户词已保存")
+                }
+                Err(error) => {
+                    tracing::warn!(path = %shape_path.display(), %error, "形码用户词保存失败")
                 }
             }
         }

@@ -12,9 +12,11 @@ use std::collections::HashMap;
 
 mod extended;
 mod reverse;
+mod words;
 
 pub use extended::ExtendedTable;
 pub use reverse::{ReverseEntry, ReverseTable};
+pub use words::{ShapeWord, ShapeWordList};
 
 /// 缺省编码字符集：小写 `a`–`z`（五笔）。
 pub const DEFAULT_CODE_ALPHABET: &str = "abcdefghijklmnopqrstuvwxyz";

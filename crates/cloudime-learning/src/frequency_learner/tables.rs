@@ -205,6 +205,24 @@ impl FrequencyLearner {
         frequency_path.with_file_name(USER_WORDS_FILE)
     }
 
+    /// 形码用户词文件与词频文件同目录。
+    pub(super) fn shape_words_path(frequency_path: &Path) -> PathBuf {
+        frequency_path.with_file_name(USER_SHAPE_WORDS_FILE)
+    }
+
+    /// 写形码用户词。
+    pub(super) fn save_shape_words_to(&mut self, path: &Path) -> Result<(), LearningError> {
+        write_atomic(path, |file| {
+            writeln!(file, "# 云朵形码用户词：编码\t文字\t权重")?;
+            for (code, text, weight) in self.shape_words.entries() {
+                writeln!(file, "{code}\t{text}\t{weight}")?;
+            }
+            Ok(())
+        })?;
+        self.shape_dirty = false;
+        Ok(())
+    }
+
     /// 个人 n-gram 文件与词频文件同目录。
     pub(super) fn ngram_path(frequency_path: &Path) -> PathBuf {
         frequency_path.with_file_name(USER_NGRAM_FILE)

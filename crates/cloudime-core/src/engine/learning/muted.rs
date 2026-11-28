@@ -3,6 +3,7 @@ use cloudime_dictionary::{Dictionary, WordList};
 use super::{Forgotten, Learner};
 use crate::candidate::Candidate;
 use crate::sentence::{Context, UserNgram};
+use crate::shape::ShapeWordList;
 
 /// 套在壳装配的学习器外面的一层：私密输入（密码框、浏览器无痕窗口）期间或用户关掉学习后，**写**全部吞掉、
 /// **读**照常转发——排序仍按已有的个人数据算，只是不再记新的（见 [`crate::Engine::set_private`] 与
@@ -120,6 +121,16 @@ impl Learner for MutedLearner {
 
     fn user_words(&self) -> Option<&Dictionary> {
         self.inner.user_words()
+    }
+
+    fn learn_shape_word(&mut self, code: &str, text: &str, weight: f64) {
+        if !self.muted() {
+            self.inner.learn_shape_word(code, text, weight);
+        }
+    }
+
+    fn shape_words(&self) -> Option<&ShapeWordList> {
+        self.inner.shape_words()
     }
 
     fn is_user_word(&self, text: &str) -> bool {

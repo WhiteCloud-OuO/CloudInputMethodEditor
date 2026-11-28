@@ -480,6 +480,7 @@ impl Engine {
 
     pub(super) fn query_inner(&self) -> Result<Query, ParseError> {
         let start = Instant::now();
+        *self.shape_keys.borrow_mut() = None;
         let keys = self.composition.scope();
         let rest = self.marked_rest(self.composition.rest());
         if self.english_mode {
@@ -662,8 +663,17 @@ impl Engine {
         } else {
             keys.to_owned()
         };
+        // 只有纯编码查询（非 z 模式、非通配）才记「这次是形码输入」，上屏时据此学用户词。
+        if !keys.contains('z') || !table.wildcard() {
+            *self.shape_keys.borrow_mut() = Some(keys.to_owned());
+        }
         let started = Instant::now();
         let entries = table.candidates(&pattern, crate::shape::MAX_CANDIDATES);
+        let user_hits = self
+            .learner
+            .shape_words()
+            .map(|words| words.candidates(keys))
+            .unwrap_or_default();
         // 飞单大写词：第二码大写 → 4 字及以上；第三码大写 → 2–3 字。
         let uppercase: Vec<usize> = typed
             .chars()
@@ -695,9 +705,24 @@ impl Engine {
         } else {
             Vec::new()
         };
-        let mut items: Vec<Candidate> =
-            Vec::with_capacity(extended_hits.len() + entries.len() + SHAPE_ENGLISH_CANDIDATES);
-        let mut weights = HashMap::with_capacity(extended_hits.len() + entries.len());
+        let mut items: Vec<Candidate> = Vec::with_capacity(
+            user_hits.len() + extended_hits.len() + entries.len() + SHAPE_ENGLISH_CANDIDATES,
+        );
+        let mut weights =
+            HashMap::with_capacity(user_hits.len() + extended_hits.len() + entries.len());
+        for (code, text, weight) in user_hits {
+            let text = text.to_owned();
+            weights.entry(text.clone()).or_insert(f64::from(weight));
+            items.push(Candidate {
+                text,
+                display: None,
+                kind: CandidateKind::Chinese,
+                syllables: vec![code.to_owned()],
+                reading: None,
+                auxiliary: None,
+                auxiliary_typed: None,
+            });
+        }
         for (text, weight) in extended_hits {
             let text = text.to_owned();
             weights.entry(text.clone()).or_insert(f64::from(weight));

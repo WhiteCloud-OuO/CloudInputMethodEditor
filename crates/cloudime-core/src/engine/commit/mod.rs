@@ -21,6 +21,9 @@ pub(super) use chain::CommitChain;
 pub use last::LastCommit;
 pub use transition::Transition;
 
+/// 形码多字词第一次记成用户词时的初始权重；之后同一词再选只更新已有值。
+const SHAPE_USER_WORD_WEIGHT: f64 = 1000.0;
+
 impl Engine {
     /// 选中一个候选：记入学习，从缓冲区消耗掉它对应的拼音，并把这一选择并进组句。
     ///
@@ -81,9 +84,20 @@ impl Engine {
             self.chain.begin_buffer(key);
         }
         let mut typos = Vec::new();
+        let shape_keys = self.shape_keys.borrow_mut().take();
         let (consumed, input) = match candidate.kind {
             CandidateKind::Chinese => {
                 self.learner.record(candidate);
+                // 形码多字词记成用户词：下次同一编码的前缀下它排在最前；单字不记。
+                // 只认上一次查询确实是形码的候选（拼音反查 / 笔画反查的候选不记）。
+                if candidate.text.chars().count() >= 2
+                    && let Some(keys) = shape_keys
+                    && let Some(code) = candidate.syllables.first()
+                    && code.starts_with(&keys)
+                {
+                    self.learner
+                        .learn_shape_word(code, &candidate.text, SHAPE_USER_WORD_WEIGHT);
+                }
                 let (consumed, input) = self.consumed_by(candidate);
                 self.learner.record_choice(&input, &candidate.text);
                 typos = self.accepted_typos(candidate);

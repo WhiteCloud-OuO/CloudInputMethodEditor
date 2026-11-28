@@ -278,6 +278,7 @@ impl Engine {
         self.page_turns = 0;
         self.forced_expression = false;
         self.z_session.set(false);
+        self.shape_keys.borrow_mut().take();
         self.special_selected = false;
         self.traditional_map.borrow_mut().clear();
     }

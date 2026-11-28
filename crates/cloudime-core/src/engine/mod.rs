@@ -203,6 +203,10 @@ pub struct Engine {
     /// 直到组句结束。`query()` 是 `&self`，所以用 `Cell`。
     z_session: std::cell::Cell<bool>,
 
+    /// 上一次查询是形码查询时敲下的编码（小写、未转成通配）。上屏时据此判断候选是不是形码候选，
+    /// 只有形码多字词才记成用户词。`query()` 是 `&self`，所以用 `RefCell`。
+    shape_keys: std::cell::RefCell<Option<String>>,
+
     /// 特殊输入模式时造词（设置项，缺省关）。
     special_input_word: bool,
 
@@ -455,6 +459,7 @@ impl Engine {
             special_input: false,
             panel_mode: false,
             z_session: std::cell::Cell::new(false),
+            shape_keys: std::cell::RefCell::new(None),
             special_input_word: false,
             special_selected: false,
             choice: None,

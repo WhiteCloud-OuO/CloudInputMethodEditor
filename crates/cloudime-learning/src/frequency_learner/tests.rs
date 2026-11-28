@@ -216,6 +216,34 @@ fn saving_is_atomic_and_leaves_no_temporary_files() {
 }
 
 #[test]
+fn shape_user_words_round_trip_and_grow_with_each_selection() {
+    let dir = std::env::temp_dir().join(format!("cloudime-shape-words-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("user.tsv");
+
+    let mut learner = FrequencyLearner::from_path(&path).unwrap();
+    learner.learn_shape_word("nq", "边缘", 1000.0);
+    assert!(learner.shape_words().is_some());
+    learner.flush();
+    assert!(path.with_file_name("user-shape-words.tsv").is_file());
+
+    let mut reloaded = FrequencyLearner::from_path(&path).unwrap();
+    let words = reloaded.shape_words().expect("重启后还在");
+    assert_eq!(words.candidates("n")[0], ("nq", "边缘", 1000));
+
+    reloaded.learn_shape_word("nq", "边缘", 1000.0);
+    assert!(
+        reloaded.shape_words().unwrap().candidates("n")[0].2 > 1000,
+        "重复选同一个词，权重要涨"
+    );
+
+    reloaded.forget("边缘");
+    assert!(reloaded.shape_words().is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn missing_file_is_empty_table() {
     let learner = FrequencyLearner::from_path("/nonexistent/cloudime-user.tsv").unwrap();
     assert!(learner.is_empty());

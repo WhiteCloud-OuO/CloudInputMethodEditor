@@ -196,6 +196,7 @@ struct WordLearner {
     shared: Arc<Mutex<(Vec<String>, sentence::UserNgram)>>,
     choices: HashMap<String, u32>,
     learned_weights: Arc<Mutex<HashMap<String, f64>>>,
+    shape_words: crate::shape::ShapeWordList,
 }
 
 impl Learner for WordLearner {
@@ -248,6 +249,14 @@ impl Learner for WordLearner {
 
     fn user_words(&self) -> Option<&Dictionary> {
         self.dictionary.as_ref()
+    }
+
+    fn learn_shape_word(&mut self, code: &str, text: &str, weight: f64) {
+        self.shape_words.learn(code, text, weight.max(1.0) as u32);
+    }
+
+    fn shape_words(&self) -> Option<&crate::shape::ShapeWordList> {
+        (!self.shape_words.is_empty()).then_some(&self.shape_words)
     }
 
     fn record_transition(&mut self, context: sentence::Context<'_>, word: &str, times: u32) {

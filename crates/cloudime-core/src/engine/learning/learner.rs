@@ -3,6 +3,7 @@ use cloudime_dictionary::{Dictionary, WordList};
 use super::Forgotten;
 use crate::candidate::Candidate;
 use crate::sentence::{Context, UserNgram};
+use crate::shape::ShapeWordList;
 
 /// 用户词频学习。
 pub trait Learner: Send {
@@ -54,6 +55,14 @@ pub trait Learner: Send {
 
     /// 用户词组成的小词库，与主词库一起查；没有就返回 `None`。
     fn user_words(&self) -> Option<&Dictionary> {
+        None
+    }
+
+    /// 记一个形码用户词：`code` 是完整编码，`text` 是多字词；单字不记。
+    fn learn_shape_word(&mut self, _code: &str, _text: &str, _weight: f64) {}
+
+    /// 形码用户词表；没有就返回 `None`。
+    fn shape_words(&self) -> Option<&ShapeWordList> {
         None
     }
 

@@ -8,6 +8,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use cloudime_core::sentence::{Context, UserNgram};
+use cloudime_core::shape::ShapeWordList;
 use cloudime_core::storage::{read_text_lossy, write_atomic};
 use cloudime_core::{Candidate, Forgotten, Learner};
 use cloudime_dictionary::{Dictionary, WordList};
@@ -17,6 +18,9 @@ use crate::user_word_bank::{self, BankWord, WordLanguage};
 
 /// 用户词文件名，与词频文件放同一目录；格式与主词库 TSV 相同（`词\t拼音\t词频`）。
 const USER_WORDS_FILE: &str = "user-words.tsv";
+
+/// 形码用户词文件名，与词频文件同目录：`编码\t文字\t权重`。
+const USER_SHAPE_WORDS_FILE: &str = "user-shape-words.tsv";
 
 /// 导入 / 旧版用户词在小词库里的词频。排序主要靠用户权重，这个值只在同权重时起作用。
 const USER_WORD_FREQUENCY: u32 = 100;
@@ -101,6 +105,12 @@ pub struct FrequencyLearner {
 
     /// 个人敲错表自上次保存后是否有变化。
     typos_dirty: bool,
+
+    /// 形码用户词。
+    shape_words: ShapeWordList,
+
+    /// 形码用户词自上次保存后是否有变化。
+    shape_dirty: bool,
 }
 
 impl FrequencyLearner {
@@ -158,6 +168,12 @@ impl FrequencyLearner {
         if let Some(source) = read_text_lossy(&words_path)? {
             let skipped = learner.load_words(&source);
             note_skipped(&words_path, skipped);
+        }
+        let shape_path = Self::shape_words_path(&path);
+        if let Some(source) = read_text_lossy(&shape_path)? {
+            let (list, problems) = ShapeWordList::parse(&source);
+            learner.shape_words = list;
+            note_skipped(&shape_path, problems.len());
         }
         let bank_path = bank.to_path_buf();
         match user_word_bank::load(&bank_path) {
@@ -229,6 +245,7 @@ impl FrequencyLearner {
             || self.ngram_dirty
             || self.choices_dirty
             || self.typos_dirty
+            || self.shape_dirty
     }
 }
 
