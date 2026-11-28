@@ -95,8 +95,8 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 - 画三层：外圆 `fore_color`、内圆 `back_color`、`value == true` 时再叠一个直径比边框小 6 **物理像素**的
   `fore_color` 填充圆；边框粗细固定 1 **物理像素**；
 - 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`（不调按系统 DPI）；
-- 点击走 `AppEvent::RegionClicked(name)`；如果点击前 `value == false`，再派
-  `AppEvent::RadioButtonChanged { name, group, value: true }`；
+- 鼠标**按下**在 radio 上就派 `AppEvent::RegionClicked(name)`；如果按下前 `value == false`，再派
+  `AppEvent::RadioButtonChanged { name, group, value: true }`（普通按钮仍是按下 + 松开才派 `RegionClicked`）；
 - `value` 变化时填充圆在 **80ms** 内渐变：`false → true` 时半径从 0 长到（边框直径 - 6 物理像素）、
   不透明度 0 → 255；`true → false` 时反向。`View::build` 得到的 `Document.animating` 为 true 时，
   `cloud-ui` 壳每 16ms 重绘一帧，动画结束自动停；

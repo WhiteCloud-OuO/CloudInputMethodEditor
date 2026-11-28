@@ -1708,7 +1708,44 @@ unsafe extern "system" fn wndproc(
                     .find(|region| region.contains(x, y))
                     .map(|region| region.name.clone());
                 if message == WM_LBUTTONDOWN {
-                    window.pressed_region = hit;
+                    // 单选按钮按「按下即选中」：在 down 就派 RegionClicked + RadioButtonChanged，
+                    // 不再等 up；普通按钮仍按「按下 + 松开」才触发。
+                    let radio = hit.as_ref().and_then(|name| {
+                        window
+                            .regions
+                            .iter()
+                            .rev()
+                            .find(|region| region.name == *name)
+                            .and_then(|region| {
+                                let group = region
+                                    .handlers
+                                    .iter()
+                                    .find(|(event, _)| event == "radio_changed")
+                                    .map(|(_, group)| group.clone())?;
+                                let value = region
+                                    .handlers
+                                    .iter()
+                                    .find(|(event, _)| event == "radio_value")
+                                    .map(|(_, value)| value == "true")?;
+                                Some((name.clone(), group, value))
+                            })
+                    });
+                    if let Some((name, group, value)) = radio {
+                        window.push(hwnd, AppEvent::RegionClicked(name.clone()));
+                        if !value {
+                            window.push(
+                                hwnd,
+                                AppEvent::RadioButtonChanged {
+                                    name,
+                                    group,
+                                    value: true,
+                                },
+                            );
+                        }
+                        window.pressed_region = None;
+                    } else {
+                        window.pressed_region = hit;
+                    }
                 } else if message == WM_LBUTTONDBLCLK {
                     if let Some(name) = hit.as_ref() {
                         window.push(hwnd, AppEvent::RegionDoubleClicked(name.clone()));
@@ -1718,35 +1755,7 @@ unsafe extern "system" fn wndproc(
                     && let Some(name) = window.pressed_region.take()
                     && hit.as_deref() == Some(name.as_str())
                 {
-                    let radio = window
-                        .regions
-                        .iter()
-                        .rev()
-                        .find(|region| region.name == name)
-                        .and_then(|region| {
-                            let group = region
-                                .handlers
-                                .iter()
-                                .find(|(event, _)| event == "radio_changed")
-                                .map(|(_, value)| value.clone())?;
-                            let value = region
-                                .handlers
-                                .iter()
-                                .find(|(event, _)| event == "radio_value")
-                                .map(|(_, value)| value == "true")?;
-                            Some((group, value))
-                        });
-                    window.push(hwnd, AppEvent::RegionClicked(name.clone()));
-                    if let Some((group, false)) = radio {
-                        window.push(
-                            hwnd,
-                            AppEvent::RadioButtonChanged {
-                                name,
-                                group,
-                                value: true,
-                            },
-                        );
-                    }
+                    window.push(hwnd, AppEvent::RegionClicked(name));
                 }
                 window.push(
                     hwnd,
