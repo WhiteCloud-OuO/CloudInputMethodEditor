@@ -30,7 +30,8 @@ LuaJIT / 脚本窗口。
 - `Context`：事件列表、客户区尺寸、DPI、`request_redraw()`、`close()`。
 - `AppEvent`：尺寸变化、鼠标移动 / 离开、按键、滚轮、键盘、字符输入、焦点，
   `RegionClicked(name)`（左键在 `View::button` / 区域里按下并松开）、
-  `RegionDoubleClicked(name)`（左键双击同一区域，名字与 `RegionClicked` 相同），以及
+  `RegionDoubleClicked(name)`（左键双击同一区域，名字与 `RegionClicked` 相同）、
+  `RadioButtonChanged { name, group, value }`（单选按钮从未选中变成选中；同组其他按钮由应用置 false），以及
   `TextChanged` / `TextFocusChanged` / `TextKey`（`View::text_edit`）。
 - `run_native(options, app)`：`Decorations::System` 注册普通 `WS_OVERLAPPEDWINDOW | WS_EX_APPWINDOW` 窗口；
   `Decorations::None` 改成分层弹出窗（`WS_POPUP | WS_EX_LAYERED`），四周留阴影白边、内容完全自绘。
@@ -77,13 +78,24 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
     `scrollable_page` 额外带固定视口、裁剪与滚动条；
   - **子页面容器**：`list_box`（`NodeKind::ListBox`，已实现）；`SubpageContainer` 预留给通用子页面，后续实现。
 - 布局分组：`column` / `row` 用 `Stem`，只负责结构与布局，不算上面两类容器；
-- 控件：`label`、`button`、`spacer`、`text_edit`、`text_box`、`text_list`，外加整窗 `background`；
+- 控件：`label`、`button`、`radio_button`、`spacer`、`text_edit`、`text_box`、`text_list`，外加整窗 `background`；
 - 布局：`cloud_ui_core` 的 measure-arrange，文字尺寸由 `Painter::measure_text` 提供；
 - 输出：`View::build(measure)` 生成 `Document`，按钮 / 列表行同时写入 `Document.regions`；
 - 事件：`Context::measure_text` 给 view 用，`AppEvent::RegionClicked(name)` 让应用知道
   左键点中了哪个按钮 / 行；`AppEvent::TextChanged` / `TextFocusChanged` / `TextKey` 交回文本编辑状态。
 
 示例已经改成用 `View` 搭页面，不再手写 `Element`。
+
+## radio_button（单选按钮）
+
+`View::radio_button(name, RadioButtonStyle)` 是叶子控件（`NodeKind::Control`，尺寸固定为 `diameter`）：
+
+- 属性：`group`（分组名）、`value`（是否选中）、`fore_color`（边框 / 填充色）、`back_color`（圆形区域底色）、
+  `diameter`（边框直径，缺省 28 点）；
+- 画三层：外圆 `fore_color`、内圆 `back_color`、`value == true` 时再叠一个直径比边框小 4 点的 `fore_color` 填充圆；
+- 点击走 `AppEvent::RegionClicked(name)`；如果点击前 `value == false`，再派
+  `AppEvent::RadioButtonChanged { name, group, value: true }`；
+- 同组最多一个 `true` 由应用维护：收到 `RadioButtonChanged` 后把同组其他按钮置 false。点击已经选中的按钮不会重复派 changed。
 
 ## 主题
 
@@ -92,8 +104,8 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 - 颜色：`background` / `surface` / `surface_alt` / `border` / `text` / `muted` / `accent` / `accent_text`；
 - 尺寸：`radius` / `font_size` / `title_size` / `muted_size` / `button_height` / `row_height`；
 - `Theme::dark()` / `Theme::light()` 两套缺省值，`Default` 是深色；
-- 派生样式：`title()` / `label()` / `muted()` / `button()` / `panel()` / `list_box(height)` / `text_list()` /
-  `text_edit()` / `text_box(height)` / `scrollable_page(height)`。
+- 派生样式：`title()` / `label()` / `muted()` / `button()` / `radio_button()` / `panel()` / `list_box(height)` /
+  `text_list()` / `text_edit()` / `text_box(height)` / `scrollable_page(height)`。
   换主题 = 换一本 `Theme` 再重建一帧，控件样式跟着走。
 
 ## scrollable_page（可滚动页面，控件容器）
