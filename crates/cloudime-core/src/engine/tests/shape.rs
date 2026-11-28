@@ -53,6 +53,7 @@ z\t走\t1
         top_immediate: vec![2, 3, 4],
         top_delayed: false,
         extended_always: false,
+        numeric_hints: false,
     };
     let (table, problems) = crate::shape::Table::parse_with_options(source, 4, options);
     assert!(problems.is_empty(), "{problems:?}");
@@ -180,6 +181,106 @@ fn shengbi_uppercase_codes_use_the_extended_table() {
         .collect();
     assert!(texts.contains(&"计算机"), "{texts:?}");
     assert!(!texts.contains(&"魑魅魍魉"), "{texts:?}");
+}
+
+#[test]
+fn shape_full_code_shows_the_short_code_hint() {
+    let mut engine = Engine::new(Dictionary::default());
+    engine.set_shape(Some(
+        crate::shape::Table::parse("xx\t学\t10\nxxoo\t学\t10\n", 4).0,
+    ));
+    let (hints, problems) = crate::shape::HintTable::parse("学\txx xxoo\n");
+    assert!(problems.is_empty(), "{problems:?}");
+    engine.set_shape_hints(Some(hints));
+
+    engine.set_input("xxoo");
+    let item = engine
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .into_iter()
+        .find(|candidate| candidate.text == "学")
+        .expect("学");
+    assert_eq!(item.reading.as_deref(), Some("xx"), "敲全码时提示简码");
+
+    engine.set_input("xx");
+    let item = engine
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .into_iter()
+        .find(|candidate| candidate.text == "学")
+        .expect("学");
+    assert_eq!(item.reading, None, "输入比提示码短时不提示");
+}
+
+#[test]
+fn shape_single_initial_offers_shengbi_prompts() {
+    let mut engine = Engine::new(Dictionary::default());
+    let options = crate::shape::TableOptions {
+        alphabet: crate::shape::CodeAlphabet::new("abcdefghijklmnopqrstuvwxyz").unwrap(),
+        z_modes: false,
+        wildcard: false,
+        ..crate::shape::TableOptions::default()
+    };
+    let (table, problems) = crate::shape::Table::parse_with_options(
+        "s\t是\t100\nse\t事\t50\nsi\t十\t40\nsu\t书\t30\nso\t手\t20\nsa\t水\t10\n",
+        4,
+        options,
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    engine.set_shape(Some(table));
+    let (hints, problems) = crate::shape::HintTable::parse("是\ts se\n");
+    assert!(problems.is_empty(), "{problems:?}");
+    engine.set_shape_hints(Some(hints));
+
+    engine.set_input("s");
+    let items = engine.query().unwrap().candidates.items;
+    assert_eq!(items[0].text, "是", "首选不变");
+    let prompts: Vec<(&str, Option<&str>)> = items
+        .iter()
+        .skip(1)
+        .take(5)
+        .map(|candidate| (candidate.text.as_str(), candidate.reading.as_deref()))
+        .collect();
+    assert!(prompts.contains(&("事", Some("e"))), "{prompts:?}");
+    assert!(prompts.contains(&("十", Some("i"))), "{prompts:?}");
+    assert!(prompts.contains(&("水", Some("a"))), "{prompts:?}");
+}
+
+#[test]
+fn shape_numeric_prompts_are_opt_in() {
+    let options = crate::shape::TableOptions {
+        alphabet: crate::shape::CodeAlphabet::new("abcdefghijklmnopqrstuvwxyz0123456789").unwrap(),
+        z_modes: false,
+        wildcard: false,
+        numeric_hints: true,
+        ..crate::shape::TableOptions::default()
+    };
+    let mut engine = Engine::new(Dictionary::default());
+    let (table, problems) =
+        crate::shape::Table::parse_with_options("s\t是\t100\ns2\t二\t20\ns3\t三\t10\n", 4, options);
+    assert!(problems.is_empty(), "{problems:?}");
+    engine.set_shape(Some(table));
+    let (hints, _) = crate::shape::HintTable::parse("是\ts\n");
+    engine.set_shape_hints(Some(hints));
+
+    engine.set_input("s");
+    let items = engine.query().unwrap().candidates.items;
+    assert!(
+        items
+            .iter()
+            .any(|candidate| candidate.text == "二" && candidate.reading.as_deref() == Some("2")),
+        "{items:?}"
+    );
+    assert!(
+        items
+            .iter()
+            .any(|candidate| candidate.text == "三" && candidate.reading.as_deref() == Some("3")),
+        "{items:?}"
+    );
 }
 
 #[test]

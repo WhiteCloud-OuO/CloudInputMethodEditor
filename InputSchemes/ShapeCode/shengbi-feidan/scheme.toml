@@ -22,3 +22,5 @@ Extended = "extended.tsv"
 Reverse = "reverse.tsv"
 # 笔画反查表（aeiou 笔画前缀，由 dict-convert shengbi-strokes 生成）。
 Strokes = "strokes.tsv"
+# 候选提示表（文字 → 其它编码，由 dict-convert 生成）。
+Hints = "hints.tsv"

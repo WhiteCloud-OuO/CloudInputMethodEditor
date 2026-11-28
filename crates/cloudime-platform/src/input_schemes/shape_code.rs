@@ -18,7 +18,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use cloudime_core::shape::{
-    CodeAlphabet, DEFAULT_CODE_ALPHABET, ExtendedTable, ReverseTable, Table, TableOptions,
+    CodeAlphabet, DEFAULT_CODE_ALPHABET, ExtendedTable, HintTable, ReverseTable, Table,
+    TableOptions,
 };
 
 use super::key_map::KEYBOARD_ROWS;
@@ -169,6 +170,9 @@ pub struct ShapeScheme {
 
     /// 笔画反查表（`aeiou` 笔画前缀）；没有就是 `None`。
     pub strokes: Option<Table>,
+
+    /// 提示表（文字 → 其它编码，候选右侧提示缩减码 / 声声词）；没有就是 `None`。
+    pub hints: Option<HintTable>,
 }
 
 /// 读方案失败的原因。
@@ -289,6 +293,9 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
             }
         },
         extended_always: top_item(&root, "ExtendedAlways")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false),
+        numeric_hints: top_item(&root, "NumericHints")
             .and_then(|value| value.as_bool())
             .unwrap_or(false),
     };
@@ -501,6 +508,45 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
                 }
             }
         });
+    let hints = section(&root, "Top")
+        .ok()
+        .and_then(|top| optional(top, "Hints"))
+        .filter(|value| !value.trim().is_empty())
+        .and_then(|name| {
+            let path = dir.join(name.trim());
+            match std::fs::read_to_string(&path) {
+                Ok(source) => {
+                    let (table, problems) = HintTable::parse(&source);
+                    if !problems.is_empty() {
+                        tracing::warn!(
+                            path = %path.display(),
+                            skipped = problems.len(),
+                            first = %problems[0],
+                            "提示表有格式不对的行，已跳过"
+                        );
+                    }
+                    if table.is_empty() {
+                        tracing::warn!(path = %path.display(), "提示表是空的");
+                        None
+                    } else {
+                        tracing::info!(
+                            path = %path.display(),
+                            entries = table.len(),
+                            "声笔提示表已加载"
+                        );
+                        Some(table)
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    tracing::warn!(path = %path.display(), "提示表不存在，候选不显示提示码");
+                    None
+                }
+                Err(error) => {
+                    tracing::warn!(%error, path = %path.display(), "提示表读不出来");
+                    None
+                }
+            }
+        });
     Ok(ShapeScheme {
         name,
         version,
@@ -514,6 +560,7 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
         extended,
         reverse,
         strokes,
+        hints,
     })
 }
 
@@ -885,12 +932,13 @@ pub fn current_extended() -> Option<ExtendedTable> {
     current()?.extended
 }
 
-/// 形码方案的一次装配结果：基础表 + extended + 反查 + 笔画。
+/// 形码方案的一次装配结果：基础表 + extended + 反查 + 笔画 + 提示。
 pub type ShapeData = (
     Table,
     Option<ExtendedTable>,
     Option<ReverseTable>,
     Option<Table>,
+    Option<HintTable>,
 );
 
 /// **当前方案**的码表 + extended + 反查表：启动 / 热加载一次读完，避免把方案读两遍。
@@ -903,6 +951,7 @@ pub fn current_table_and_extended() -> Option<ShapeData> {
         extended = scheme.extended.as_ref().map_or(0, ExtendedTable::len),
         reverse = scheme.reverse.as_ref().map_or(0, ReverseTable::len),
         strokes = scheme.strokes.as_ref().map_or(0, Table::len),
+        hints = scheme.hints.as_ref().map_or(0, HintTable::len),
         path = %scheme.table_path.display(),
         "形码方案已加载"
     );
@@ -911,6 +960,7 @@ pub fn current_table_and_extended() -> Option<ShapeData> {
         scheme.extended,
         scheme.reverse,
         scheme.strokes,
+        scheme.hints,
     ))
 }
 
@@ -1278,6 +1328,7 @@ mod tests {
         let reverse = scheme.reverse.as_ref().expect("reverse.tsv 应随方案加载");
         assert_eq!(reverse.len(), 21_143);
         assert_eq!(scheme.strokes.as_ref().expect("strokes.tsv").len(), 21_181);
+        assert_eq!(scheme.hints.as_ref().expect("hints.tsv").len(), 40_147);
     }
 
     #[test]
@@ -1312,6 +1363,7 @@ mod tests {
         let reverse = scheme.reverse.as_ref().expect("reverse.tsv 应随方案加载");
         assert_eq!(reverse.len(), 21_143);
         assert_eq!(scheme.strokes.as_ref().expect("strokes.tsv").len(), 21_181);
+        assert_eq!(scheme.hints.as_ref().expect("hints.tsv").len(), 43_283);
     }
 
     #[test]

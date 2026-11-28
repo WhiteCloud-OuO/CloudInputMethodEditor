@@ -121,6 +121,9 @@ pub struct Engine {
     /// 笔画反查表（`aeiou` 笔画前缀）；`None` = 没有笔画反查。
     shape_strokes: Option<crate::shape::Table>,
 
+    /// 提示表（文字 → 其它编码）；`None` = 候选不显示提示码。
+    shape_hints: Option<crate::shape::HintTable>,
+
     /// 非全拼用 `Ctrl+Alt+V` 显式进入 v 模式时置位：这时 `v` 按表达式前缀解释，
     /// 不受双键拼音的「v 是按键」规则影响；退出组句时清零。
     forced_expression: bool,
@@ -436,6 +439,7 @@ impl Engine {
             shape_extended: None,
             shape_reverse: None,
             shape_strokes: None,
+            shape_hints: None,
             forced_expression: false,
             auxiliary_codes: None,
             auxiliary_mode: crate::auxiliary::AuxiliaryMode::PerChar,

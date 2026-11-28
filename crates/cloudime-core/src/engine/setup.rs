@@ -43,6 +43,7 @@ impl Engine {
             self.shape_extended = None;
             self.shape_reverse = None;
             self.shape_strokes = None;
+            self.shape_hints = None;
         }
         self.shape = table;
     }
@@ -77,6 +78,15 @@ impl Engine {
 
     pub fn shape_strokes(&self) -> Option<&crate::shape::Table> {
         self.shape_strokes.as_ref()
+    }
+
+    /// 挂上提示表；`None` = 候选不显示提示码。
+    pub fn set_shape_hints(&mut self, hints: Option<crate::shape::HintTable>) {
+        self.shape_hints = hints;
+    }
+
+    pub fn shape_hints(&self) -> Option<&crate::shape::HintTable> {
+        self.shape_hints.as_ref()
     }
 
     /// u / i 模式：形码 / 双拼里 `u`、`i` 也是正常按键，但这两模式下的串得按拼音 / 英文查，

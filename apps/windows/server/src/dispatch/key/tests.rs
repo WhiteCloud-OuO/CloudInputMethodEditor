@@ -3077,6 +3077,7 @@ fn feitian_router(delayed: bool) -> Router {
         top_immediate: Vec::new(),
         top_delayed: delayed,
         extended_always: true,
+        numeric_hints: false,
     };
     let table = cloudime_core::shape::Table::parse_with_options(
         "d\t的\t10\nzr\t作\t20\nw\t为\t10\njsj\t计算机\t30\n",
@@ -3125,6 +3126,7 @@ fn shengbi_router() -> Router {
         top_immediate: vec![2, 3, 4],
         top_delayed: false,
         extended_always: false,
+        numeric_hints: false,
     };
     let table = cloudime_core::shape::Table::parse_with_options(
         "d\t的\t1\ny\t一\t1\nb'\t巴\t1\nb'a\t边缘\t1\nb,\t百\t1\nb,a\t报纸\t1\nb,aa\t班级\t1\n0\t零\t1\nz\t走\t1\nbe\t把\t100\nbm\t本\t90\ndy\t调\t80\ndye\t顶\t70\n",
@@ -3353,6 +3355,63 @@ fn shengbi_punctuation_keys_start_composition() {
         assert_eq!(commit, None, "`{c}` 不该当标点直接上屏");
         assert_eq!(r.engine.composition().text(), c.to_string());
     }
+}
+
+#[test]
+fn shengbi_prompt_previews_the_next_stroke() {
+    let normal = KeyModifiers::default();
+    let options = cloudime_core::shape::TableOptions {
+        alphabet: cloudime_core::shape::CodeAlphabet::new("abcdefghijklmnopqrstuvwxyz").unwrap(),
+        z_modes: false,
+        wildcard: false,
+        digits_as_code: false,
+        name_plate: false,
+        pinyin_v_mode_shortcuts: false,
+        phrase_abbreviation: false,
+        top_immediate: Vec::new(),
+        top_delayed: false,
+        extended_always: false,
+        numeric_hints: false,
+    };
+    let table = cloudime_core::shape::Table::parse_with_options(
+        "s\t是\t100\nse\t事\t50\nsi\t十\t40\nsu\t书\t30\nso\t手\t20\nsa\t水\t10\n",
+        4,
+        options,
+    )
+    .0;
+    let mut engine = Engine::new(Dictionary::default());
+    engine.set_shape(Some(table));
+    let (hints, problems) = cloudime_core::shape::HintTable::parse("是\ts\n");
+    assert!(problems.is_empty(), "{problems:?}");
+    engine.set_shape_hints(Some(hints));
+    let mut r = Router::new(
+        engine,
+        RouterConfig {
+            page_size: 9,
+            shape_unique_commit: false,
+            shape_fifth_key_commit: false,
+            shape_mixture_input: false,
+            ..Default::default()
+        },
+    );
+    r.handle(ClientMessage::OpenSession {
+        session: SessionId(1),
+        app: None,
+        protocol: PROTOCOL_VERSION,
+    });
+
+    let (_, _, frame) = key(&mut r, 0x53, Some('s'), normal);
+    let prompted = frame
+        .candidates
+        .items
+        .iter()
+        .any(|candidate| candidate.text == "事" && candidate.reading.as_deref() == Some("e"));
+    assert!(prompted, "输入 s 时提示按 e 会出「事」");
+    // 提示只是预览：按 e 仍进编码，查 `se` 得到同一个字。
+    key(&mut r, 0x45, Some('e'), normal);
+    assert_eq!(r.engine.composition().text(), "se");
+    let (_, commit, _) = key(&mut r, 0x20, Some(' '), normal);
+    assert_eq!(commit.as_deref(), Some("事"));
 }
 
 #[test]

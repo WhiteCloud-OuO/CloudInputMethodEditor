@@ -11,10 +11,12 @@
 use std::collections::HashMap;
 
 mod extended;
+mod hints;
 mod reverse;
 mod words;
 
 pub use extended::ExtendedTable;
+pub use hints::HintTable;
 pub use reverse::{ReverseEntry, ReverseTable};
 pub use words::{ShapeWord, ShapeWordList};
 
@@ -124,6 +126,9 @@ pub struct TableOptions {
 
     /// 4 码时是否总是查 extended 表（飞天）；飞单只在有 Uppercase 时查。
     pub extended_always: bool,
+
+    /// 是否生成「数选」提示候选（飞天增强模式；飞单不生成）。
+    pub numeric_hints: bool,
 }
 
 impl Default for TableOptions {
@@ -139,6 +144,7 @@ impl Default for TableOptions {
             top_immediate: Vec::new(),
             top_delayed: false,
             extended_always: false,
+            numeric_hints: false,
         }
     }
 }
@@ -411,6 +417,23 @@ impl Table {
     /// 4 码时是否总是查 extended 表。
     pub fn extended_always(&self) -> bool {
         self.options.extended_always
+    }
+
+    /// 是否生成「数选」提示候选（飞天增强模式）。
+    pub fn numeric_hints(&self) -> bool {
+        self.options.numeric_hints
+    }
+
+    /// 编码**正好等于** `code` 的条目（重码按码表顺序）。
+    pub fn exact(&self, code: &str) -> &[Entry] {
+        let start = self
+            .entries
+            .partition_point(|entry| entry.code.as_ref() < code);
+        let length = self.entries[start..]
+            .iter()
+            .take_while(|entry| entry.code.as_ref() == code)
+            .count();
+        &self.entries[start..start + length]
     }
 
     /// 编码符合 `pattern` 的候选，按权重降序排、最多 `limit` 条。

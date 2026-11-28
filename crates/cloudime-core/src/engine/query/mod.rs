@@ -178,6 +178,70 @@ fn is_stroke_input(keys: &str) -> bool {
             .all(|c| matches!(c, 'a' | 'e' | 'i' | 'o' | 'u'))
 }
 
+/// 声笔的声母键。
+fn is_shengmu(c: char) -> bool {
+    "bpmfdtnlgkhjqxzcsrywv".contains(c)
+}
+
+/// 能当提示显示的码：`声母 + 小写字母 / 标点`（缩减码、声声词）。
+/// 数选码含数字，留给「数选提示候选」，这里不显示。
+fn is_hint_code(code: &str) -> bool {
+    let mut chars = code.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !is_shengmu(first) {
+        return false;
+    }
+    let Some(second) = chars.next() else {
+        return false;
+    };
+    second.is_ascii_lowercase()
+        && chars.all(|c| c.is_ascii_lowercase() || matches!(c, ';' | '\'' | ',' | '.' | '/'))
+}
+
+/// 候选右侧的提示码：同一个字词在词典里的其它编码，取长度不超过当前输入、格式像
+/// 缩减码 / 声声词的，最多三条。输入已经等于某条码时它不算提示。
+fn shape_hint_text(hints: &crate::shape::HintTable, text: &str, input: &str) -> Option<String> {
+    let mut codes: Vec<&str> = hints
+        .codes(text)
+        .iter()
+        .map(|code| code.as_ref())
+        .filter(|code| *code != input && code.len() <= input.len() && is_hint_code(code))
+        .collect();
+    codes.sort_by_key(|code| (code.len(), *code));
+    codes.dedup();
+    (!codes.is_empty()).then(|| codes.iter().take(3).copied().collect::<Vec<_>>().join(" "))
+}
+
+/// 去掉最后一个字（提示候选把词末字换成声笔字）。
+fn strip_last_char(text: &str) -> &str {
+    text.char_indices()
+        .next_back()
+        .map_or("", |(index, _)| &text[..index])
+}
+
+/// 码表里编码正好是 `code` 的最高权重条目的文字。
+fn shape_exact_text(table: &crate::shape::Table, code: &str) -> Option<String> {
+    table
+        .exact(code)
+        .first()
+        .map(|entry| entry.text.to_string())
+}
+
+/// 一个提示候选：`reading` 是选择键，壳按它直接选中；`syllables` 是整段输入，上屏吃掉整段。
+fn shape_prompt_candidate(text: String, key: char, keys: &str) -> Candidate {
+    Candidate {
+        text,
+        display: None,
+        kind: CandidateKind::Chinese,
+        syllables: vec![keys.to_owned()],
+        reading: Some(key.to_string()),
+        auxiliary: None,
+        auxiliary_typed: None,
+    }
+}
+
 impl Engine {
     /// 把候选统一成简体，并去掉转换后重复的条目：保留排名靠前的那条（候选已排好序），
     /// 同时把 `weights` 的键跟着改过去（多个异体合并时取较大的权重）。
@@ -796,6 +860,21 @@ impl Engine {
         if items.is_empty() {
             return Err(ParseError::NoSegmentation);
         }
+        if let Some(hints) = self.shape_hints.as_ref() {
+            for item in &mut items {
+                if item.kind == CandidateKind::Chinese && item.reading.is_none() {
+                    item.reading = shape_hint_text(hints, &item.text, keys);
+                }
+            }
+        }
+        if let Some(first) = items.first().map(|item| item.text.clone()) {
+            let prompts = self.shape_prompt_candidates(table, keys, &first);
+            if !prompts.is_empty() {
+                let at = items.len().min(1);
+                items.splice(at..at, prompts);
+            }
+        }
+        items.truncate(crate::shape::MAX_CANDIDATES);
         let display: String = self
             .composition
             .display_text()
@@ -821,6 +900,70 @@ impl Engine {
             expanded_pinyin: false,
             selected: String::new(),
         })
+    }
+
+    /// 声笔字 / 数选提示候选：`reading` 就是提示键，壳按这个键直接选中。
+    ///
+    /// - **声笔字**：输入单声母或「声母 + 任意 + 声母」时，用最后一个声母加五个笔画查单字，
+    ///   把首选候选的末字换成这些字；
+    /// - **数选**：飞天增强模式（`[Top] NumericHints`）在 1–3 码时用「输入 + 数字」查字词。
+    fn shape_prompt_candidates(
+        &self,
+        table: &crate::shape::Table,
+        keys: &str,
+        first: &str,
+    ) -> Vec<Candidate> {
+        if self.shape_hints.is_none()
+            || keys.is_empty()
+            || !keys.chars().all(|c| c.is_ascii_lowercase())
+        {
+            return Vec::new();
+        }
+        let Some(last) = keys.chars().last() else {
+            return Vec::new();
+        };
+        if !is_shengmu(last) {
+            return Vec::new();
+        }
+        let length = keys.chars().count();
+        let mut prompts = Vec::new();
+        let mut seen = HashSet::new();
+        let base = strip_last_char(first);
+        // 声笔字：单声母，或声母 + 任意 + 声母。
+        if length == 1
+            || (length == 3
+                && keys.chars().nth(1).is_some_and(|c| c.is_ascii_lowercase())
+                && keys.chars().nth(2).is_some_and(is_shengmu))
+        {
+            for stroke in ['e', 'i', 'u', 'o', 'a'] {
+                let code = format!("{last}{stroke}");
+                let Some(text) = shape_exact_text(table, &code) else {
+                    continue;
+                };
+                if text == first {
+                    continue;
+                }
+                let text = format!("{base}{text}");
+                if !seen.insert(text.clone()) {
+                    continue;
+                }
+                prompts.push(shape_prompt_candidate(text, stroke, keys));
+            }
+        }
+        // 数选：增强模式下查「输入 + 数字」。
+        if table.numeric_hints() && length <= 3 {
+            for digit in "2378914560".chars() {
+                let code = format!("{keys}{digit}");
+                let Some(text) = shape_exact_text(table, &code) else {
+                    continue;
+                };
+                if text == first || !seen.insert(text.clone()) {
+                    continue;
+                }
+                prompts.push(shape_prompt_candidate(text, digit, keys));
+            }
+        }
+        prompts
     }
 
     /// z 模式：`z` 后面是一段临时拼音，候选由普通拼音引擎出，再标上五笔反查码。

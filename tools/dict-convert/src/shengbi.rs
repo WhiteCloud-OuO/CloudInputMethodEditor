@@ -4,7 +4,7 @@
 //! 只保留 beta.1 需要的 `文字 / 编码 / 权重`：权重 0 写成 1，同一 `(文字, 编码)` 取最大权重，
 //! 源文件顺序作为同权重的排序依据；不套用 Rime encoder，词组直接用源文件里的编码。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use cloudime_core::shape::CodeAlphabet;
@@ -20,6 +20,9 @@ const SOURCES: [&str; 2] = ["sbfd.dict.yaml", "sbf.dict.yaml"];
 
 /// 输出文件名（方案目录里的码表）。
 pub const TABLE_FILE: &str = "table.tsv";
+
+/// 输出文件名（文字 → 其它编码，候选提示用）。
+pub const HINTS_FILE: &str = "hints.tsv";
 
 /// 一行码表。
 struct Row {
@@ -38,6 +41,7 @@ pub fn convert(
     let alphabet = CodeAlphabet::new(SHENGBI_ALPHABET).expect("声笔字符集写死在代码里，必须合法");
     let mut rows: Vec<Row> = Vec::new();
     let mut index: HashMap<(String, String), usize> = HashMap::new();
+    let mut hints: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut skipped = 0usize;
     let mut first_problem: Option<String> = None;
     let mut longest = 0usize;
@@ -45,8 +49,14 @@ pub fn convert(
     for name in SOURCES {
         let path = source_dir.join(name);
         let text = std::fs::read_to_string(&path)?;
-        let (file_rows, file_skipped, file_problem, file_longest) =
-            parse_file(&text, max_code_length, &alphabet, &mut index, &mut rows);
+        let (file_rows, file_skipped, file_problem, file_longest) = parse_file(
+            &text,
+            max_code_length,
+            &alphabet,
+            &mut index,
+            &mut rows,
+            &mut hints,
+        );
         info!(
             path = %path.display(),
             rows = file_rows,
@@ -99,11 +109,44 @@ pub fn convert(
         output.push('\n');
     }
     std::fs::write(&out, output)?;
+    write_hints(out_dir, &hints)?;
     info!(
         path = %out.display(),
         rows = rows.len(),
         skipped,
         "声笔飞单码表写出完成"
+    );
+    Ok(())
+}
+
+/// 写 `hints.tsv`：文字 → 它在词典里的所有编码（主码 / stem / 声声词 / 数选码）。
+fn write_hints(
+    out_dir: &Path,
+    hints: &BTreeMap<String, BTreeSet<String>>,
+) -> Result<(), ConvertError> {
+    let out = out_dir.join(HINTS_FILE);
+    let mut output = String::new();
+    output.push_str("# 声笔提示表：文字<TAB>码（空格分隔）\n");
+    output.push_str("# 用于在候选右侧提示缩减码 / 声声词；由词典的 code 与 stem 列聚合\n");
+    for (text, codes) in hints {
+        if codes.is_empty() {
+            continue;
+        }
+        output.push_str(text);
+        output.push('\t');
+        for (index, code) in codes.iter().enumerate() {
+            if index > 0 {
+                output.push(' ');
+            }
+            output.push_str(code);
+        }
+        output.push('\n');
+    }
+    std::fs::write(&out, output)?;
+    info!(
+        path = %out.display(),
+        entries = hints.len(),
+        "声笔提示表写出完成"
     );
     Ok(())
 }
@@ -115,6 +158,7 @@ fn parse_file(
     alphabet: &CodeAlphabet,
     index: &mut HashMap<(String, String), usize>,
     rows: &mut Vec<Row>,
+    hints: &mut BTreeMap<String, BTreeSet<String>>,
 ) -> (usize, usize, Option<String>, usize) {
     let mut skipped = 0usize;
     let mut first_problem = None;
@@ -169,6 +213,15 @@ fn parse_file(
         };
         let weight = weight.max(1);
         longest = longest.max(code.len());
+        let hints_for_text = hints.entry(text.to_owned()).or_default();
+        hints_for_text.insert(code.to_owned());
+        if let Some(stem) = fields.next().map(str::trim)
+            && !stem.is_empty()
+            && stem.len() <= max_code_length
+            && stem.chars().all(|c| alphabet.accepts(c))
+        {
+            hints_for_text.insert(stem.to_owned());
+        }
         let key = (text.to_owned(), code.to_owned());
         match index.get(&key).copied() {
             Some(position) => {
@@ -232,6 +285,15 @@ mod tests {
                 "b'a\t边缘\t1",
                 "b,a\t报纸\t1"
             ]
+        );
+        let hints = std::fs::read_to_string(out.join(HINTS_FILE)).unwrap();
+        let hints: Vec<&str> = hints
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .collect();
+        assert_eq!(
+            hints,
+            ["一\ty", "巴\tb'", "报纸\tb,a", "的\td", "边缘\tb'a"]
         );
         let _ = std::fs::remove_dir_all(&root);
     }

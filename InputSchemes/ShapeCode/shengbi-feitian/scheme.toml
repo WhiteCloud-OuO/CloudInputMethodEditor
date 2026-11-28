@@ -23,3 +23,7 @@ ExtendedAlways = true
 Reverse = "reverse.tsv"
 # 笔画反查表。
 Strokes = "strokes.tsv"
+# 候选提示表。
+Hints = "hints.tsv"
+# 增强模式：生成数选提示候选（2 3 7 8 9 / 1 4 5 6 0）。
+NumericHints = true

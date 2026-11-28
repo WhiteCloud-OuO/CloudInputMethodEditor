@@ -3,7 +3,7 @@
 //! 飞天的单字与飞码 / 飞单共用编码，最长 10 码；基础表保留 1–10 码，
 //! 4 码以上的扩展词表由 `shengbi-extended` 单独生成。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use cloudime_core::shape::CodeAlphabet;
@@ -16,6 +16,9 @@ pub const FEITIAN_ALPHABET: &str = "abcdefghijklmnopqrstuvwxyz0123456789;'";
 
 /// 输出文件名。
 pub const TABLE_FILE: &str = "table.tsv";
+
+/// 输出文件名（文字 → 其它编码，候选提示用）。
+pub const HINTS_FILE: &str = "hints.tsv";
 
 struct Row {
     text: String,
@@ -30,6 +33,7 @@ pub fn convert(source_dir: &Path, out_dir: &Path) -> Result<(), ConvertError> {
     let alphabet = CodeAlphabet::new(FEITIAN_ALPHABET).expect("飞天字符集写死必须合法");
     let mut rows: Vec<Row> = Vec::new();
     let mut index: HashMap<(String, String), usize> = HashMap::new();
+    let mut hints: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut skipped = 0usize;
     let mut first_problem = None;
     let mut longest = 0usize;
@@ -70,6 +74,15 @@ pub fn convert(source_dir: &Path, out_dir: &Path) -> Result<(), ConvertError> {
             .unwrap_or(1)
             .max(1);
         longest = longest.max(code.len());
+        let hints_for_text = hints.entry(word.to_owned()).or_default();
+        hints_for_text.insert(code.to_owned());
+        if let Some(stem) = fields.next().map(str::trim)
+            && !stem.is_empty()
+            && stem.len() <= 10
+            && stem.chars().all(|c| alphabet.accepts(c))
+        {
+            hints_for_text.insert(stem.to_owned());
+        }
         let key = (word.to_owned(), code.to_owned());
         match index.get(&key).copied() {
             Some(position) => {
@@ -125,7 +138,40 @@ pub fn convert(source_dir: &Path, out_dir: &Path) -> Result<(), ConvertError> {
         output.push('\n');
     }
     std::fs::write(&out, output)?;
+    write_hints(out_dir, &hints)?;
     info!(path = %out.display(), rows = rows.len(), skipped, "飞天基础表写出完成");
+    Ok(())
+}
+
+/// 写 `hints.tsv`：文字 → 它在词典里的所有编码（主码 / stem / 声声词 / 数选码）。
+fn write_hints(
+    out_dir: &Path,
+    hints: &BTreeMap<String, BTreeSet<String>>,
+) -> Result<(), ConvertError> {
+    let out = out_dir.join(HINTS_FILE);
+    let mut output = String::new();
+    output.push_str("# 声笔提示表：文字<TAB>码（空格分隔）\n");
+    output.push_str("# 用于在候选右侧提示缩减码 / 声声词；由词典的 code 与 stem 列聚合\n");
+    for (text, codes) in hints {
+        if codes.is_empty() {
+            continue;
+        }
+        output.push_str(text);
+        output.push('\t');
+        for (index, code) in codes.iter().enumerate() {
+            if index > 0 {
+                output.push(' ');
+            }
+            output.push_str(code);
+        }
+        output.push('\n');
+    }
+    std::fs::write(&out, output)?;
+    info!(
+        path = %out.display(),
+        entries = hints.len(),
+        "声笔提示表写出完成"
+    );
     Ok(())
 }
 
@@ -157,6 +203,12 @@ mod tests {
                 "abcdefghij\t长\t5"
             ]
         );
+        let hints = std::fs::read_to_string(out.join(HINTS_FILE)).unwrap();
+        let hints: Vec<&str> = hints
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .collect();
+        assert_eq!(hints, ["一\ty", "数选\tj3", "的\td", "长\tabcdefghij"]);
         let _ = std::fs::remove_dir_all(root);
     }
 }
