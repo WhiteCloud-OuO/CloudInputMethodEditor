@@ -2966,6 +2966,7 @@ fn parse_document(
         control_names: Vec::new(),
         instances: HashMap::new(),
         scroll_targets: Vec::new(),
+        animating: false,
     })
 }
 

@@ -97,6 +97,9 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 - 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`（不调按系统 DPI）；
 - 点击走 `AppEvent::RegionClicked(name)`；如果点击前 `value == false`，再派
   `AppEvent::RadioButtonChanged { name, group, value: true }`；
+- `value` 变化时填充圆在 **80ms** 内渐变：`false → true` 时半径从 0 长到（边框直径 - 6 物理像素）、
+  不透明度 0 → 255；`true → false` 时反向。`View::build` 得到的 `Document.animating` 为 true 时，
+  `cloud-ui` 壳每 16ms 重绘一帧，动画结束自动停；
 - 同组最多一个 `true` 由应用维护：收到 `RadioButtonChanged` 后把同组其他按钮置 false。点击已经选中的按钮不会重复派 changed。
 
 ## 主题

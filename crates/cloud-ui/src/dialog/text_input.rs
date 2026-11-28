@@ -254,6 +254,7 @@ fn build_layout(
             control_names: Vec::new(),
             instances: Default::default(),
             scroll_targets: Vec::new(),
+            animating: false,
             elements,
         },
         input,

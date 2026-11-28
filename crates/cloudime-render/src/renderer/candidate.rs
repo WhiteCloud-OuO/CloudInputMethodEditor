@@ -153,6 +153,7 @@ impl Renderer {
             control_names: Vec::new(),
             instances: Default::default(),
             scroll_targets: Vec::new(),
+            animating: false,
         };
         let mut rendered = self
             .render_document(&document, theme, scale, shadow, false)?
@@ -918,6 +919,7 @@ impl Renderer {
             control_names: Vec::new(),
             instances: Default::default(),
             scroll_targets: Vec::new(),
+            animating: false,
         };
         let mut rendered = self
             .render_document(&document, theme, scale, shadow, false)?
@@ -1223,6 +1225,7 @@ impl Renderer {
             control_names: Vec::new(),
             instances: Default::default(),
             scroll_targets: Vec::new(),
+            animating: false,
         };
         let mut rendered = self
             .render_document(&document, theme, scale, shadow, false)?

@@ -13,7 +13,9 @@
 //! let document = view.build(|text, slot, size| painter.measure_text(text, slot, size));
 //! ```
 
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use cloud_ui_core::{
     Align, Axis, Constraints, Edges, Justify, LayoutResult, LayoutSpec, Measure, Node, NodeId,
@@ -139,6 +141,68 @@ impl Default for RadioButtonStyle {
     }
 }
 
+/// 单选按钮填充圆的动画时长。
+const RADIO_ANIMATION: Duration = Duration::from_millis(80);
+
+/// 一个单选按钮的填充圆动画：`from` → `to`，0 = 空、1 = 满。
+struct RadioAnimation {
+    value: bool,
+    from: f32,
+    to: f32,
+    started: Instant,
+    running: bool,
+}
+
+thread_local! {
+    static RADIO_ANIMATIONS: RefCell<HashMap<String, RadioAnimation>> = RefCell::new(HashMap::new());
+    static RADIO_ANIMATING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// 算这个 radio 这一帧的填充进度（0–1），并推进 / 结束动画。
+fn radio_progress(name: &str, value: bool) -> f32 {
+    RADIO_ANIMATIONS.with(|animations| {
+        let mut animations = animations.borrow_mut();
+        let now = Instant::now();
+        let animation = animations
+            .entry(name.to_owned())
+            .or_insert_with(|| RadioAnimation {
+                value,
+                from: if value { 1.0 } else { 0.0 },
+                to: if value { 1.0 } else { 0.0 },
+                started: now,
+                running: false,
+            });
+        if animation.value != value {
+            animation.value = value;
+            animation.from = radio_current(animation, now);
+            animation.to = if value { 1.0 } else { 0.0 };
+            animation.started = now;
+            animation.running = true;
+        }
+        let progress = radio_current(animation, now);
+        if animation.running {
+            if progress == animation.to {
+                animation.running = false;
+            } else {
+                RADIO_ANIMATING.with(|flag| flag.set(true));
+            }
+        }
+        progress
+    })
+}
+
+fn radio_current(animation: &RadioAnimation, now: Instant) -> f32 {
+    if !animation.running {
+        return animation.to;
+    }
+    let elapsed = now.duration_since(animation.started).as_secs_f32();
+    let t = (elapsed / RADIO_ANIMATION.as_secs_f32()).min(1.0);
+    if t >= 1.0 {
+        return animation.to;
+    }
+    animation.from + (animation.to - animation.from) * t
+}
+
 /// 列 / 行容器的间距与内边距。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct StackStyle {
@@ -194,6 +258,7 @@ enum Widget {
     RadioButton {
         name: String,
         style: RadioButtonStyle,
+        progress: f32,
     },
     Panel {
         style: PanelStyle,
@@ -282,6 +347,7 @@ impl View {
         root.width = SizeSpec::Fixed(width.max(1.0));
         root.height = SizeSpec::Fixed(height.max(1.0));
         let tree = PageTree::new(root);
+        RADIO_ANIMATING.with(|flag| flag.set(false));
         Self {
             tree,
             widgets: HashMap::new(),
@@ -445,6 +511,8 @@ impl View {
     /// 一个单选按钮；`name` 会出现在 `AppEvent::RegionClicked` /
     /// [`AppEvent::RadioButtonChanged`](crate::AppEvent::RadioButtonChanged) 里。
     pub fn radio_button(&mut self, name: impl Into<String>, style: RadioButtonStyle) -> NodeId {
+        let name = name.into();
+        let progress = radio_progress(&name, style.value);
         let mut node = Node::new(NodeKind::Control);
         let size = style.diameter / self.scale;
         node.width = SizeSpec::Fixed(size);
@@ -452,8 +520,9 @@ impl View {
         self.push(
             node,
             Widget::RadioButton {
-                name: name.into(),
+                name,
                 style,
+                progress,
             },
         )
     }
@@ -522,6 +591,7 @@ impl View {
             );
         }
         self.pages = pages;
+        document.animating = RADIO_ANIMATING.with(Cell::get);
         document
     }
 
@@ -658,7 +728,11 @@ impl View {
                 style,
                 measure,
             ),
-            Some(Widget::RadioButton { name, style }) => add_radio_button(
+            Some(Widget::RadioButton {
+                name,
+                style,
+                progress,
+            }) => add_radio_button(
                 target.elements,
                 regions,
                 local,
@@ -666,6 +740,7 @@ impl View {
                 clip,
                 name,
                 style,
+                *progress,
                 self.scale,
             ),
             Some(Widget::ListBox {
@@ -996,6 +1071,7 @@ fn add_radio_button(
     clip: Option<Rect>,
     name: &str,
     style: &RadioButtonStyle,
+    progress: f32,
     scale: f32,
 ) {
     // `style.diameter` 是物理像素；这里换成点，边框固定 1 px、填充差固定 6 px。
@@ -1018,12 +1094,18 @@ fn add_radio_button(
         radius: (radius - border).max(0.0),
         color: style.back_color,
     });
-    if style.value {
+    if progress > 0.0 {
+        let alpha = (progress * 255.0).round().clamp(0.0, 255.0) as u8;
         elements.push(Element::Circle {
             cx,
             cy,
-            radius: ((diameter - fill_gap) / 2.0).max(0.0),
-            color: style.fore_color,
+            radius: (((diameter - fill_gap) / 2.0).max(0.0)) * progress,
+            color: Color::rgba(
+                style.fore_color.r,
+                style.fore_color.g,
+                style.fore_color.b,
+                alpha,
+            ),
         });
     }
     let shape = shift_shape(HitShape::Circle { cx, cy, radius }, drawn);
@@ -1268,6 +1350,71 @@ mod tests {
             "内圆 6 - 2/3 = 5.333 点：{radii:?}"
         );
         assert!(radii.contains(&4.0), "填充圆半径 4 点：{radii:?}");
+    }
+
+    #[test]
+    fn radio_button_animates_the_fill_between_false_and_true() {
+        let mut view = View::new(80.0, 80.0);
+        view.set_dpi(96);
+        view.radio_button("anim", RadioButtonStyle::default());
+        let idle = view.build(measure);
+        assert!(!idle.animating, "未选中不跑动画");
+
+        let mut view = View::new(80.0, 80.0);
+        view.set_dpi(96);
+        view.radio_button(
+            "anim",
+            RadioButtonStyle {
+                value: true,
+                ..RadioButtonStyle::default()
+            },
+        );
+        let start = view.build(measure);
+        assert!(start.animating, "false → true 已开始，80ms 内还要重绘");
+
+        std::thread::sleep(Duration::from_millis(120));
+        let mut view = View::new(80.0, 80.0);
+        view.set_dpi(96);
+        view.radio_button(
+            "anim",
+            RadioButtonStyle {
+                value: true,
+                ..RadioButtonStyle::default()
+            },
+        );
+        let done = view.build(measure);
+        assert!(!done.animating, "80ms 后动画结束");
+        let radii: Vec<f32> = done
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                Element::Circle { radius, .. } => Some(*radius),
+                _ => None,
+            })
+            .collect();
+        assert!(radii.contains(&6.0), "填充圆最终半径 6：{radii:?}");
+
+        // true → false：又开始一段收缩，完成后填充圆消失。
+        let mut view = View::new(80.0, 80.0);
+        view.set_dpi(96);
+        view.radio_button("anim", RadioButtonStyle::default());
+        let shrinking = view.build(measure);
+        assert!(shrinking.animating, "true → false 已开始");
+        std::thread::sleep(Duration::from_millis(120));
+        let mut view = View::new(80.0, 80.0);
+        view.set_dpi(96);
+        view.radio_button("anim", RadioButtonStyle::default());
+        let empty = view.build(measure);
+        assert!(!empty.animating, "收缩也应在 80ms 内结束");
+        assert_eq!(
+            empty
+                .elements
+                .iter()
+                .filter(|element| matches!(element, Element::Circle { .. }))
+                .count(),
+            2,
+            "收缩完成只剩边框两层"
+        );
     }
 
     /// 面板里的元素先画背景，再画子项。

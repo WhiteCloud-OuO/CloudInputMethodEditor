@@ -363,6 +363,7 @@ impl Renderer {
             control_names: Vec::new(),
             instances: Default::default(),
             scroll_targets: Vec::new(),
+            animating: false,
         };
         let highlight_index = highlight_element_index(&document, theme);
         set_highlight(
@@ -2542,6 +2543,7 @@ mod tests {
             control_names: Vec::new(),
             instances: Default::default(),
             scroll_targets: Vec::new(),
+            animating: false,
             elements: vec![
                 Element::Rect {
                     x: 0.0,
@@ -2618,6 +2620,7 @@ mod tests {
             control_names: Vec::new(),
             instances: Default::default(),
             scroll_targets: Vec::new(),
+            animating: false,
             elements: vec![
                 Element::Panel(Panel {
                     x: 0.0,
@@ -2724,6 +2727,7 @@ mod tests {
             control_names: Vec::new(),
             instances: Default::default(),
             scroll_targets: Vec::new(),
+            animating: false,
         };
         let rendered = renderer
             .render_document(&document, &Theme::new(), 1.0, None, false)
@@ -2784,6 +2788,7 @@ mod tests {
                 control_names: Vec::new(),
                 instances: Default::default(),
                 scroll_targets: Vec::new(),
+                animating: false,
                 elements: vec![Element::FlatSvgButton(button(state))],
             };
             renderer
@@ -2908,6 +2913,7 @@ mod tests {
             control_names: Vec::new(),
             instances: Default::default(),
             scroll_targets: Vec::new(),
+            animating: false,
             elements: vec![Element::ListBox(list)],
         };
         let rendered = renderer
@@ -2972,6 +2978,7 @@ mod tests {
             control_names: Vec::new(),
             instances: Default::default(),
             scroll_targets: Vec::new(),
+            animating: false,
             elements: vec![Element::FlatSvgButton(button)],
         };
         let rendered = renderer
@@ -3024,6 +3031,7 @@ mod tests {
             control_names: Vec::new(),
             instances: Default::default(),
             scroll_targets: Vec::new(),
+            animating: false,
             elements: vec![Element::Rect {
                 x: -10.0,
                 y: -10.0,

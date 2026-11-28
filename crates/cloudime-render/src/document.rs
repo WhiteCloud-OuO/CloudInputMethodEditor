@@ -55,6 +55,9 @@ pub struct Document {
     /// 窗口壳（`cloud_ui::app`）按下 / 拖动 / 滚轮时直接写句柄并重绘，
     /// 应用下一帧从 `ListBoxState` / `TextListState` 里读到的就是新偏移。
     pub scroll_targets: Vec<ScrollTarget>,
+
+    /// 这一帧之后还有动画没结束；窗口壳据此在 16ms 后安排下一帧。
+    pub animating: bool,
 }
 
 /// 一个子页面实例的上下文。
@@ -420,6 +423,7 @@ impl Document {
             control_names: Vec::new(),
             instances: HashMap::new(),
             scroll_targets: Vec::new(),
+            animating: false,
         }
     }
 
@@ -1859,6 +1863,7 @@ mod tests {
             ],
             instances: Default::default(),
             scroll_targets: Vec::new(),
+            animating: false,
         };
         assert!(document.update_static_content(
             "hint",
