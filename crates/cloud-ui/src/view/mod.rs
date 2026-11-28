@@ -322,8 +322,8 @@ pub struct View {
     /// 当前窗口的 DPI 缩放（96 = 1.0）；单选按钮的物理像素尺寸按它换算成点。
     scale: f32,
 
-    /// 本次构建里按 group 收集的单选按钮：`(index, value)`。
-    radio_groups: HashMap<String, Vec<(u64, bool)>>,
+    /// 本次构建里按 group 收集的单选按钮：`(index, value, node)`。
+    radio_groups: HashMap<String, Vec<(u64, bool, NodeId)>>,
 }
 
 /// 一次 emit 的目标容器。
@@ -521,26 +521,76 @@ impl View {
     pub fn radio_button(&mut self, name: impl Into<String>, style: RadioButtonStyle) -> NodeId {
         let name = name.into();
         let group = style.group.clone();
-        let entries = self.radio_groups.entry(group.clone()).or_default();
-        assert!(
-            !entries.iter().any(|(index, _)| *index == style.index),
-            "单选按钮 group `{group}` 里 index `{}` 重复",
-            style.index
-        );
-        entries.push((style.index, style.value));
-        let progress = radio_progress(&name, style.value);
+        if let Some(entries) = self.radio_groups.get(&group) {
+            assert!(
+                !entries.iter().any(|(index, _, _)| *index == style.index),
+                "单选按钮 group `{group}` 里 index `{}` 重复",
+                style.index
+            );
+        }
+        let index = style.index;
+        let value = style.value;
+        let progress = radio_progress(&name, value);
         let mut node = Node::new(NodeKind::Control);
         let size = style.diameter / self.scale;
         node.width = SizeSpec::Fixed(size);
         node.height = SizeSpec::Fixed(size);
-        self.push(
+        let id = self.push(
             node,
             Widget::RadioButton {
                 name,
                 style,
                 progress,
             },
-        )
+        );
+        self.radio_groups
+            .entry(group)
+            .or_default()
+            .push((index, value, id));
+        id
+    }
+
+    /// 把这个 group 里 `index` 的按钮设为 `true`，同组其他按钮设为 `false`。
+    ///
+    /// 状态有变化时更新填充圆动画（80ms）；找不到 group / index 返回 `false`。
+    pub fn radio_group_set_value(&mut self, group: &str, index: u64) -> bool {
+        let Some(entries) = self.radio_groups.get(group).cloned() else {
+            return false;
+        };
+        if !entries.iter().any(|(existing, _, _)| *existing == index) {
+            return false;
+        }
+        for (existing, _, _) in entries {
+            self.set_radio_value(group, existing, existing == index);
+        }
+        true
+    }
+
+    fn set_radio_value(&mut self, group: &str, index: u64, value: bool) {
+        let Some(entries) = self.radio_groups.get_mut(group) else {
+            return;
+        };
+        let Some((_, current, node)) = entries
+            .iter_mut()
+            .find(|(existing, _, _)| *existing == index)
+        else {
+            return;
+        };
+        if *current == value {
+            return;
+        }
+        *current = value;
+        let node = *node;
+        let Some(Widget::RadioButton {
+            name,
+            style,
+            progress,
+        }) = self.widgets.get_mut(&node)
+        else {
+            return;
+        };
+        style.value = value;
+        *progress = radio_progress(name, value);
     }
 
     /// 这个 group 里 `value == true` 的单选按钮序号；全为 false 返回 -1。
@@ -552,8 +602,8 @@ impl View {
             .and_then(|entries| {
                 entries
                     .iter()
-                    .find(|(_, value)| *value)
-                    .map(|(index, _)| *index as i64)
+                    .find(|(_, value, _)| *value)
+                    .map(|(index, _, _)| *index as i64)
             })
             .unwrap_or(-1)
     }
@@ -1529,6 +1579,57 @@ mod tests {
             },
         );
         assert_eq!(view.radio_group_value("empty"), -1);
+    }
+
+    #[test]
+    fn radio_group_set_value_selects_and_starts_animation() {
+        let mut view = View::new(120.0, 80.0);
+        view.set_dpi(96);
+        view.radio_button(
+            "set-a",
+            RadioButtonStyle {
+                group: "set".to_owned(),
+                index: 0,
+                ..RadioButtonStyle::default()
+            },
+        );
+        view.radio_button(
+            "set-b",
+            RadioButtonStyle {
+                group: "set".to_owned(),
+                index: 1,
+                ..RadioButtonStyle::default()
+            },
+        );
+        assert_eq!(view.radio_group_value("set"), -1);
+        assert!(view.radio_group_set_value("set", 1));
+        assert_eq!(view.radio_group_value("set"), 1);
+        let document = view.build(measure);
+        assert!(document.animating, "false → true 启动动画");
+
+        let mut view = View::new(120.0, 80.0);
+        view.set_dpi(96);
+        view.radio_button(
+            "set2-a",
+            RadioButtonStyle {
+                group: "set2".to_owned(),
+                index: 0,
+                value: true,
+                ..RadioButtonStyle::default()
+            },
+        );
+        view.radio_button(
+            "set2-b",
+            RadioButtonStyle {
+                group: "set2".to_owned(),
+                index: 1,
+                ..RadioButtonStyle::default()
+            },
+        );
+        assert!(view.radio_group_set_value("set2", 0));
+        let document = view.build(measure);
+        assert!(!document.animating, "已经是 true，不重复动画");
+        assert!(!view.radio_group_set_value("没有这一组", 0));
     }
 
     #[test]
