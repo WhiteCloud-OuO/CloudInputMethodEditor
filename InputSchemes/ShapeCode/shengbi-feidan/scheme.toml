@@ -18,3 +18,5 @@ PinyinVModeShortcuts = true
 Immediate = [2, 3, 4]
 # 大写第二 / 第三码用的 4 码前缀表（由 dict-convert shengbi-extended 生成）。
 Extended = "extended.tsv"
+# a 拼音反查的码 + 部首表（由 dict-convert shengbi-reverse 生成）。
+Reverse = "reverse.tsv"

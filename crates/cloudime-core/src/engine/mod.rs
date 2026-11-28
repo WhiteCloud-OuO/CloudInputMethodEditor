@@ -115,6 +115,9 @@ pub struct Engine {
     /// 形码方案的可选 4 码前缀表（飞单大写词）；`None` = 没有 extended。
     shape_extended: Option<crate::shape::ExtendedTable>,
 
+    /// 声笔反查表（`a` 拼音反查）；`None` = 没有反查。
+    shape_reverse: Option<crate::shape::ReverseTable>,
+
     /// 非全拼用 `Ctrl+Alt+V` 显式进入 v 模式时置位：这时 `v` 按表达式前缀解释，
     /// 不受双键拼音的「v 是按键」规则影响；退出组句时清零。
     forced_expression: bool,
@@ -424,6 +427,7 @@ impl Engine {
             shuangpin: None,
             shape: None,
             shape_extended: None,
+            shape_reverse: None,
             forced_expression: false,
             auxiliary_codes: None,
             auxiliary_mode: crate::auxiliary::AuxiliaryMode::PerChar,

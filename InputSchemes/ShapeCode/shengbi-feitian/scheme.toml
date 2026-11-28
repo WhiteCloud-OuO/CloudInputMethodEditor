@@ -19,3 +19,5 @@ Delayed = 42
 # 4 码词组：总是查 extended，按大写位置过滤词长。
 Extended = "extended.tsv"
 ExtendedAlways = true
+# a 拼音反查的码 + 部首表。
+Reverse = "reverse.tsv"

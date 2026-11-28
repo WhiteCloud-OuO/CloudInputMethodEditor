@@ -169,13 +169,14 @@ impl Router {
         self.engine
             .set_shuangpin_mixture_input(cloudime_platform::input_schemes::mixture_input());
         // 形码输入：换配置时一并重挂码表（切走就把表清掉）
-        if let Some((table, extended)) = (config.input.input_schemes
+        if let Some((table, extended, reverse)) = (config.input.input_schemes
             == cloudime_platform::InputScheme::ShapeCode)
             .then(cloudime_platform::input_schemes::current_shape_table_and_extended)
             .flatten()
         {
             self.engine.set_shape(Some(table));
             self.engine.set_shape_extended(extended);
+            self.engine.set_shape_reverse(reverse);
         } else {
             self.engine.set_shape(None);
         }

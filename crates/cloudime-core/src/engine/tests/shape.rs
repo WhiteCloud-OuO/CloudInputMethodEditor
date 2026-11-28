@@ -183,6 +183,21 @@ fn shengbi_uppercase_codes_use_the_extended_table() {
 }
 
 #[test]
+fn shengbi_a_pinyin_reverse_lookup_adds_code_and_radical() {
+    let mut engine = Engine::new(Dictionary::parse("防\tfang\t100\n房\tfang\t90\n").unwrap());
+    engine.set_shape(Some(crate::shape::Table::parse("d\t的\t10\n", 10).0));
+    let (reverse, problems) = crate::shape::ReverseTable::parse("防\tfaio\t阝\n房\tfoae\t户\n");
+    assert!(problems.is_empty(), "{problems:?}");
+    engine.set_shape_reverse(Some(reverse));
+
+    engine.set_input("afang");
+    let items = engine.query().unwrap().candidates.items;
+    assert_eq!(items[0].text, "防");
+    assert_eq!(items[0].reading.as_deref(), Some("faio [阝]"));
+    assert_eq!(items[1].reading.as_deref(), Some("foae [户]"));
+}
+
+#[test]
 fn typing_a_prefix_lists_its_candidates_by_weight() {
     let mut engine = shape_engine();
     engine.set_input("a");

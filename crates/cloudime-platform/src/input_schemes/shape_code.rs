@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use cloudime_core::shape::{
-    CodeAlphabet, DEFAULT_CODE_ALPHABET, ExtendedTable, Table, TableOptions,
+    CodeAlphabet, DEFAULT_CODE_ALPHABET, ExtendedTable, ReverseTable, Table, TableOptions,
 };
 
 use super::key_map::KEYBOARD_ROWS;
@@ -163,6 +163,9 @@ pub struct ShapeScheme {
 
     /// 飞单大写词用的 4 码前缀表；没有就是 `None`。
     pub extended: Option<ExtendedTable>,
+
+    /// 声笔反查表（`a` 拼音反查的码 + 部首）；没有就是 `None`。
+    pub reverse: Option<ReverseTable>,
 }
 
 /// 读方案失败的原因。
@@ -407,6 +410,48 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
         }
         None => None,
     };
+    let reverse_name = section(&root, "Top")
+        .ok()
+        .and_then(|top| optional(top, "Reverse"))
+        .filter(|value| !value.trim().is_empty());
+    let reverse = match reverse_name {
+        Some(name) => {
+            let path = dir.join(name.trim());
+            match std::fs::read_to_string(&path) {
+                Ok(source) => {
+                    let (table, problems) = ReverseTable::parse(&source);
+                    if !problems.is_empty() {
+                        tracing::warn!(
+                            path = %path.display(),
+                            skipped = problems.len(),
+                            first = %problems[0],
+                            "反查表有格式不对的行，已跳过"
+                        );
+                    }
+                    if table.is_empty() {
+                        tracing::warn!(path = %path.display(), "反查表是空的");
+                        None
+                    } else {
+                        tracing::info!(
+                            path = %path.display(),
+                            rows = table.len(),
+                            "声笔反查表已加载"
+                        );
+                        Some(table)
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    tracing::warn!(path = %path.display(), "反查表不存在，a 反查不可用");
+                    None
+                }
+                Err(error) => {
+                    tracing::warn!(%error, path = %path.display(), "反查表读不出来");
+                    None
+                }
+            }
+        }
+        None => None,
+    };
     Ok(ShapeScheme {
         name,
         version,
@@ -418,6 +463,7 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
         options,
         table,
         extended,
+        reverse,
     })
 }
 
@@ -789,18 +835,20 @@ pub fn current_extended() -> Option<ExtendedTable> {
     current()?.extended
 }
 
-/// **当前方案**的码表 + extended：启动 / 热加载一次读完，避免把方案读两遍。
-pub fn current_table_and_extended() -> Option<(Table, Option<ExtendedTable>)> {
+/// **当前方案**的码表 + extended + 反查表：启动 / 热加载一次读完，避免把方案读两遍。
+pub fn current_table_and_extended() -> Option<(Table, Option<ExtendedTable>, Option<ReverseTable>)>
+{
     let scheme = current()?;
     tracing::info!(
         name = %scheme.name,
         version = %scheme.version,
         rows = scheme.table.len(),
         extended = scheme.extended.as_ref().map_or(0, ExtendedTable::len),
+        reverse = scheme.reverse.as_ref().map_or(0, ReverseTable::len),
         path = %scheme.table_path.display(),
         "形码方案已加载"
     );
-    Some((scheme.table, scheme.extended))
+    Some((scheme.table, scheme.extended, scheme.reverse))
 }
 
 /// 读方案目录 `use_input_scheme.cfg` 里的形码开关；没写就是 [`ShapeOptions::default`]。
@@ -1164,6 +1212,8 @@ mod tests {
         let extended = scheme.extended.as_ref().expect("extended.tsv 应随方案加载");
         assert_eq!(extended.len(), 1_066_637);
         assert_eq!(scheme.table.candidates("d", 10)[0].text.as_ref(), "的");
+        let reverse = scheme.reverse.as_ref().expect("reverse.tsv 应随方案加载");
+        assert_eq!(reverse.len(), 21_143);
     }
 
     #[test]
@@ -1195,6 +1245,8 @@ mod tests {
             "边缘",
             "符号编码能查到"
         );
+        let reverse = scheme.reverse.as_ref().expect("reverse.tsv 应随方案加载");
+        assert_eq!(reverse.len(), 21_143);
     }
 
     #[test]

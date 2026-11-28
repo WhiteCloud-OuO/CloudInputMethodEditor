@@ -493,6 +493,14 @@ impl Engine {
         // u 模式例外：`u` 在形码里是字根键，这一串要按拼音查。
         if !self.forced_expression
             && !self.panel_mode
+            && self.shape_reverse.is_some()
+            && let Some(body) = keys.strip_prefix('a')
+            && !body.is_empty()
+        {
+            return self.query_shape_reverse(body, rest, start);
+        }
+        if !self.forced_expression
+            && !self.panel_mode
             && let Some(table) = &self.shape
         {
             return self.query_shape(table, keys, &self.composition.typed_scope());
@@ -515,6 +523,40 @@ impl Engine {
     ///
     /// 拼音行里的 `z` 通配显示成 `*`（`fc*s`）；一个候选都没有时返回
     /// [`ParseError::NoSegmentation`]，壳按「切不动的串」原样画预编辑。
+    /// 声笔 `a` 拼音反查：`afang` 按 `fang` 走普通拼音查询，给中文候选标注声笔码与部首。
+    fn query_shape_reverse(
+        &self,
+        body: &str,
+        rest: String,
+        start: Instant,
+    ) -> Result<Query, ParseError> {
+        let mut query = self.query_reading(body, None, rest, start, false, false)?;
+        let Some(reverse) = self.shape_reverse.as_ref() else {
+            return Err(ParseError::NoSegmentation);
+        };
+        query.candidates.items.retain(|candidate| {
+            matches!(
+                candidate.kind,
+                CandidateKind::Chinese | CandidateKind::Sentence
+            )
+        });
+        for candidate in &mut query.candidates.items {
+            if let Some(entry) = reverse.get(&candidate.text) {
+                candidate.reading = Some(match &entry.radical {
+                    Some(radical) => format!("{} [{}]", entry.code, radical),
+                    None => entry.code.to_string(),
+                });
+            }
+        }
+        if query.candidates.items.is_empty() {
+            return Err(ParseError::NoSegmentation);
+        }
+        query.text = body.to_owned();
+        query.cursor = body.chars().count();
+        query.typed_display = Some(body.to_owned());
+        Ok(query)
+    }
+
     fn query_shape(
         &self,
         table: &crate::shape::Table,

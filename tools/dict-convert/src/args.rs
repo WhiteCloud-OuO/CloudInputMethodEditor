@@ -126,6 +126,17 @@ pub enum Command {
         out: PathBuf,
     },
 
+    /// 声笔反查：读 sbfc.dict.yaml + radicals.txt，写 reverse.tsv
+    ShengbiReverse {
+        /// sbsrf 目录（含 sbfc.dict.yaml 与 lua/sbxlm/radicals.txt）
+        #[arg(long)]
+        source: PathBuf,
+
+        /// 方案目录（写出 reverse.tsv）
+        #[arg(long)]
+        out: PathBuf,
+    },
+
     /// 纯文本语料（每行一段）→ lm-unigram.tsv + lm-bigram.tsv：按词库分词后统计词级一元 / 二元计数
     Bigram {
         /// 语料文件（UTF-8 纯文本，简体）
