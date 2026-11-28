@@ -342,6 +342,7 @@ pub(crate) fn write_word_bank(
             ("license", metadata.license.clone()),
             ("attribution", metadata.attribution.clone()),
             ("source", metadata.source.clone()),
+            ("version", metadata.version.clone()),
             ("entries", total.to_string()),
         ] {
             insert.execute(params![key, value])?;
@@ -560,6 +561,7 @@ fn read_metadata(connection: &Connection) -> Result<Metadata, DictionaryError> {
             "license" => metadata.license = value,
             "attribution" => metadata.attribution = value,
             "source" => metadata.source = value,
+            "version" => metadata.version = value,
             "entries" => metadata.entries = value.parse().unwrap_or_default(),
             _ => {}
         }
