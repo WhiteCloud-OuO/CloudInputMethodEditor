@@ -217,6 +217,10 @@ powershell -ExecutionPolicy Bypass -File build-installer.ps1 -SkipPack          
 `cloudime.iss` 的源目录与输出目录可用 `/DRepo` / `/DOutputDir` 覆盖（缺省仍是仓库根与 `target\installer`），
 所以这个脚本能指到暂存目录而不动仓库里的原始文件。
 
+`cloudime.iss` 强制安装 `assets\lexicon\WANXIANG.md` 与 `assets\lexicon\LICENSE-CC-BY-4.0.txt`（中文词库的
+作者署名与 CC BY 4.0 协议全文，装到 `{app}\WordBank\`）；`build-installer.ps1` 铺 stage 时必须把这两份也拷进去，
+缺了 ISCC 会直接报错，不会再静默跳过。
+
 找 `ISCC.exe` 的顺序：`CLOUDIME_ISCC` 环境变量 → `C:\Program Files[ (x86)]\Inno Setup 7` → PATH 上的 `iscc.exe`
 → `C:\Program Files[ (x86)]\Inno Setup 6`。装在别的盘（如 `D:\Program Files\Inno Setup 7`）时把它加进 PATH 即可，
 PATH 里有多份时用 `CLOUDIME_ISCC` 指定要用那份；只改了环境变量的话要开个新终端才看得到。
