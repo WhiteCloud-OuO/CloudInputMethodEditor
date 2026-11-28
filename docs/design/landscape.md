@@ -65,6 +65,6 @@
 | 含章模型 | 青简训练的含章·通变 / 知微，GPL-3.0-or-later；说明见 `Models/README.md`，GPL 全文随包（根 `LICENSE`） |
 | 知意模型 | 东南大学张厂，Apache-2.0；`Models/laya-zhen-long-l12-int8g/LICENSE` 随包 |
 | 组字数据 | BabelStone IDS（Andrew West，事实数据，上游声明可自由使用）；说明见 `assets/ids/README.md` |
-| 取名 / 辅助码 / 车牌 | 用户提供，**来源与许可待确认**；正式发版前需确认授权或替换，见各自 README |
+| 取名 / 辅助码 / 车牌 | 取名表与车牌表由云朵项目本地生成，无需第三方许可；两张首右辅助码表来自首道双拼（专有许可，仅限本机使用、禁止再分发，未取得书面授权前不随包） |
 
 各许可证原文在 `assets/` 对应目录下。雾凇拼音（GPL）已彻底移除，不要再引入。
