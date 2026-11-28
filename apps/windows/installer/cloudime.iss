@@ -184,12 +184,13 @@ Source: "{#Repo}\Models\README.md"; DestDir: "{app}\Models"; Flags: ignoreversio
 Source: "{#Repo}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Repo}\assets\ids\README.md"; DestDir: "{app}\data\generated"; DestName: "IDS.md"; Flags: ignoreversion
 Source: "{#Repo}\assets\names\README.md"; DestDir: "{app}\data\names"; Flags: ignoreversion
+; 首右辅助码表来自首道双拼，上游专有许可禁止再分发；未取得作者书面授权前只装说明，不装 *.tsv。
 Source: "{#Repo}\assets\auxiliary\README.md"; DestDir: "{app}\assets\auxiliary"; Flags: ignoreversion
 Source: "{#Repo}\assets\plates\README.md"; DestDir: "{app}\data\generated"; DestName: "PLATES.md"; Flags: ignoreversion
 Source: "{#Repo}\assets\sample\dict.tsv";        DestDir: "{app}\assets\sample"; Flags: ignoreversion
 ; 随包辅助码表（双键拼音）：程序首次运行会把它们**播种**到用户可写的
 ; {app}\InputSchemes\DoubleKeysPinyin\AuxiliaryCodes\（同名已有就不动），设置页的「辅助码方案」下拉里就能选到。
-Source: "{#Repo}\assets\auxiliary\*.tsv";        DestDir: "{app}\assets\auxiliary"; Flags: ignoreversion
+; 首道双拼的两张首右码表是专有许可、禁止再分发，未取得作者书面授权前不装 *.tsv。
 ; 形码方案（五笔 86）：码表 / 一级简码 / 字根字体随版本更新；use_input_scheme.cfg 只在没有时铺一份（保住用户选项）。
 ; 单字与旧短语取自极点五笔社区词库（KyleBing/rime-wubi86-jidian，MIT）；新增 2–4 字短语取自万象拼音（CC BY 4.0）。
 ; NOTICE.md、LICENSE-wubi86-jidian.txt 与 LICENSE-CC-BY-4.0.txt 必须跟 table.tsv 同目录分发。
