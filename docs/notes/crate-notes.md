@@ -151,8 +151,8 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 （命中的那条完整编码）—— 上屏走 `consumed_by` 的纯形码分支：直接吃掉整个作用域（声笔码里的 `'` / 标点
 不能交给拼音的 `align` 按分隔符切）。
 `Engine::expression_mode` 见到形码表返回 `false`（`v` / `u` / `i` 只是编码键）；`push` 里 Shift 敲的大写
-和双键拼音一样按小写进缓冲区（`push_shifted`），拼音行按原样显示。形码候选目前只按静态权重排，
-`Learner` 的用户权重没接进排序。`shape_code.rs`（platform）读 `InputSchemes\ShapeCode\`：
+和双键拼音一样按小写进缓冲区（`push_shifted`），拼音行按原样显示。形码候选只按静态权重排；
+**形码用户词**（beta.2.2b-c，2026-11-28）单独插在静态候选之前（见下文）。`shape_code.rs`（platform）读 `InputSchemes\ShapeCode\`：
 一个子目录一个方案（必须有 `scheme.toml`），`scheme.toml` 的 `[Info] Name / Version / Author` 与
 `[Shape] Table / MaxCodeLength / CodeAlphabet / ZModes / Wildcard / DigitsAsCode / NamePlate / PinyinVModeShortcuts`
 （节名 / 键名大小写不敏感，`Name` / `Version` 必填，`Table` 缺省 `table.tsv`、`MaxCodeLength` 1–10 缺省 4）；
@@ -185,7 +185,15 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 `a-z 0-9 ; '`；`extended.tsv` 是 `sbft.extended.dict.yaml` 的 4 码前缀（1,066,637 条，21.39 MB）。
 `[Top] Delayed = 42` 启用 42 延迟顶（`shape_delayed_top`：3 码 `s x s` + 第 4 码顶前 2 码，留下第 3、4 码）；
 `ExtendedAlways = true` 让 4 码查询总是包含 extended；`sssS` 第四码大写保留 4 字词、`ssSs` 第三码大写保留 5 字及以上。
-过滤强度、动态笔画筛选、数选提示、用户词、组合变换未做；`a` 反查与部首标注已做。
+过滤强度、动态笔画筛选、数选提示、组合变换未做；`a` 反查与部首标注已做。
+**形码用户词（2.2b-c）**：`Engine::query_shape` 把上次形码查询的编码存进 `shape_keys`（`query_inner` 开头清空，
+只有纯编码查询设置，z 模式 / 拼音反查 / 笔画反查都不设）；`commit_with` 看到中文候选是 2 字及以上、
+且候选的第一个「音节」（完整编码）以 `shape_keys` 开头时，调 `Learner::learn_shape_word`。
+`ShapeWordList`（`shape/words.rs`）存「编码 → 文字 + 权重」，`candidates(prefix)` 按编码前缀给用户词，
+`query_shape` 把它们插在码表 / extended 候选之前；重复选同一个词每次 `LEARN_STEP = 100` 涨权重，
+单字不记。`FrequencyLearner` 落盘 `user-shape-words.tsv`（与词频文件同目录，`编码\t文字\t权重`），
+`forget` 删候选时连用户词一起删；`MutedLearner` 转发 `learn_shape_word` / `shape_words`，
+私密输入与关掉学习时照旧不写。
 **声笔反查（2.2b-a）**：`a` + 拼音在 `query_inner` 里先于 `query_shape` 走 `query_shape_reverse`，用普通拼音查询，
 再把 `reverse.tsv`（`sbfc` 4 码 + `radicals.txt` 部首，21,143 条）注到 `Candidate.reading`（`faio [阝]`）；
 `Engine::shape_reverse` 由 `ShapeScheme.reverse` 装配。`a` 前缀不显示在拼音行，选中整段吃掉。
