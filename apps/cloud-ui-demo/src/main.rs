@@ -309,7 +309,7 @@ impl Application for Demo {
                     row.radio_button(format!("radio-{index}"), style);
                     row.label(*label, theme.label());
                 }
-                let selected = row.radio_group_value("demo");
+                let selected = row.radio_group_get_value("demo");
                 row.label(format!("true 序号：{selected}"), theme.muted());
                 row.label(
                     self.radio_event.as_deref().map_or_else(
@@ -329,7 +329,7 @@ impl Application for Demo {
                     row.radio_button(format!("radio2-{index}"), style);
                     row.label(*label, theme.label());
                 }
-                let selected = row.radio_group_value("demo2");
+                let selected = row.radio_group_get_value("demo2");
                 row.label(format!("true 序号：{selected}"), theme.muted());
                 row.label(
                     self.radio_event2.as_deref().map_or_else(

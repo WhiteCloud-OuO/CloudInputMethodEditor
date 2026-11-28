@@ -116,7 +116,7 @@ pub struct RadioButtonStyle {
     /// 分组名；同一组里互斥。
     pub group: String,
 
-    /// 序号：同一个 `group` 里必须唯一；`View::radio_group_value` 返回选中的那个。
+    /// 序号：同一个 `group` 里必须唯一；`View::radio_group_get_value` 返回选中的那个。
     pub index: u64,
 
     /// 当前是否选中；`true` 时画内部填充圆。
@@ -596,7 +596,7 @@ impl View {
     /// 这个 group 里 `value == true` 的单选按钮序号；全为 false 返回 -1。
     ///
     /// 要在这一组的按钮都加进 `View` 之后调用（构建顺序靠前的按钮看不到后面还没加的）。
-    pub fn radio_group_value(&self, group: &str) -> i64 {
+    pub fn radio_group_get_value(&self, group: &str) -> i64 {
         self.radio_groups
             .get(group)
             .and_then(|entries| {
@@ -1545,7 +1545,7 @@ mod tests {
     }
 
     #[test]
-    fn radio_group_value_returns_the_selected_index_or_minus_one() {
+    fn radio_group_get_value_returns_the_selected_index_or_minus_one() {
         let mut view = View::new(160.0, 80.0);
         view.set_dpi(96);
         view.radio_button(
@@ -1565,8 +1565,8 @@ mod tests {
                 ..RadioButtonStyle::default()
             },
         );
-        assert_eq!(view.radio_group_value("g"), 20);
-        assert_eq!(view.radio_group_value("没有这一组"), -1);
+        assert_eq!(view.radio_group_get_value("g"), 20);
+        assert_eq!(view.radio_group_get_value("没有这一组"), -1);
 
         let mut view = View::new(80.0, 80.0);
         view.set_dpi(96);
@@ -1578,7 +1578,7 @@ mod tests {
                 ..RadioButtonStyle::default()
             },
         );
-        assert_eq!(view.radio_group_value("empty"), -1);
+        assert_eq!(view.radio_group_get_value("empty"), -1);
     }
 
     #[test]
@@ -1601,9 +1601,9 @@ mod tests {
                 ..RadioButtonStyle::default()
             },
         );
-        assert_eq!(view.radio_group_value("set"), -1);
+        assert_eq!(view.radio_group_get_value("set"), -1);
         assert!(view.radio_group_set_value("set", 1));
-        assert_eq!(view.radio_group_value("set"), 1);
+        assert_eq!(view.radio_group_get_value("set"), 1);
         let document = view.build(measure);
         assert!(document.animating, "false → true 启动动画");
 

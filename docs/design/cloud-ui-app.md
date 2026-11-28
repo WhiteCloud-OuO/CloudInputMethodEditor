@@ -101,8 +101,8 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
   不透明度 0 → 255；`true → false` 时反向。`View::build` 得到的 `Document.animating` 为 true 时，
   `cloud-ui` 壳每 16ms 重绘一帧，动画结束自动停；
 - 同组最多一个 `true` 由应用维护：收到 `RadioButtonChanged` 后把同组其他按钮置 false。点击已经选中的按钮不会重复派 changed。
-- `View::radio_group_value(group) -> i64` 返回这个 group 里 `value == true` 的 `index`；全为 false 返回 `-1`。
-  同一个 group 里 `index` 重复时 `radio_button` 直接 panic；调用 `radio_group_value` 要在这一组按钮都加进 `View` 之后。
+- `View::radio_group_get_value(group) -> i64` 返回这个 group 里 `value == true` 的 `index`；全为 false 返回 `-1`。
+  同一个 group 里 `index` 重复时 `radio_button` 直接 panic；调用 `radio_group_get_value` 要在这一组按钮都加进 `View` 之后。
 - `View::radio_group_set_value(group, index) -> bool` 把这个 group 里 `index` 的按钮设为 `true`、同组其他设为 `false`；
   状态变化时触发 80ms 动画。找不到 group / index 返回 `false`。
 
