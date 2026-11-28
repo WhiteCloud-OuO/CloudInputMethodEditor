@@ -150,7 +150,7 @@ impl Theme {
             value: false,
             fore_color: self.accent,
             back_color: self.surface_alt,
-            diameter: 28.0,
+            diameter: 18.0,
         }
     }
 

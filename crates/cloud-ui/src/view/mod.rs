@@ -134,7 +134,7 @@ impl Default for RadioButtonStyle {
             value: false,
             fore_color: Color::rgb(48, 108, 220),
             back_color: Color::rgb(32, 32, 40),
-            diameter: 28.0,
+            diameter: 18.0,
         }
     }
 }
@@ -967,7 +967,9 @@ fn add_radio_button(
     let cx = rect.x + radius;
     let cy = rect.y + radius;
     const BORDER: f32 = 2.0;
-    // 外圈是边框色，内圈是区域底色；选中时再叠一个比边框直径小 4 点的填充圆。
+    // 填充圆与边框直径的固定差值（点）；不随 diameter 比例缩放。
+    const FILL_GAP: f32 = 6.0;
+    // 外圈是边框色，内圈是区域底色；选中时再叠一个比边框直径小 6 点的填充圆。
     elements.push(Element::Circle {
         cx,
         cy,
@@ -984,7 +986,7 @@ fn add_radio_button(
         elements.push(Element::Circle {
             cx,
             cy,
-            radius: ((diameter - 4.0) / 2.0).max(0.0),
+            radius: ((diameter - FILL_GAP) / 2.0).max(0.0),
             color: style.fore_color,
         });
     }
@@ -1168,6 +1170,20 @@ mod tests {
             .filter(|element| matches!(element, Element::Circle { .. }))
             .count();
         assert_eq!(circles, 5, "未选中 2 个圆，选中再加 1 个填充圆");
+        let radii: Vec<f32> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                Element::Circle { radius, .. } => Some(*radius),
+                _ => None,
+            })
+            .collect();
+        assert!(radii.contains(&9.0), "外圆半径 18 / 2 = 9：{radii:?}");
+        assert!(radii.contains(&7.0), "内圆半径 9 - 2 = 7：{radii:?}");
+        assert!(
+            radii.contains(&6.0),
+            "填充圆直径 18 - 6 = 12，半径 6：{radii:?}"
+        );
         assert_eq!(document.regions.len(), 2);
         assert_eq!(document.regions[0].name, "off");
         assert!(
