@@ -155,7 +155,7 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 `Learner` 的用户权重没接进排序。`shape_code.rs`（platform）读 `InputSchemes\ShapeCode\`：
 一个子目录一个方案（必须有 `scheme.toml`），`scheme.toml` 的 `[Info] Name / Version / Author` 与
 `[Shape] Table / MaxCodeLength / CodeAlphabet / ZModes / Wildcard / DigitsAsCode / NamePlate / PinyinVModeShortcuts`
-（节名 / 键名大小写不敏感，`Name` / `Version` 必填，`Table` 缺省 `table.tsv`、`MaxCodeLength` 1–8 缺省 4）；
+（节名 / 键名大小写不敏感，`Name` / `Version` 必填，`Table` 缺省 `table.tsv`、`MaxCodeLength` 1–10 缺省 4）；
 `use_input_scheme.cfg` 的 `scheme` 指子目录名，指不到就取目录名升序第一个可用方案并重建该行
 （`resolve_current` / `write_current`，别的行原样保留）。`current_table()` 把码表交给 Server / CLI 的 `Engine::set_shape`。
 `candidates(pattern, limit)` 里的 `*` 是**一位通配**（纯五笔把敲的 `z` 换成 `*`，`fc*s` 命中 `fccs` / `fcis`；
@@ -181,6 +181,11 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 其余是 `aeuio`。**大写词（2.1b）**：`[Top] Extended = "extended.tsv"` 由 `dict-convert shengbi-extended` 从
 `sbfm.extended.dict.yaml` 取前 4 码生成（1,066,641 条，19.32 MB），`ExtendedTable` 用文字 arena + `code4` 范围索引；
 大写第二码保留 4 字及以上，大写第三码保留 2–3 字，候选排在前缀候选之前。延迟顶、标点 / 数字顶未做。
+**声笔飞天**（beta.2.2a，2026-11-28）：`shengbi-feitian` 基础表 44,922 条、1–10 码，字符集
+`a-z 0-9 ; '`；`extended.tsv` 是 `sbft.extended.dict.yaml` 的 4 码前缀（1,066,637 条，21.39 MB）。
+`[Top] Delayed = 42` 启用 42 延迟顶（`shape_delayed_top`：3 码 `s x s` + 第 4 码顶前 2 码，留下第 3、4 码）；
+`ExtendedAlways = true` 让 4 码查询总是包含 extended；`sssS` 第四码大写保留 4 字词、`ssSs` 第三码大写保留 5 字及以上。
+过滤强度、动态笔画筛选、数选提示、反查 / 提示 / 部首 / 简繁 / 用户词未做。
 形码目录 `.cfg` 的用户级开关由 `ShapeOptions`（`read_options` / `set_option` / `current_options`）读写：
 `mixture_input`（英文混输，缺省关）、`unique_commit`（四码唯一自动上屏，缺省开）、
 `fifth_key_commit`（第五码顶字，缺省开）。`ShapeCapabilities` 读 `scheme.toml` 的 `[Options]`
@@ -2296,6 +2301,10 @@ DLL 不读文件、不查 mtime。`SessionOpened` 只回过协议版本对得上
 - `shengbi-feidan`：读 `sbsrf` 的 `sbfd.dict.yaml` + `sbf.dict.yaml` → `InputSchemes/ShapeCode/shengbi-feidan/table.tsv`。
   YAML 头到 `...` 之后按 `文字<TAB>编码<TAB>权重[<TAB>stem]` 读；权重省略按 1、0 改 1，同一 `(文字, 编码)` 取最大，
   源文件顺序保留；字符集 `a-z ' ; , . / 0-9`、最长 4 码。当前合并 48,161 条 / 43,283 个文字。
+- `shengbi-feitian`：读 `sbft.dict.yaml` → `InputSchemes/ShapeCode/shengbi-feitian/table.tsv`；字符集
+  `a-z 0-9 ; '`、最长 10 码，当前 44,922 条。
+- `shengbi-extended`：读 `--file` 指定的 extended 词典（飞单 `sbfm.extended.dict.yaml`、飞天 `sbft.extended.dict.yaml`），
+  取前 4 码写 `extended.tsv`；飞单 1,066,641 条、飞天 1,066,637 条。
 - `bigram`：统计语料；`--phrases` 给短语层、`--brand` 给品牌词（`assets/lexicon/brand.tsv`，云朵输入法 210）与中英混杂词（`mixed_words.tsv`，C盘 / B站：合成计数要成分词在语料里，C 不是 token，只能直接给一元，次数对着真词与整句候选定），领域词也走合成计数（语料里只有几十次的词当 token 统计会吸走成分词的二元证据）。
   词尾后缀（`这样子` / `孩子们` / `木头`）另派生一份「词干 → 后缀」的二元，次数等于该词的出现次数（`split_trailing_suffix`，日志里看 `suffix_pairs`）：
   分词器把这类词当一个 token，`这样 → 子` 这种接续在语料里只剩零星几次，整句里后缀字撑不起来（2026-11-11 `就是这样子` 输给 `就是这样字`）。

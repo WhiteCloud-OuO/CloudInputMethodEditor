@@ -71,7 +71,7 @@ PhraseAbbreviation = true
 | `[Shape] RootsPua` | 否 | 字符串 | PUA 字根表（配字根字体用），相对方案目录；缺省 `roots_pua.tsv` |
 | `[Shape] RootFont` | 否 | 字符串 | 可选的字根字体文件，相对方案目录；不写 / 文件不在 = 没有字根字体 |
 | `[Shape] RootFontFamily` | 否 | 字符串 | 字根字体的字族名；缺省 `云朵字根`。只在该字体里找，不装系统字体 |
-| `[Shape] MaxCodeLength` | 否 | 整数 | 最长编码长度，1–8；缺省 4（五笔 4 键） |
+| `[Shape] MaxCodeLength` | 否 | 整数 | 最长编码长度，1–10；缺省 4（五笔 4 键） |
 | `[Shape] CodeAlphabet` | 否 | 字符串 | 合法编码字符集；缺省 `a-z`。码表校验与输入层都用它 |
 | `[Shape] ZModes` | 否 | bool | 是否启用 `z` 开头 z 模式 / z 通配；缺省 `true`（五笔） |
 | `[Shape] Wildcard` | 否 | bool | 是否把 `z` 当通配一位；缺省 `true`（五笔） |
@@ -85,7 +85,7 @@ PhraseAbbreviation = true
 | `[Options] PhraseAbbreviation` | 否 | bool | 支持五笔的长码缩写（前 3 + 末字母）；缺省关，仅五笔方案打开 |
 
 - 节名、键名**大小写不敏感**（`[info]` / `name` 也认）。
-- `Name` / `Version` 缺失、`MaxCodeLength` 不是 1–8 的整数、码表读不出来或一条能用的条目都没有 → 该方案读不出来
+- `Name` / `Version` 缺失、`MaxCodeLength` 不是 1–10 的整数、码表读不出来或一条能用的条目都没有 → 该方案读不出来
   （日志记原因；设置页红字列出）。一个方案读不出来不影响别的方案，最坏情况退回全键拼音。
 
 ## 3. 码表与一级简码

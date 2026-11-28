@@ -16,7 +16,16 @@ beta.1 使用的基础表：
 | `sbfd.schema.yaml` | 飞单规则 | — | `bd785ebbcdce0af1a7b3ec3bfe02c131e01c04b7d9c1d0d7c2d2f69a13a0afa4` |
 | `sbfm.schema.yaml` | 飞码规则 | — | `3f8a9b64d9e08801f76b8dc8c6a58994405f7fa80712a6a9669e96a59319ae53` |
 
-`sbft` / `sbft.extended` 留到 beta.2，不在 beta.1 使用。
+beta.2 使用的扩展表：
+
+| 文件 | 内容 | 条目 | SHA256 |
+|---|---|---:|---|
+| `sbfm.extended.dict.yaml` | 飞单大写词的 6 码扩展（取前 4 码） | 1,066,641 | `ba75a23604ed639f5545b4246e461ba5d313dc2e727396146a2a09fdf8967c74` |
+| `sbft.dict.yaml` | 飞天基础字词 | 44,926 | `46eed80afa63eb868b955f92a5674043ce5a79ce49fdd2a6596fd8e63c9ada62` |
+| `sbft.extended.dict.yaml` | 飞天 4 码扩展 | 1,066,742 | `d48f003108934ad06bdd81b5dbaf0214222bacc11bc870c300683272d2b62ab5` |
+| `sbft.schema.yaml` | 飞天规则 | — | `3ac3d076e6ec12658f5e822a7abbdc0e5c4cb55fc9033f2cb9b805a812ca7381` |
+
+`sbft` / `sbft.extended` / `sbfm.extended` 只在 beta.2 使用，beta.1 不导入。
 
 ## 授权
 
@@ -37,6 +46,13 @@ beta.1 使用的基础表：
 - 不导入 `sbft` / `sbft.extended` / `sbfm.extended`；
 - 不使用 Rime encoder、Lua 顶功 / popping / 提示 / 部首等运行时；
 - 大写第二 / 第三码、二码顶、延迟顶等属于 beta.2。
+
+## beta.2 数据范围
+
+- 飞单大写词：`sbfm.extended` 的 6 码词条取前 4 码，1,066,641 条；
+- 飞天：`sbft.dict.yaml` 基础表 44,922 条（1–10 码）+ `sbft.extended` 的 4 码前缀 1,066,637 条；
+- 编码字符集：飞单 `a-z`、`'`、`;`、`,`、`.`、`/`、`0-9`；飞天 `a-z`、`0-9`、`;`、`'`；
+- 仍不导入 encoder 动态规则、Lua popping / 提示 / 部首运行时；这些按 CloudIME 自己的规则实现。
 
 ## 转换规则
 

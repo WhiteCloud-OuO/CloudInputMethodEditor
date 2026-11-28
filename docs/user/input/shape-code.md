@@ -126,6 +126,18 @@ beta.1 只做单字 + 基础词组的静态码表，按前缀查询、手动选�
 
 码表与方案说明在同目录的 `NOTICE.md`；来源、版本、作者授权见 `assets\lexicon\SHENGBI.md`。
 
+## 声笔飞天（beta.2.2a）
+
+飞天使用 `InputSchemes\ShapeCode\shengbi-feitian\`，基础表来自 `sbft.dict.yaml`，编码最长 10 码。
+
+- 单字与飞单同编码，但采用 **42 延迟顶**：输入 `zrw` 时「作 zr」不顶，继续输入 `o` 才顶「作」并留下 `wo`；
+- 4 码词组会查 `extended.tsv`（`sbft.extended` 的 4 码前缀，106 万条），排在前缀候选之前；
+- 大写第四码（`sssS`）保留 4 字词；大写第三码（`ssSs`）保留 5 字及以上；
+- 数字 / 分号 / 撇号是编码字符，数字不选候选；
+- 过滤强度、动态笔画筛选、数选提示、反查 / 提示 / 部首 / 简繁 / 用户词尚未实现。
+
+飞天与飞单共用一个“形码输入”面板；换方案改 `use_input_scheme.cfg` 或设置页下拉。
+
 ## 换方案 / 换码表
 
 形码方案放在**安装目录**的 `InputSchemes\ShapeCode\` 下，一个方案一个子目录：
@@ -146,7 +158,13 @@ InputSchemes\ShapeCode\
   shengbi-feidan\
     scheme.toml
     table.tsv
+    extended.tsv            飞单大写词 4 码前缀表
     NOTICE.md               来源、作者授权与改动说明
+  shengbi-feitian\
+    scheme.toml
+    table.tsv
+    extended.tsv            飞天 4 码词组表
+    NOTICE.md
 ```
 
 - 换方案：设置页的「形码输入」面板里选，或改 `use_input_scheme.cfg` 的 `scheme = wubi`。
