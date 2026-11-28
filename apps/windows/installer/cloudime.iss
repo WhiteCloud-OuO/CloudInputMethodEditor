@@ -171,6 +171,21 @@ Source: "{#Repo}\thanks.md"; DestDir: "{app}"; Flags: ignoreversion
 ; 中文词库许可：万象拼音 CC BY 4.0。说明与全文跟 WordBank\Dict.db 一起装，随版本覆盖。
 Source: "{#Repo}\assets\lexicon\WANXIANG.md"; DestDir: "{app}\WordBank"; Flags: ignoreversion
 Source: "{#Repo}\assets\lexicon\LICENSE-CC-BY-4.0.txt"; DestDir: "{app}\WordBank"; Flags: ignoreversion
+Source: "{#Repo}\assets\lexicon\LANGUAGE-MODEL.md"; DestDir: "{app}\WordBank"; Flags: ignoreversion
+Source: "{#Repo}\assets\lexicon\LICENSE-CC-BY-SA-4.0.txt"; DestDir: "{app}\WordBank"; Flags: ignoreversion
+Source: "{#Repo}\assets\lexicon\UNIHAN.md"; DestDir: "{app}\WordBank"; Flags: ignoreversion
+Source: "{#Repo}\assets\lexicon\LICENSE-Unicode-3.0.txt"; DestDir: "{app}\WordBank"; Flags: ignoreversion
+Source: "{#Repo}\assets\lexicon\ENGLISH.md"; DestDir: "{app}\WordBank\english"; Flags: ignoreversion
+Source: "{#Repo}\assets\lexicon\05_english\README.md"; DestDir: "{app}\WordBank\english"; Flags: ignoreversion
+Source: "{#Repo}\assets\lexicon\05_english\sources\*.txt"; DestDir: "{app}\WordBank\english"; Flags: ignoreversion
+Source: "{#Repo}\assets\lexicon\05_english\sources\sources.json"; DestDir: "{app}\WordBank\english"; Flags: ignoreversion
+Source: "{#Repo}\assets\lexicon\GLOSSARY.md"; DestDir: "{app}\LocalDictionary"; DestName: "README.md"; Flags: ignoreversion
+Source: "{#Repo}\Models\README.md"; DestDir: "{app}\Models"; Flags: ignoreversion
+Source: "{#Repo}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Repo}\assets\ids\README.md"; DestDir: "{app}\data\generated"; DestName: "IDS.md"; Flags: ignoreversion
+Source: "{#Repo}\assets\names\README.md"; DestDir: "{app}\data\names"; Flags: ignoreversion
+Source: "{#Repo}\assets\auxiliary\README.md"; DestDir: "{app}\assets\auxiliary"; Flags: ignoreversion
+Source: "{#Repo}\assets\plates\README.md"; DestDir: "{app}\data\generated"; DestName: "PLATES.md"; Flags: ignoreversion
 Source: "{#Repo}\assets\sample\dict.tsv";        DestDir: "{app}\assets\sample"; Flags: ignoreversion
 ; 随包辅助码表（双键拼音）：程序首次运行会把它们**播种**到用户可写的
 ; {app}\InputSchemes\DoubleKeysPinyin\AuxiliaryCodes\（同名已有就不动），设置页的「辅助码方案」下拉里就能选到。
