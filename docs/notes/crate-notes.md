@@ -185,7 +185,10 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 `a-z 0-9 ; '`；`extended.tsv` 是 `sbft.extended.dict.yaml` 的 4 码前缀（1,066,637 条，21.39 MB）。
 `[Top] Delayed = 42` 启用 42 延迟顶（`shape_delayed_top`：3 码 `s x s` + 第 4 码顶前 2 码，留下第 3、4 码）；
 `ExtendedAlways = true` 让 4 码查询总是包含 extended；`sssS` 第四码大写保留 4 字词、`ssSs` 第三码大写保留 5 字及以上。
-过滤强度、动态笔画筛选、数选提示、反查 / 提示 / 部首 / 简繁 / 用户词未做。
+过滤强度、动态笔画筛选、数选提示、用户词、组合变换未做；`a` 反查与部首标注已做。
+**声笔反查（2.2b-a）**：`a` + 拼音在 `query_inner` 里先于 `query_shape` 走 `query_shape_reverse`，用普通拼音查询，
+再把 `reverse.tsv`（`sbfc` 4 码 + `radicals.txt` 部首，21,143 条）注到 `Candidate.reading`（`faio [阝]`）；
+`Engine::shape_reverse` 由 `ShapeScheme.reverse` 装配。`a` 前缀不显示在拼音行，选中整段吃掉。
 形码目录 `.cfg` 的用户级开关由 `ShapeOptions`（`read_options` / `set_option` / `current_options`）读写：
 `mixture_input`（英文混输，缺省关）、`unique_commit`（四码唯一自动上屏，缺省开）、
 `fifth_key_commit`（第五码顶字，缺省开）。`ShapeCapabilities` 读 `scheme.toml` 的 `[Options]`

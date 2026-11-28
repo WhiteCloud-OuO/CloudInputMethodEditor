@@ -24,6 +24,8 @@ beta.2 使用的扩展表：
 | `sbft.dict.yaml` | 飞天基础字词 | 44,926 | `46eed80afa63eb868b955f92a5674043ce5a79ce49fdd2a6596fd8e63c9ada62` |
 | `sbft.extended.dict.yaml` | 飞天 4 码扩展 | 1,066,742 | `d48f003108934ad06bdd81b5dbaf0214222bacc11bc870c300683272d2b62ab5` |
 | `sbft.schema.yaml` | 飞天规则 | — | `3ac3d076e6ec12658f5e822a7abbdc0e5c4cb55fc9033f2cb9b805a812ca7381` |
+| `sbfc.dict.yaml` | 声笔反查单字 4 码 | 23,365 | `d2859c283a99737e7597e521eb7d32e494f6dec12023d803362bb53a77928c6d` |
+| `lua/sbxlm/radicals.txt` | 反查部首 | — | `65678873b8459e941717ac204eacbf0f5d426985ca0b5208cf5842947de5b806` |
 
 `sbft` / `sbft.extended` / `sbfm.extended` 只在 beta.2 使用，beta.1 不导入。
 
@@ -53,6 +55,7 @@ beta.2 使用的扩展表：
 - 飞天：`sbft.dict.yaml` 基础表 44,922 条（1–10 码）+ `sbft.extended` 的 4 码前缀 1,066,637 条；
 - 编码字符集：飞单 `a-z`、`'`、`;`、`,`、`.`、`/`、`0-9`；飞天 `a-z`、`0-9`、`;`、`'`；
 - 仍不导入 encoder 动态规则、Lua popping / 提示 / 部首运行时；这些按 CloudIME 自己的规则实现。
+- `a` 拼音反查：`sbfc.dict.yaml` 的 4 码 + `radicals.txt` 的部首 → `reverse.tsv`（21,143 条）。
 
 ## 转换规则
 

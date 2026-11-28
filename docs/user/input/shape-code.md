@@ -126,6 +126,9 @@ beta.1 只做单字 + 基础词组的静态码表，按前缀查询、手动选�
 
 码表与方案说明在同目录的 `NOTICE.md`；来源、版本、作者授权见 `assets\lexicon\SHENGBI.md`。
 
+**拼音反查**：输入 `a` 加拼音，例如 `afang` 会列出「防 / 房」，候选右侧显示声笔码与部首
+（`防 faio [阝]`）。反查表由 `sbfc.dict.yaml` + 部首表生成；声笔飞单与飞天共用同一套反查数据。
+
 ## 声笔飞天（beta.2.2a）
 
 飞天使用 `InputSchemes\ShapeCode\shengbi-feitian\`，基础表来自 `sbft.dict.yaml`，编码最长 10 码。
