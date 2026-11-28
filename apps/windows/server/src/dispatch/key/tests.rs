@@ -2,6 +2,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::dispatch::key::codes;
 use crate::dispatch::{CandidateEvent, CandidateSink, RenderSettings, Router, RouterConfig};
 use cloudime_core::{CandidateKind, CustomPhrase, Engine, NameTables};
 use cloudime_dictionary::{Dictionary, WordList};
@@ -3412,6 +3413,56 @@ fn shengbi_prompt_previews_the_next_stroke() {
     assert_eq!(r.engine.composition().text(), "se");
     let (_, commit, _) = key(&mut r, 0x20, Some(' '), normal);
     assert_eq!(commit.as_deref(), Some("事"));
+}
+
+#[test]
+fn shengbi_semicolon_combines_two_one_char_codes() {
+    let normal = KeyModifiers::default();
+    let options = cloudime_core::shape::TableOptions {
+        alphabet: cloudime_core::shape::CodeAlphabet::new("abcdefghijklmnopqrstuvwxyz").unwrap(),
+        z_modes: false,
+        wildcard: false,
+        digits_as_code: false,
+        name_plate: false,
+        pinyin_v_mode_shortcuts: false,
+        phrase_abbreviation: false,
+        top_immediate: Vec::new(),
+        top_delayed: false,
+        extended_always: false,
+        numeric_hints: false,
+    };
+    let table = cloudime_core::shape::Table::parse_with_options(
+        "g\t个\t100\nr\t人\t90\nwm\t我们\t80\nd\t的\t70\ny\t一\t60\n",
+        4,
+        options,
+    )
+    .0;
+    let mut engine = Engine::new(Dictionary::default());
+    engine.set_shape(Some(table));
+    let mut r = Router::new(
+        engine,
+        RouterConfig {
+            page_size: 9,
+            shape_unique_commit: false,
+            shape_fifth_key_commit: false,
+            shape_mixture_input: false,
+            ..Default::default()
+        },
+    );
+    r.handle(ClientMessage::OpenSession {
+        session: SessionId(1),
+        app: None,
+        protocol: PROTOCOL_VERSION,
+    });
+
+    compose(&mut r, "gr", normal);
+    let (_, commit, _) = key(&mut r, 0x3B, Some(';'), normal);
+    assert_eq!(commit.as_deref(), Some("个人"));
+
+    // `wmd` + Tab：二简词 + 一简字
+    compose(&mut r, "wmd", normal);
+    let (_, commit, _) = key(&mut r, codes::TAB, None, normal);
+    assert_eq!(commit.as_deref(), Some("我们的"));
 }
 
 #[test]

@@ -18,6 +18,7 @@ mod raw;
 mod rescoring;
 mod session;
 mod setup;
+mod shape_combine;
 mod statistics;
 mod timings;
 mod vocabulary;

@@ -1,5 +1,6 @@
 //! 按键怎么作用到 Engine / 高亮上。
 
+use cloudime_core::shape::ShapeCombine;
 use cloudime_core::{CandidateKind, char_width, shortcut};
 use cloudime_platform::LayoutMode;
 use cloudime_platform::input_schemes::KeyMapReference;
@@ -437,6 +438,18 @@ impl Router {
             // （原来是翻页，Shift + Tab 上一页）。设置里关掉时这一键照样吃掉但什么也不做——
             // 组句还在，放行给应用会在拼音中间插一个制表符。
             codes::TAB => {
+                // 形码组合变换：Tab / Shift+Tab 把当前编码切成两段 / 三段；
+                // 切不出来才走「更多候选项」。
+                if !self.engine.calculator() && self.engine.shape().is_some() {
+                    let separator = if event.modifiers.shift {
+                        ShapeCombine::ShiftTab
+                    } else {
+                        ShapeCombine::Tab
+                    };
+                    if let Some(text) = self.engine.shape_combine(separator) {
+                        return Effect::Changed(Some(text));
+                    }
+                }
                 if self.engine.calculator() {
                     // 面板里再按 Tab：退出表达式计算，回到 V 模式（算式留着，可以再按 Tab 进来）
                     self.engine.set_calculator(false);
@@ -561,6 +574,19 @@ impl Router {
         {
             self.enter_u_mode();
             return Effect::Changed(None);
+        }
+        // 形码组合变换：`;` / `'` 能把当前编码切成两段，各取首选拼成一个词；
+        // 切不出来就照常当编码键（声笔的字符集里有这两个键）。
+        if self.composing()
+            && self.engine.shape().is_some()
+            && let Some(separator) = match c {
+                ';' => Some(ShapeCombine::Semicolon),
+                '\'' => Some(ShapeCombine::Apostrophe),
+                _ => None,
+            }
+            && let Some(text) = self.engine.shape_combine(separator)
+        {
+            return Effect::Changed(Some(text));
         }
         // 形码方案字符集里的非字母字符（声笔的 `'` / `;` / `,` / 数字）也是编码键：
         // 组句前能起一段编码，组句中也继续进编码，不走数字选词 / 标点提交。
@@ -760,6 +786,14 @@ impl Router {
         if let Some(step) = codes::page_key(event) {
             self.page(step);
             return Effect::Navigated;
+        }
+        // 形码组合变换：Shift+空格把三码切成三个一简字 / 二简字 + 两个一简字。
+        if c == ' '
+            && event.modifiers.shift
+            && self.engine.shape().is_some()
+            && let Some(text) = self.engine.shape_combine(ShapeCombine::ShiftSpace)
+        {
+            return Effect::Changed(Some(text));
         }
         // 空格选中高亮候选：和数字一样只是并进组句，剩下拼音继续出候选；整段转换完才整体上屏。
         // 没有任何候选时（`v`、切不动的串）仍把拼音原样上屏，与以前一致。

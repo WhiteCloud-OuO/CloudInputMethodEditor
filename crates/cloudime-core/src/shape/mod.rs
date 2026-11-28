@@ -20,6 +20,23 @@ pub use hints::HintTable;
 pub use reverse::{ReverseEntry, ReverseTable};
 pub use words::{ShapeWord, ShapeWordList};
 
+/// 组合变换：把当前编码按声母切成几段，每段取首选，拼成一个词上屏。
+///
+/// 对应声笔的 `;` / `'` / Tab / Shift+空格 / Shift+Tab（见 `docs/design/shengbi.md`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShapeCombine {
+    /// 分号：两段（一简+一简 / 一简+二简 / 二简+二简 / 二简+三码）。
+    Semicolon,
+    /// 单引号：两段，优先「一简字 + 二简词」。
+    Apostrophe,
+    /// Tab：两段，优先「二简词 + 一简 / 二简字」。
+    Tab,
+    /// Shift+空格：三段，优先三个一简字。
+    ShiftSpace,
+    /// Shift+Tab：三段，优先「两个一简字 + 一个二简字」。
+    ShiftTab,
+}
+
 /// 缺省编码字符集：小写 `a`–`z`（五笔）。
 pub const DEFAULT_CODE_ALPHABET: &str = "abcdefghijklmnopqrstuvwxyz";
 
