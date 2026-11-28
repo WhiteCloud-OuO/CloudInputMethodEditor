@@ -41,7 +41,7 @@ CodeAlphabet = "abcdefghijklmnopqrstuvwxyz';,./0123456789"
 ZModes = false
 Wildcard = false
 DigitsAsCode = true
-NamePlate = false
+NamePlate = true
 PinyinVModeShortcuts = true
 
 [Top]
@@ -57,7 +57,7 @@ Extended = "extended.tsv"
 | `ZModes` | 是否启用 `z` 开头 z 模式 / z 通配；声笔为 `false`，`z` 当普通编码 |
 | `Wildcard` | 是否把 `z` 当通配一位；声笔为 `false` |
 | `DigitsAsCode` | 组句时数字键优先作为编码，而不是选候选；声笔为 `true` |
-| `NamePlate` | 形码 V 模式是否接 `v#` / `v@`；声笔为 `false` |
+| `NamePlate` | 形码 V 模式是否接 `v#` / `v@`；声笔为 `true`（每段一个字的声笔编码，`'` 隔开） |
 | `PinyinVModeShortcuts` | 形码 V 模式的日期 / 时间用拼音 `rq` / `sj` / `xq` / `xz`；声笔为 `true`，五笔用五笔全码、不写（缺省 `false`） |
 | `[Top] Immediate` | 即时顶功的码长列表；飞单为 `[2, 3, 4]`，达到码长后下一小写声母把首选顶上屏 |
 | `[Top] Extended` | 飞单 / 飞天大写词用的 4 码前缀表文件名；声笔为 `extended.tsv`，由 `dict-convert shengbi-extended` 生成 |
@@ -128,7 +128,7 @@ b,a	报纸	1
 - V 模式仍用 `Ctrl+Alt+V` 进入，内置部分只保留表达式与通用日期 / 数字候选；
   日期 / 时间用拼音 `vrq` / `vsj` / `vxq` / `vxz`，不用声笔码；
 - 用户在脚本里注册的 V 模式候选也会出现，但只按 `body == prefix` 精确匹配，不做前缀联想；
-- `NamePlate = false` 时 V 模式不处理 `v#` / `v@`；
+- `NamePlate = true` 时 V 模式处理 `v#` / `v@`：每段一个字的声笔编码、`'` 隔开；
 - 不改变 Wubi 与双拼的 z / V 行为。
 
 ### 5.4 顶功（beta.2.1a）
@@ -172,7 +172,7 @@ b,a	报纸	1
   - `b,aa` → 班级
 - 数字键不再选候选；Space / 方向键可选；
 - 四码唯一 / 第五码顶字 / 一级简码 / 长码缩写 / 英文混输属于五笔方案，声笔不涉及；
-- V 模式 `v#` / `v@` 不出声笔取名 / 车牌候选；
+- V 模式 `v#` / `v@` 用声笔编码取名 / 车牌（`v#zg'wre` → 张伟、`v@hdoa'c` → 沪C）；
 - V 模式 `vrq` / `vsj` / `vxq` / `vxz` 出日期 / 时间，`v1+2` 出算式结果；
 - V 模式脚本候选只在输入完全等于注册前缀时出现，`vunitx` 不出现；
 - 与 Wubi / 双拼 / 拼音模式互不影响。
@@ -182,5 +182,5 @@ b,a	报纸	1
 - 二码顶、延迟顶、大写第二 / 第三码、popping；
 - 飞单 / 飞天 extended 表；
 - 反查、部首提示、简繁、用户词、候选提示（缩减码 / 声声词 / 声笔字 / 数选）；
-- 声笔 V 模式的 `v#` / `v@` 映射；
+- 声笔 V 模式的 `v#` / `v@` 映射（已接，见 §5.3）；
 - 数字选候选与编码数字的替代方案。
