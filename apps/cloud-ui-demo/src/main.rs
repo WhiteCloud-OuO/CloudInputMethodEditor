@@ -47,6 +47,10 @@ struct Demo {
     list_dialog_result: Option<i32>,
     /// 最近一次双击的区域名（文本列表行是 `名字#原下标`）。
     double_click: Option<String>,
+    /// 单选按钮组当前选中的下标（0 / 1 / 2）。
+    radio_choice: usize,
+    /// 最近一次单选按钮状态改变。
+    radio_event: Option<String>,
 }
 
 impl Demo {
@@ -77,6 +81,19 @@ impl Application for Demo {
                 AppEvent::RegionClicked(name) if name == "click" => self.clicks += 1,
                 AppEvent::RegionClicked(name) if name == "theme" => self.light = !self.light,
                 AppEvent::RegionClicked(name) if name == "mask" => self.masked = !self.masked,
+                AppEvent::RadioButtonChanged {
+                    name,
+                    group: _,
+                    value,
+                } if *value => {
+                    if let Some(index) = name
+                        .strip_prefix("radio-")
+                        .and_then(|index| index.parse::<usize>().ok())
+                    {
+                        self.radio_choice = index;
+                        self.radio_event = Some(format!("{name} → 选中"));
+                    }
+                }
                 AppEvent::RegionClicked(name) if name == "text_wrap" => {
                     self.h_scroll_text = !self.h_scroll_text
                 }
@@ -268,6 +285,24 @@ impl Application for Demo {
                         "多行：换行"
                     },
                     theme.button(),
+                );
+            });
+            ui.spacer(0.0, 6.0);
+            ui.row(StackStyle::gap(12.0), |row| {
+                row.label("单选按钮：", theme.muted());
+                for (index, label) in ["A", "B", "C"].iter().enumerate() {
+                    let mut style = theme.radio_button();
+                    style.group = "demo".to_owned();
+                    style.value = self.radio_choice == index;
+                    row.radio_button(format!("radio-{index}"), style);
+                    row.label(*label, theme.label());
+                }
+                row.label(
+                    self.radio_event.as_deref().map_or_else(
+                        || "最近改变：—".to_owned(),
+                        |event| format!("最近改变：{event}"),
+                    ),
+                    theme.muted(),
                 );
             });
             ui.spacer(0.0, 6.0);

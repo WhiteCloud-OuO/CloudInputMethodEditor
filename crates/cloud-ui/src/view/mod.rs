@@ -105,6 +105,40 @@ impl Default for ButtonStyle {
     }
 }
 
+/// 单选按钮样式：一个圆形的可点击控件。
+///
+/// 同一个 `group` 里最多只有一个 `value == true`（由应用在收到
+/// [`AppEvent::RadioButtonChanged`](crate::AppEvent::RadioButtonChanged) 后把同组其他按钮置 false）。
+#[derive(Debug, Clone)]
+pub struct RadioButtonStyle {
+    /// 分组名；同一组里互斥。
+    pub group: String,
+
+    /// 当前是否选中；`true` 时画内部填充圆。
+    pub value: bool,
+
+    /// 边框与填充色。
+    pub fore_color: Color,
+
+    /// 圆形区域的底色。
+    pub back_color: Color,
+
+    /// 圆形边框的直径（点），缺省 28。
+    pub diameter: f32,
+}
+
+impl Default for RadioButtonStyle {
+    fn default() -> Self {
+        Self {
+            group: String::new(),
+            value: false,
+            fore_color: Color::rgb(48, 108, 220),
+            back_color: Color::rgb(32, 32, 40),
+            diameter: 28.0,
+        }
+    }
+}
+
 /// 列 / 行容器的间距与内边距。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct StackStyle {
@@ -156,6 +190,10 @@ enum Widget {
         name: String,
         text: String,
         style: ButtonStyle,
+    },
+    RadioButton {
+        name: String,
+        style: RadioButtonStyle,
     },
     Panel {
         style: PanelStyle,
@@ -395,6 +433,21 @@ impl View {
         )
     }
 
+    /// 一个单选按钮；`name` 会出现在 `AppEvent::RegionClicked` /
+    /// [`AppEvent::RadioButtonChanged`](crate::AppEvent::RadioButtonChanged) 里。
+    pub fn radio_button(&mut self, name: impl Into<String>, style: RadioButtonStyle) -> NodeId {
+        let mut node = Node::new(NodeKind::Control);
+        node.width = SizeSpec::Fixed(style.diameter);
+        node.height = SizeSpec::Fixed(style.diameter);
+        self.push(
+            node,
+            Widget::RadioButton {
+                name: name.into(),
+                style,
+            },
+        )
+    }
+
     /// 固定尺寸的空位。
     pub fn spacer(&mut self, width: f32, height: f32) -> NodeId {
         let mut node = Node::new(NodeKind::Control);
@@ -594,6 +647,9 @@ impl View {
                 style,
                 measure,
             ),
+            Some(Widget::RadioButton { name, style }) => {
+                add_radio_button(target.elements, regions, local, drawn, clip, name, style)
+            }
             Some(Widget::ListBox {
                 name,
                 items,
@@ -800,6 +856,10 @@ where
                     style.height.min(constraints.max_height).max(height),
                 )
             }
+            Widget::RadioButton { style, .. } => Size::new(
+                style.diameter.min(constraints.max_width),
+                style.diameter.min(constraints.max_height),
+            ),
             Widget::ListBox { style, .. } => list_box::measure(style, constraints),
             Widget::TextList {
                 items,
@@ -891,6 +951,55 @@ fn add_button<F>(
         drawn,
         clip,
     );
+}
+
+fn add_radio_button(
+    elements: &mut Vec<Element>,
+    regions: &mut Vec<Region>,
+    rect: Rect,
+    drawn: (f32, f32),
+    clip: Option<Rect>,
+    name: &str,
+    style: &RadioButtonStyle,
+) {
+    let diameter = style.diameter.max(8.0);
+    let radius = diameter / 2.0;
+    let cx = rect.x + radius;
+    let cy = rect.y + radius;
+    const BORDER: f32 = 2.0;
+    // 外圈是边框色，内圈是区域底色；选中时再叠一个比边框直径小 4 点的填充圆。
+    elements.push(Element::Circle {
+        cx,
+        cy,
+        radius,
+        color: style.fore_color,
+    });
+    elements.push(Element::Circle {
+        cx,
+        cy,
+        radius: (radius - BORDER).max(0.0),
+        color: style.back_color,
+    });
+    if style.value {
+        elements.push(Element::Circle {
+            cx,
+            cy,
+            radius: ((diameter - 4.0) / 2.0).max(0.0),
+            color: style.fore_color,
+        });
+    }
+    let shape = shift_shape(HitShape::Circle { cx, cy, radius }, drawn);
+    if let Some(shape) = clip_shape(shape, clip) {
+        let mut region = Region::new(name, shape, false);
+        region
+            .handlers
+            .push(("radio_changed".to_owned(), style.group.clone()));
+        region.handlers.push((
+            "radio_value".to_owned(),
+            if style.value { "true" } else { "false" }.to_owned(),
+        ));
+        regions.push(region);
+    }
 }
 
 /// 把局部命中形状平移到文档坐标、按可见区域裁剪后写进 regions。
@@ -1032,6 +1141,50 @@ mod tests {
         assert!((*y - 16.0).abs() < 0.01);
     }
 
+    #[test]
+    fn radio_button_draws_fill_only_when_selected() {
+        let mut view = View::new(120.0, 80.0);
+        view.column(StackStyle::gap(8.0), |ui| {
+            ui.radio_button(
+                "off",
+                RadioButtonStyle {
+                    group: "g".to_owned(),
+                    ..RadioButtonStyle::default()
+                },
+            );
+            ui.radio_button(
+                "on",
+                RadioButtonStyle {
+                    group: "g".to_owned(),
+                    value: true,
+                    ..RadioButtonStyle::default()
+                },
+            );
+        });
+        let document = view.build(measure);
+        let circles = document
+            .elements
+            .iter()
+            .filter(|element| matches!(element, Element::Circle { .. }))
+            .count();
+        assert_eq!(circles, 5, "未选中 2 个圆，选中再加 1 个填充圆");
+        assert_eq!(document.regions.len(), 2);
+        assert_eq!(document.regions[0].name, "off");
+        assert!(
+            document.regions[0]
+                .handlers
+                .iter()
+                .any(|(event, value)| event == "radio_value" && value == "false")
+        );
+        assert!(
+            document.regions[1]
+                .handlers
+                .iter()
+                .any(|(event, value)| event == "radio_value" && value == "true")
+        );
+    }
+
+    /// 面板里的元素先画背景，再画子项。
     #[test]
     fn panels_draw_before_their_children() {
         let mut view = View::new(200.0, 120.0);

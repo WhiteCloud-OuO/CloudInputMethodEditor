@@ -6,8 +6,8 @@
 use cloudime_render::{Color, FontSlot};
 
 use super::{
-    ButtonStyle, IconButtonStyle, LabelStyle, ListBoxStyle, PanelStyle, ScrollablePageStyle,
-    TextEditStyle, TitleBarStyle,
+    ButtonStyle, IconButtonStyle, LabelStyle, ListBoxStyle, PanelStyle, RadioButtonStyle,
+    ScrollablePageStyle, TextEditStyle, TitleBarStyle,
 };
 
 /// 独立应用的颜色与尺寸。
@@ -140,6 +140,17 @@ impl Theme {
             radius: self.radius.min(8.0),
             padding_x: 16.0,
             height: self.button_height,
+        }
+    }
+
+    /// 单选按钮（group / value 由调用方填）。
+    pub fn radio_button(&self) -> RadioButtonStyle {
+        RadioButtonStyle {
+            group: String::new(),
+            value: false,
+            fore_color: self.accent,
+            back_color: self.surface_alt,
+            diameter: 28.0,
         }
     }
 

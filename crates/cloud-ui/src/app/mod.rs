@@ -190,6 +190,15 @@ pub enum AppEvent {
     /// 左键在某个 `View` 按钮 / 区域里按下并松开；`name` 是 `View::button` 的名字。
     RegionClicked(String),
 
+    /// 单选按钮被点击、而且原来未选中（`value` 变成 `true`）。
+    ///
+    /// 同组其他按钮的 `false` 由应用在收到本事件后自己设置；只点击已经选中的按钮不会触发。
+    RadioButtonChanged {
+        name: String,
+        group: String,
+        value: bool,
+    },
+
     /// 左键双击某个区域；`name` 与 [`RegionClicked`](Self::RegionClicked) 相同
     /// （文本列表的可见行是 `名字#原下标`）。
     RegionDoubleClicked(String),
@@ -1692,7 +1701,35 @@ unsafe extern "system" fn wndproc(
                     && let Some(name) = window.pressed_region.take()
                     && hit.as_deref() == Some(name.as_str())
                 {
-                    window.push(hwnd, AppEvent::RegionClicked(name));
+                    let radio = window
+                        .regions
+                        .iter()
+                        .rev()
+                        .find(|region| region.name == name)
+                        .and_then(|region| {
+                            let group = region
+                                .handlers
+                                .iter()
+                                .find(|(event, _)| event == "radio_changed")
+                                .map(|(_, value)| value.clone())?;
+                            let value = region
+                                .handlers
+                                .iter()
+                                .find(|(event, _)| event == "radio_value")
+                                .map(|(_, value)| value == "true")?;
+                            Some((group, value))
+                        });
+                    window.push(hwnd, AppEvent::RegionClicked(name.clone()));
+                    if let Some((group, false)) = radio {
+                        window.push(
+                            hwnd,
+                            AppEvent::RadioButtonChanged {
+                                name,
+                                group,
+                                value: true,
+                            },
+                        );
+                    }
                 }
                 window.push(
                     hwnd,
