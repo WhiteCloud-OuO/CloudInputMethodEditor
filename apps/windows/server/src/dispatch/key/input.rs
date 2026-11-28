@@ -574,6 +574,10 @@ impl Router {
         }
         if c.is_ascii_alphabetic() {
             if !event.modifiers.caps {
+                // 飞天 42 延迟顶：第 4 码顶前 2 码，留下第 3、4 码
+                if let Some(commit) = self.shape_delayed_top(c) {
+                    return Effect::Changed(commit);
+                }
                 // 飞单等方案：达到配置的码长后，下一声母键把首选顶上屏
                 if let Some(commit) = self.shape_immediate_top(c) {
                     return Effect::Changed(commit);
@@ -827,6 +831,53 @@ impl Router {
                     _ => false,
                 })
         })
+    }
+
+    /// 飞天的 42 延迟顶：当前正好 3 码、形如 `s x s` 时，再敲一个字母，先把前 2 码的首选
+    /// 顶上屏，再把第 3 码和这一键留在新组句里（`zrw` + `o` → 作 + `wo`）。
+    fn shape_delayed_top(&mut self, c: char) -> Option<Option<String>> {
+        if !c.is_ascii_lowercase() {
+            return None;
+        }
+        let table = self.engine.shape()?;
+        if !table.tops_delayed() || self.engine.composition().has_shifted() {
+            return None;
+        }
+        let length = self.engine.shape_code_len()?;
+        if length != 3 {
+            return None;
+        }
+        let scope = self.engine.composition().scope().to_owned();
+        if !scope.bytes().all(|byte| byte.is_ascii_lowercase()) {
+            return None;
+        }
+        let mut chars = scope.chars();
+        let first = chars.next()?;
+        let _second = chars.next()?;
+        let third = chars.next()?;
+        if !is_shape_initials(first) || !is_shape_initials(third) {
+            return None;
+        }
+        let first_two = &scope[..2];
+        let rest = &scope[2..];
+        self.engine.set_input(first_two);
+        let candidate = self
+            .engine
+            .query()
+            .ok()
+            .and_then(|query| query.candidates.items.first().cloned());
+        let Some(candidate) =
+            candidate.filter(|candidate| candidate.kind == CandidateKind::Chinese)
+        else {
+            self.engine.set_input(&scope);
+            return None;
+        };
+        let Some(commit) = self.engine.commit(&candidate) else {
+            self.engine.set_input(&scope);
+            return None;
+        };
+        self.engine.set_input(&format!("{rest}{c}"));
+        Some(Some(commit))
     }
 
     /// 飞单的即时顶功：当前码长达到方案配置的 `[Top] Immediate`，再敲一个**小写声母**时，

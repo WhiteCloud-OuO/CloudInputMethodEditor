@@ -31,6 +31,7 @@ mod plate;
 mod rehead;
 mod shengbi;
 mod shengbi_extended;
+mod shengbi_feitian;
 mod wanxiang;
 mod wubi_phrases;
 
@@ -95,7 +96,10 @@ fn run() -> Result<(), ConvertError> {
             out,
             max_code_length,
         } => shengbi::convert(&source, &out, max_code_length),
-        Command::ShengbiExtended { source, out } => shengbi_extended::convert(&source, &out),
+        Command::ShengbiExtended { source, file, out } => {
+            shengbi_extended::convert(&source, &file, &out)
+        }
+        Command::ShengbiFeitian { source, out } => shengbi_feitian::convert(&source, &out),
         Command::Bigram {
             corpus,
             dict,

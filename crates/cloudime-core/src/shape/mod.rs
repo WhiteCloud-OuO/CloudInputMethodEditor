@@ -114,6 +114,12 @@ pub struct TableOptions {
 
     /// 即时顶功：当前码长等于这些值时，下一声母键把首选顶上屏（飞单 `[2,3,4]`）。
     pub top_immediate: Vec<usize>,
+
+    /// 延迟顶：`42` 表示第 4 码顶前 2 码（飞天）。
+    pub top_delayed: bool,
+
+    /// 4 码时是否总是查 extended 表（飞天）；飞单只在有 Uppercase 时查。
+    pub extended_always: bool,
 }
 
 impl Default for TableOptions {
@@ -127,6 +133,8 @@ impl Default for TableOptions {
             pinyin_v_mode_shortcuts: false,
             phrase_abbreviation: false,
             top_immediate: Vec::new(),
+            top_delayed: false,
+            extended_always: false,
         }
     }
 }
@@ -389,6 +397,16 @@ impl Table {
     /// 当前码长是否触发即时顶功。
     pub fn tops_immediately(&self, length: usize) -> bool {
         self.options.top_immediate.contains(&length)
+    }
+
+    /// 是否启用 42 延迟顶（第 4 码顶前 2 码）。
+    pub fn tops_delayed(&self) -> bool {
+        self.options.top_delayed
+    }
+
+    /// 4 码时是否总是查 extended 表。
+    pub fn extended_always(&self) -> bool {
+        self.options.extended_always
     }
 
     /// 编码符合 `pattern` 的候选，按权重降序排、最多 `limit` 条。

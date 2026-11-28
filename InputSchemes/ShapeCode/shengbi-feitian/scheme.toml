@@ -1,0 +1,21 @@
+[Info]
+Name = "声笔飞天"
+Version = "11.0"
+Author = "戴石麟 / 云朵输入法"
+
+[Shape]
+Table = "table.tsv"
+MaxCodeLength = 10
+CodeAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789;'"
+ZModes = false
+Wildcard = false
+DigitsAsCode = true
+NamePlate = false
+PinyinVModeShortcuts = true
+
+[Top]
+# 飞天单字 42 顶：第 4 码顶前 2 码，留下第 3、4 码。
+Delayed = 42
+# 4 码词组：总是查 extended，按大写位置过滤词长。
+Extended = "extended.tsv"
+ExtendedAlways = true

@@ -102,12 +102,27 @@ pub enum Command {
 
     /// 声笔飞单大写词：读 sbsrf 的 sbfm.extended.dict.yaml，写 4 码前缀表
     ShengbiExtended {
-        /// sbsrf 目录（含 sbfm.extended.dict.yaml）
+        /// sbsrf 目录（含 extended 词典）
         #[arg(long)]
         source: PathBuf,
 
+        /// extended 词典文件名（飞单 sbfm.extended.dict.yaml，飞天 sbft.extended.dict.yaml）
+        #[arg(long, default_value = "sbfm.extended.dict.yaml")]
+        file: String,
+
         /// 方案目录（写出 extended.tsv）
         #[arg(long, default_value = "InputSchemes/ShapeCode/shengbi-feidan")]
+        out: PathBuf,
+    },
+
+    /// 声笔飞天：读 sbsrf 的 sbft.dict.yaml，写方案目录的 table.tsv
+    ShengbiFeitian {
+        /// sbsrf 目录（含 sbft.dict.yaml）
+        #[arg(long)]
+        source: PathBuf,
+
+        /// 方案目录（写出 table.tsv）
+        #[arg(long, default_value = "InputSchemes/ShapeCode/shengbi-feitian")]
         out: PathBuf,
     },
 

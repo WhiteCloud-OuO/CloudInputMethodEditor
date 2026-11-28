@@ -548,17 +548,27 @@ impl Engine {
             .filter(|(_, c)| c.is_ascii_uppercase())
             .map(|(index, _)| index)
             .collect();
+        let length_filter: Option<(usize, Option<usize>)> = if table.extended_always() {
+            if uppercase.contains(&3) {
+                Some((4, Some(4)))
+            } else if uppercase.contains(&2) {
+                Some((5, None))
+            } else {
+                Some((1, None))
+            }
+        } else if uppercase.contains(&1) {
+            Some((4, None))
+        } else if uppercase.contains(&2) {
+            Some((2, Some(3)))
+        } else {
+            None
+        };
         let extended_hits = if keys.len() == 4
             && keys.bytes().all(|byte| byte.is_ascii_lowercase())
+            && let Some((min_chars, max_chars)) = length_filter
             && let Some(extended) = self.shape_extended.as_ref()
         {
-            if uppercase.contains(&1) {
-                extended.candidates(keys, 4, None, crate::shape::MAX_CANDIDATES)
-            } else if uppercase.contains(&2) {
-                extended.candidates(keys, 2, Some(3), crate::shape::MAX_CANDIDATES)
-            } else {
-                Vec::new()
-            }
+            extended.candidates(keys, min_chars, max_chars, crate::shape::MAX_CANDIDATES)
         } else {
             Vec::new()
         };

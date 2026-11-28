@@ -3063,6 +3063,52 @@ fn shape_router(unique: bool, fifth: bool, mixture: bool) -> Router {
     r
 }
 
+/// 声笔飞天测试路由器：基础表 + 42 延迟顶 + 4 码 extended。
+fn feitian_router(delayed: bool) -> Router {
+    let options = cloudime_core::shape::TableOptions {
+        alphabet: cloudime_core::shape::CodeAlphabet::new("abcdefghijklmnopqrstuvwxyz0123456789;'")
+            .unwrap(),
+        z_modes: false,
+        wildcard: false,
+        digits_as_code: true,
+        name_plate: false,
+        pinyin_v_mode_shortcuts: true,
+        phrase_abbreviation: false,
+        top_immediate: Vec::new(),
+        top_delayed: delayed,
+        extended_always: true,
+    };
+    let table = cloudime_core::shape::Table::parse_with_options(
+        "d\t的\t10\nzr\t作\t20\nw\t为\t10\njsj\t计算机\t30\n",
+        10,
+        options,
+    )
+    .0;
+    let mut engine = Engine::new(Dictionary::parse("你好\tni hao\t100\n").unwrap());
+    engine.set_shape(Some(table));
+    let (extended, problems) = cloudime_core::shape::ExtendedTable::parse(
+        "jsjm\t计算机\t44\njsjm\t计算\t20\njsjm\t计算机系\t5\njsjm\t计算机科学与技术\t1\n",
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    engine.set_shape_extended(Some(extended));
+    let mut r = Router::new(
+        engine,
+        RouterConfig {
+            page_size: 9,
+            shape_unique_commit: false,
+            shape_fifth_key_commit: false,
+            shape_mixture_input: false,
+            ..Default::default()
+        },
+    );
+    r.handle(ClientMessage::OpenSession {
+        session: SessionId(1),
+        app: None,
+        protocol: PROTOCOL_VERSION,
+    });
+    r
+}
+
 /// 声笔飞单测试路由器：符号 / 数字编码、关闭 z 模式与通配；四码唯一 / 第五码顶字是五笔功能，不启用。
 fn shengbi_router() -> Router {
     let options = cloudime_core::shape::TableOptions {
@@ -3077,6 +3123,8 @@ fn shengbi_router() -> Router {
         pinyin_v_mode_shortcuts: true,
         phrase_abbreviation: false,
         top_immediate: vec![2, 3, 4],
+        top_delayed: false,
+        extended_always: false,
     };
     let table = cloudime_core::shape::Table::parse_with_options(
         "d\t的\t1\ny\t一\t1\nb'\t巴\t1\nb'a\t边缘\t1\nb,\t百\t1\nb,a\t报纸\t1\nb,aa\t班级\t1\n0\t零\t1\nz\t走\t1\nbe\t把\t100\nbm\t本\t90\ndy\t调\t80\ndye\t顶\t70\n",
@@ -3107,6 +3155,78 @@ fn shengbi_router() -> Router {
         protocol: PROTOCOL_VERSION,
     });
     r
+}
+
+#[test]
+fn feitian_42_delayed_top_and_four_code_extended() {
+    let normal = KeyModifiers::default();
+
+    // 42 顶：zr 作，输入 w 不顶；再输入 o 顶 作，留下 wo
+    let mut r = feitian_router(true);
+    for c in "zrw".chars() {
+        let (_, commit, _) = key(&mut r, c as u32, Some(c), normal);
+        assert_eq!(commit, None, "{c}");
+    }
+    assert_eq!(r.engine.composition().text(), "zrw");
+    let (_, commit, _) = key(&mut r, 0x4F, Some('o'), normal);
+    assert_eq!(commit.as_deref(), Some("作"));
+    assert_eq!(r.engine.composition().text(), "wo");
+
+    // 四码 extended：jsjm 出计算机
+    let mut r = feitian_router(false);
+    for c in "jsjm".chars() {
+        key(&mut r, c as u32, Some(c), normal);
+    }
+    assert!(
+        r.engine
+            .query()
+            .unwrap()
+            .candidates
+            .items
+            .iter()
+            .any(|candidate| candidate.text == "计算机")
+    );
+    let (_, commit, _) = key(&mut r, 0x20, Some(' '), normal);
+    assert_eq!(commit.as_deref(), Some("计算机"));
+}
+
+#[test]
+fn feitian_uppercase_filters_four_and_multi_char_phrases() {
+    let normal = KeyModifiers::default();
+    let shift = KeyModifiers {
+        shift: true,
+        ..KeyModifiers::default()
+    };
+
+    // sssS：第四码大写，只留 4 字词
+    let mut r = feitian_router(false);
+    for (key_code, c, modifiers) in [
+        (0x4A, 'j', normal),
+        (0x53, 's', normal),
+        (0x4A, 'j', normal),
+        (0x4D, 'M', shift),
+    ] {
+        key(&mut r, key_code, Some(c), modifiers);
+    }
+    assert_eq!(
+        r.engine.query().unwrap().candidates.items[0].text,
+        "计算机系"
+    );
+
+    // ssSs：第三码大写，只留 5 字及以上
+    let mut r = feitian_router(false);
+    for (key_code, c, modifiers) in [
+        (0x4A, 'j', normal),
+        (0x53, 's', normal),
+        (0x4A, 'J', shift),
+        (0x4D, 'm', normal),
+    ] {
+        key(&mut r, key_code, Some(c), modifiers);
+    }
+    assert_eq!(
+        r.engine.query().unwrap().candidates.items[0].text,
+        "计算机科学与技术"
+    );
 }
 
 #[test]

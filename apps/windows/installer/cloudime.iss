@@ -186,6 +186,8 @@ Source: "{#Repo}\InputSchemes\ShapeCode\wubi\roots_pua.tsv"; DestDir: "{app}\Inp
 Source: "{#Repo}\InputSchemes\ShapeCode\wubi\OFL.txt";     DestDir: "{app}\InputSchemes\ShapeCode\wubi"; Flags: ignoreversion skipifsourcedoesntexist
 ; 声笔飞单：码表 / 方案 / NOTICE 随版本更新。作者授权见 NOTICE.md 与 assets\lexicon\SHENGBI.md。
 Source: "{#Repo}\InputSchemes\ShapeCode\shengbi-feidan\*"; DestDir: "{app}\InputSchemes\ShapeCode\shengbi-feidan"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+; 声笔飞天：基础表 + 4 码 extended；授权同飞单。
+Source: "{#Repo}\InputSchemes\ShapeCode\shengbi-feitian\*"; DestDir: "{app}\InputSchemes\ShapeCode\shengbi-feitian"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "{#Repo}\InputSchemes\ShapeCode\use_input_scheme.cfg"; DestDir: "{app}\InputSchemes\ShapeCode"; Flags: onlyifdoesntexist
 ; 悬浮状态条的图标按钮：排布表与 icons\ 装在 data\ 下，Server 按 exe 位置读 {app}\data\icons-arrangement.cfg
 Source: "{#Repo}\apps\windows\server\src\ui\status\icons-arrangement.cfg"; DestDir: "{app}\data"; Flags: ignoreversion

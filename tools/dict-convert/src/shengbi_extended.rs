@@ -21,9 +21,9 @@ struct Row {
     weight: u32,
 }
 
-/// 读 `sbsrf/sbfm.extended.dict.yaml`，写出 `out_dir/extended.tsv`。
-pub fn convert(source_dir: &Path, out_dir: &Path) -> Result<(), ConvertError> {
-    let path = source_dir.join("sbfm.extended.dict.yaml");
+/// 读 `source_dir/file_name`（默认 `sbfm.extended.dict.yaml`），写出 `out_dir/extended.tsv`。
+pub fn convert(source_dir: &Path, file_name: &str, out_dir: &Path) -> Result<(), ConvertError> {
+    let path = source_dir.join(file_name);
     let text = std::fs::read_to_string(&path)?;
     let mut rows: Vec<Row> = Vec::new();
     let mut index: HashMap<(String, String), usize> = HashMap::new();
@@ -128,7 +128,7 @@ mod tests {
             "---\nname: sbfm\n...\n计算机\tjsjmoa\t44\n编码\tbjmsaa\t11\n编辑\tbjjcaa\t20\n编辑\tbjjcaa\t30\n坏\tbad\t1\n",
         )
         .unwrap();
-        convert(&source, &out).unwrap();
+        convert(&source, "sbfm.extended.dict.yaml", &out).unwrap();
         let text = std::fs::read_to_string(out.join(EXTENDED_FILE)).unwrap();
         let rows: Vec<&str> = text.lines().filter(|line| !line.starts_with('#')).collect();
         assert_eq!(

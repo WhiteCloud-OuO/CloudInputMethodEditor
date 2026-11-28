@@ -240,10 +240,10 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
         .unwrap_or_else(|| DEFAULT_TABLE.to_owned());
     let max_code_length = match shape.and_then(|shape| optional(shape, "MaxCodeLength")) {
         Some(value) => match value.trim().parse::<usize>() {
-            Ok(length) if (1..=8).contains(&length) => length,
+            Ok(length) if (1..=10).contains(&length) => length,
             _ => {
                 return Err(ShapeSchemeError::Invalid(format!(
-                    "MaxCodeLength = `{value}` 不合规：写 1–8 的整数"
+                    "MaxCodeLength = `{value}` 不合规：写 1–10 的整数"
                 )));
             }
         },
@@ -273,6 +273,18 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
             .and_then(|options| optional(options, "PhraseAbbreviation"))
             .is_some_and(|value| super::flag_of(&value)),
         top_immediate: top_immediate(&root)?,
+        top_delayed: match top_item(&root, "Delayed") {
+            None => false,
+            Some(value) if value.as_integer() == Some(42) => true,
+            Some(_) => {
+                return Err(ShapeSchemeError::Invalid(
+                    "Top.Delayed 只认 42（第 4 码顶前 2 码）".to_owned(),
+                ));
+            }
+        },
+        extended_always: top_item(&root, "ExtendedAlways")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false),
     };
     let table_path = dir.join(table_name.trim());
     let source = std::fs::read_to_string(&table_path).map_err(|source| ShapeSchemeError::Read {
@@ -409,15 +421,17 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
     })
 }
 
+/// 读 `[Top]` 里的一个键（大小写不敏感）。
+fn top_item<'a>(root: &'a toml::Value, key: &str) -> Option<&'a toml::Value> {
+    let top = section(root, "Top").ok()?;
+    top.iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(key))
+        .map(|(_, value)| value)
+}
+
 /// 读 `[Top] Immediate = [2, 3, 4]`：即时顶功的码长列表。
 fn top_immediate(root: &toml::Value) -> Result<Vec<usize>, ShapeSchemeError> {
-    let Ok(top) = section(root, "Top") else {
-        return Ok(Vec::new());
-    };
-    let Some((_, value)) = top
-        .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case("Immediate"))
-    else {
+    let Some(value) = top_item(root, "Immediate") else {
         return Ok(Vec::new());
     };
     let Some(values) = value.as_array() else {
@@ -433,9 +447,9 @@ fn top_immediate(root: &toml::Value) -> Result<Vec<usize>, ShapeSchemeError> {
             ));
         };
         let length = usize::try_from(length).unwrap_or(0);
-        if !(1..=8).contains(&length) {
+        if !(1..=10).contains(&length) {
             return Err(ShapeSchemeError::Invalid(format!(
-                "Top.Immediate 的码长 `{length}` 不合规：写 1–8"
+                "Top.Immediate 的码长 `{length}` 不合规：写 1–10"
             )));
         }
         if !lengths.contains(&length) {
@@ -1131,6 +1145,25 @@ mod tests {
         assert_eq!(extended.len(), 2);
         assert_eq!(extended.candidates("jsjm", 2, Some(3), 10)[0].0, "计算机");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_bundled_feitian_scheme_loads() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../InputSchemes/ShapeCode/shengbi-feitian");
+        let scheme = load(&dir).unwrap();
+        assert_eq!(scheme.name, "声笔飞天");
+        assert_eq!(scheme.max_code_length, 10);
+        assert_eq!(
+            scheme.options.alphabet.as_str(),
+            "abcdefghijklmnopqrstuvwxyz0123456789;'"
+        );
+        assert!(scheme.options.top_delayed);
+        assert!(scheme.options.extended_always);
+        assert_eq!(scheme.table.len(), 44_922);
+        let extended = scheme.extended.as_ref().expect("extended.tsv 应随方案加载");
+        assert_eq!(extended.len(), 1_066_637);
+        assert_eq!(scheme.table.candidates("d", 10)[0].text.as_ref(), "的");
     }
 
     #[test]
