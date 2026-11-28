@@ -208,6 +208,11 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 `[Top] NumericHints = true` 时再用 `输入 + 数字` 查数选字词。提示候选插在首选之后、普通候选之前。
 提示只是预览：按键仍进编码，和 Rime 的 `speller` 一致；五笔没有 `Hints` 表，不生成提示候选。
 声笔的 `alternative_select_keys`（飞单 `aeuio`、飞天 `23789`）是另一套「按位置选候选」规则，本版未接。
+**组合变换（2.2b-e）**：`Engine::shape_combine`（`engine/shape_combine.rs`）把当前小写编码按声母切成
+2 段（`;` / `'` / Tab）或 3 段（Shift+空格 / Shift+Tab），每段用 `Table::exact` 取首选，拼成文本后走正常
+`commit`；切分要求每段都有精确码候选，切不出来返回 `None`，壳把这一键照原样处理。
+`;` / `'` 从前往后试切点，Tab 从后往前，`ShiftTab` 优先最后一段二码。壳在 `apply_chinese`（`;` / `'`）、
+`apply_function_key` 的 Tab 分支、`apply_printable` 的空格分支接入。
 形码目录 `.cfg` 的用户级开关由 `ShapeOptions`（`read_options` / `set_option` / `current_options`）读写：
 `mixture_input`（英文混输，缺省关）、`unique_commit`（四码唯一自动上屏，缺省开）、
 `fifth_key_commit`（第五码顶字，缺省开）。`ShapeCapabilities` 读 `scheme.toml` 的 `[Options]`
