@@ -147,6 +147,7 @@ impl Theme {
     pub fn radio_button(&self) -> RadioButtonStyle {
         RadioButtonStyle {
             group: String::new(),
+            index: 0,
             value: false,
             fore_color: self.accent,
             back_color: self.surface_alt,

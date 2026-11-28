@@ -304,10 +304,13 @@ impl Application for Demo {
                 for (index, label) in ["A", "B", "C"].iter().enumerate() {
                     let mut style = theme.radio_button();
                     style.group = "demo".to_owned();
+                    style.index = index as u64;
                     style.value = self.radio_choice == index;
                     row.radio_button(format!("radio-{index}"), style);
                     row.label(*label, theme.label());
                 }
+                let selected = row.radio_group_value("demo");
+                row.label(format!("true 序号：{selected}"), theme.muted());
                 row.label(
                     self.radio_event.as_deref().map_or_else(
                         || "最近改变：—".to_owned(),
@@ -321,10 +324,13 @@ impl Application for Demo {
                 for (index, label) in ["A", "B", "C"].iter().enumerate() {
                     let mut style = theme.radio_button();
                     style.group = "demo2".to_owned();
+                    style.index = index as u64;
                     style.value = self.radio_choice2 == index;
                     row.radio_button(format!("radio2-{index}"), style);
                     row.label(*label, theme.label());
                 }
+                let selected = row.radio_group_value("demo2");
+                row.label(format!("true 序号：{selected}"), theme.muted());
                 row.label(
                     self.radio_event2.as_deref().map_or_else(
                         || "最近改变：—".to_owned(),

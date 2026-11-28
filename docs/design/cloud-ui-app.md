@@ -90,8 +90,8 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 
 `View::radio_button(name, RadioButtonStyle)` 是叶子控件（`NodeKind::Control`，尺寸固定为 `diameter`）：
 
-- 属性：`group`（分组名）、`value`（是否选中）、`fore_color`（边框 / 填充色）、`back_color`（圆形区域底色）、
-  `diameter`（边框直径，缺省 18 **物理像素**）；
+- 属性：`group`（分组名）、`index`（组内唯一序号，必填）、`value`（是否选中）、`fore_color`（边框 / 填充色）、
+  `back_color`（圆形区域底色）、`diameter`（边框直径，缺省 18 **物理像素**）；
 - 画三层：外圆 `fore_color`、内圆 `back_color`、`value == true` 时再叠一个直径比边框小 6 **物理像素**的
   `fore_color` 填充圆；边框粗细固定 1 **物理像素**；
 - 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`（不调按系统 DPI）；
@@ -101,6 +101,8 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
   不透明度 0 → 255；`true → false` 时反向。`View::build` 得到的 `Document.animating` 为 true 时，
   `cloud-ui` 壳每 16ms 重绘一帧，动画结束自动停；
 - 同组最多一个 `true` 由应用维护：收到 `RadioButtonChanged` 后把同组其他按钮置 false。点击已经选中的按钮不会重复派 changed。
+- `View::radio_group_value(group) -> i64` 返回这个 group 里 `value == true` 的 `index`；全为 false 返回 `-1`。
+  同一个 group 里 `index` 重复时 `radio_button` 直接 panic；调用 `radio_group_value` 要在这一组按钮都加进 `View` 之后。
 
 ## 主题
 

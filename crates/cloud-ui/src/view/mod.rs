@@ -116,6 +116,9 @@ pub struct RadioButtonStyle {
     /// 分组名；同一组里互斥。
     pub group: String,
 
+    /// 序号：同一个 `group` 里必须唯一；`View::radio_group_value` 返回选中的那个。
+    pub index: u64,
+
     /// 当前是否选中；`true` 时画内部填充圆。
     pub value: bool,
 
@@ -133,6 +136,7 @@ impl Default for RadioButtonStyle {
     fn default() -> Self {
         Self {
             group: String::new(),
+            index: 0,
             value: false,
             fore_color: Color::rgb(48, 108, 220),
             back_color: Color::rgb(32, 32, 40),
@@ -317,6 +321,9 @@ pub struct View {
     pages: HashMap<String, ScrollablePageMetrics>,
     /// 当前窗口的 DPI 缩放（96 = 1.0）；单选按钮的物理像素尺寸按它换算成点。
     scale: f32,
+
+    /// 本次构建里按 group 收集的单选按钮：`(index, value)`。
+    radio_groups: HashMap<String, Vec<(u64, bool)>>,
 }
 
 /// 一次 emit 的目标容器。
@@ -358,6 +365,7 @@ impl View {
             pointer: None,
             pages: HashMap::new(),
             scale: system_scale(),
+            radio_groups: HashMap::new(),
         }
     }
 
@@ -512,6 +520,14 @@ impl View {
     /// [`AppEvent::RadioButtonChanged`](crate::AppEvent::RadioButtonChanged) 里。
     pub fn radio_button(&mut self, name: impl Into<String>, style: RadioButtonStyle) -> NodeId {
         let name = name.into();
+        let group = style.group.clone();
+        let entries = self.radio_groups.entry(group.clone()).or_default();
+        assert!(
+            !entries.iter().any(|(index, _)| *index == style.index),
+            "单选按钮 group `{group}` 里 index `{}` 重复",
+            style.index
+        );
+        entries.push((style.index, style.value));
         let progress = radio_progress(&name, style.value);
         let mut node = Node::new(NodeKind::Control);
         let size = style.diameter / self.scale;
@@ -525,6 +541,21 @@ impl View {
                 progress,
             },
         )
+    }
+
+    /// 这个 group 里 `value == true` 的单选按钮序号；全为 false 返回 -1。
+    ///
+    /// 要在这一组的按钮都加进 `View` 之后调用（构建顺序靠前的按钮看不到后面还没加的）。
+    pub fn radio_group_value(&self, group: &str) -> i64 {
+        self.radio_groups
+            .get(group)
+            .and_then(|entries| {
+                entries
+                    .iter()
+                    .find(|(_, value)| *value)
+                    .map(|(index, _)| *index as i64)
+            })
+            .unwrap_or(-1)
     }
 
     /// 固定尺寸的空位。
@@ -1270,6 +1301,7 @@ mod tests {
                 "off",
                 RadioButtonStyle {
                     group: "g".to_owned(),
+                    index: 0,
                     ..RadioButtonStyle::default()
                 },
             );
@@ -1277,6 +1309,7 @@ mod tests {
                 "on",
                 RadioButtonStyle {
                     group: "g".to_owned(),
+                    index: 1,
                     value: true,
                     ..RadioButtonStyle::default()
                 },
@@ -1458,6 +1491,65 @@ mod tests {
                 .count(),
             5,
             "g1 未选中 2 个圆，g2 选中 3 个圆"
+        );
+    }
+
+    #[test]
+    fn radio_group_value_returns_the_selected_index_or_minus_one() {
+        let mut view = View::new(160.0, 80.0);
+        view.set_dpi(96);
+        view.radio_button(
+            "g-a",
+            RadioButtonStyle {
+                group: "g".to_owned(),
+                index: 10,
+                ..RadioButtonStyle::default()
+            },
+        );
+        view.radio_button(
+            "g-b",
+            RadioButtonStyle {
+                group: "g".to_owned(),
+                index: 20,
+                value: true,
+                ..RadioButtonStyle::default()
+            },
+        );
+        assert_eq!(view.radio_group_value("g"), 20);
+        assert_eq!(view.radio_group_value("没有这一组"), -1);
+
+        let mut view = View::new(80.0, 80.0);
+        view.set_dpi(96);
+        view.radio_button(
+            "empty",
+            RadioButtonStyle {
+                group: "empty".to_owned(),
+                index: 1,
+                ..RadioButtonStyle::default()
+            },
+        );
+        assert_eq!(view.radio_group_value("empty"), -1);
+    }
+
+    #[test]
+    #[should_panic(expected = "index `7` 重复")]
+    fn radio_group_rejects_duplicate_index() {
+        let mut view = View::new(80.0, 80.0);
+        view.radio_button(
+            "a",
+            RadioButtonStyle {
+                group: "g".to_owned(),
+                index: 7,
+                ..RadioButtonStyle::default()
+            },
+        );
+        view.radio_button(
+            "b",
+            RadioButtonStyle {
+                group: "g".to_owned(),
+                index: 7,
+                ..RadioButtonStyle::default()
+            },
         );
     }
 
