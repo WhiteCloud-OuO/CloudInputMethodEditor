@@ -13,18 +13,25 @@
 - 快照：2026-11-24 下载的 `dicts/`（所有文件头部 `version: "LTS"`）。上游分支在 2026-11-25 还有一次小更新，
   正式发版前应重新拉取并把 commit / 文件 SHA256 记进发布记录。
 
-## 许可
+## 许可与署名
 
-万象的**原创词库与拼音数据**按 **CC BY 4.0** 发布，许可证全文见 [LICENSE-CC-BY-4.0.txt](LICENSE-CC-BY-4.0.txt)；
-万象仓库里的程序代码不随数据授权，云朵只使用数据，没有复制它的代码。
+万象的**原创词库与拼音数据**按 **CC BY 4.0** 发布，许可证全文见 [LICENSE-CC-BY-4.0.txt](LICENSE-CC-BY-4.0.txt)，
+协议主页 <https://creativecommons.org/licenses/by/4.0/>；万象仓库里的程序代码不随数据授权，云朵只使用数据，没有复制它的代码。
 
-按 CC BY 4.0 的要求：
+按 CC BY 4.0 的要求，云朵输入法对内置中文词库作如下署名：
 
-- 署名：`AMZXYZ / 万象拼音`，来源链接 <https://github.com/amzxyz/rime-wanxiang-data>；
-- 注明修改：去除声调、统一 `ü → v`、合并 14 个词库、权重清洗与去重；
-- 不暗示万象为云朵输入法背书。
+- **作品**：万象拼音中文词库（`rime-wanxiang-data` 的 `dicts/`，14 个中文拼音词库）；
+- **作者**：AMZXYZ（万象拼音项目作者），<https://github.com/amzxyz>；
+- **来源**：<https://github.com/amzxyz/rime-wanxiang-data>，快照 2026-11-24
+  （上游 `dicts/`，各文件头部 `version: "LTS"`）；
+- **许可**：Creative Commons Attribution 4.0 International（CC BY 4.0），
+  全文随包安装在 `WordBank\LICENSE-CC-BY-4.0.txt`；
+- **修改**：云朵输入法在 2026-11-24 对原始数据做了以下修改：
+  去除声调、统一 `ü → v`、合并 14 个词库、权重清洗与去重、补一条 `哼 hng`；
+  另取其中 2–4 字纯中文词条按单字全码规则生成五笔短语码表；
+- **不背书**：上述修改由云朵输入法完成，不代表 AMZXYZ / 万象拼音对云朵输入法的认可或推荐。
 
-这些信息同时写进 `WordBank\Dict.db` 的 `META`（`license` / `attribution` / `source`）。
+这些信息同时写进 `WordBank\Dict.db` 的 `META` 表（`name` / `license` / `attribution` / `source` / `version`）。
 
 ## 转换规则
 
@@ -47,7 +54,7 @@ cargo run --release -p cloudime-dict-convert -- word-bank \
   --chinese data/generated/dict.tsv --english data/generated/english.tsv \
   --name 云朵基础词库 \
   --license "CC-BY-4.0 AND MIT AND Unicode-3.0 AND CC-BY-SA-4.0" \
-  --attribution "中文词库 © AMZXYZ / 万象拼音（CC BY 4.0，已去除声调、合并词表、权重清洗）；英文词表 ESDB/SCOWL、CSpell、typos、wordfreq；读音 Unihan" \
+  --attribution "中文词库 © AMZXYZ / 万象拼音（CC BY 4.0，https://creativecommons.org/licenses/by/4.0/，已去除声调、合并词表、权重清洗、补 哼 hng）；英文词表 ESDB/SCOWL、CSpell、typos、wordfreq；读音 Unihan" \
   --source "https://github.com/amzxyz/rime-wanxiang-data" \
   --data-version "wanxiang-2026-11-24"
 ```

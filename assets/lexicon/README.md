@@ -11,11 +11,12 @@
 cargo run --release -p cloudime-dict-convert -- wanxiang --source <rime-wanxiang-data 的 dicts 目录>
 cargo run --release -p cloudime-dict-convert -- word-bank --chinese data/generated/dict.tsv --english data/generated/english.tsv \
   --name 云朵基础词库 --license "CC-BY-4.0 AND MIT AND Unicode-3.0 AND CC-BY-SA-4.0" \
-  --attribution "中文词库 © AMZXYZ / 万象拼音（CC BY 4.0，已去除声调、合并词表、权重清洗）；英文词表 ESDB/SCOWL、CSpell、typos、wordfreq；读音 Unihan" \
+  --attribution "中文词库 © AMZXYZ / 万象拼音（CC BY 4.0，https://creativecommons.org/licenses/by/4.0/，已去除声调、合并词表、权重清洗、补 哼 hng）；英文词表 ESDB/SCOWL、CSpell、typos、wordfreq；读音 Unihan" \
   --source "https://github.com/amzxyz/rime-wanxiang-data" --data-version "wanxiang-2026-11-24"
 ```
 
 来源、许可、修改说明见 [WANXIANG.md](WANXIANG.md)，许可证全文见 [LICENSE-CC-BY-4.0.txt](LICENSE-CC-BY-4.0.txt)。
+安装包会把这两份文件装到 `WordBank\WANXIANG.md` 与 `WordBank\LICENSE-CC-BY-4.0.txt`。
 英文词表仍走 `05_english/` 与 `english.tsv`，本次不替换。
 
 ## 现有内容
