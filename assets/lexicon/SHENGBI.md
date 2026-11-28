@@ -26,6 +26,7 @@ beta.2 使用的扩展表：
 | `sbft.schema.yaml` | 飞天规则 | — | `3ac3d076e6ec12658f5e822a7abbdc0e5c4cb55fc9033f2cb9b805a812ca7381` |
 | `sbfc.dict.yaml` | 声笔反查单字 4 码 | 23,365 | `d2859c283a99737e7597e521eb7d32e494f6dec12023d803362bb53a77928c6d` |
 | `lua/sbxlm/radicals.txt` | 反查部首 | — | `65678873b8459e941717ac204eacbf0f5d426985ca0b5208cf5842947de5b806` |
+| `bihua.dict.yaml` | 笔画反查（aeiou） | 21,181 | `7a0e4f73416c491c8221da818e75c8ae7f917e8021cae08ebbab9d1766e9652b` |
 
 `sbft` / `sbft.extended` / `sbfm.extended` 只在 beta.2 使用，beta.1 不导入。
 
@@ -56,6 +57,7 @@ beta.2 使用的扩展表：
 - 编码字符集：飞单 `a-z`、`'`、`;`、`,`、`.`、`/`、`0-9`；飞天 `a-z`、`0-9`、`;`、`'`；
 - 仍不导入 encoder 动态规则、Lua popping / 提示 / 部首运行时；这些按 CloudIME 自己的规则实现。
 - `a` 拼音反查：`sbfc.dict.yaml` 的 4 码 + `radicals.txt` 的部首 → `reverse.tsv`（21,143 条）。
+- 笔画反查：`bihua.dict.yaml` → `strokes.tsv`（21,181 条，`aeiou`，码长 1–12）。
 
 ## 转换规则
 

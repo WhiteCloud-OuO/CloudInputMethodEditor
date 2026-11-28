@@ -189,6 +189,9 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 **声笔反查（2.2b-a）**：`a` + 拼音在 `query_inner` 里先于 `query_shape` 走 `query_shape_reverse`，用普通拼音查询，
 再把 `reverse.tsv`（`sbfc` 4 码 + `radicals.txt` 部首，21,143 条）注到 `Candidate.reading`（`faio [阝]`）；
 `Engine::shape_reverse` 由 `ShapeScheme.reverse` 装配。`a` 前缀不显示在拼音行，选中整段吃掉。
+**笔画反查（2.2b-b）**：输入全是 `aeiou` 时 `query_inner` 走 `query_shape_strokes`，用 `ShapeScheme.strokes`
+（`bihua.dict.yaml` → `strokes.tsv`，21,181 条，码长 1–12）做前缀查询；候选同样从 `reverse` 标声笔码 / 部首。
+`a` 开头且后接拼音时优先 `query_shape_reverse`，失败再按笔画。
 形码目录 `.cfg` 的用户级开关由 `ShapeOptions`（`read_options` / `set_option` / `current_options`）读写：
 `mixture_input`（英文混输，缺省关）、`unique_commit`（四码唯一自动上屏，缺省开）、
 `fifth_key_commit`（第五码顶字，缺省开）。`ShapeCapabilities` 读 `scheme.toml` 的 `[Options]`
