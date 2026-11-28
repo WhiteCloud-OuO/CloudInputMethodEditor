@@ -232,6 +232,7 @@ impl Application for Demo {
         let maximized = ctx.is_maximized();
 
         let mut view = View::new(width, height);
+        view.set_dpi(dpi);
         if let Some((x, y)) = pointer {
             view.pointer(x, y);
         }

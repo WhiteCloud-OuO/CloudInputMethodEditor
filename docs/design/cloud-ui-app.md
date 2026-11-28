@@ -91,9 +91,10 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 `View::radio_button(name, RadioButtonStyle)` 是叶子控件（`NodeKind::Control`，尺寸固定为 `diameter`）：
 
 - 属性：`group`（分组名）、`value`（是否选中）、`fore_color`（边框 / 填充色）、`back_color`（圆形区域底色）、
-  `diameter`（边框直径，缺省 18 点）；
-- 画三层：外圆 `fore_color`、内圆 `back_color`、`value == true` 时再叠一个直径比边框小 6 点的 `fore_color` 填充圆
-  （固定差值，不随 `diameter` 比例缩放）；
+  `diameter`（边框直径，缺省 18 **物理像素**）；
+- 画三层：外圆 `fore_color`、内圆 `back_color`、`value == true` 时再叠一个直径比边框小 6 **物理像素**的
+  `fore_color` 填充圆；边框粗细固定 1 **物理像素**；
+- 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`（不调按系统 DPI）；
 - 点击走 `AppEvent::RegionClicked(name)`；如果点击前 `value == false`，再派
   `AppEvent::RadioButtonChanged { name, group, value: true }`；
 - 同组最多一个 `true` 由应用维护：收到 `RadioButtonChanged` 后把同组其他按钮置 false。点击已经选中的按钮不会重复派 changed。

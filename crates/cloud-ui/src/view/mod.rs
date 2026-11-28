@@ -250,6 +250,8 @@ pub struct View {
     background: Option<(Color, f32)>,
     pointer: Option<(f32, f32)>,
     pages: HashMap<String, ScrollablePageMetrics>,
+    /// 当前窗口的 DPI 缩放（96 = 1.0）；单选按钮的物理像素尺寸按它换算成点。
+    scale: f32,
 }
 
 /// 一次 emit 的目标容器。
@@ -289,7 +291,14 @@ impl View {
             background: None,
             pointer: None,
             pages: HashMap::new(),
+            scale: system_scale(),
         }
+    }
+
+    /// 设置窗口 DPI（96 = 100%）。单选按钮的 `diameter` 按物理像素解释，
+    /// 边框固定 1 物理像素、填充圆固定比边框小 6 物理像素；不设置时按系统 DPI。
+    pub fn set_dpi(&mut self, dpi: u32) {
+        self.scale = (dpi.max(48) as f32) / 96.0;
     }
 
     /// 当前指针位置（点）；列表盒用它算行悬停。
@@ -437,8 +446,9 @@ impl View {
     /// [`AppEvent::RadioButtonChanged`](crate::AppEvent::RadioButtonChanged) 里。
     pub fn radio_button(&mut self, name: impl Into<String>, style: RadioButtonStyle) -> NodeId {
         let mut node = Node::new(NodeKind::Control);
-        node.width = SizeSpec::Fixed(style.diameter);
-        node.height = SizeSpec::Fixed(style.diameter);
+        let size = style.diameter / self.scale;
+        node.width = SizeSpec::Fixed(size);
+        node.height = SizeSpec::Fixed(size);
         self.push(
             node,
             Widget::RadioButton {
@@ -477,6 +487,7 @@ impl View {
             let mut adapter = MeasureAdapter {
                 widgets: &self.widgets,
                 measure: &mut measure,
+                scale: self.scale,
             };
             layout(&self.tree, constraints, &mut adapter)
         };
@@ -647,9 +658,16 @@ impl View {
                 style,
                 measure,
             ),
-            Some(Widget::RadioButton { name, style }) => {
-                add_radio_button(target.elements, regions, local, drawn, clip, name, style)
-            }
+            Some(Widget::RadioButton { name, style }) => add_radio_button(
+                target.elements,
+                regions,
+                local,
+                drawn,
+                clip,
+                name,
+                style,
+                self.scale,
+            ),
             Some(Widget::ListBox {
                 name,
                 items,
@@ -831,6 +849,7 @@ fn push_scroll_targets(
 struct MeasureAdapter<'a, F> {
     widgets: &'a HashMap<NodeId, Widget>,
     measure: &'a mut F,
+    scale: f32,
 }
 
 impl<F> Measure for MeasureAdapter<'_, F>
@@ -856,10 +875,13 @@ where
                     style.height.min(constraints.max_height).max(height),
                 )
             }
-            Widget::RadioButton { style, .. } => Size::new(
-                style.diameter.min(constraints.max_width),
-                style.diameter.min(constraints.max_height),
-            ),
+            Widget::RadioButton { style, .. } => {
+                let size = style.diameter / self.scale;
+                Size::new(
+                    size.min(constraints.max_width),
+                    size.min(constraints.max_height),
+                )
+            }
             Widget::ListBox { style, .. } => list_box::measure(style, constraints),
             Widget::TextList {
                 items,
@@ -880,6 +902,18 @@ where
                 Size::ZERO
             }
         }
+    }
+}
+
+/// 系统 DPI 缩放；非 Windows 固定 1.0。
+fn system_scale() -> f32 {
+    #[cfg(windows)]
+    {
+        unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() as f32 / 96.0 }
+    }
+    #[cfg(not(windows))]
+    {
+        1.0
     }
 }
 
@@ -953,6 +987,7 @@ fn add_button<F>(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn add_radio_button(
     elements: &mut Vec<Element>,
     regions: &mut Vec<Region>,
@@ -961,15 +996,16 @@ fn add_radio_button(
     clip: Option<Rect>,
     name: &str,
     style: &RadioButtonStyle,
+    scale: f32,
 ) {
-    let diameter = style.diameter.max(8.0);
+    // `style.diameter` 是物理像素；这里换成点，边框固定 1 px、填充差固定 6 px。
+    let diameter = (style.diameter / scale).max(8.0 / scale);
     let radius = diameter / 2.0;
     let cx = rect.x + radius;
     let cy = rect.y + radius;
-    const BORDER: f32 = 2.0;
-    // 填充圆与边框直径的固定差值（点）；不随 diameter 比例缩放。
-    const FILL_GAP: f32 = 6.0;
-    // 外圈是边框色，内圈是区域底色；选中时再叠一个比边框直径小 6 点的填充圆。
+    let border = 1.0 / scale;
+    let fill_gap = 6.0 / scale;
+    // 外圈是边框色，内圈是区域底色；选中时再叠一个比边框直径小 6 物理像素的填充圆。
     elements.push(Element::Circle {
         cx,
         cy,
@@ -979,14 +1015,14 @@ fn add_radio_button(
     elements.push(Element::Circle {
         cx,
         cy,
-        radius: (radius - BORDER).max(0.0),
+        radius: (radius - border).max(0.0),
         color: style.back_color,
     });
     if style.value {
         elements.push(Element::Circle {
             cx,
             cy,
-            radius: ((diameter - FILL_GAP) / 2.0).max(0.0),
+            radius: ((diameter - fill_gap) / 2.0).max(0.0),
             color: style.fore_color,
         });
     }
@@ -1146,6 +1182,7 @@ mod tests {
     #[test]
     fn radio_button_draws_fill_only_when_selected() {
         let mut view = View::new(120.0, 80.0);
+        view.set_dpi(96);
         view.column(StackStyle::gap(8.0), |ui| {
             ui.radio_button(
                 "off",
@@ -1179,7 +1216,7 @@ mod tests {
             })
             .collect();
         assert!(radii.contains(&9.0), "外圆半径 18 / 2 = 9：{radii:?}");
-        assert!(radii.contains(&7.0), "内圆半径 9 - 2 = 7：{radii:?}");
+        assert!(radii.contains(&8.0), "内圆半径 9 - 1 = 8：{radii:?}");
         assert!(
             radii.contains(&6.0),
             "填充圆直径 18 - 6 = 12，半径 6：{radii:?}"
@@ -1198,6 +1235,39 @@ mod tests {
                 .iter()
                 .any(|(event, value)| event == "radio_value" && value == "true")
         );
+    }
+
+    #[test]
+    fn radio_button_keeps_physical_border_and_gap_at_higher_dpi() {
+        let mut view = View::new(120.0, 80.0);
+        view.set_dpi(144);
+        view.radio_button(
+            "on",
+            RadioButtonStyle {
+                group: "g".to_owned(),
+                value: true,
+                ..RadioButtonStyle::default()
+            },
+        );
+        let document = view.build(measure);
+        let radii: Vec<f32> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                Element::Circle { radius, .. } => Some(*radius),
+                _ => None,
+            })
+            .collect();
+        // 150%：18 px 直径 = 12 点，外圆半径 6 点；边框 1 px = 2/3 点；
+        // 填充圆直径 12 px = 8 点，半径 4 点。
+        assert!(radii.contains(&6.0), "外圆半径 6 点：{radii:?}");
+        assert!(
+            radii
+                .iter()
+                .any(|radius| (*radius - 16.0 / 3.0).abs() < 0.01),
+            "内圆 6 - 2/3 = 5.333 点：{radii:?}"
+        );
+        assert!(radii.contains(&4.0), "填充圆半径 4 点：{radii:?}");
     }
 
     /// 面板里的元素先画背景，再画子项。
