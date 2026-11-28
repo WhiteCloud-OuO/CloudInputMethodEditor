@@ -19,7 +19,7 @@ pub(crate) enum Message {
     OpenDualKeySchemeDir,
     /// 双键拼音当前方案用不用辅助码（改方案文件的 `[Auxiliary] UsingAuxiliaryCodes`）。
     AuxiliaryCodes(bool),
-    /// 用哪个辅助码方案（`AuxiliaryCodes\` 文件列表的下标，第 0 项是「（不使用）」；写 `use_input_scheme.cfg`）。
+    /// 用哪个辅助码方案（`AuxiliaryCodes\` 文件列表的下标；写 `use_input_scheme.cfg`）。
     AuxiliaryScheme(Option<usize>),
     /// 辅助码怎么对（`use_input_scheme.cfg` 的 `auxiliary_mode`；下标对应 `input_schemes::MODES`）。
     AuxiliaryMode(Option<usize>),

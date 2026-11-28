@@ -440,7 +440,16 @@ impl Settings {
         // 方案文件本身不热加载：把 `input_schemes` 原样再写一遍，Server 才会重读它
         let mut prefix = format!("已{}辅助码", if on { "打开" } else { "关闭" });
         if on && self.auxiliary_selected.is_none() {
-            prefix.push_str("（还没选辅助码方案，选一个才会真的筛候选）");
+            // 下拉里不再有「（不使用）」：打开开关时自动选列表第一份，写进 use_input_scheme.cfg。
+            if let Some(name) = self.auxiliary_files.first().cloned()
+                && let Some(dir) = cloudime_platform::input_schemes::double_keys_dir()
+                && cloudime_platform::input_schemes::set_auxiliary(&dir, Some(&name)).is_ok()
+            {
+                self.auxiliary_selected = Some(name.clone());
+                prefix.push_str(&format!("（已自动选「{name}」）"));
+            } else {
+                prefix.push_str("（AuxiliaryCodes\\ 下还没有辅助码表）");
+            }
         }
         prefix.push('；');
         self.reload_scheme_for_server(&prefix);
@@ -464,21 +473,19 @@ impl Settings {
         }
     }
 
-    /// 「辅助码方案」下拉：写 `use_input_scheme.cfg` 的 `auxiliary` 行（第 0 项是「（不使用）」）。
+    /// 「辅助码方案」下拉：写 `use_input_scheme.cfg` 的 `auxiliary` 行（只列文件，是否使用由开关控制）。
     fn pick_auxiliary_scheme(&mut self, index: usize) {
-        let name = index
-            .checked_sub(1)
-            .and_then(|index| self.auxiliary_files.get(index))
-            .cloned();
+        let Some(name) = self.auxiliary_files.get(index).cloned() else {
+            return;
+        };
         let Some(dir) = cloudime_platform::input_schemes::double_keys_dir() else {
             self.notice.error = Some("找不到安装目录，换不了辅助码方案。".to_owned());
             return;
         };
-        match cloudime_platform::input_schemes::set_auxiliary(&dir, name.as_deref()) {
+        match cloudime_platform::input_schemes::set_auxiliary(&dir, Some(&name)) {
             Ok(()) => {
-                let label = name.clone().unwrap_or_else(|| "（不使用）".to_owned());
-                self.auxiliary_selected = name;
-                self.reload_scheme_for_server(&format!("辅助码方案已记下「{label}」；"));
+                self.auxiliary_selected = Some(name.clone());
+                self.reload_scheme_for_server(&format!("辅助码方案已记下「{name}」；"));
             }
             Err(error) => {
                 self.notice.error = Some(format!("写 use_input_scheme.cfg 失败：{error}"));

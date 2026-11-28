@@ -158,8 +158,9 @@ key_map_hotkey = ctrl+f1 ; 上面选 hotkey 时用的组合键
   改完让 Server 重读；在「辅助码方案」下面（见 §4）。
 - **「使用辅助码」**（ToggleSwitch）：直接改写当前方案文件的 `[Auxiliary] UsingAuxiliaryCodes`
   （其余内容原样不动，TOML 写 `true`/`false`、INI 写 `1`/`0`），改完顺手让 Server 重读方案文件。
-- **「辅助码方案」**（ComboBox）：列 `AuxiliaryCodes\` 下的 `.tsv` / `.txt`（第一项是「（不使用）」）；
-  选中的写进 `use_input_scheme.cfg` 的 `auxiliary` 行（「（不使用）」= 留空）。缺省选 `首右辅助码2.0.tsv`（随包那份）；
+- **「辅助码方案」**（ComboBox）：列 `AuxiliaryCodes\` 下的 `.tsv` / `.txt`，只列文件；
+  选中的写进 `use_input_scheme.cfg` 的 `auxiliary` 行。是否使用由上面的「使用辅助码」开关控制；
+  打开开关但还没选表时自动选列表第一份。缺省选 `首右辅助码2.0.tsv`（随包那份）；
   文件不在时会提示「找不到 …」，把文件放进 `AuxiliaryCodes\` 或重选一个即可。
 
 ### 4.1 「辅助窗口」：键位映射参考

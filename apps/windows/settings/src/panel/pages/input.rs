@@ -14,9 +14,6 @@ use windows_reactor::*;
 use crate::panel::controls::{error_note, field, field_top, note, page, radio_row, scroll_list};
 use crate::panel::{Message, Settings};
 
-/// 「辅助码方案」下拉里「不使用」那一项（写进 `use_input_scheme.cfg` 时就是留空）。
-const NO_AUXILIARY: &str = "（不使用）";
-
 /// 下拉选中的下标 → 枚举值：越界 / 还没选中时退回缺省（第一项）。
 fn pick<T: Copy + Default>(options: &[T], index: Option<usize>) -> T {
     index
@@ -214,19 +211,19 @@ fn dual_key_panel(settings: &Settings, context: &mut ViewContext<Settings>) -> V
                     .on_toggled(context.callback(Message::AuxiliaryCodes)),
             ),
         ));
-        // 用哪份辅助码表是**用户级**的：记进 use_input_scheme.cfg，不写在方案文件里
-        let mut auxiliary_items: Vec<&str> = vec![NO_AUXILIARY];
-        auxiliary_items.extend(settings.auxiliary_files.iter().map(String::as_str));
-        let auxiliary_selected = settings
-            .auxiliary_selected
-            .as_deref()
-            .and_then(|selected| {
-                settings
-                    .auxiliary_files
-                    .iter()
-                    .position(|name| name == selected)
-            })
-            .map_or(0, |index| index + 1);
+        // 用哪份辅助码表是**用户级**的：记进 use_input_scheme.cfg，不写在方案文件里。
+        // 不列「（不使用）」项：是否使用由上面的「使用辅助码」开关控制，下拉只负责选表。
+        let auxiliary_items: Vec<&str> = settings
+            .auxiliary_files
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let auxiliary_selected = settings.auxiliary_selected.as_deref().and_then(|selected| {
+            settings
+                .auxiliary_files
+                .iter()
+                .position(|name| name == selected)
+        });
         let mut auxiliary_hint = String::from(
             "辅助码表统一放 AuxiliaryCodes\\ 下（.tsv / .txt，一行一个「字 + 制表符 + 码」，码里的字母大小写都行，\
              读进来按大写算）；选中的会记进 use_input_scheme.cfg。右边那个下拉选**辅助码怎么对**：\
@@ -234,17 +231,21 @@ fn dual_key_panel(settings: &Settings, context: &mut ViewContext<Settings>) -> V
              多字词取首字与尾字的码各一位拼两位（「云朵输入法」→ 双前 `HU`、双后 `DT`、首尾 `HT`），\
              而且只认**整段末尾**那串大写。",
         );
-        if let Some(selected) = settings
+        if settings.auxiliary_files.is_empty() {
+            auxiliary_hint.push_str(
+                "（AuxiliaryCodes\\ 下还没有辅助码表——放一份 .tsv / .txt 进来，或点「打开方案目录」。）",
+            );
+        } else if let Some(selected) = settings
             .auxiliary_selected
             .as_deref()
-            .filter(|_| auxiliary_selected == 0)
+            .filter(|_| auxiliary_selected.is_none())
         {
             auxiliary_hint.push_str(&format!(
                 "（现在找不到「{selected}」—— 把文件放进 AuxiliaryCodes\\，或在这里重选一个。）"
             ));
         }
         // 辅助码真要起作用：「使用辅助码」开着、而且选到的那份表读得出来
-        let auxiliary_effective = scheme.using_auxiliary_codes && auxiliary_selected > 0;
+        let auxiliary_effective = scheme.using_auxiliary_codes && auxiliary_selected.is_some();
         // 「辅助码怎么对」那四种（写 `use_input_scheme.cfg` 的 `auxiliary_mode`）
         let mode_items: Vec<&str> = MODES
             .iter()
@@ -265,7 +266,7 @@ fn dual_key_panel(settings: &Settings, context: &mut ViewContext<Settings>) -> V
                     .children([
                         ComboBox::new()
                             .items_source(auxiliary_items)
-                            .selected_index(Some(auxiliary_selected))
+                            .selected_index(auxiliary_selected)
                             .is_enabled(auxiliary_effective)
                             .on_selection_changed(context.callback(Message::AuxiliaryScheme)),
                         ComboBox::new()
