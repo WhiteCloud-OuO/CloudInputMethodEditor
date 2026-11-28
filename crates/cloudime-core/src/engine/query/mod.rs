@@ -732,7 +732,11 @@ impl Engine {
             *self.shape_keys.borrow_mut() = Some(keys.to_owned());
         }
         let started = Instant::now();
-        let entries = table.candidates(&pattern, crate::shape::MAX_CANDIDATES);
+        let entries: Vec<&crate::shape::Entry> = table
+            .candidates(&pattern, crate::shape::MAX_CANDIDATES)
+            .into_iter()
+            .filter(|entry| !table.filters_phrase(entry, keys.len()))
+            .collect();
         let user_hits = self
             .learner
             .shape_words()

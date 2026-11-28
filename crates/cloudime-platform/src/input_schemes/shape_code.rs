@@ -298,6 +298,10 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
         numeric_hints: top_item(&root, "NumericHints")
             .and_then(|value| value.as_bool())
             .unwrap_or(false),
+        filter_strength: top_item(&root, "FilterStrength")
+            .and_then(|value| value.as_integer())
+            .unwrap_or(0)
+            .clamp(0, 6) as u8,
     };
     let table_path = dir.join(table_name.trim());
     let source = std::fs::read_to_string(&table_path).map_err(|source| ShapeSchemeError::Read {
@@ -1322,6 +1326,7 @@ mod tests {
         assert!(scheme.options.top_delayed);
         assert!(scheme.options.extended_always);
         assert!(scheme.options.name_plate, "飞天也接 v# 取名 / v@ 车牌");
+        assert_eq!(scheme.options.filter_strength, 4, "飞天过滤强度");
         assert_eq!(scheme.table.len(), 44_922);
         let extended = scheme.extended.as_ref().expect("extended.tsv 应随方案加载");
         assert_eq!(extended.len(), 1_066_637);
@@ -1348,6 +1353,7 @@ mod tests {
         assert!(!scheme.options.wildcard);
         assert!(scheme.options.digits_as_code);
         assert!(scheme.options.name_plate, "声笔也接 v# 取名 / v@ 车牌");
+        assert_eq!(scheme.options.filter_strength, 6, "飞单过滤强度");
         assert!(scheme.options.pinyin_v_mode_shortcuts);
         assert!(
             !scheme.options.phrase_abbreviation,

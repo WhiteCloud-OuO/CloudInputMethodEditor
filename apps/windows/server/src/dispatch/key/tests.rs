@@ -3079,6 +3079,7 @@ fn feitian_router(delayed: bool) -> Router {
         top_delayed: delayed,
         extended_always: true,
         numeric_hints: false,
+        filter_strength: 0,
     };
     let table = cloudime_core::shape::Table::parse_with_options(
         "d\t的\t10\nzr\t作\t20\nw\t为\t10\njsj\t计算机\t30\n",
@@ -3128,6 +3129,7 @@ fn shengbi_router() -> Router {
         top_delayed: false,
         extended_always: false,
         numeric_hints: false,
+        filter_strength: 0,
     };
     let table = cloudime_core::shape::Table::parse_with_options(
         "d\t的\t1\ny\t一\t1\nb'\t巴\t1\nb'a\t边缘\t1\nb,\t百\t1\nb,a\t报纸\t1\nb,aa\t班级\t1\n0\t零\t1\nz\t走\t1\nbe\t把\t100\nbm\t本\t90\ndy\t调\t80\ndye\t顶\t70\n",
@@ -3373,6 +3375,7 @@ fn shengbi_prompt_previews_the_next_stroke() {
         top_delayed: false,
         extended_always: false,
         numeric_hints: false,
+        filter_strength: 0,
     };
     let table = cloudime_core::shape::Table::parse_with_options(
         "s\t是\t100\nse\t事\t50\nsi\t十\t40\nsu\t书\t30\nso\t手\t20\nsa\t水\t10\n",
@@ -3430,6 +3433,7 @@ fn shengbi_semicolon_combines_two_one_char_codes() {
         top_delayed: false,
         extended_always: false,
         numeric_hints: false,
+        filter_strength: 0,
     };
     let table = cloudime_core::shape::Table::parse_with_options(
         "g\t个\t100\nr\t人\t90\nwm\t我们\t80\nd\t的\t70\ny\t一\t60\n",

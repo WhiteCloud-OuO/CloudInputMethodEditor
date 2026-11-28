@@ -24,3 +24,5 @@ Reverse = "reverse.tsv"
 Strokes = "strokes.tsv"
 # 候选提示表（文字 → 其它编码，由 dict-convert 生成）。
 Hints = "hints.tsv"
+# 词组过滤强度：二字 / 三字词的各字码长之和不超过它时，没敲全的词组不显示。
+FilterStrength = 6

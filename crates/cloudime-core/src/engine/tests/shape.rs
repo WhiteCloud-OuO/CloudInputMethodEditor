@@ -54,6 +54,7 @@ z\t走\t1
         top_delayed: false,
         extended_always: false,
         numeric_hints: false,
+        filter_strength: 0,
     };
     let (table, problems) = crate::shape::Table::parse_with_options(source, 4, options);
     assert!(problems.is_empty(), "{problems:?}");
@@ -281,6 +282,106 @@ fn shape_numeric_prompts_are_opt_in() {
             .any(|candidate| candidate.text == "三" && candidate.reading.as_deref() == Some("3")),
         "{items:?}"
     );
+}
+
+#[test]
+fn shape_filter_strength_hides_short_phrase_completions() {
+    let make = |strength: u8| {
+        let options = crate::shape::TableOptions {
+            alphabet: crate::shape::CodeAlphabet::new("abcdefghijklmnopqrstuvwxyz").unwrap(),
+            z_modes: false,
+            wildcard: false,
+            filter_strength: strength,
+            ..crate::shape::TableOptions::default()
+        };
+        let mut engine = Engine::new(Dictionary::default());
+        let (table, problems) = crate::shape::Table::parse_with_options(
+            "g\t个\t100\nr\t人\t90\ngr\t个人\t80\ngrrp\t个人\t70\n",
+            4,
+            options,
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        engine.set_shape(Some(table));
+        engine
+    };
+
+    // 强度 4：`g` 的补全候选「个人」被过滤（2 + 2 <= 4）
+    let mut engine = make(4);
+    engine.set_input("g");
+    let texts: Vec<String> = engine
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .into_iter()
+        .map(|candidate| candidate.text)
+        .collect();
+    assert!(!texts.contains(&"个人".to_owned()), "{texts:?}");
+
+    // 敲全 `gr` 时不再过滤
+    engine.set_input("gr");
+    let texts: Vec<String> = engine
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .into_iter()
+        .map(|candidate| candidate.text)
+        .collect();
+    assert!(texts.contains(&"个人".to_owned()), "{texts:?}");
+
+    // 强度 3：不过滤
+    let mut engine = make(3);
+    engine.set_input("g");
+    assert!(
+        engine
+            .query()
+            .unwrap()
+            .candidates
+            .items
+            .iter()
+            .any(|candidate| candidate.text == "个人"),
+        "强度 3 不过滤"
+    );
+}
+
+#[test]
+fn shape_keeps_the_ten_code_table_for_more_strokes() {
+    let options = crate::shape::TableOptions {
+        alphabet: crate::shape::CodeAlphabet::new("abcdefghijklmnopqrstuvwxyz").unwrap(),
+        z_modes: false,
+        wildcard: false,
+        ..crate::shape::TableOptions::default()
+    };
+    let mut engine = Engine::new(Dictionary::default());
+    let (table, problems) =
+        crate::shape::Table::parse_with_options("abcde\t飞\t100\nabcdea\t飞字\t90\n", 10, options);
+    assert!(problems.is_empty(), "{problems:?}");
+    engine.set_shape(Some(table));
+
+    for keys in ["abc", "abcd", "abcde"] {
+        engine.set_input(keys);
+        let texts: Vec<String> = engine
+            .query()
+            .unwrap()
+            .candidates
+            .items
+            .into_iter()
+            .map(|candidate| candidate.text)
+            .collect();
+        assert!(texts.contains(&"飞".to_owned()), "{keys}: {texts:?}");
+    }
+    // 第六码继续按前缀筛选出更长的词
+    engine.set_input("abcdea");
+    let texts: Vec<String> = engine
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .into_iter()
+        .map(|candidate| candidate.text)
+        .collect();
+    assert_eq!(texts, ["飞字"], "追加笔画后只剩精确命中的词");
 }
 
 #[test]

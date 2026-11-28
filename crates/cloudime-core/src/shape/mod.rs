@@ -146,6 +146,10 @@ pub struct TableOptions {
 
     /// 是否生成「数选」提示候选（飞天增强模式；飞单不生成）。
     pub numeric_hints: bool,
+
+    /// 词组过滤强度（3–6，0 = 不过滤）：二字 / 三字词的各字码长之和不超过它时，
+    /// 还没敲全的词组不显示（飞天 4、飞单 6）。
+    pub filter_strength: u8,
 }
 
 impl Default for TableOptions {
@@ -162,6 +166,7 @@ impl Default for TableOptions {
             top_delayed: false,
             extended_always: false,
             numeric_hints: false,
+            filter_strength: 0,
         }
     }
 }
@@ -218,6 +223,9 @@ pub struct Table {
 
     /// 一级简码：键 → 字（`g` → 一）。方案目录里一张单独的 `level1.tsv`，没有就是空表。
     level_one: HashMap<char, Box<str>>,
+
+    /// 单字的最短编码长度（构词码长，至少 2）：过滤强度按各字之和算。
+    char_lens: HashMap<Box<str>, u8>,
 }
 
 impl Table {
@@ -310,6 +318,20 @@ impl Table {
                 }
             }
         }
+        // 构词码长：单字最短的纯字母编码长度，至少 2（一简字组词也要两码）。
+        let mut char_lens: HashMap<Box<str>, u8> = HashMap::new();
+        for entry in &entries {
+            if entry.text.chars().count() != 1
+                || !entry.code.chars().all(|c| c.is_ascii_lowercase())
+            {
+                continue;
+            }
+            let length = entry.code.len().clamp(2, 4) as u8;
+            char_lens
+                .entry(entry.text.clone())
+                .and_modify(|current| *current = (*current).min(length))
+                .or_insert(length);
+        }
         (
             Self {
                 entries,
@@ -317,6 +339,7 @@ impl Table {
                 options,
                 by_text,
                 level_one: HashMap::new(),
+                char_lens,
             },
             problems,
         )
@@ -439,6 +462,33 @@ impl Table {
     /// 是否生成「数选」提示候选（飞天增强模式）。
     pub fn numeric_hints(&self) -> bool {
         self.options.numeric_hints
+    }
+
+    /// 词组过滤强度（0 = 不过滤）。
+    pub fn filter_strength(&self) -> u8 {
+        self.options.filter_strength
+    }
+
+    /// 这个词组是否要按过滤强度隐藏。
+    ///
+    /// 只看**还没敲全**的二字 / 三字词：各字的构词码长之和不超过强度时不出。
+    /// 任意一个字没有码长数据就保守地不过滤。
+    pub fn filters_phrase(&self, entry: &Entry, input_len: usize) -> bool {
+        let strength = self.options.filter_strength;
+        if strength == 0 || entry.code.len() <= input_len {
+            return false;
+        }
+        let mut count = 0usize;
+        let mut sum = 0usize;
+        for character in entry.text.chars() {
+            let key = character.to_string();
+            let Some(&length) = self.char_lens.get(key.as_str()) else {
+                return false;
+            };
+            count += 1;
+            sum += usize::from(length);
+        }
+        (2..=3).contains(&count) && sum <= usize::from(strength)
     }
 
     /// 编码**正好等于** `code` 的条目（重码按码表顺序）。
