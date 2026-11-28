@@ -58,6 +58,7 @@ beta.2 使用的扩展表：
 - 仍不导入 encoder 动态规则、Lua popping / 提示 / 部首运行时；这些按 CloudIME 自己的规则实现。
 - `a` 拼音反查：`sbfc.dict.yaml` 的 4 码 + `radicals.txt` 的部首 → `reverse.tsv`（21,143 条）。
 - 笔画反查：`bihua.dict.yaml` → `strokes.tsv`（21,181 条，`aeiou`，码长 1–12）。
+- 候选提示：`sbf` / `sbfd` / `sbft` 的 `code` 与 `stem` 列 → `hints.tsv`（飞单 43,283 个文字、飞天 40,147 个）。
 
 ## 转换规则
 

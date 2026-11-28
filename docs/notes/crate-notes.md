@@ -185,7 +185,7 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 `a-z 0-9 ; '`；`extended.tsv` 是 `sbft.extended.dict.yaml` 的 4 码前缀（1,066,637 条，21.39 MB）。
 `[Top] Delayed = 42` 启用 42 延迟顶（`shape_delayed_top`：3 码 `s x s` + 第 4 码顶前 2 码，留下第 3、4 码）；
 `ExtendedAlways = true` 让 4 码查询总是包含 extended；`sssS` 第四码大写保留 4 字词、`ssSs` 第三码大写保留 5 字及以上。
-过滤强度、动态笔画筛选、数选提示、组合变换未做；`a` 反查与部首标注已做。
+过滤强度、动态笔画筛选、组合变换未做；`a` 反查、部首、候选提示、用户词已做。
 **形码用户词（2.2b-c）**：`Engine::query_shape` 把上次形码查询的编码存进 `shape_keys`（`query_inner` 开头清空，
 只有纯编码查询设置，z 模式 / 拼音反查 / 笔画反查都不设）；`commit_with` 看到中文候选是 2 字及以上、
 且候选的第一个「音节」（完整编码）以 `shape_keys` 开头时，调 `Learner::learn_shape_word`。
@@ -200,6 +200,14 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 **笔画反查（2.2b-b）**：输入全是 `aeiou` 时 `query_inner` 走 `query_shape_strokes`，用 `ShapeScheme.strokes`
 （`bihua.dict.yaml` → `strokes.tsv`，21,181 条，码长 1–12）做前缀查询；候选同样从 `reverse` 标声笔码 / 部首。
 `a` 开头且后接拼音时优先 `query_shape_reverse`，失败再按笔画。
+**候选提示（2.2b-d）**：`hints.tsv`（`文字<TAB>码1 码2 …`）由 `dict-convert` 从词典的 `code` 与 `stem` 列聚合，
+飞单 43,283 个文字、飞天 40,147 个。`query_shape` 对中文候选填 `Candidate.reading`：
+`shape_hint_text` 挑长度不超过当前输入、格式 `[声母][a-z;',./]+` 的其它编码（缩减码 / 声声词），最多三条。
+**声笔字 / 数选提示候选**由 `Engine::shape_prompt_candidates` 生成，`Candidate.reading` 是单键：
+输入单声母或 `sxs` 时用末位声母 + `e i u o a` 精确查单字，把首选末字替换成该字；飞天在
+`[Top] NumericHints = true` 时再用 `输入 + 数字` 查数选字词。提示候选插在首选之后、普通候选之前。
+提示只是预览：按键仍进编码，和 Rime 的 `speller` 一致；五笔没有 `Hints` 表，不生成提示候选。
+声笔的 `alternative_select_keys`（飞单 `aeuio`、飞天 `23789`）是另一套「按位置选候选」规则，本版未接。
 形码目录 `.cfg` 的用户级开关由 `ShapeOptions`（`read_options` / `set_option` / `current_options`）读写：
 `mixture_input`（英文混输，缺省关）、`unique_commit`（四码唯一自动上屏，缺省开）、
 `fifth_key_commit`（第五码顶字，缺省开）。`ShapeCapabilities` 读 `scheme.toml` 的 `[Options]`

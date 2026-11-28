@@ -36,7 +36,7 @@ README.md 只介绍项目，所有技术内容放在这里，分四类：前三�
 | [plan/0.1.4-beta.1-implementation.md](plan/0.1.4-beta.1-implementation.md) | 0.1.4-beta.1 实现计划（2026-11-27）：声笔静态表、V 脚本注册、英文纠错三档的任务拆分、文件清单、测试命令与提交顺序 |
 | [plan/0.1.4-beta.2-feasibility.md](plan/0.1.4-beta.2-feasibility.md) | 0.1.4-beta.2 可行性评估（2026-11-27）：飞单顶功 / 大写模式、飞天 extended 数据规模、辅助能力与建议拆分 |
 | [plan/0.1.4-beta.2.1.md](plan/0.1.4-beta.2.1.md) | 0.1.4-beta.2.1 飞单顶功与大写词（2026-11-27）：二/三/四码即时顶、`[Top] Immediate`、4 码 extended 前缀表与大写第二/第三码 |
-| [plan/0.1.4-beta.2.2.md](plan/0.1.4-beta.2.2.md) | 0.1.4-beta.2.2 飞天静态表与 42 顶（2026-11-28）：`sbft` 基础表、106 万条 4 码 extended、42 延迟顶、`sssS` / `ssSs` 大写过滤；2.2b-a `a` 拼音反查与部首标注；2.2b-b 笔画反查；2.2b-c 形码用户词 |
+| [plan/0.1.4-beta.2.2.md](plan/0.1.4-beta.2.2.md) | 0.1.4-beta.2.2 飞天静态表与 42 顶（2026-11-28）：`sbft` 基础表、106 万条 4 码 extended、42 延迟顶、`sssS` / `ssSs` 大写过滤；2.2b-a `a` 拼音反查与部首标注；2.2b-b 笔画反查；2.2b-c 形码用户词；2.2b-d 全量提示（缩减码 / 声声词 / 声笔字 / 数选） |
 | [plan/mcp-client.md](plan/mcp-client.md) | MCP Client（2026-10-28）：独立 sidecar + 命名管道 + Lua 异步调用，配置、生命周期与验收 |
 | [plan/game-compat-tsf-uielement.md](plan/game-compat-tsf-uielement.md) | 游戏兼容 P1/P2 实施计划（2026-11-10）：协议 v24、DLL 帧缓存、UIElement COM、服务端抑制与动作、本地测试宿主；安装方式选择、系统目录/兜底副本、开发脚本、签名门槛与 CS2 验收 |
 | [notes/crate-notes.md](notes/crate-notes.md) | 各 crate / app / tool 的实现要点：入口类型、数据文件、常数、生成命令 |
