@@ -17,4 +17,6 @@ cargo run --release -p cloudime-dict-convert -- plate --out data/generated/plate
 ```
 
 文件格式见 `crates/cloudime-plate`；读取端是 `cloudime_plate::PlateTable`（mmap，`Kind::Plate`）。
-原始数据由用户提供，未附来源许可证；如后续要随安装包分发，请在这里补上来源与许可。
+原始数据由用户提供，**来源与许可待确认**：当前没有找到可随包分发的明确许可证，正式发版前需要向提供者
+确认授权，或替换成可授权的公开车牌表；确认后把来源、作者与许可写在这里，并随安装包保留许可原文。
+在确认之前，它只用于本机验证。

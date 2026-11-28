@@ -28,6 +28,11 @@ cargo run --release -p cloudime-dict-convert -- word-bank --chinese data/generat
 | `english-frequency.tsv` | 英文词频表 |
 | `brand.tsv` | 品牌词（云朵输入法）：`lexicon --extra-words` 并入基础词库 |
 | `mixed_words.tsv` | 中英混杂词（C盘 / B站 / U盘 / T恤）：`lexicon --extra-words` 并入，语言模型走 `bigram --brand` |
+| `WANXIANG.md` / `LICENSE-CC-BY-4.0.txt` | 中文词库来源、署名、修改说明与 CC BY 4.0 全文 |
+| `LANGUAGE-MODEL.md` / `LICENSE-CC-BY-SA-4.0.txt` | 语言模型语料（维基 / LCCC）来源、署名与 CC BY-SA 4.0 全文 |
+| `UNIHAN.md` / `LICENSE-Unicode-3.0.txt` | 汉字读音来源与 Unicode License V3 全文 |
+| `ENGLISH.md` | 英文词表 / 词频的来源、许可与打包说明 |
+| `GLOSSARY.md` | 本地词典（青简 LLM 释义表）的来源与说明 |
 | `SHENGBI.md` | 声笔输入法码表来源、作者授权、beta.1 数据范围与转换规则 |
 
 英文的字段、来源与许可见 [英文词库说明](05_english/README.md)。

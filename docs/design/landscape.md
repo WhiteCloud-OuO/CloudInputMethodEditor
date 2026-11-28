@@ -58,7 +58,13 @@
 |---|---|
 | 中文词库 | 万象拼音（AMZXYZ，CC BY 4.0），14 个中文词库合并；去除声调、`ü → v`、合并与权重清洗 |
 | 五笔词库 | 单字 / 旧短语：极点五笔社区词库（KyleBing/rime-wubi86-jidian，MIT，Copyright (c) Kyle Bing）；新增 2–4 字短语：万象拼音（AMZXYZ，CC BY 4.0） |
-| 语言模型 | 中文维基百科（CC BY-SA 4.0）与 LCCC（清华大学 CoAI，MIT）语料统计 |
+| 语言模型 | 中文维基百科（CC BY-SA 4.0）与 LCCC（清华大学 CoAI，MIT）语料统计；说明见 `assets/lexicon/LANGUAGE-MODEL.md`，CC BY-SA 全文随包 |
 | 英文词表 | ESDB / SCOWL（© Kevin Atkinson，按其许可保留版权声明）；CSpell 词典（MIT）；typos（MIT）；词频来自 wordfreq（代码 MIT，数据 CC BY-SA） |
+| 汉字读音 | Unihan（Unicode Inc.，Unicode License V3）；说明见 `assets/lexicon/UNIHAN.md`，许可全文随包 |
+| 本地词典 | 青简输入法的 LLM 离线生成释义表（青简自建，模型输出）；云朵转成 `.db` 并补拼音 / 首字母；说明见 `LocalDictionary/README.md` |
+| 含章模型 | 青简训练的含章·通变 / 知微，GPL-3.0-or-later；说明见 `Models/README.md`，GPL 全文随包（根 `LICENSE`） |
+| 知意模型 | 东南大学张厂，Apache-2.0；`Models/laya-zhen-long-l12-int8g/LICENSE` 随包 |
+| 组字数据 | BabelStone IDS（Andrew West，事实数据，上游声明可自由使用）；说明见 `assets/ids/README.md` |
+| 取名 / 辅助码 / 车牌 | 用户提供，**来源与许可待确认**；正式发版前需确认授权或替换，见各自 README |
 
 各许可证原文在 `assets/` 对应目录下。雾凇拼音（GPL）已彻底移除，不要再引入。
