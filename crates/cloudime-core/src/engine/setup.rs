@@ -42,6 +42,7 @@ impl Engine {
         if table.is_none() {
             self.shape_extended = None;
             self.shape_reverse = None;
+            self.shape_strokes = None;
         }
         self.shape = table;
     }
@@ -67,6 +68,15 @@ impl Engine {
 
     pub fn shape_reverse(&self) -> Option<&crate::shape::ReverseTable> {
         self.shape_reverse.as_ref()
+    }
+
+    /// 挂上笔画反查表；`None` = 笔画反查不可用。
+    pub fn set_shape_strokes(&mut self, strokes: Option<crate::shape::Table>) {
+        self.shape_strokes = strokes;
+    }
+
+    pub fn shape_strokes(&self) -> Option<&crate::shape::Table> {
+        self.shape_strokes.as_ref()
     }
 
     /// u / i 模式：形码 / 双拼里 `u`、`i` 也是正常按键，但这两模式下的串得按拼音 / 英文查，

@@ -20,3 +20,5 @@ Immediate = [2, 3, 4]
 Extended = "extended.tsv"
 # a 拼音反查的码 + 部首表（由 dict-convert shengbi-reverse 生成）。
 Reverse = "reverse.tsv"
+# 笔画反查表（aeiou 笔画前缀，由 dict-convert shengbi-strokes 生成）。
+Strokes = "strokes.tsv"

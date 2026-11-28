@@ -137,6 +137,17 @@ pub enum Command {
         out: PathBuf,
     },
 
+    /// 声笔笔画反查：读 bihua.dict.yaml，写 strokes.tsv
+    ShengbiStrokes {
+        /// sbsrf 目录（含 bihua.dict.yaml）
+        #[arg(long)]
+        source: PathBuf,
+
+        /// 方案目录（写出 strokes.tsv）
+        #[arg(long)]
+        out: PathBuf,
+    },
+
     /// 纯文本语料（每行一段）→ lm-unigram.tsv + lm-bigram.tsv：按词库分词后统计词级一元 / 二元计数
     Bigram {
         /// 语料文件（UTF-8 纯文本，简体）

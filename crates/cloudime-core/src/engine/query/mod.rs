@@ -170,6 +170,14 @@ fn shape_code_matches(table: &crate::shape::Table, pattern: &str, code: &str) ->
         })
 }
 
+/// 输入是否全是笔画字符（`aeiou`）。
+fn is_stroke_input(keys: &str) -> bool {
+    !keys.is_empty()
+        && keys
+            .chars()
+            .all(|c| matches!(c, 'a' | 'e' | 'i' | 'o' | 'u'))
+}
+
 impl Engine {
     /// 把候选统一成简体，并去掉转换后重复的条目：保留排名靠前的那条（候选已排好序），
     /// 同时把 `weights` 的键跟着改过去（多个异体合并时取较大的权重）。
@@ -493,6 +501,20 @@ impl Engine {
         // u 模式例外：`u` 在形码里是字根键，这一串要按拼音查。
         if !self.forced_expression
             && !self.panel_mode
+            && self.shape_strokes.is_some()
+            && is_stroke_input(keys)
+        {
+            if keys.starts_with('a')
+                && keys.len() > 1
+                && self.shape_reverse.is_some()
+                && let Ok(query) = self.query_shape_reverse(&keys[1..], rest.clone(), start)
+            {
+                return Ok(query);
+            }
+            return self.query_shape_strokes(keys, rest, start);
+        }
+        if !self.forced_expression
+            && !self.panel_mode
             && self.shape_reverse.is_some()
             && let Some(body) = keys.strip_prefix('a')
             && !body.is_empty()
@@ -523,6 +545,65 @@ impl Engine {
     ///
     /// 拼音行里的 `z` 通配显示成 `*`（`fc*s`）；一个候选都没有时返回
     /// [`ParseError::NoSegmentation`]，壳按「切不动的串」原样画预编辑。
+    /// 声笔笔画反查：`uuao` 这样的笔画串走 `strokes` 前缀表，给候选标声笔码与部首。
+    fn query_shape_strokes(
+        &self,
+        keys: &str,
+        rest: String,
+        start: Instant,
+    ) -> Result<Query, ParseError> {
+        let strokes = self
+            .shape_strokes
+            .as_ref()
+            .ok_or(ParseError::NoSegmentation)?;
+        let entries = strokes.candidates(keys, crate::shape::MAX_CANDIDATES);
+        if entries.is_empty() {
+            return Err(ParseError::NoSegmentation);
+        }
+        let mut items = Vec::with_capacity(entries.len());
+        let mut weights = HashMap::with_capacity(entries.len());
+        for entry in entries {
+            weights
+                .entry(entry.text.to_string())
+                .or_insert(f64::from(entry.weight));
+            let reading = self.shape_reverse.as_ref().and_then(|reverse| {
+                reverse
+                    .get(&entry.text)
+                    .map(|reverse_entry| match &reverse_entry.radical {
+                        Some(radical) => format!("{} [{}]", reverse_entry.code, radical),
+                        None => reverse_entry.code.to_string(),
+                    })
+            });
+            items.push(Candidate {
+                text: entry.text.to_string(),
+                display: None,
+                kind: CandidateKind::Chinese,
+                syllables: vec![entry.code.to_string()],
+                reading,
+                auxiliary: None,
+                auxiliary_typed: None,
+            });
+        }
+        Ok(Query {
+            segmentations: Vec::new(),
+            candidates: CandidateList { items },
+            weights,
+            tail: keys.to_owned(),
+            text: keys.to_owned(),
+            cursor: keys.chars().count(),
+            rest,
+            typed_display: Some(keys.to_owned()),
+            expanded_pinyin: false,
+            selected: String::new(),
+            correction: None,
+            timings: Timings {
+                parse: Duration::ZERO,
+                lookup: Duration::ZERO,
+                rank: start.elapsed(),
+            },
+        })
+    }
+
     /// 声笔 `a` 拼音反查：`afang` 按 `fang` 走普通拼音查询，给中文候选标注声笔码与部首。
     fn query_shape_reverse(
         &self,

@@ -33,6 +33,7 @@ mod shengbi;
 mod shengbi_extended;
 mod shengbi_feitian;
 mod shengbi_reverse;
+mod shengbi_strokes;
 mod wanxiang;
 mod wubi_phrases;
 
@@ -102,6 +103,7 @@ fn run() -> Result<(), ConvertError> {
         }
         Command::ShengbiFeitian { source, out } => shengbi_feitian::convert(&source, &out),
         Command::ShengbiReverse { source, out } => shengbi_reverse::convert(&source, &out),
+        Command::ShengbiStrokes { source, out } => shengbi_strokes::convert(&source, &out),
         Command::Bigram {
             corpus,
             dict,

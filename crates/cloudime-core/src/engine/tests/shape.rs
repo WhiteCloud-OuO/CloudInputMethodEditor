@@ -183,6 +183,30 @@ fn shengbi_uppercase_codes_use_the_extended_table() {
 }
 
 #[test]
+fn shengbi_stroke_lookup_adds_code_and_radical() {
+    let mut engine = Engine::new(Dictionary::default());
+    engine.set_shape(Some(crate::shape::Table::parse("d\t的\t10\n", 10).0));
+    let options = crate::shape::TableOptions {
+        alphabet: crate::shape::CodeAlphabet::new("aeiou").unwrap(),
+        z_modes: false,
+        wildcard: false,
+        ..crate::shape::TableOptions::default()
+    };
+    let (strokes, problems) =
+        crate::shape::Table::parse_with_options("uuao\t反\t10\n", 12, options);
+    assert!(problems.is_empty(), "{problems:?}");
+    engine.set_shape_strokes(Some(strokes));
+    let (reverse, problems) = crate::shape::ReverseTable::parse("反\tfvo\t又\n");
+    assert!(problems.is_empty(), "{problems:?}");
+    engine.set_shape_reverse(Some(reverse));
+
+    engine.set_input("uuao");
+    let items = engine.query().unwrap().candidates.items;
+    assert_eq!(items[0].text, "反");
+    assert_eq!(items[0].reading.as_deref(), Some("fvo [又]"));
+}
+
+#[test]
 fn shengbi_a_pinyin_reverse_lookup_adds_code_and_radical() {
     let mut engine = Engine::new(Dictionary::parse("防\tfang\t100\n房\tfang\t90\n").unwrap());
     engine.set_shape(Some(crate::shape::Table::parse("d\t的\t10\n", 10).0));

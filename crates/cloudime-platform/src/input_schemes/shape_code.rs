@@ -166,6 +166,9 @@ pub struct ShapeScheme {
 
     /// 声笔反查表（`a` 拼音反查的码 + 部首）；没有就是 `None`。
     pub reverse: Option<ReverseTable>,
+
+    /// 笔画反查表（`aeiou` 笔画前缀）；没有就是 `None`。
+    pub strokes: Option<Table>,
 }
 
 /// 读方案失败的原因。
@@ -452,6 +455,52 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
         }
         None => None,
     };
+    let strokes = section(&root, "Top")
+        .ok()
+        .and_then(|top| optional(top, "Strokes"))
+        .filter(|value| !value.trim().is_empty())
+        .and_then(|name| {
+            let path = dir.join(name.trim());
+            match std::fs::read_to_string(&path) {
+                Ok(source) => {
+                    let alphabet = CodeAlphabet::new("aeiou").expect("笔画字符集固定合法");
+                    let options = TableOptions {
+                        alphabet,
+                        z_modes: false,
+                        wildcard: false,
+                        ..TableOptions::default()
+                    };
+                    let (table, problems) = Table::parse_with_options(&source, 12, options);
+                    if !problems.is_empty() {
+                        tracing::warn!(
+                            path = %path.display(),
+                            skipped = problems.len(),
+                            first = %problems[0],
+                            "笔画反查表有格式不对的行，已跳过"
+                        );
+                    }
+                    if table.is_empty() {
+                        tracing::warn!(path = %path.display(), "笔画反查表是空的");
+                        None
+                    } else {
+                        tracing::info!(
+                            path = %path.display(),
+                            rows = table.len(),
+                            "声笔笔画反查表已加载"
+                        );
+                        Some(table)
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    tracing::warn!(path = %path.display(), "笔画反查表不存在");
+                    None
+                }
+                Err(error) => {
+                    tracing::warn!(%error, path = %path.display(), "笔画反查表读不出来");
+                    None
+                }
+            }
+        });
     Ok(ShapeScheme {
         name,
         version,
@@ -464,6 +513,7 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
         table,
         extended,
         reverse,
+        strokes,
     })
 }
 
@@ -835,9 +885,16 @@ pub fn current_extended() -> Option<ExtendedTable> {
     current()?.extended
 }
 
+/// 形码方案的一次装配结果：基础表 + extended + 反查 + 笔画。
+pub type ShapeData = (
+    Table,
+    Option<ExtendedTable>,
+    Option<ReverseTable>,
+    Option<Table>,
+);
+
 /// **当前方案**的码表 + extended + 反查表：启动 / 热加载一次读完，避免把方案读两遍。
-pub fn current_table_and_extended() -> Option<(Table, Option<ExtendedTable>, Option<ReverseTable>)>
-{
+pub fn current_table_and_extended() -> Option<ShapeData> {
     let scheme = current()?;
     tracing::info!(
         name = %scheme.name,
@@ -845,10 +902,16 @@ pub fn current_table_and_extended() -> Option<(Table, Option<ExtendedTable>, Opt
         rows = scheme.table.len(),
         extended = scheme.extended.as_ref().map_or(0, ExtendedTable::len),
         reverse = scheme.reverse.as_ref().map_or(0, ReverseTable::len),
+        strokes = scheme.strokes.as_ref().map_or(0, Table::len),
         path = %scheme.table_path.display(),
         "形码方案已加载"
     );
-    Some((scheme.table, scheme.extended, scheme.reverse))
+    Some((
+        scheme.table,
+        scheme.extended,
+        scheme.reverse,
+        scheme.strokes,
+    ))
 }
 
 /// 读方案目录 `use_input_scheme.cfg` 里的形码开关；没写就是 [`ShapeOptions::default`]。
@@ -1214,6 +1277,7 @@ mod tests {
         assert_eq!(scheme.table.candidates("d", 10)[0].text.as_ref(), "的");
         let reverse = scheme.reverse.as_ref().expect("reverse.tsv 应随方案加载");
         assert_eq!(reverse.len(), 21_143);
+        assert_eq!(scheme.strokes.as_ref().expect("strokes.tsv").len(), 21_181);
     }
 
     #[test]
@@ -1247,6 +1311,7 @@ mod tests {
         );
         let reverse = scheme.reverse.as_ref().expect("reverse.tsv 应随方案加载");
         assert_eq!(reverse.len(), 21_143);
+        assert_eq!(scheme.strokes.as_ref().expect("strokes.tsv").len(), 21_181);
     }
 
     #[test]

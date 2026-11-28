@@ -21,3 +21,5 @@ Extended = "extended.tsv"
 ExtendedAlways = true
 # a 拼音反查的码 + 部首表。
 Reverse = "reverse.tsv"
+# 笔画反查表。
+Strokes = "strokes.tsv"
