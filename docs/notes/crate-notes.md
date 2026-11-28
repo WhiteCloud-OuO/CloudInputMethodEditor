@@ -185,7 +185,11 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 `a-z 0-9 ; '`；`extended.tsv` 是 `sbft.extended.dict.yaml` 的 4 码前缀（1,066,637 条，21.39 MB）。
 `[Top] Delayed = 42` 启用 42 延迟顶（`shape_delayed_top`：3 码 `s x s` + 第 4 码顶前 2 码，留下第 3、4 码）；
 `ExtendedAlways = true` 让 4 码查询总是包含 extended；`sssS` 第四码大写保留 4 字词、`ssSs` 第三码大写保留 5 字及以上。
-过滤强度、动态笔画筛选、组合变换未做；`a` 反查、部首、候选提示、用户词已做。
+**过滤强度 / 动态笔画（2.2b-g）**：`[Top] FilterStrength`（飞单 6、飞天 4，0 关）由
+`TableOptions.filter_strength` 读入；`Table::parse_with_options` 顺手算每个单字的最短纯字母码长
+`char_lens`（至少 2），`query_shape` 用 `Table::filters_phrase` 去掉「还没敲全的二字 / 三字词」里
+各字码长之和不超过强度的（敲全后不再过滤）。4 码以上继续按前缀查基础表（1–10 码），就是动态笔画筛选。
+`a` 反查、部首、候选提示、组合变换、用户词已做。
 **形码用户词（2.2b-c）**：`Engine::query_shape` 把上次形码查询的编码存进 `shape_keys`（`query_inner` 开头清空，
 只有纯编码查询设置，z 模式 / 拼音反查 / 笔画反查都不设）；`commit_with` 看到中文候选是 2 字及以上、
 且候选的第一个「音节」（完整编码）以 `shape_keys` 开头时，调 `Learner::learn_shape_word`。
