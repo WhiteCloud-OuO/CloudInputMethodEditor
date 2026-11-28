@@ -489,16 +489,19 @@ pub fn resolve_current(dir: &Path, entries: &[SchemeEntry]) -> Option<String> {
         Some(entry) => Some(entry.id.clone()),
         None => {
             // `.cfg` 不在 / 是老的单行格式 / 指的方案找不到 → 重建。
-            // `auxiliary` 沿用原值（`auxiliary =` 空着就是空着），从来没写过才给默认的首右辅助码。
-            let auxiliary = config
-                .get(KEY_AUXILIARY)
-                .map(String::as_str)
-                .or(Some(DEFAULT_AUXILIARY));
+            // `auxiliary` 沿用原值（`auxiliary =` 空着就是空着）；从来没写过时，只有旧版随包的
+            // 首右辅助码表还在才写它——安装包已不随附默认辅助码表，用户自己导入后再选。
+            let auxiliary = config.get(KEY_AUXILIARY).cloned().or_else(|| {
+                dir.join("AuxiliaryCodes")
+                    .join(DEFAULT_AUXILIARY)
+                    .is_file()
+                    .then(|| DEFAULT_AUXILIARY.to_owned())
+            });
             let _ = write_config(
                 dir,
                 &CfgValues {
                     scheme: Some(first.id.clone()),
-                    auxiliary: auxiliary.map(str::to_owned),
+                    auxiliary,
                     ..CfgValues::from_config(&config)
                 },
             );
@@ -728,7 +731,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 当前方案：没有 `.cfg` → 第一个 + 重建（辅助码给默认的首右辅助码）；指错了 → 回到第一个并重建；指对了 → 不动。
+    /// 当前方案：没有 `.cfg` → 第一个 + 重建（不随包默认辅助码表，辅助码留空）；指错了 → 回到第一个并重建；指对了 → 不动。
     #[test]
     fn current_falls_back_to_the_first_and_rebuilds_the_file() {
         let dir = temp_dir("current");
@@ -740,9 +743,9 @@ mod tests {
         assert_eq!(resolve_current(&dir, &entries).as_deref(), Some("a"));
         assert_eq!(read_current(&dir).as_deref(), Some("a"));
         assert_eq!(
-            read_auxiliary(&dir).as_deref(),
-            Some(DEFAULT_AUXILIARY),
-            "重建时辅助码给默认的首右辅助码"
+            read_auxiliary(&dir),
+            None,
+            "没有随包默认辅助码表，留空等用户导入"
         );
 
         set_current(&dir, "没有了").unwrap();
@@ -756,8 +759,8 @@ mod tests {
             "大小写不敏感"
         );
         assert_eq!(read_current(&dir).as_deref(), Some("B"), "指对了就不动文件");
-        // 换方案不会把辅助码那行弄丢
-        assert_eq!(read_auxiliary(&dir).as_deref(), Some(DEFAULT_AUXILIARY));
+        // 换方案不会凭空写进辅助码
+        assert_eq!(read_auxiliary(&dir), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

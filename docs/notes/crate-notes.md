@@ -704,7 +704,7 @@ Server 对低于 `PROTOCOL_VERSION` 的会话仍照常服务（老 DLL 忽略新
 `use_input_scheme.cfg` 是**键值行**（`scheme = ` / `auxiliary = ` / `mixture_input = ` / `key_map_reference = ` / `key_map_hotkey = `，
 老的单行格式不再认）——`read_config` 解析、`read_current` / `read_auxiliary` / `read_mixture_input` 取值、
 `set_current` / `set_auxiliary` / `set_mixture_input` / `set_key_map_reference` / `set_key_map_hotkey`
-读-改-写（互不覆盖）、`resolve_current` 指不到就回到第一个并重建（`auxiliary` 沿用原值，没写过才给默认的 `DEFAULT_AUXILIARY` = `首右辅助码2.0.tsv`，随包那份）；
+读-改-写（互不覆盖）、`resolve_current` 指不到就回到第一个并重建（`auxiliary` 沿用原值；从来没写过时只有旧版 `DEFAULT_AUXILIARY` = `首右辅助码2.0.tsv` 还在 `AuxiliaryCodes\` 才写它，安装包已不随附默认辅助码表）；
 `mixture_input` 是双键拼音那份「中英混合输入」（`flag_of` / `flag_key`：写 `on` / `off`，也认 `1` / `0` / `true` / `false`，
 缺省**开**），`input_schemes::mixture_input()` 给 Server / CLI 挂到 `Engine::set_shuangpin_mixture_input`；
 `candidate_auxiliary` 是「在候选项显示辅助码」（同一套 `flag_of` / `flag_key`，缺省**关**），
