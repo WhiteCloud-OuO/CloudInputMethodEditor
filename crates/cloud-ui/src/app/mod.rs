@@ -191,7 +191,9 @@ pub enum AppEvent {
         y: f32,
     },
 
-    /// 左键在某个 `View` 按钮 / 区域里按下并松开；`name` 是 `View::button` 的名字。
+    /// 左键在某个 `View` 按钮 / 区域里触发；`name` 是 `View::button` 的名字。
+    ///
+    /// 普通按钮 / 区域在按下并松开时派；单选按钮、复选框、开关在按下时就派。
     RegionClicked(String),
 
     /// 单选按钮被点击、而且原来未选中（`value` 变成 `true`）。
@@ -203,10 +205,10 @@ pub enum AppEvent {
         value: bool,
     },
 
-    /// 复选框被点击；`value` 是点击后的新值（在原来状态上取反）。
+    /// 复选框被按下；`value` 是切换后的新值（在原来状态上取反）。
     CheckBoxChanged { name: String, value: bool },
 
-    /// 开关被点击；`value` 是切换后的新值（在原来状态上取反）。
+    /// 开关被按下；`value` 是切换后的新值（在原来状态上取反）。
     SwitchChanged { name: String, value: bool },
 
     /// 左键双击某个区域；`name` 与 [`RegionClicked`](Self::RegionClicked) 相同
@@ -1714,8 +1716,8 @@ unsafe extern "system" fn wndproc(
                     .find(|region| region.contains(x, y))
                     .map(|region| region.name.clone());
                 if message == WM_LBUTTONDOWN {
-                    // 单选按钮按「按下即选中」：在 down 就派 RegionClicked + RadioButtonChanged，
-                    // 不再等 up；普通按钮 / 复选框仍按「按下 + 松开」才触发。
+                    // 单选按钮 / 复选框 / 开关都按「按下即切换」：在 down 就派各自的
+                    // Changed 事件，不再等 up；普通按钮仍按「按下 + 松开」才触发。
                     let radio = hit.as_ref().and_then(|name| {
                         window
                             .regions
@@ -1736,6 +1738,36 @@ unsafe extern "system" fn wndproc(
                                 Some((name.clone(), group, value))
                             })
                     });
+                    let check_box = hit.as_ref().and_then(|name| {
+                        window
+                            .regions
+                            .iter()
+                            .rev()
+                            .find(|region| region.name == *name)
+                            .and_then(|region| {
+                                let value = region
+                                    .handlers
+                                    .iter()
+                                    .find(|(event, _)| event == "check_box_value")
+                                    .map(|(_, value)| value == "true")?;
+                                Some((name.clone(), value))
+                            })
+                    });
+                    let switch = hit.as_ref().and_then(|name| {
+                        window
+                            .regions
+                            .iter()
+                            .rev()
+                            .find(|region| region.name == *name)
+                            .and_then(|region| {
+                                let value = region
+                                    .handlers
+                                    .iter()
+                                    .find(|(event, _)| event == "switch_value")
+                                    .map(|(_, value)| value == "true")?;
+                                Some((name.clone(), value))
+                            })
+                    });
                     if let Some((name, group, value)) = radio {
                         window.push(hwnd, AppEvent::RegionClicked(name.clone()));
                         if !value {
@@ -1749,6 +1781,26 @@ unsafe extern "system" fn wndproc(
                             );
                         }
                         window.pressed_region = None;
+                    } else if let Some((name, value)) = check_box {
+                        window.push(hwnd, AppEvent::RegionClicked(name.clone()));
+                        window.push(
+                            hwnd,
+                            AppEvent::CheckBoxChanged {
+                                name,
+                                value: !value,
+                            },
+                        );
+                        window.pressed_region = None;
+                    } else if let Some((name, value)) = switch {
+                        window.push(hwnd, AppEvent::RegionClicked(name.clone()));
+                        window.push(
+                            hwnd,
+                            AppEvent::SwitchChanged {
+                                name,
+                                value: !value,
+                            },
+                        );
+                        window.pressed_region = None;
                     } else {
                         window.pressed_region = hit;
                     }
@@ -1761,51 +1813,7 @@ unsafe extern "system" fn wndproc(
                     && let Some(name) = window.pressed_region.take()
                     && hit.as_deref() == Some(name.as_str())
                 {
-                    // 复选框 / 开关按标准「单击」切换：按下时只记 pressed_region，松开还在
-                    // 同一区域才生效。
-                    let check_box = window
-                        .regions
-                        .iter()
-                        .rev()
-                        .find(|region| region.name == name)
-                        .and_then(|region| {
-                            region
-                                .handlers
-                                .iter()
-                                .find(|(event, _)| event == "check_box_value")
-                                .map(|(_, value)| value == "true")
-                        });
-                    let switch = window
-                        .regions
-                        .iter()
-                        .rev()
-                        .find(|region| region.name == name)
-                        .and_then(|region| {
-                            region
-                                .handlers
-                                .iter()
-                                .find(|(event, _)| event == "switch_value")
-                                .map(|(_, value)| value == "true")
-                        });
-                    window.push(hwnd, AppEvent::RegionClicked(name.clone()));
-                    if let Some(value) = check_box {
-                        window.push(
-                            hwnd,
-                            AppEvent::CheckBoxChanged {
-                                name: name.clone(),
-                                value: !value,
-                            },
-                        );
-                    }
-                    if let Some(value) = switch {
-                        window.push(
-                            hwnd,
-                            AppEvent::SwitchChanged {
-                                name,
-                                value: !value,
-                            },
-                        );
-                    }
+                    window.push(hwnd, AppEvent::RegionClicked(name));
                 }
                 window.push(
                     hwnd,

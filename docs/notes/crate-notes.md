@@ -1152,7 +1152,8 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   线宽 `check_thickness` 缺省 1 px；两段长度是 `0.275 × size` / `0.425 × size`（18px 时约 4.95px / 7.65px）。
   颜色分工：`fore_color` 管边框和填充，`back_color` 管未选中时的内部空白，`line_color` 管两条直线；
   复选框没有单选按钮的 `group` / `index`，也没有 `radio_group_get_value` / `radio_group_set_value`。
-  事件在 `WM_LBUTTONUP` 且松开仍在同一区域时派 `RegionClicked` + `CheckBoxChanged`（单选按钮仍是按下即触发）。
+  单选按钮 / 复选框 / 开关都在 `WM_LBUTTONDOWN` 就派各自的 Changed 事件（复选框为
+  `RegionClicked` + `CheckBoxChanged`），普通按钮仍是 `WM_LBUTTONUP` 且仍在同一区域才触发。
   单选按钮的填充圆和复选框的填充块共用 `fill_progress` / `FILL_ANIMATION`（80ms，两张按控件名
   分开的线程本地表），进度同时驱动尺寸与不透明度；复选框的对勾也按同一进度淡入淡出。
   动画结束、真正选中时整块只画一次 `fore_color`；如果先铺 `back_color` 再用同形路径盖 fill，
@@ -1169,8 +1170,7 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   开关动画 `SWITCH_ANIMATION` 是 240ms：`progress` 线性驱动填充 alpha，`position` 用三次 ease-out
   驱动滑块（两个方向都从初速减速到 0），中断时从当前 `progress` / `position` 重新起动画；滑块颜色
   按 R / G / B / A 分量分别插值（false → true 是 off → on，true → false 反向）。
-  宽高同样先吸附设备像素；点击（up 且仍在同一区域）派
-  `RegionClicked` + `SwitchChanged`。
+  宽高同样先吸附设备像素；按下（`WM_LBUTTONDOWN`）就派 `RegionClicked` + `SwitchChanged`。
   布局核心有一个配套修正：带 `padding` 的容器在固有尺寸阶段要给子节点减去内边距
   （`intrinsic_size` 的 `content_width` / `content_height`），否则 `Auto` 宽的子节点会按整页宽测量、溢出右边界。
   `apps/cloud-ui-demo` 已改用这条路径，不再手写 `Element`。

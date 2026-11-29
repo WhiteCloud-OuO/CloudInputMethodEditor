@@ -29,7 +29,7 @@ LuaJIT / 脚本窗口。
 - `Application`：`update(&mut Context)` + `view(&Context) -> Document`。
 - `Context`：事件列表、客户区尺寸、DPI、`request_redraw()`、`close()`。
 - `AppEvent`：尺寸变化、鼠标移动 / 离开、按键、滚轮、键盘、字符输入、焦点，
-  `RegionClicked(name)`（左键在 `View::button` / 区域里按下并松开）、
+  `RegionClicked(name)`（普通按钮 / 区域在按下并松开时派；单选按钮 / 复选框 / 开关在按下时派）、
   `RegionDoubleClicked(name)`（左键双击同一区域，名字与 `RegionClicked` 相同）、
   `RadioButtonChanged { name, group, value }`（单选按钮从未选中变成选中；同组其他按钮由应用置 false），以及
   `TextChanged` / `TextFocusChanged` / `TextKey`（`View::text_edit`）。
@@ -125,7 +125,7 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 - `value` 变化时填充块在 **80ms** 内从中心长大 / 收缩，不透明度同步渐变；对勾随同一进度淡入 / 淡出。
   首次显示就选中时直接满格，不播入场动画。`View::build` 得到的 `Document.animating` 为 true 时，
   `cloud-ui` 壳每 16ms 重绘一帧，动画结束自动停；
-- 鼠标**单击**派 `AppEvent::RegionClicked(name)`；值改变时派
+- 鼠标**按下**就派 `AppEvent::RegionClicked(name)`；值改变时同时派
   `AppEvent::CheckBoxChanged { name, value }`，`value` 是取反后的新值；
 - 复选框没有 `group` / `index` 属性，也没有 `radio_group_get_value` / `radio_group_set_value`
   这类按组设置 / 读取的方法；这些只属于单选按钮；
@@ -149,7 +149,7 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
   （初速最快、末速为 0），同时滑块颜色按 R / G / B / A 分量分别插值：
   `false → true` 是 `off_slider_color → on_slider_color`，`true → false` 反向。
   `Document.animating` 为 true 时壳每 16ms 重绘一帧，动画结束自动停；
-- 鼠标单击（按下 + 松开在同一区域）派 `AppEvent::RegionClicked(name)` 和
+- 鼠标**按下**就派 `AppEvent::RegionClicked(name)` 和
   `AppEvent::SwitchChanged { name, value }`，`value` 是取反后的新值；
 - 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`；绘制前吸附到设备像素网格。
 
