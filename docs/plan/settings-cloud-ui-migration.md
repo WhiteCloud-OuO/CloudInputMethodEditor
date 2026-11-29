@@ -134,7 +134,8 @@ Cloud UI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\C
 ### 4.4 短语（phrase）
 
 - ✅ 多行 / 单行编辑框（RichEdit 宿主）、按钮、状态行。
-- 🔴 5 列表格：列宽（内容吃剩余、操作列固定）、单元格换行 / 省略、行分隔线、表头底色。cloud-ui 目前没有表格；`cloud-ui-core` 已有 `Grid` 布局（`GridTrack` / `grid_column` / `grid_row`），补 `View` 层表格即可。
+- 🔴 5 列表格：列宽（内容吃剩余、操作列固定）、单元格换行 / 省略、行分隔线、表头底色。
+  core 网格已具备跨行 / 跨列与行 / 列独立间距，`View::grid` 已暴露；可直接拼，或等表格辅助。
 - 🔴 `NumberBox`（候选位置）。
 - 🟡 placeholder：`text_edit` 无 placeholder，空态提示要另加 `label` 或补样式字段。
 - 🟡 表单「编辑中」状态切换按钮（保存 / 取消）：按钮按状态重建即可。
@@ -197,9 +198,10 @@ Cloud UI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\C
    现状：已完成（`View::text_block` + 渲染器 `TextBlock.width/auto_text_wrapping/max_lines/ellipsis`）。
 
 3. **表格**
-   `View::table(style, rows)` 或 `View::grid(columns, gap, add)` + `View::cell(column, span)`；
-   行 / 表头 / 分隔线、单元格换行与省略、行内可放按钮 / 开关。
-   现状：core 有 `Grid`，`View` 没有暴露；`list_box` 行内不能放控件。
+   core 网格已补：跨行 / 跨列、行 / 列独立间距、自动流跳过已占格；`View::grid` 与
+   `set_grid_column` / `set_grid_row` / `set_column_span` / `set_row_span` 已暴露。
+   仍需：`View::table(style, rows)` 表格辅助（表头 / 分隔线 / 单元格换行与省略 / 行内控件），
+   或直接按 grid 拼。
 
 4. **下拉选择（combo）**
    把 demo 里「`drop_down_button` + 独立列表窗口 + 选中回写」的模式固化成可复用组件：选项列表、当前项、禁用态、跟随窗口移动 / 主题。
