@@ -10,6 +10,28 @@
 
 Cloud UI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\CloudUI`，验证后再同步回本仓库；本计划里的文件路径默认指本仓库。
 
+## 0. 术语
+
+计划里反复出现几个名字相同、含义不同的类型，先约定清楚：
+
+| 写法 | 实际是什么 | 位置 |
+|---|---|---|
+| `cloud_ui::View` | **控件树构建器**：`View::new(width, height)` 后调 `column` / `row` / `label` / `button` / `switch` / `drop_down_button` 等方法往里加节点，最后 `build(measure)` 生成一帧 `Document`。它是**一次性**的，不是应用状态，也不是某个单独控件 | `crates/cloud-ui/src/view/mod.rs` |
+| `Application::view` | 应用每帧的回调：`fn view(&mut self, ctx: &Context) -> Document`。与上面的构建器同名但不是一回事 | `crates/cloud-ui/src/app/mod.rs` |
+| `View::xxx`（计划里的写法） | 给 `cloud_ui::View` **新增一个方法**（并在 `view/mod.rs` 的 `Widget` 枚举里加对应变体），例如 `View::paragraph` / `View::table` / `View::image` | 同上 |
+| `Widget` | `View` 内部记录控件的枚举；`build` 把它翻译成 `Document` | `crates/cloud-ui/src/view/mod.rs` |
+| `Document` | 一帧要画的内容：`Element` 列表 + 命中区域 + 文本编辑 / 列表的挂载点；交给 `Painter` 出位图 | `crates/cloudime-render/src/document.rs` |
+| `Element` | 渲染器的最小绘制单元：矩形、文字、SVG、图片、滚动条等 | 同上 |
+| `Context` | cloud-ui 应用在 `update` / `view` 里拿到的每帧上下文：尺寸、DPI、`hwnd`、事件、`measure_text`、`request_redraw` 等 | `crates/cloud-ui/src/app/mod.rs` |
+| `windows_reactor::View` | **现在**设置程序（WinUI 3）用的元素类型；`pages/input.rs` 里的 `fn view(...) -> View` 返回的是它，迁移后会被删掉 / 改写 | `apps/windows/settings/src/panel/pages/*` |
+| `ViewContext<Settings>` | 现在 windows-reactor 的回调上下文；迁移后换成 cloud-ui 的 `Context` + `AppEvent` | `apps/windows/settings/src/panel/*` |
+
+因此计划里的「`View` 能力缺口」统一指 **cloud-ui 的控件构建器缺哪些方法 / 布局能力**，例如：
+
+- 「`View` 没有给任意节点设置宽度的 API」= 现在宽高写死在控件样式里，`cloud-ui-core` 的 `Node.width` / `grow` 没暴露出来；
+- 「`View` 没有图片控件」= `cloudime-render` 有 `Element::StaticImage`，但构建器没有 `image()` 方法；
+- 「`View` 每次重建」= `Application::view` 每帧重新搭一棵树，与现在 `page_content` 的做法一致。
+
 ## 1. 目标与边界
 
 目标：
