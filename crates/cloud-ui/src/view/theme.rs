@@ -178,10 +178,12 @@ impl Theme {
     /// 数值滑轨（value 由调用方填）。
     pub fn numeric_slide_rail(&self) -> NumericSlideRailStyle {
         NumericSlideRailStyle {
-            value: 0.0,
+            value: 0,
+            minimum: 0,
+            maximum: 100,
             width: 120.0,
-            track_color: self.border,
-            thumb_color: self.accent,
+            sliding_slot_color: self.border,
+            slider_color: self.accent,
         }
     }
 

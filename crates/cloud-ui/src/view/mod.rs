@@ -270,32 +270,39 @@ const SLIDE_RAIL_TRACK_HEIGHT: f32 = 6.0;
 /// 数值滑轨的滑块直径（物理像素）。
 const SLIDE_RAIL_THUMB_SIZE: f32 = 18.0;
 
-/// 数值滑轨样式：底层胶囊轨道 + 顶层圆形滑块。
+/// 数值滑轨样式：底层胶囊滑槽 + 顶层圆形滑块。
 ///
-/// 宽度、轨道高度、滑块尺寸都按**物理像素**解释，`View::set_dpi` 负责换算成点。
-/// 原型阶段 `value` 固定是 0–1。
+/// 宽度、滑槽高度、滑块尺寸都按**物理像素**解释，`View::set_dpi` 负责换算成点。
 #[derive(Debug, Clone)]
 pub struct NumericSlideRailStyle {
-    /// 当前值，0–1。
-    pub value: f32,
+    /// 当前值，夹在 `minimum..=maximum` 之间。
+    pub value: i64,
 
-    /// 轨道宽度（物理像素），缺省 120。
+    /// 最小值。
+    pub minimum: i64,
+
+    /// 最大值。
+    pub maximum: i64,
+
+    /// 滑槽宽度（物理像素），缺省 120。
     pub width: f32,
 
-    /// 轨道颜色。
-    pub track_color: Color,
+    /// 滑槽颜色。
+    pub sliding_slot_color: Color,
 
     /// 滑块颜色。
-    pub thumb_color: Color,
+    pub slider_color: Color,
 }
 
 impl Default for NumericSlideRailStyle {
     fn default() -> Self {
         Self {
-            value: 0.0,
+            value: 0,
+            minimum: 0,
+            maximum: 100,
             width: 120.0,
-            track_color: Color::rgb(58, 58, 70),
-            thumb_color: Color::rgb(48, 108, 220),
+            sliding_slot_color: Color::rgb(58, 58, 70),
+            slider_color: Color::rgb(48, 108, 220),
         }
     }
 }
@@ -1850,24 +1857,31 @@ fn add_numeric_slide_rail(
     let track_y = center_y - track_height / 2.0;
     let left = x + thumb_radius;
     let right = (x + width - thumb_radius).max(left);
-    let value = style.value.clamp(0.0, 1.0);
-    let center_x = left + (right - left) * value;
+    let minimum = style.minimum.min(style.maximum);
+    let maximum = style.minimum.max(style.maximum);
+    let value = style.value.clamp(minimum, maximum);
+    let fraction = if maximum == minimum {
+        0.0
+    } else {
+        ((value as f64 - minimum as f64) / (maximum as f64 - minimum as f64)) as f32
+    };
+    let center_x = left + (right - left) * fraction;
 
-    // 底层：极细的胶囊轨道，垂直居中。
+    // 底层：极细的胶囊滑槽，垂直居中。
     elements.push(Element::Rect {
         x,
         y: track_y,
         width,
         height: track_height,
         radius: track_height / 2.0,
-        color: style.track_color,
+        color: style.sliding_slot_color,
     });
     // 顶层：圆形滑块。
     elements.push(Element::Circle {
         cx: center_x,
         cy: center_y,
         radius: thumb_radius,
-        color: style.thumb_color,
+        color: style.slider_color,
     });
 
     // 只有滑块有命中区域；拖动时窗口壳按这里登记的绝对 x 范围换算 0–1 的值。
@@ -1884,10 +1898,12 @@ fn add_numeric_slide_rail(
         region.handlers.push((
             "slide_rail_track".to_owned(),
             format!(
-                "{},{},{}",
+                "{},{},{},{},{}",
                 drawn.0 + left,
                 drawn.0 + right,
-                drawn.0 + center_x
+                drawn.0 + center_x,
+                minimum,
+                maximum
             ),
         ));
         regions.push(region);
@@ -3155,14 +3171,16 @@ mod tests {
         let mut view = View::new(200.0, 80.0);
         view.set_dpi(96);
         view.column(StackStyle::gap(8.0), |ui| {
-            for (index, value) in [0.0, 0.5, 1.0].iter().enumerate() {
+            for (index, value) in [0, 50, 100].iter().enumerate() {
                 ui.numeric_slide_rail(
                     format!("rail-{index}"),
                     NumericSlideRailStyle {
                         value: *value,
+                        minimum: 0,
+                        maximum: 100,
                         width: 120.0,
-                        track_color: Color::rgb(1, 2, 3),
-                        thumb_color: Color::rgb(4, 5, 6),
+                        sliding_slot_color: Color::rgb(1, 2, 3),
+                        slider_color: Color::rgb(4, 5, 6),
                     },
                 );
             }
@@ -3226,7 +3244,38 @@ mod tests {
             .split(',')
             .map(|part| part.parse::<f32>().expect("轨道范围应是数字"))
             .collect();
-        assert_eq!(parts, [9.0, 111.0, 9.0]);
+        assert_eq!(parts, [9.0, 111.0, 9.0, 0.0, 100.0]);
+    }
+
+    #[test]
+    fn numeric_slide_rail_maps_and_clamps_integer_range() {
+        let mut view = View::new(200.0, 60.0);
+        view.set_dpi(96);
+        view.column(StackStyle::gap(8.0), |ui| {
+            for (index, value) in [(-50), 0, 75, 500].iter().enumerate() {
+                ui.numeric_slide_rail(
+                    format!("range-{index}"),
+                    NumericSlideRailStyle {
+                        value: *value,
+                        minimum: -50,
+                        maximum: 150,
+                        width: 120.0,
+                        ..NumericSlideRailStyle::default()
+                    },
+                );
+            }
+        });
+        let document = view.build(measure);
+        let xs: Vec<f32> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                Element::Circle { cx, .. } => Some(*cx),
+                _ => None,
+            })
+            .collect();
+        // 中心范围 9..=111，跨度 102；-50 / 0 / 75 / 超出上限。
+        assert_eq!(xs, [9.0, 34.5, 72.75, 111.0]);
     }
 
     #[test]

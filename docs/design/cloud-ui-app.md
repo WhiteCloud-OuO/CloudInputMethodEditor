@@ -165,12 +165,14 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 `View::numeric_slide_rail(name, NumericSlideRailStyle)` 是叶子控件（`NodeKind::Control`，
 尺寸为 `width × 18`）：
 
-- 属性：`value`（当前值，原型阶段固定 0–1）、`width`（轨道宽度，缺省 120 **物理像素**）、
-  `track_color`（滑槽颜色）、`thumb_color`（滑块颜色）；
+- 属性：`value` / `minimum` / `maximum`（都是 `i64`，`value` 夹在范围内）、
+  `width`（滑槽宽度，缺省 120 **物理像素**）、`sliding_slot_color`（滑槽颜色）、
+  `slider_color`（滑块颜色）；
 - 底层滑槽：胶囊矩形，高度固定 6 **物理像素**、圆角 3，垂直居中；
-- 顶层滑块：圆形，直径 18 **物理像素**，圆心在 `[9, width - 9]` 之间按 `value` 线性移动；
+- 顶层滑块：圆形，直径 18 **物理像素**，圆心在 `[9, width - 9]` 之间按
+  `(value - minimum) / (maximum - minimum)` 线性移动；`minimum == maximum` 时停在最左端；
 - **只有滑块写命中区域**（圆形）；滑槽不响应鼠标；
-- 在滑块上按下并拖动时，窗口壳按鼠标 x 换算出 0–1 的新值，派
+- 在滑块上按下并拖动时，窗口壳按鼠标 x 换算出 `minimum..=maximum` 之间的 `i64` 新值，派
   `AppEvent::SlideRailChanged { name, value }`；拖动期间鼠标捕获在窗口上，移出控件也能继续；
 - 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`。
 

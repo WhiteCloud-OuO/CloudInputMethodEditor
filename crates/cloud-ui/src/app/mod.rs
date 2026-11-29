@@ -211,8 +211,8 @@ pub enum AppEvent {
     /// 开关被按下；`value` 是切换后的新值（在原来状态上取反）。
     SwitchChanged { name: String, value: bool },
 
-    /// 数值滑轨的滑块被拖动；`value` 是 0–1 的新值。
-    SlideRailChanged { name: String, value: f32 },
+    /// 数值滑轨的滑块被拖动；`value` 是夹在 `minimum..=maximum` 之间的新值。
+    SlideRailChanged { name: String, value: i64 },
 
     /// 左键双击某个区域；`name` 与 [`RegionClicked`](Self::RegionClicked) 相同
     /// （文本列表的可见行是 `名字#原下标`）。
@@ -675,21 +675,30 @@ struct AppWindow {
     slide_drag: Option<SlideDrag>,
 }
 
-/// 正在拖的数值滑轨：名字、滑块中心可移动的绝对 x 范围、按下时抓住的偏移。
+/// 正在拖的数值滑轨：名字、滑块中心可移动的绝对 x 范围、按下时抓住的偏移、数值范围。
 struct SlideDrag {
     name: String,
     left: f32,
     right: f32,
     grab: f32,
+    minimum: i64,
+    maximum: i64,
 }
 
-/// 把滑块中心 x 换成 0–1 的值。
-fn slide_rail_value(center_x: f32, left: f32, right: f32) -> f32 {
-    if right <= left {
-        0.0
+/// 把滑块中心 x 换成夹在 `minimum..=maximum` 之间的整数。
+fn slide_rail_value(center_x: f32, left: f32, right: f32, minimum: i64, maximum: i64) -> i64 {
+    let (minimum, maximum) = if minimum <= maximum {
+        (minimum, maximum)
     } else {
-        ((center_x - left) / (right - left)).clamp(0.0, 1.0)
+        (maximum, minimum)
+    };
+    if right <= left || maximum == minimum {
+        return minimum;
     }
+    let fraction = ((center_x - left) / (right - left)).clamp(0.0, 1.0) as f64;
+    let span = maximum as i128 - minimum as i128;
+    let value = minimum as i128 + (span as f64 * fraction).round() as i128;
+    value.clamp(minimum as i128, maximum as i128) as i64
 }
 
 /// 窗口壳里的一条可拖 / 可滚滚动条。
@@ -1688,7 +1697,13 @@ unsafe extern "system" fn wndproc(
                 }
                 if let Some(drag) = &window.slide_drag {
                     let name = drag.name.clone();
-                    let value = slide_rail_value(x - drag.grab, drag.left, drag.right);
+                    let value = slide_rail_value(
+                        x - drag.grab,
+                        drag.left,
+                        drag.right,
+                        drag.minimum,
+                        drag.maximum,
+                    );
                     window.push(hwnd, AppEvent::SlideRailChanged { name, value });
                     window.redraw(hwnd);
                     return;
@@ -1742,7 +1757,13 @@ unsafe extern "system" fn wndproc(
                     && let Some(drag) = window.slide_drag.take()
                 {
                     // 松开时补最后一帧，保证停在最终指针位置。
-                    let value = slide_rail_value(x - drag.grab, drag.left, drag.right);
+                    let value = slide_rail_value(
+                        x - drag.grab,
+                        drag.left,
+                        drag.right,
+                        drag.minimum,
+                        drag.maximum,
+                    );
                     window.push(
                         hwnd,
                         AppEvent::SlideRailChanged {
@@ -1782,20 +1803,23 @@ unsafe extern "system" fn wndproc(
                                     .iter()
                                     .find(|(event, _)| event == "slide_rail_track")
                                     .map(|(_, value)| value.clone())?;
-                                let mut parts =
-                                    text.split(',').filter_map(|part| part.parse::<f32>().ok());
-                                let left = parts.next()?;
-                                let right = parts.next()?;
-                                let center = parts.next()?;
-                                Some((name.clone(), left, right, x - center))
+                                let mut parts = text.split(',');
+                                let left = parts.next()?.parse::<f32>().ok()?;
+                                let right = parts.next()?.parse::<f32>().ok()?;
+                                let center = parts.next()?.parse::<f32>().ok()?;
+                                let minimum = parts.next()?.parse::<i64>().ok()?;
+                                let maximum = parts.next()?.parse::<i64>().ok()?;
+                                Some((name.clone(), left, right, x - center, minimum, maximum))
                             })
                     });
-                    if let Some((name, left, right, grab)) = slide {
+                    if let Some((name, left, right, grab, minimum, maximum)) = slide {
                         window.slide_drag = Some(SlideDrag {
                             name,
                             left,
                             right,
                             grab,
+                            minimum,
+                            maximum,
                         });
                         window.pressed_region = None;
                         let _ = unsafe { SetCapture(hwnd) };

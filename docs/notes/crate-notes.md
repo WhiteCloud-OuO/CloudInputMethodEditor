@@ -1177,9 +1177,10 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   `disabled_color`（按亮度转灰、alpha × 0.5），region 额外带 `("disabled", "")`；`app` 命中到带这个
   处理器的区域时清掉 `pressed_region` 并直接吞掉点击，不派 `RegionClicked` / `*Changed`，也不会透传给下层。
   数值滑轨 `numeric_slide_rail` 用 `Element::Rect`（6px 高胶囊）画滑槽、`Element::Circle`（18px）画滑块；
-  只有滑块写 region，并在 handler 里塞一段 `"left,right,center"` 的绝对 x 几何。`cloud_ui::app` 命中
-  `slide_rail_track` 后 `SetCapture` 开始 `SlideDrag`，`WM_MOUSEMOVE` 用 `x - grab` 换算 0–1 并派
-  `SlideRailChanged`，松开时补最后一帧。滑槽本身不设 region，点它不会动。
+  `value` / `minimum` / `maximum` 是 `i64`，滑块位置按归一化比例算。只有滑块写 region，并在 handler 里
+  塞一段 `"left,right,center,minimum,maximum"` 的绝对 x 几何与整数范围。`cloud_ui::app` 命中
+  `slide_rail_track` 后 `SetCapture` 开始 `SlideDrag`，`WM_MOUSEMOVE` 用 `x - grab` 换算比例再映射回
+  整数并派 `SlideRailChanged`，松开时补最后一帧。滑槽本身不设 region，点它不会动。
   布局核心有一个配套修正：带 `padding` 的容器在固有尺寸阶段要给子节点减去内边距
   （`intrinsic_size` 的 `content_width` / `content_height`），否则 `Auto` 宽的子节点会按整页宽测量、溢出右边界。
   `apps/cloud-ui-demo` 已改用这条路径，不再手写 `Element`。
