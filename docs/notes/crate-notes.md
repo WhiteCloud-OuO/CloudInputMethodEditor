@@ -1149,7 +1149,7 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   `radio_button` / `check_box` 的直径 / 边长 / 圆角 / 边框都按**物理像素**写死在样式里，`View::set_dpi`
   换算成点（边框 1 px、单选框填充差 6 px）。复选框的连续曲率圆角不用 `Element::Rect`（圆弧），
   而是把每个角的超椭圆象限采样成 `Element::Path`；对勾也是一条两段折线的描边路径，保证斜接处没有缺口，
-  线宽 `check_thickness` 缺省 1 px；两段长度是 `0.20 × size` / `0.425 × size`（18px 时约 3.6px / 7.65px）。
+  线宽 `check_thickness` 缺省 1 px；两段长度是 `0.275 × size` / `0.425 × size`（18px 时约 4.95px / 7.65px）。
   单选按钮的填充圆和复选框的填充块共用 `fill_progress` / `FILL_ANIMATION`（80ms，两张按控件名
   分开的线程本地表），进度同时驱动尺寸与不透明度；复选框的对勾也按同一进度淡入淡出。
   动画结束、真正选中时整块只画一次 `fore_color`；如果先铺 `back_color` 再用同形路径盖 fill，

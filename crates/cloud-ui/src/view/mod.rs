@@ -1496,9 +1496,8 @@ fn push_squircle_corner(
 
 /// 对勾两段中心线的长度（相对边框边长）。
 ///
-/// 短段约 `0.20 × size`、长段约 `0.425 × size`，长度差约 `0.225 × size`；
-/// 18px 时约为 3.6px 与 7.65px，比原来的 4.58px / 6.62px 多出约 2px 的差值。
-const CHECK_SHORT: f32 = 0.20;
+/// 短段约 `0.275 × size`、长段约 `0.425 × size`；18px 时约为 4.95px 与 7.65px。
+const CHECK_SHORT: f32 = 0.275;
 const CHECK_LONG: f32 = 0.425;
 
 /// 对勾中心线的三个点：短段起点、拐点、长段终点；两段互相垂直，按外接框居中。
@@ -2171,18 +2170,15 @@ mod tests {
     }
 
     #[test]
-    fn check_box_mark_grows_the_length_difference_by_two_pixels() {
+    fn check_box_mark_uses_the_requested_segment_lengths() {
         let points = check_mark_points(0.0, 0.0, 18.0);
         let length =
             |a: (f32, f32), b: (f32, f32)| ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
         let short = length(points[0], points[1]);
         let long = length(points[1], points[2]);
-        assert!((short - 3.6).abs() < 0.01, "短段 18px 时应约 3.6px");
+        assert!((short - 4.95).abs() < 0.01, "短段 18px 时应约 4.95px");
         assert!((long - 7.65).abs() < 0.01, "长段 18px 时应约 7.65px");
-        assert!(
-            (long - short - 4.05).abs() < 0.01,
-            "两段长度差约 4.05px，比原来多 2px"
-        );
+        assert!((long - short - 2.7).abs() < 0.01, "两段长度差约 2.7px");
         let first = (points[1].0 - points[0].0, points[1].1 - points[0].1);
         let second = (points[2].0 - points[1].0, points[2].1 - points[1].1);
         assert!(

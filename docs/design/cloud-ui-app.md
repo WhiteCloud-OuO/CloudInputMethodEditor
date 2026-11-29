@@ -120,7 +120,7 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
   而不是被直边吃掉；
 - `value == true` 时整块只画一次 `fore_color`（边框与填充同色，合并成一块，避免内圈和填充两条
   抗锯齿边在交界处留下暗缝），并画一个由两条互相垂直、端点相接的直线构成的对勾：短段约
-  `0.20 × size`、长段约 `0.425 × size`，线宽由 `check_thickness` 控制；`value == false` 时只保留边框；
+  `0.275 × size`、长段约 `0.425 × size`，线宽由 `check_thickness` 控制；`value == false` 时只保留边框；
 - `value` 变化时填充块在 **80ms** 内从中心长大 / 收缩，不透明度同步渐变；对勾随同一进度淡入 / 淡出。
   首次显示就选中时直接满格，不播入场动画。`View::build` 得到的 `Document.animating` 为 true 时，
   `cloud-ui` 壳每 16ms 重绘一帧，动画结束自动停；
