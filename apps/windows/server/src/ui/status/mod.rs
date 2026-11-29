@@ -316,7 +316,7 @@ impl StatusBar {
             .pos
             .get()
             .unwrap_or_else(|| default_anchor(content, margin));
-        let anchor = clamp_anchor(anchor, content, margin);
+        let anchor = clamp_anchor(anchor, content);
         self.placement.pos.set(Some(anchor));
         anchor
     }
@@ -388,20 +388,27 @@ fn default_anchor(content: (i32, i32), margin: i32) -> (i32, i32) {
 }
 
 /// 把内容左上角夹进所在显示器的工作区，使整块内容可见。
-fn clamp_anchor(anchor: (i32, i32), content: (i32, i32), margin: i32) -> (i32, i32) {
+///
+/// 只夹**内容**，不夹窗口矩形：分层窗口四周那圈透明阴影留白允许探出屏幕，
+/// 否则内容会永远离屏幕边缘差一个阴影宽度（拖到边上也被弹回来）。
+fn clamp_anchor(anchor: (i32, i32), content: (i32, i32)) -> (i32, i32) {
     let work = monitor::work_area_near(POINT {
         x: anchor.0,
         y: anchor.1,
     });
-    let x = anchor.0.clamp(
-        work.left + margin,
-        (work.right - margin - content.0).max(work.left + margin),
-    );
-    let y = anchor.1.clamp(
-        work.top + margin,
-        (work.bottom - margin - content.1).max(work.top + margin),
-    );
-    (x, y)
+    clamp_in(work, anchor, content)
+}
+
+/// [`clamp_anchor`] 的纯函数部分（工作区给死，便于单测）。
+fn clamp_in(work: RECT, anchor: (i32, i32), content: (i32, i32)) -> (i32, i32) {
+    (
+        anchor
+            .0
+            .clamp(work.left, (work.right - content.0).max(work.left)),
+        anchor
+            .1
+            .clamp(work.top, (work.bottom - content.1).max(work.top)),
+    )
 }
 
 /// Caps Lock 亮着没有：与语言栏按钮同一套判定（低位为 1 表示锁定键亮着）。
@@ -476,5 +483,49 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn work() -> RECT {
+        RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        }
+    }
+
+    #[test]
+    fn the_content_sits_flush_with_the_work_area_edge() {
+        assert_eq!(clamp_in(work(), (-30, 500), (200, 40)), (0, 500));
+        assert_eq!(clamp_in(work(), (1900, 500), (200, 40)), (1720, 500));
+        assert_eq!(clamp_in(work(), (500, -12), (200, 40)), (500, 0));
+        assert_eq!(clamp_in(work(), (500, 1030), (200, 40)), (500, 1000));
+    }
+
+    #[test]
+    fn an_anchor_inside_the_work_area_is_kept() {
+        assert_eq!(clamp_in(work(), (812, 300), (200, 40)), (812, 300));
+    }
+
+    #[test]
+    fn a_monitor_left_of_the_primary_also_clamps() {
+        let left = RECT {
+            left: -1920,
+            top: 0,
+            right: 0,
+            bottom: 1040,
+        };
+        assert_eq!(clamp_in(left, (-2000, 500), (200, 40)), (-1920, 500));
+        assert_eq!(clamp_in(left, (-150, 500), (200, 40)), (-200, 500));
+    }
+
+    #[test]
+    fn content_wider_than_the_work_area_starts_at_the_left_edge() {
+        assert_eq!(clamp_in(work(), (100, 0), (4000, 40)), (0, 0));
     }
 }
