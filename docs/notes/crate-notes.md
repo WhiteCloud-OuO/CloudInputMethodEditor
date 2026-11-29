@@ -1188,6 +1188,10 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   `Element::Line`；`editable == true` 时 edit 名字是 `name/edit`，标签不生成。整块圆角矩形写 region，
   但 `pruned` 里剪掉 edit 宿主区域，所以点编辑文字不会切换展开；窗口壳命中 `drop_down_toggle` 后派
   `RegionClicked` + `DropDownButtonChanged`。edit 文本变化仍走 `TextChanged`，应用写回 `text`。
+  标签文本超宽时用 `ellipsize` 按字符截断补 `…`；windowless edit 保留完整文本。
+  `Context::region_screen_rect(name)` / `shadow_margin()` 把上一帧区域换算成屏幕矩形（`Context` 里存了一份
+  区域快照，避免 `update` 期间再借用 `AppWindow`）。demo 的文本列表辅助窗口只有列表、无标题栏，
+  打开时锚定到下拉按钮下方，点行后通过共享选择 + `InvalidateRect` 回填。
   布局核心有一个配套修正：带 `padding` 的容器在固有尺寸阶段要给子节点减去内边距
   （`intrinsic_size` 的 `content_width` / `content_height`），否则 `Auto` 宽的子节点会按整页宽测量、溢出右边界。
   `apps/cloud-ui-demo` 已改用这条路径，不再手写 `Element`。

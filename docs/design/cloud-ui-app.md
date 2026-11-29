@@ -27,7 +27,8 @@ LuaJIT / 脚本窗口。
 - `WindowOptions`：标题、初始客户区尺寸（逻辑点）、最小尺寸、`decorations`（`System` / `None`）、
   `top_most`（缺省 false）、`shadow` / `corner_radius`（无边框时用）、`caption_height`（自绘标题栏拖动区）。
 - `Application`：`update(&mut Context)` + `view(&Context) -> Document`。
-- `Context`：事件列表、客户区尺寸、DPI、`request_redraw()`、`close()`。
+- `Context`：事件列表、客户区尺寸、DPI、`request_redraw()`、`close()`、`region_screen_rect(name)`
+  （上一帧某个区域在屏幕上的矩形，给辅助窗口定位）、`shadow_margin()`。
 - `AppEvent`：尺寸变化、鼠标移动 / 离开、按键、滚轮、键盘、字符输入、焦点，
   `RegionClicked(name)`（普通按钮 / 区域在按下并松开时派；单选按钮 / 复选框 / 开关在按下时派）、
   `RegionDoubleClicked(name)`（左键双击同一区域，名字与 `RegionClicked` 相同）、
@@ -189,6 +190,7 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
   1 **物理像素**直线；
 - `editable == true` 时生成 `Element::TextEdit`（名字 `name/edit`，由 RichEdit 宿主承载），
   隐藏标签；`editable == false` 时生成 `Element::Text` 标签，不生成 edit 宿主。两者文本都来自 `text`；
+  标签文本超出可用宽度时按字符截断并补 `…`；windowless edit 保留完整文本，由 RichEdit 自己裁剪 / 滚动；
 - 箭头：`expanded == true` 时朝上（／＼），`false` 时朝下（＼／）；
 - 命中区域是整块圆角矩形，但 `editable == true` 时把 windowless edit 的宿主区域从区域里**剪除**；
   点编辑区不会切换展开，点其它区域（背景 / 箭头 / 文字边距）会在按下时派 `RegionClicked` +
@@ -196,7 +198,8 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 - 编辑文本变化走 `AppEvent::TextChanged { name: "name/edit", text }`，应用把新文本写回 `text`；
 - 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`。
 
-原型阶段只切换箭头，不弹出列表。
+原型阶段只切换箭头；demo 的文本列表放在一个**无标题栏、只有列表**的辅助窗口里，打开时按
+`Context::region_screen_rect(name)` 锚定到对应下拉按钮下方，点一行把文本写回 `text`。
 
 ## 主题
 

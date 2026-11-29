@@ -15,6 +15,9 @@ use cloud_ui::{
 use cloudime_render::Document;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::WindowsAndMessaging::{
+    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+};
 
 const LIST_ROWS: usize = 5;
 const LIST_HEIGHT: f32 = 170.0;
@@ -104,19 +107,28 @@ impl Demo {
         }
     }
 
-    /// 打开文本列表辅助窗口；同一时间只开一个。
-    fn open_list_window(&self, ctx: &Context) {
+    /// 打开文本列表辅助窗口；同一时间只开一个，位置锚定在下拉按钮下方。
+    fn open_list_window(&self, ctx: &Context, name: &str) {
         if self.list_open.get() {
             return;
         }
+        let Some((left, top, width, height)) = ctx.region_screen_rect(name) else {
+            return;
+        };
+        let scale = ctx.dpi() as f32 / 96.0;
+        let popup_width = (width as f32 / scale).max(180.0);
+        let popup_height = 260.0;
         self.list_open.set(true);
-        let _ = ctx.open_window(
+        let Some(id) = ctx.open_window(
             WindowOptions {
                 title: "选择文本".to_owned(),
-                size: (300.0, 340.0),
-                min_size: Some((220.0, 200.0)),
-                // 主窗口是分层窗口；辅助窗口要置顶才会出现在它上面。
+                size: (popup_width, popup_height),
+                min_size: None,
+                // 无标题栏的下拉列表；置顶才会压在分层主窗口上面。
+                decorations: Decorations::None,
                 top_most: true,
+                shadow: true,
+                corner_radius: 8.0,
                 ..WindowOptions::default()
             },
             ListPopup {
@@ -125,7 +137,24 @@ impl Demo {
                 main_hwnd: ctx.hwnd(),
                 state: TextListState::default(),
             },
-        );
+        ) else {
+            self.list_open.set(false);
+            return;
+        };
+        // 让辅助窗口的客户区左上角落在下拉按钮的左下角；无边框窗口外面还有一圈阴影留白。
+        let hwnd = HWND(id.raw() as _);
+        let margin = ctx.shadow_margin();
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                left - margin,
+                top + height - margin,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
     }
 }
 
@@ -182,7 +211,7 @@ impl Application for Demo {
                         _ => {}
                     }
                     if *expanded {
-                        self.open_list_window(ctx);
+                        self.open_list_window(ctx, name);
                     }
                 }
                 AppEvent::RegionClicked(name) if name == "notes_wrap" => {
@@ -597,13 +626,12 @@ impl Application for ListPopup {
         let items: Vec<String> = TEXT_LIST.iter().map(|text| (*text).to_owned()).collect();
         let mut view = View::new(width, height);
         view.set_dpi(ctx.dpi());
-        view.background(theme.background);
-        view.column(StackStyle::padded(8.0, 12.0), |ui| {
-            ui.label("点一行填入下拉按钮：", theme.muted());
+        view.background_rounded(theme.surface, 8.0);
+        view.column(StackStyle::padded(0.0, 4.0), |ui| {
             let mut style = theme.text_list();
             style.auto_height = false;
-            style.height = Some((height - 64.0).max(120.0));
-            style.width = Some((width - 24.0).max(120.0));
+            style.height = Some((height - 8.0).max(120.0));
+            style.width = Some((width - 8.0).max(120.0));
             ui.text_list("popup", &items, "", false, style, self.state.clone());
         });
         view.build(|text, slot, size| ctx.measure_text(text, slot, size))

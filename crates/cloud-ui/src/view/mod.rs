@@ -2085,11 +2085,11 @@ fn add_drop_down_button<F>(
         read_only: false,
         auto_line_wrap: false,
     };
+    // TextEdit 的文本区是元素内部左右各留 height/2 的矩形；标签也与它左对齐。
+    let text_left = edit_left + edit_height * 0.5;
+    let text_width = (text_right - text_left).max(0.0);
     let mut edit_area = None;
     if style.editable {
-        // TextEdit 的文本区是元素内部左右各留 height/2 的矩形。
-        let text_left = edit_left + edit_height * 0.5;
-        let text_width = (text_right - text_left).max(0.0);
         let element_width = (text_width + edit_height).max(edit_height);
         let edit_name = format!("{name}/edit");
         text_edit::build(
@@ -2106,11 +2106,12 @@ fn add_drop_down_button<F>(
             edit_height,
         ));
     } else {
-        let (_, text_height) = measure(&style.text, FontSlot::Candidate, style.size);
+        let label = ellipsize(&style.text, text_width, style.size, measure);
+        let (_, text_height) = measure(&label, FontSlot::Candidate, style.size);
         elements.push(Element::Text {
-            x: edit_left + edit_height * 0.5,
+            x: text_left,
             y: y + (edit_height - text_height).max(0.0) * 0.5,
-            text: style.text.clone(),
+            text: label,
             size: style.size,
             slot: FontSlot::Candidate,
             color: style.text_color,
@@ -2160,6 +2161,29 @@ fn add_drop_down_button<F>(
         ));
         regions.push(region);
     }
+}
+
+/// 按可用宽度截断文本，末尾补省略号。
+fn ellipsize<F>(text: &str, max_width: f32, size: f32, measure: &mut F) -> String
+where
+    F: FnMut(&str, FontSlot, f32) -> (f32, f32),
+{
+    let width = |text: &str, measure: &mut F| measure(text, FontSlot::Candidate, size).0;
+    if width(text, measure) <= max_width {
+        return text.to_owned();
+    }
+    let ellipsis = "…";
+    let ellipsis_width = width(ellipsis, measure);
+    let mut result = String::new();
+    for ch in text.chars() {
+        result.push(ch);
+        if width(&result, measure) + ellipsis_width > max_width {
+            result.pop();
+            break;
+        }
+    }
+    result.push('…');
+    result
 }
 
 /// 把局部坐标吸附到设备像素网格；`drawn + local` 才是元素在文档里的绝对位置。
@@ -3699,6 +3723,37 @@ mod tests {
         assert_eq!(
             document.regions[1].handlers,
             [("drop_down_toggle".to_owned(), "true".to_owned())]
+        );
+    }
+
+    #[test]
+    fn drop_down_button_ellipsizes_a_long_label() {
+        let full = "这是一个非常非常长的下拉按钮文本，用来验证截断";
+        let mut view = View::new(200.0, 60.0);
+        view.set_dpi(96);
+        view.drop_down_button(
+            "dropdown",
+            DropDownButtonStyle {
+                text: full.to_owned(),
+                editable: false,
+                width: 110.0,
+                height: 32.0,
+                ..DropDownButtonStyle::default()
+            },
+        );
+        let document = view.build(measure);
+        let label = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .expect("应有标签");
+        assert!(label.ends_with('…'), "过长标签应补省略号：{label}");
+        assert!(
+            label.chars().count() < full.chars().count(),
+            "过长标签应被截断：{label}"
         );
     }
 

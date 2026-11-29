@@ -18,7 +18,7 @@ cloud-ui.workspace = true
 cloudime-render.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi"] }
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 embed-manifest.workspace = true

@@ -28,8 +28,8 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use cloudime_render::{
-    Color, Document, Element, FontSlot, Pixmap, Region, ScrollAxis, ScrollHandle, ScrollTarget,
-    Shadow, TextBox, TextBoxScroll,
+    Color, Document, Element, FontSlot, HitShape, Pixmap, Region, ScrollAxis, ScrollHandle,
+    ScrollTarget, Shadow, TextBox, TextBoxScroll,
 };
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -285,6 +285,10 @@ pub struct Context {
     size: (f32, f32),
     dpi: u32,
     hwnd: HWND,
+    /// 上一帧的命中区域；`update` 里给辅助窗口定位用。
+    regions: Vec<Region>,
+    /// 内容区四周的阴影留白（客户区像素）。
+    margin: i32,
     close: Cell<bool>,
     command: Cell<Option<WindowCommand>>,
     focus_text: Cell<Option<&'static str>>,
@@ -301,6 +305,37 @@ impl Context {
     /// 客户区尺寸（点）。
     pub fn size(&self) -> (f32, f32) {
         self.size
+    }
+
+    /// 内容区四周的阴影留白（客户区像素）；无边框窗口的辅助窗口定位要用。
+    pub fn shadow_margin(&self) -> i32 {
+        self.margin
+    }
+
+    /// 上一帧某个区域在屏幕上的矩形（物理像素）；找不到返回 `None`。
+    ///
+    /// 区域坐标是内容点，这里按 DPI / 阴影留白换算成屏幕像素，给辅助窗口定位用。
+    pub fn region_screen_rect(&self, name: &str) -> Option<(i32, i32, i32, i32)> {
+        let region = self
+            .regions
+            .iter()
+            .rev()
+            .find(|region| region.name == name)?;
+        let bounds = shape_bounds(&region.shape)?;
+        let scale = self.dpi as f32 / 96.0;
+        let mut origin = POINT {
+            x: self.margin,
+            y: self.margin,
+        };
+        unsafe {
+            let _ = ClientToScreen(self.hwnd, &mut origin);
+        }
+        Some((
+            origin.x + (bounds.0 * scale).round() as i32,
+            origin.y + (bounds.1 * scale).round() as i32,
+            (bounds.2 * scale).round() as i32,
+            (bounds.3 * scale).round() as i32,
+        ))
     }
 
     /// 当前窗口 DPI（96 = 100%）。
@@ -414,6 +449,11 @@ pub struct WindowId(isize);
 impl WindowId {
     fn hwnd(self) -> HWND {
         HWND(self.0 as *mut _)
+    }
+
+    /// 原生窗口句柄的数值（给外部 `SetWindowPos` 这类调用用）。
+    pub fn raw(self) -> isize {
+        self.0
     }
 
     /// 窗口是否还开着。
@@ -972,6 +1012,8 @@ impl AppWindow {
             size: (width as f32 / scale, height as f32 / scale),
             dpi,
             hwnd,
+            regions: self.regions.clone(),
+            margin,
             close: Cell::new(false),
             command: Cell::new(None),
             focus_text: Cell::new(None),
@@ -1148,6 +1190,8 @@ impl AppWindow {
             ),
             dpi,
             hwnd,
+            regions: self.regions.clone(),
+            margin,
             close: Cell::new(false),
             command: Cell::new(None),
             focus_text: Cell::new(None),
@@ -2197,6 +2241,49 @@ unsafe extern "system" fn wndproc(
             unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+/// 区域命中形状的外接矩形（内容点）。
+fn shape_bounds(shape: &HitShape) -> Option<(f32, f32, f32, f32)> {
+    match shape {
+        HitShape::Rect(rect) => Some((rect.x, rect.y, rect.width, rect.height)),
+        HitShape::RoundRect {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => Some((*x, *y, *width, *height)),
+        HitShape::Circle { cx, cy, radius } => {
+            Some((cx - radius, cy - radius, radius * 2.0, radius * 2.0))
+        }
+        HitShape::Segment {
+            from,
+            to,
+            thickness,
+        } => {
+            let half = thickness * 0.5;
+            Some((
+                from.0.min(to.0) - half,
+                from.1.min(to.1) - half,
+                (from.0 - to.0).abs() + thickness,
+                (from.1 - to.1).abs() + thickness,
+            ))
+        }
+        HitShape::Path { contours } => {
+            let mut min_x = f32::MAX;
+            let mut min_y = f32::MAX;
+            let mut max_x = f32::MIN;
+            let mut max_y = f32::MIN;
+            for (x, y) in contours.iter().flatten() {
+                min_x = min_x.min(*x);
+                min_y = min_y.min(*y);
+                max_x = max_x.max(*x);
+                max_y = max_y.max(*y);
+            }
+            (min_x <= max_x).then_some((min_x, min_y, max_x - min_x, max_y - min_y))
+        }
     }
 }
 
