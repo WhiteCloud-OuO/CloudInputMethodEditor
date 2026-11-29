@@ -2656,6 +2656,8 @@ mod tests {
                             line_spacing: 2.0,
                             color: Color::rgb(0x33, 0x33, 0x33),
                             text: "第一行\n第二行".to_owned(),
+                            width: 0.0,
+                            auto_text_wrapping: false,
                         }),
                         Element::StaticShape(StaticShape::Rect {
                             x: 70.0,

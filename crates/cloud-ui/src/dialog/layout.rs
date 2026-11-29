@@ -73,6 +73,8 @@ pub(super) fn body(
         line_spacing: LINE_SPACING,
         color,
         text: lines.join("\n"),
+        width: 0.0,
+        auto_text_wrapping: false,
     });
     (element, height)
 }

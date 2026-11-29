@@ -1848,6 +1848,8 @@ mod tests {
                     line_spacing: 2.0,
                     color: Color::rgb(4, 5, 6),
                     text: "旧块".to_owned(),
+                    width: 0.0,
+                    auto_text_wrapping: false,
                 }),
             ],
             regions: Vec::new(),

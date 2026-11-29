@@ -66,6 +66,9 @@ impl Label {
 }
 
 /// **文本块**：多行文本，行距可调，整块一个颜色（设置页的 TextBlock 那种）。
+///
+/// `auto_text_wrapping` 为真时按 `width` 自动折行（点）；`width <= 0` 或不有限时不折行，
+/// 只按显式 `\n` 分行。
 #[derive(Debug, Clone)]
 pub struct TextBlock {
     pub x: f32,
@@ -76,6 +79,10 @@ pub struct TextBlock {
     pub line_spacing: f32,
     pub color: Color,
     pub text: String,
+    /// 自动换行时的可用宽度（点）；`0` / 非有限值表示不自动换行。
+    pub width: f32,
+    /// 是否按 [`Self::width`] 自动换行。
+    pub auto_text_wrapping: bool,
 }
 
 impl TextBlock {
@@ -98,11 +105,116 @@ impl TextBlock {
         let line_height = FontSpec::with_size(self.size).line_height;
         let spacing = self.line_spacing.max(-line_height + 1.0);
         let step = (line_height + spacing) * scale;
-        for line in self.text.split('\n') {
+        let lines: Vec<String> =
+            if self.auto_text_wrapping && self.width.is_finite() && self.width > 0.0 {
+                let mut measure = |text: &str| render.measure(text, &style).width;
+                wrap_text(&self.text, self.width * scale, &mut measure)
+            } else {
+                self.text
+                    .split('\n')
+                    .map(|line| line.trim_end_matches('\r').to_owned())
+                    .collect()
+            };
+        for line in lines {
             render.text(line.trim_end_matches('\r'), &style, x, y);
             y += step;
         }
     }
+}
+
+/// 把文本按 `max_width` 折行，返回每行文字（`measure` 返回一段文字在当前字体下的宽度，像素）。
+///
+/// 中文 / 全角字符逐字可断，ASCII 单词整体搬走；显式 `\n` 强制分行。
+/// `max_width` 非正或非有限时等同于只按 `\n` 分行。
+pub fn wrap_text(text: &str, max_width: f32, measure: &mut impl FnMut(&str) -> f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    for paragraph in text.split('\n') {
+        wrap_paragraph(paragraph, max_width, measure, &mut lines);
+    }
+    lines
+}
+
+fn wrap_paragraph(
+    paragraph: &str,
+    max_width: f32,
+    measure: &mut impl FnMut(&str) -> f32,
+    lines: &mut Vec<String>,
+) {
+    if paragraph.is_empty() {
+        lines.push(String::new());
+        return;
+    }
+    if !max_width.is_finite() || max_width <= 0.0 {
+        lines.push(paragraph.to_owned());
+        return;
+    }
+
+    let mut line = String::new();
+    let mut line_width = 0.0_f32;
+    for token in wrap_tokens(paragraph) {
+        if token == " " {
+            if !line.is_empty() {
+                line.push(' ');
+                line_width += measure(" ");
+            }
+            continue;
+        }
+
+        let token_width = measure(&token);
+        if !line.is_empty() && line_width + token_width > max_width {
+            lines.push(line.trim_end().to_owned());
+            line.clear();
+            line_width = 0.0;
+        }
+
+        if token_width > max_width {
+            // 单个词比整行还宽：退化成逐字符断，避免死循环。
+            for ch in token.chars() {
+                let mut buffer = [0_u8; 4];
+                let ch = ch.encode_utf8(&mut buffer);
+                let width = measure(ch);
+                if !line.is_empty() && line_width + width > max_width {
+                    lines.push(line.trim_end().to_owned());
+                    line.clear();
+                    line_width = 0.0;
+                }
+                line.push_str(ch);
+                line_width += width;
+            }
+        } else {
+            line.push_str(&token);
+            line_width += token_width;
+        }
+    }
+
+    if !line.is_empty() || lines.is_empty() {
+        lines.push(line.trim_end().to_owned());
+    }
+}
+
+/// 折行用的词：ASCII 连续字符算一个词，中文 / 全角字符逐字一个词，空格单独一个词。
+fn wrap_tokens(paragraph: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut word = String::new();
+    for ch in paragraph.chars() {
+        if ch == ' ' || ch == '\t' {
+            if !word.is_empty() {
+                tokens.push(std::mem::take(&mut word));
+            }
+            tokens.push(" ".to_owned());
+        } else if ch.is_ascii() {
+            word.push(ch);
+        } else {
+            if !word.is_empty() {
+                tokens.push(std::mem::take(&mut word));
+            }
+            tokens.push(ch.to_string());
+        }
+    }
+    if !word.is_empty() {
+        tokens.push(word);
+    }
+    tokens
 }
 
 /// **静态形状**：直线 / 矩形 / 圆角矩形 / 圆 / 任意闭合路径。
@@ -1700,5 +1812,40 @@ mod tests {
         list.auto_item_gap_averaging = false;
         assert_eq!(list.row_view_top(&list.rows[1]), Some(20.0));
         assert_eq!(list.row_origin(1), Some((3.0, 23.0)));
+    }
+
+    /// 测试用：每个字符 10 像素。
+    fn measure_chars(text: &str) -> f32 {
+        text.chars().count() as f32 * 10.0
+    }
+
+    #[test]
+    fn wraps_cjk_text_by_character() {
+        let wrapped = wrap_text("中文自动换行", 20.0, &mut |text| measure_chars(text));
+        assert_eq!(wrapped, ["中文", "自动", "换行"]);
+    }
+
+    #[test]
+    fn keeps_ascii_words_together() {
+        let wrapped = wrap_text("hello world", 50.0, &mut |text| measure_chars(text));
+        assert_eq!(wrapped, ["hello", "world"]);
+    }
+
+    #[test]
+    fn explicit_newlines_win_over_wrapping() {
+        let wrapped = wrap_text("a\nb", 1000.0, &mut |text| measure_chars(text));
+        assert_eq!(wrapped, ["a", "b"]);
+    }
+
+    #[test]
+    fn a_word_longer_than_the_line_breaks_by_character() {
+        let wrapped = wrap_text("abcdef", 40.0, &mut |text| measure_chars(text));
+        assert_eq!(wrapped, ["abcd", "ef"]);
+    }
+
+    #[test]
+    fn a_non_positive_width_keeps_manual_lines() {
+        let wrapped = wrap_text("abc def", 0.0, &mut |text| measure_chars(text));
+        assert_eq!(wrapped, ["abc def"]);
     }
 }
