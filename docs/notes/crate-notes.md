@@ -1195,7 +1195,9 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   保存的 `WindowId::close()` 销毁它；点行后通过共享选择 + `InvalidateRect` 回填。
   `WM_MOVE` 现在派 `AppEvent::Moved`，demo 收到后重新按 `region_screen_rect` 摆放辅助窗口；
   `WindowOptions::movable = false` 让 `WM_NCHITTEST` 不走 HTCAPTION，并吞掉 `SC_MOVE` / `SC_SIZE`，
-  用户拖不动这个列表窗口。
+  用户拖不动这个列表窗口。`ListPopup` 记自己的 `pointer` 并传给 `View::pointer`，文本列表行因此有悬停高亮；
+  主窗口的 `light` 通过共享 `Rc<Cell<bool>>` 传进列表窗口，主窗口切换主题时 `InvalidateRect` 它，
+  `ListPopup::view` 按当前标记重建 `Theme::light()` / `dark()`。
   布局核心有一个配套修正：带 `padding` 的容器在固有尺寸阶段要给子节点减去内边距
   （`intrinsic_size` 的 `content_width` / `content_height`），否则 `Auto` 宽的子节点会按整页宽测量、溢出右边界。
   `apps/cloud-ui-demo` 已改用这条路径，不再手写 `Element`。

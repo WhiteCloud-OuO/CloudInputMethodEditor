@@ -88,6 +88,8 @@ struct Demo {
     list_window: Option<WindowId>,
     /// 列表窗口锚定的下拉按钮名。
     list_anchor: Option<String>,
+    /// 当前主题是否浅色；辅助窗口共享它来跟着一起换色。
+    light_flag: Rc<Cell<bool>>,
 }
 
 impl Demo {
@@ -140,6 +142,8 @@ impl Demo {
                 selection: self.list_selection.clone(),
                 open: self.list_open.clone(),
                 main_hwnd: ctx.hwnd(),
+                light: self.light_flag.clone(),
+                pointer: None,
                 state: TextListState::default(),
             },
         ) else {
@@ -196,7 +200,15 @@ impl Application for Demo {
                 }
                 AppEvent::RegionDoubleClicked(name) => self.double_click = Some(name.clone()),
                 AppEvent::RegionClicked(name) if name == "click" => self.clicks += 1,
-                AppEvent::RegionClicked(name) if name == "theme" => self.light = !self.light,
+                AppEvent::RegionClicked(name) if name == "theme" => {
+                    self.light = !self.light;
+                    self.light_flag.set(self.light);
+                    if let Some(id) = self.list_window {
+                        unsafe {
+                            let _ = InvalidateRect(Some(HWND(id.raw() as _)), None, false);
+                        }
+                    }
+                }
                 AppEvent::RegionClicked(name) if name == "mask" => self.masked = !self.masked,
                 AppEvent::RadioButtonChanged {
                     name,
@@ -626,6 +638,8 @@ struct ListPopup {
     selection: Rc<RefCell<Option<String>>>,
     open: Rc<Cell<bool>>,
     main_hwnd: HWND,
+    light: Rc<Cell<bool>>,
+    pointer: Option<(f32, f32)>,
     state: TextListState,
 }
 
@@ -638,28 +652,41 @@ impl Drop for ListPopup {
 impl Application for ListPopup {
     fn update(&mut self, ctx: &mut Context) {
         for event in ctx.events() {
-            if let AppEvent::RegionClicked(name) = event
-                && let Some(index) = name
-                    .strip_prefix("popup#")
-                    .and_then(|index| index.parse::<usize>().ok())
-                && let Some(text) = TEXT_LIST.get(index)
-            {
-                *self.selection.borrow_mut() = Some((*text).to_owned());
-                self.open.set(false);
-                unsafe {
-                    let _ = InvalidateRect(Some(self.main_hwnd), None, false);
+            match event {
+                AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
+                AppEvent::MouseLeft => self.pointer = None,
+                AppEvent::RegionClicked(name) => {
+                    if let Some(index) = name
+                        .strip_prefix("popup#")
+                        .and_then(|index| index.parse::<usize>().ok())
+                        && let Some(text) = TEXT_LIST.get(index)
+                    {
+                        *self.selection.borrow_mut() = Some((*text).to_owned());
+                        self.open.set(false);
+                        unsafe {
+                            let _ = InvalidateRect(Some(self.main_hwnd), None, false);
+                        }
+                        ctx.close();
+                    }
                 }
-                ctx.close();
+                _ => {}
             }
         }
     }
 
     fn view(&mut self, ctx: &Context) -> Document {
         let (width, height) = ctx.size();
-        let theme = Theme::dark();
+        let theme = if self.light.get() {
+            Theme::light()
+        } else {
+            Theme::dark()
+        };
         let items: Vec<String> = TEXT_LIST.iter().map(|text| (*text).to_owned()).collect();
         let mut view = View::new(width, height);
         view.set_dpi(ctx.dpi());
+        if let Some((x, y)) = self.pointer {
+            view.pointer(x, y);
+        }
         view.background_rounded(theme.surface, 8.0);
         view.column(StackStyle::padded(0.0, 4.0), |ui| {
             let mut style = theme.text_list();
