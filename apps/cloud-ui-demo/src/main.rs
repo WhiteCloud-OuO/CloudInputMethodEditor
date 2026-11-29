@@ -86,6 +86,8 @@ struct Demo {
     list_open: Rc<Cell<bool>>,
     /// 当前文本列表辅助窗口；收起下拉按钮时关掉它。
     list_window: Option<WindowId>,
+    /// 列表窗口锚定的下拉按钮名。
+    list_anchor: Option<String>,
 }
 
 impl Demo {
@@ -114,7 +116,7 @@ impl Demo {
         if self.list_open.get() {
             return;
         }
-        let Some((left, top, width, height)) = ctx.region_screen_rect(name) else {
+        let Some((_, _, width, _)) = ctx.region_screen_rect(name) else {
             return;
         };
         let scale = ctx.dpi() as f32 / 96.0;
@@ -126,9 +128,10 @@ impl Demo {
                 title: "选择文本".to_owned(),
                 size: (popup_width, popup_height),
                 min_size: None,
-                // 无标题栏的下拉列表；置顶才会压在分层主窗口上面。
+                // 无标题栏的下拉列表；置顶才会压在分层主窗口上面，且不允许用户拖动。
                 decorations: Decorations::None,
                 top_most: true,
+                movable: false,
                 shadow: true,
                 corner_radius: 8.0,
                 ..WindowOptions::default()
@@ -144,12 +147,22 @@ impl Demo {
             return;
         };
         self.list_window = Some(id);
-        // 让辅助窗口的客户区左上角落在下拉按钮的左下角；无边框窗口外面还有一圈阴影留白。
-        let hwnd = HWND(id.raw() as _);
+        self.list_anchor = Some(name.to_owned());
+        self.position_list_window(ctx, name);
+    }
+
+    /// 把辅助窗口重新锚定到下拉按钮下方。
+    fn position_list_window(&self, ctx: &Context, name: &str) {
+        let Some(id) = self.list_window else {
+            return;
+        };
+        let Some((left, top, _width, height)) = ctx.region_screen_rect(name) else {
+            return;
+        };
         let margin = ctx.shadow_margin();
         unsafe {
             let _ = SetWindowPos(
-                hwnd,
+                HWND(id.raw() as _),
                 None,
                 left - margin,
                 top + height - margin,
@@ -165,6 +178,7 @@ impl Demo {
         if let Some(id) = self.list_window.take() {
             id.close();
         }
+        self.list_anchor = None;
         self.list_open.set(false);
     }
 }
@@ -175,6 +189,11 @@ impl Application for Demo {
             match event {
                 AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
                 AppEvent::MouseLeft => self.pointer = None,
+                AppEvent::Moved => {
+                    if let Some(name) = self.list_anchor.clone() {
+                        self.position_list_window(ctx, &name);
+                    }
+                }
                 AppEvent::RegionDoubleClicked(name) => self.double_click = Some(name.clone()),
                 AppEvent::RegionClicked(name) if name == "click" => self.clicks += 1,
                 AppEvent::RegionClicked(name) if name == "theme" => self.light = !self.light,
@@ -324,6 +343,7 @@ impl Application for Demo {
         }
         if let Some(text) = self.list_selection.borrow_mut().take() {
             self.list_window = None;
+            self.list_anchor = None;
             self.dropdown_text = text;
             self.dropdown_expanded = false;
             self.dropdown_expanded_edit = false;

@@ -50,14 +50,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GWL_EXSTYLE, GetClientRect, GetMessageW, GetWindowLongPtrW, GetWindowRect,
     HTCAPTION, HTCLIENT, HTTRANSPARENT, IDC_ARROW, IsIconic, IsWindowVisible, IsZoomed, KillTimer,
     LoadCursorW, MA_NOACTIVATE, MINMAXINFO, MSG, PostMessageW, PostQuitMessage,
-    RegisterWindowMessageW, SIZE_MINIMIZED, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
-    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetTimer,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WM_CAPTURECHANGED, WM_CHAR,
-    WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP,
-    WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_MOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_PAINT,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SHOWWINDOW, WM_SIZE, WM_TIMER, WNDCLASSEXW,
-    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_MAXIMIZEBOX,
+    RegisterWindowMessageW, SC_MOVE, SC_SIZE, SIZE_MINIMIZED, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE,
+    SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow,
+    SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WM_CAPTURECHANGED,
+    WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
+    WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_PAINT,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SHOWWINDOW, WM_SIZE, WM_SYSCOMMAND, WM_TIMER,
+    WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_MAXIMIZEBOX,
     WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, Result, w};
@@ -130,6 +130,9 @@ pub struct WindowOptions {
     /// [`Context::set_no_activate`] 临时关掉，再自己 `SetForegroundWindow`。
     pub no_activate: bool,
 
+    /// 是否允许用户拖动 / 缩放窗口；缺省 true。`false` 时忽略标题栏拖动与系统菜单移动。
+    pub movable: bool,
+
     /// 无边框时是否在窗口外画一圈阴影；缺省 true。
     pub shadow: bool,
 
@@ -161,6 +164,7 @@ impl Default for WindowOptions {
             decorations: Decorations::System,
             top_most: false,
             no_activate: false,
+            movable: true,
             shadow: true,
             corner_radius: 12.0,
             caption_height: None,
@@ -176,6 +180,9 @@ impl Default for WindowOptions {
 pub enum AppEvent {
     /// 客户区尺寸变化（点）。
     Resized { width: f32, height: f32 },
+
+    /// 窗口在屏幕上移动了；辅助窗口需要重新锚定。
+    Moved,
 
     /// 鼠标移动（点）。
     MouseMoved { x: f32, y: f32 },
@@ -667,6 +674,7 @@ fn create_window(
         shadow_margin,
         top_most: options.top_most,
         no_activate: options.no_activate,
+        movable: options.movable,
         caption_height: options.caption_height,
         pending_command: None,
         edits: Vec::new(),
@@ -698,6 +706,8 @@ struct AppWindow {
     top_most: bool,
     /// 当前是否 `WS_EX_NOACTIVATE`（工具面板默认不抢焦点）。
     no_activate: bool,
+    /// 是否允许用户拖动 / 缩放窗口。
+    movable: bool,
     caption_height: Option<f32>,
     pending_command: Option<WindowCommand>,
     edits: Vec<EditHost>,
@@ -2069,8 +2079,20 @@ unsafe extern "system" fn wndproc(
             unsafe {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
-            with_window(hwnd, |window| window.sync_mask(hwnd));
+            with_window(hwnd, |window| {
+                window.push(hwnd, AppEvent::Moved);
+                window.sync_mask(hwnd);
+            });
             LRESULT(0)
+        }
+        WM_SYSCOMMAND => {
+            let command = (wparam.0 & 0xFFF0) as u32;
+            let movable = with_window_value(hwnd, |window| window.movable).unwrap_or(true);
+            if !movable && (command == SC_MOVE || command == SC_SIZE) {
+                LRESULT(0)
+            } else {
+                unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+            }
         }
         WM_NCHITTEST => {
             if layered(hwnd) {
@@ -2082,9 +2104,10 @@ unsafe extern "system" fn wndproc(
                     let _ = ScreenToClient(hwnd, &mut point);
                 }
                 let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-                let (margin, caption) =
-                    with_window_value(hwnd, |window| (window.margin(hwnd), window.caption_height))
-                        .unwrap_or((0, None));
+                let (margin, caption, movable) = with_window_value(hwnd, |window| {
+                    (window.margin(hwnd), window.caption_height, window.movable)
+                })
+                .unwrap_or((0, None, true));
                 let mut client = RECT::default();
                 unsafe {
                     let _ = GetClientRect(hwnd, &mut client);
@@ -2111,7 +2134,7 @@ unsafe extern "system" fn wndproc(
                             .any(|region| region.contains(content.0, content.1))
                     })
                     .unwrap_or(false);
-                    if over_region {
+                    if over_region || !movable {
                         LRESULT(HTCLIENT as isize)
                     } else {
                         LRESULT(HTCAPTION as isize)
@@ -2124,8 +2147,10 @@ unsafe extern "system" fn wndproc(
             }
         }
         WM_NCLBUTTONDBLCLK => {
-            let caption =
-                with_window_value(hwnd, |window| window.caption_height.is_some()).unwrap_or(false);
+            let caption = with_window_value(hwnd, |window| {
+                window.caption_height.is_some() && window.movable
+            })
+            .unwrap_or(false);
             if caption && wparam.0 as i32 == HTCAPTION as i32 {
                 apply_window_command(hwnd, WindowCommand::ToggleMaximize);
                 LRESULT(0)

@@ -25,11 +25,12 @@ LuaJIT / 脚本窗口。
 `crates/cloud-ui/src/app/`：
 
 - `WindowOptions`：标题、初始客户区尺寸（逻辑点）、最小尺寸、`decorations`（`System` / `None`）、
-  `top_most`（缺省 false）、`shadow` / `corner_radius`（无边框时用）、`caption_height`（自绘标题栏拖动区）。
+  `top_most`（缺省 false）、`movable`（是否允许用户拖动 / 缩放，缺省 true）、
+  `shadow` / `corner_radius`（无边框时用）、`caption_height`（自绘标题栏拖动区）。
 - `Application`：`update(&mut Context)` + `view(&Context) -> Document`。
 - `Context`：事件列表、客户区尺寸、DPI、`request_redraw()`、`close()`、`region_screen_rect(name)`
   （上一帧某个区域在屏幕上的矩形，给辅助窗口定位）、`shadow_margin()`。
-- `AppEvent`：尺寸变化、鼠标移动 / 离开、按键、滚轮、键盘、字符输入、焦点，
+- `AppEvent`：尺寸变化、窗口移动（`Moved`）、鼠标移动 / 离开、按键、滚轮、键盘、字符输入、焦点，
   `RegionClicked(name)`（普通按钮 / 区域在按下并松开时派；单选按钮 / 复选框 / 开关在按下时派）、
   `RegionDoubleClicked(name)`（左键双击同一区域，名字与 `RegionClicked` 相同）、
   `RadioButtonChanged { name, group, value }`（单选按钮从未选中变成选中；同组其他按钮由应用置 false），以及
@@ -200,7 +201,8 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 
 原型阶段只切换箭头；demo 的文本列表放在一个**无标题栏、只有列表、列表不画边框**的辅助窗口里，
 打开时按 `Context::region_screen_rect(name)` 锚定到对应下拉按钮下方，点一行把文本写回 `text`；
-`expanded` 从 true 变 false 时销毁这个辅助窗口。
+`expanded` 从 true 变 false 时销毁这个辅助窗口。主窗口收到 `AppEvent::Moved` 时重新计算锚点，
+辅助窗口设 `movable: false`，用户不能拖动它。
 
 ## 主题
 
