@@ -123,6 +123,9 @@ pub struct RadioButtonStyle {
     /// 当前是否选中；`true` 时画内部填充圆。
     pub value: bool,
 
+    /// 是否可交互；`false` 时不响应点击，外观转灰。
+    pub enabled: bool,
+
     /// 边框与填充色。
     pub fore_color: Color,
 
@@ -139,6 +142,7 @@ impl Default for RadioButtonStyle {
             group: String::new(),
             index: 0,
             value: false,
+            enabled: true,
             fore_color: Color::rgb(48, 108, 220),
             back_color: Color::rgb(32, 32, 40),
             diameter: 18.0,
@@ -153,6 +157,9 @@ impl Default for RadioButtonStyle {
 pub struct CheckBoxStyle {
     /// 当前是否选中；`true` 时画填充与对勾，`false` 时只留边框。
     pub value: bool,
+
+    /// 是否可交互；`false` 时不响应点击，外观转灰。
+    pub enabled: bool,
 
     /// 边框与填充色。
     pub fore_color: Color,
@@ -177,6 +184,7 @@ impl Default for CheckBoxStyle {
     fn default() -> Self {
         Self {
             value: false,
+            enabled: true,
             fore_color: Color::rgb(48, 108, 220),
             back_color: Color::rgb(32, 32, 40),
             line_color: Color::rgb(255, 255, 255),
@@ -194,6 +202,9 @@ impl Default for CheckBoxStyle {
 pub struct SwitchStyle {
     /// 当前是否打开；`true` 时轨道填充可见、滑块在右侧。
     pub value: bool,
+
+    /// 是否可交互；`false` 时不响应点击，外观转灰。
+    pub enabled: bool,
 
     /// 胶囊边框颜色。
     pub border_color: Color,
@@ -222,6 +233,7 @@ impl SwitchStyle {
     pub fn new(border_color: Color, back_color: Color) -> Self {
         let mut style = Self {
             value: false,
+            enabled: true,
             border_color,
             back_color,
             fill_color: border_color,
@@ -1453,31 +1465,36 @@ fn add_radio_button(
     let cy = rect.y + radius;
     let border = 1.0 / scale;
     let fill_gap = 6.0 / scale;
+    let fore = if style.enabled {
+        style.fore_color
+    } else {
+        disabled_color(style.fore_color)
+    };
+    let back = if style.enabled {
+        style.back_color
+    } else {
+        disabled_color(style.back_color)
+    };
     // 外圈是边框色，内圈是区域底色；选中时再叠一个比边框直径小 6 物理像素的填充圆。
     elements.push(Element::Circle {
         cx,
         cy,
         radius,
-        color: style.fore_color,
+        color: fore,
     });
     elements.push(Element::Circle {
         cx,
         cy,
         radius: (radius - border).max(0.0),
-        color: style.back_color,
+        color: back,
     });
     if progress > 0.0 {
-        let alpha = (progress * 255.0).round().clamp(0.0, 255.0) as u8;
+        let alpha = (fore.a as f32 * progress).round().clamp(0.0, 255.0) as u8;
         elements.push(Element::Circle {
             cx,
             cy,
             radius: (((diameter - fill_gap) / 2.0).max(0.0)) * progress,
-            color: Color::rgba(
-                style.fore_color.r,
-                style.fore_color.g,
-                style.fore_color.b,
-                alpha,
-            ),
+            color: Color::rgba(fore.r, fore.g, fore.b, alpha),
         });
     }
     let shape = shift_shape(HitShape::Circle { cx, cy, radius }, drawn);
@@ -1490,6 +1507,9 @@ fn add_radio_button(
             "radio_value".to_owned(),
             if style.value { "true" } else { "false" }.to_owned(),
         ));
+        if !style.enabled {
+            region.handlers.push(("disabled".to_owned(), String::new()));
+        }
         regions.push(region);
     }
 }
@@ -1516,18 +1536,33 @@ fn add_check_box(
     let progress = progress.clamp(0.0, 1.0);
     let x = snap_local(rect.x, drawn.0, scale);
     let y = snap_local(rect.y, drawn.1, scale);
+    let fore = if style.enabled {
+        style.fore_color
+    } else {
+        disabled_color(style.fore_color)
+    };
+    let back = if style.enabled {
+        style.back_color
+    } else {
+        disabled_color(style.back_color)
+    };
+    let line = if style.enabled {
+        style.line_color
+    } else {
+        disabled_color(style.line_color)
+    };
 
     let outer = squircle_path(x, y, size, size, radius);
     elements.push(Element::Path {
         commands: outer,
-        color: style.fore_color,
+        color: fore,
     });
 
     if style.value && progress >= 1.0 {
         // 动画完成：整块只画一次 fore_color，避免内圈 / 填充交界处的抗锯齿暗缝。
         elements.push(Element::Path {
             commands: check_mark_path(x, y, size, style.check_thickness / scale),
-            color: style.line_color,
+            color: line,
         });
     } else {
         // 未选中（或动画中）先铺区域底色，再用一块从中心长出来的填充盖上去。
@@ -1540,7 +1575,7 @@ fn add_check_box(
         );
         elements.push(Element::Path {
             commands: inner,
-            color: style.back_color,
+            color: back,
         });
 
         if progress > 0.0 {
@@ -1554,11 +1589,11 @@ fn add_check_box(
             );
             elements.push(Element::Path {
                 commands: fill,
-                color: fade(style.fore_color, progress),
+                color: fade(fore, progress),
             });
             elements.push(Element::Path {
                 commands: check_mark_path(x, y, size, style.check_thickness / scale),
-                color: fade(style.line_color, progress),
+                color: fade(line, progress),
             });
         }
     }
@@ -1579,6 +1614,9 @@ fn add_check_box(
             "check_box_value".to_owned(),
             if style.value { "true" } else { "false" }.to_owned(),
         ));
+        if !style.enabled {
+            region.handlers.push(("disabled".to_owned(), String::new()));
+        }
         regions.push(region);
     }
 }
@@ -1606,6 +1644,31 @@ fn add_switch(
     let thumb_radius = ((height - SWITCH_THUMB_GAP / scale) / 2.0).max(0.0);
     let progress = progress.clamp(0.0, 1.0);
     let position = position.clamp(0.0, 1.0);
+    let border_color = if style.enabled {
+        style.border_color
+    } else {
+        disabled_color(style.border_color)
+    };
+    let back_color = if style.enabled {
+        style.back_color
+    } else {
+        disabled_color(style.back_color)
+    };
+    let fill_color = if style.enabled {
+        style.fill_color
+    } else {
+        disabled_color(style.fill_color)
+    };
+    let on_slider_color = if style.enabled {
+        style.on_slider_color
+    } else {
+        disabled_color(style.on_slider_color)
+    };
+    let off_slider_color = if style.enabled {
+        style.off_slider_color
+    } else {
+        disabled_color(style.off_slider_color)
+    };
 
     // 外圈胶囊永远是边框色。
     elements.push(Element::Rect {
@@ -1614,7 +1677,7 @@ fn add_switch(
         width,
         height,
         radius,
-        color: style.border_color,
+        color: border_color,
     });
     let inner_x = x + border;
     let inner_y = y + border;
@@ -1623,14 +1686,14 @@ fn add_switch(
     let inner_radius = ((height - border * 2.0) / 2.0).max(0.0);
     if progress >= 1.0 {
         // 填充完成时不再铺背景：填充色与边框色相同就只留外圈，不同就叠内圈。
-        if style.fill_color != style.border_color {
+        if fill_color != border_color {
             elements.push(Element::Rect {
                 x: inner_x,
                 y: inner_y,
                 width: inner_width,
                 height: inner_height,
                 radius: inner_radius,
-                color: style.fill_color,
+                color: fill_color,
             });
         }
     } else {
@@ -1640,7 +1703,7 @@ fn add_switch(
             width: inner_width,
             height: inner_height,
             radius: inner_radius,
-            color: style.back_color,
+            color: back_color,
         });
         if progress > 0.0 {
             elements.push(Element::Rect {
@@ -1649,7 +1712,7 @@ fn add_switch(
                 width: inner_width,
                 height: inner_height,
                 radius: inner_radius,
-                color: fade(style.fill_color, progress),
+                color: fade(fill_color, progress),
             });
         }
     }
@@ -1660,13 +1723,9 @@ fn add_switch(
     let thumb_cx = left + (right - left) * position;
     // 滑块颜色按方向做分量插值：false → true 是 off → on，true → false 是 on → off。
     let slider_color = if style.value {
-        mix_color(style.off_slider_color, style.on_slider_color, progress)
+        mix_color(off_slider_color, on_slider_color, progress)
     } else {
-        mix_color(
-            style.on_slider_color,
-            style.off_slider_color,
-            1.0 - progress,
-        )
+        mix_color(on_slider_color, off_slider_color, 1.0 - progress)
     };
     elements.push(Element::Circle {
         cx: thumb_cx,
@@ -1691,6 +1750,9 @@ fn add_switch(
             "switch_value".to_owned(),
             if style.value { "true" } else { "false" }.to_owned(),
         ));
+        if !style.enabled {
+            region.handlers.push(("disabled".to_owned(), String::new()));
+        }
         regions.push(region);
     }
 }
@@ -1703,6 +1765,15 @@ fn snap_local(local: f32, drawn: f32, scale: f32) -> f32 {
 /// 把长度吸附到整数设备像素。
 fn snap_length(length: f32, scale: f32) -> f32 {
     (length * scale).round().max(1.0) / scale
+}
+
+/// 禁用态颜色：按亮度转成灰阶，并把不透明度压到一半。
+fn disabled_color(color: Color) -> Color {
+    let gray = (0.299 * color.r as f32 + 0.587 * color.g as f32 + 0.114 * color.b as f32)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    let alpha = (color.a as f32 * 0.5).round().clamp(0.0, 255.0) as u8;
+    Color::rgba(gray, gray, gray, alpha)
 }
 
 /// 按进度淡化颜色（保留原 alpha）。
@@ -2814,6 +2885,73 @@ mod tests {
         let end_speed = (ease_out(1.0) - ease_out(1.0 - step)) / step;
         assert!(start_speed > end_speed);
         assert!(end_speed < 0.01);
+    }
+
+    #[test]
+    fn disabled_controls_draw_gray_and_carry_a_disabled_handler() {
+        let mut view = View::new(200.0, 90.0);
+        view.set_dpi(96);
+        view.column(StackStyle::gap(8.0), |ui| {
+            let mut radio = RadioButtonStyle {
+                value: true,
+                enabled: false,
+                fore_color: Color::rgb(200, 10, 10),
+                back_color: Color::rgb(10, 200, 10),
+                ..RadioButtonStyle::default()
+            };
+            radio.group = "disabled-g".to_owned();
+            radio.index = 0;
+            ui.radio_button("disabled-radio", radio);
+            ui.check_box(
+                "disabled-check",
+                CheckBoxStyle {
+                    value: true,
+                    enabled: false,
+                    fore_color: Color::rgb(200, 10, 10),
+                    back_color: Color::rgb(10, 200, 10),
+                    line_color: Color::rgb(10, 10, 200),
+                    ..CheckBoxStyle::default()
+                },
+            );
+            ui.switch(
+                "disabled-switch",
+                SwitchStyle {
+                    value: true,
+                    enabled: false,
+                    border_color: Color::rgb(200, 10, 10),
+                    back_color: Color::rgb(10, 200, 10),
+                    fill_color: Color::rgb(10, 200, 10),
+                    on_slider_color: Color::rgb(200, 10, 10),
+                    off_slider_color: Color::rgb(10, 10, 200),
+                    ..SwitchStyle::default()
+                },
+            );
+        });
+        let document = view.build(measure);
+        let colors: Vec<Color> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                Element::Circle { color, .. }
+                | Element::Rect { color, .. }
+                | Element::Path { color, .. } => Some(*color),
+                _ => None,
+            })
+            .collect();
+        assert!(!colors.is_empty());
+        for color in colors {
+            assert_eq!(color.r, color.g, "禁用态应无彩色分量：{color:?}");
+            assert_eq!(color.g, color.b, "禁用态应无彩色分量：{color:?}");
+            assert!(color.a < 255, "禁用态应降低不透明度：{color:?}");
+        }
+        assert_eq!(document.regions.len(), 3);
+        for region in &document.regions {
+            assert!(
+                region.handlers.iter().any(|(event, _)| event == "disabled"),
+                "禁用区域应带 disabled 处理器：{}",
+                region.name
+            );
+        }
     }
 
     #[test]

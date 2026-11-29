@@ -1709,13 +1709,20 @@ unsafe extern "system" fn wndproc(
                     return;
                 }
 
-                let hit = window
+                let hit_region = window
                     .regions
                     .iter()
                     .rev()
-                    .find(|region| region.contains(x, y))
-                    .map(|region| region.name.clone());
-                if message == WM_LBUTTONDOWN {
+                    .find(|region| region.contains(x, y));
+                let disabled = hit_region.is_some_and(|region| {
+                    region.handlers.iter().any(|(event, _)| event == "disabled")
+                });
+                let hit = hit_region.map(|region| region.name.clone());
+                if disabled {
+                    // 禁用的控件吞掉这次点击，不派 RegionClicked / Changed，
+                    // 也不把点击透传给下层区域。
+                    window.pressed_region = None;
+                } else if message == WM_LBUTTONDOWN {
                     // 单选按钮 / 复选框 / 开关都按「按下即切换」：在 down 就派各自的
                     // Changed 事件，不再等 up；普通按钮仍按「按下 + 松开」才触发。
                     let radio = hit.as_ref().and_then(|name| {

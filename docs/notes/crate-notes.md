@@ -1171,6 +1171,9 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   驱动滑块（两个方向都从初速减速到 0），中断时从当前 `progress` / `position` 重新起动画；滑块颜色
   按 R / G / B / A 分量分别插值（false → true 是 off → on，true → false 反向）。
   宽高同样先吸附设备像素；按下（`WM_LBUTTONDOWN`）就派 `RegionClicked` + `SwitchChanged`。
+  `RadioButtonStyle` / `CheckBoxStyle` / `SwitchStyle` 都有 `enabled`（缺省 true）：false 时所有颜色走
+  `disabled_color`（按亮度转灰、alpha × 0.5），region 额外带 `("disabled", "")`；`app` 命中到带这个
+  处理器的区域时清掉 `pressed_region` 并直接吞掉点击，不派 `RegionClicked` / `*Changed`，也不会透传给下层。
   布局核心有一个配套修正：带 `padding` 的容器在固有尺寸阶段要给子节点减去内边距
   （`intrinsic_size` 的 `content_width` / `content_height`），否则 `Auto` 宽的子节点会按整页宽测量、溢出右边界。
   `apps/cloud-ui-demo` 已改用这条路径，不再手写 `Element`。

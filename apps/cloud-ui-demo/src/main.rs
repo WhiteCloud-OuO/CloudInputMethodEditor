@@ -405,6 +405,26 @@ impl Application for Demo {
                     theme.muted(),
                 );
             });
+            ui.row(StackStyle::gap(12.0), |row| {
+                row.label("禁用态：", theme.muted());
+                let mut style = theme.radio_button();
+                style.group = "disabled".to_owned();
+                style.index = 0;
+                style.value = true;
+                style.enabled = false;
+                row.radio_button("disabled-radio", style);
+                row.label("单选", theme.label());
+                let mut style = theme.check_box();
+                style.value = true;
+                style.enabled = false;
+                row.check_box("disabled-check", style);
+                row.label("复选框", theme.label());
+                let mut style = theme.switch();
+                style.value = true;
+                style.enabled = false;
+                row.switch("disabled-switch", style);
+                row.label("开关", theme.label());
+            });
             ui.spacer(0.0, 6.0);
             let mut notes_style = theme.text_box(80.0);
             notes_style.auto_line_wrap = wrap_notes;

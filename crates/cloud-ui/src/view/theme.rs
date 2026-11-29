@@ -149,6 +149,7 @@ impl Theme {
             group: String::new(),
             index: 0,
             value: false,
+            enabled: true,
             fore_color: self.accent,
             back_color: self.surface_alt,
             diameter: 18.0,
@@ -159,6 +160,7 @@ impl Theme {
     pub fn check_box(&self) -> CheckBoxStyle {
         CheckBoxStyle {
             value: false,
+            enabled: true,
             fore_color: self.accent,
             back_color: self.surface_alt,
             line_color: self.accent_text,

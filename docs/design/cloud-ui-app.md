@@ -90,8 +90,9 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 
 `View::radio_button(name, RadioButtonStyle)` 是叶子控件（`NodeKind::Control`，尺寸固定为 `diameter`）：
 
-- 属性：`group`（分组名）、`index`（组内唯一序号，必填）、`value`（是否选中）、`fore_color`（边框 / 填充色）、
-  `back_color`（圆形区域底色）、`diameter`（边框直径，缺省 18 **物理像素**）；
+- 属性：`group`（分组名）、`index`（组内唯一序号，必填）、`value`（是否选中）、`enabled`（是否可交互，
+  缺省 true）、`fore_color`（边框 / 填充色）、`back_color`（圆形区域底色）、
+  `diameter`（边框直径，缺省 18 **物理像素**）；
 - 画三层：外圆 `fore_color`、内圆 `back_color`、`value == true` 时再叠一个直径比边框小 6 **物理像素**的
   `fore_color` 填充圆；边框粗细固定 1 **物理像素**；
 - 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`（不调按系统 DPI）；
@@ -110,9 +111,10 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 
 `View::check_box(name, CheckBoxStyle)` 是叶子控件（`NodeKind::Control`，尺寸固定为 `size`）：
 
-- 属性：`value`（是否选中）、`fore_color`（边框和填充色）、`back_color`（未选中时内部空白区域的颜色）、
-  `line_color`（内部两条直线的颜色）、`check_thickness`（两条直线的线宽，缺省 1 **物理像素**）、
-  `size`（边框边长，缺省 18 **物理像素**）、`radius`（圆角半径，缺省 8 **物理像素**）；
+- 属性：`value`（是否选中）、`enabled`（是否可交互，缺省 true）、`fore_color`（边框和填充色）、
+  `back_color`（未选中时内部空白区域的颜色）、`line_color`（内部两条直线的颜色）、
+  `check_thickness`（两条直线的线宽，缺省 1 **物理像素**）、`size`（边框边长，缺省 18 **物理像素**）、
+  `radius`（圆角半径，缺省 8 **物理像素**）；
 - 形状：外圈连续曲率圆角矩形用 `fore_color` 画边框，内圈同形 `back_color` 抠出未选中时的空白区域，
   边框粗细固定 1 **物理像素**；圆角不是圆弧，而是超椭圆象限（指数 4），在切点处曲率为 0，与直边平滑相接。
   `radius` 是**视觉圆角**（45° 切角与同半径圆弧一致），超椭圆角区实际沿直边延伸到约
@@ -131,11 +133,16 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
   这类按组设置 / 读取的方法；这些只属于单选按钮；
 - 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`；绘制前会吸附到设备像素网格。
 
+`enabled == false` 的单选按钮 / 复选框 / 开关统一转成灰阶（按亮度去色）并压到一半不透明度；
+命中区域带一个 `disabled` 处理器，窗口壳命中后直接吞掉这次点击，不派任何 `RegionClicked` /
+`*Changed` 事件。
+
 ## switch（开关）
 
 `View::switch(name, SwitchStyle)` 是叶子控件（`NodeKind::Control`，尺寸固定为 `width × height`）：
 
-- 属性：`value`（是否打开）、`border_color`（胶囊边框）、`back_color`（关闭时胶囊内部的空白颜色）、
+- 属性：`value`（是否打开）、`enabled`（是否可交互，缺省 true）、`border_color`（胶囊边框）、
+  `back_color`（关闭时胶囊内部的空白颜色）、
   `fill_color`（打开时胶囊内部的填充色，缺省 = `border_color`）、
   `on_slider_color`（打开时滑块色，缺省 = `back_color`）、
   `off_slider_color`（关闭时滑块色，缺省 = `border_color`）、
