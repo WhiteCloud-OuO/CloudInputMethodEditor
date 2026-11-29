@@ -309,14 +309,14 @@ impl StatusBar {
         }
     }
 
-    /// 内容左上角：记住的位置，没有就右下角，再夹进工作区；顺带记下。
+    /// 内容左上角：记住的位置，没有就右下角，再夹进工作区、贴边；顺带记下。
     fn anchor(&self, content: (i32, i32), margin: i32) -> (i32, i32) {
         let anchor = self
             .placement
             .pos
             .get()
             .unwrap_or_else(|| default_anchor(content, margin));
-        let anchor = clamp_anchor(anchor, content);
+        let anchor = clamp_anchor(anchor, content, margin);
         self.placement.pos.set(Some(anchor));
         anchor
     }
@@ -387,28 +387,50 @@ fn default_anchor(content: (i32, i32), margin: i32) -> (i32, i32) {
     )
 }
 
-/// 把内容左上角夹进所在显示器的工作区，使整块内容可见。
+/// 把内容左上角夹进所在显示器的工作区，并吸到边上。
 ///
 /// 只夹**内容**，不夹窗口矩形：分层窗口四周那圈透明阴影留白允许探出屏幕，
 /// 否则内容会永远离屏幕边缘差一个阴影宽度（拖到边上也被弹回来）。
-fn clamp_anchor(anchor: (i32, i32), content: (i32, i32)) -> (i32, i32) {
+///
+/// `snap` 是阴影留白的宽度，也是吸边距离：系统拖动不允许窗口**顶边**越过屏幕顶边
+/// （左 / 右 / 下可以整窗出去），所以上边最远只能拖到「工作区上边 + 阴影宽度」；
+/// 离边缘不足一个阴影宽度就吸到边上，四边手感一致。
+fn clamp_anchor(anchor: (i32, i32), content: (i32, i32), snap: i32) -> (i32, i32) {
     let work = monitor::work_area_near(POINT {
         x: anchor.0,
         y: anchor.1,
     });
-    clamp_in(work, anchor, content)
+    clamp_in(work, anchor, content, snap)
 }
 
 /// [`clamp_anchor`] 的纯函数部分（工作区给死，便于单测）。
-fn clamp_in(work: RECT, anchor: (i32, i32), content: (i32, i32)) -> (i32, i32) {
+fn clamp_in(work: RECT, anchor: (i32, i32), content: (i32, i32), snap: i32) -> (i32, i32) {
     (
-        anchor
-            .0
-            .clamp(work.left, (work.right - content.0).max(work.left)),
-        anchor
-            .1
-            .clamp(work.top, (work.bottom - content.1).max(work.top)),
+        snap_axis(
+            anchor.0,
+            work.left,
+            (work.right - content.0).max(work.left),
+            snap,
+        ),
+        snap_axis(
+            anchor.1,
+            work.top,
+            (work.bottom - content.1).max(work.top),
+            snap,
+        ),
     )
+}
+
+/// 夹进 `[min, max]`，离两端不足 `snap` 时吸到那一端。
+fn snap_axis(value: i32, min: i32, max: i32, snap: i32) -> i32 {
+    let value = value.clamp(min, max);
+    if value - min <= snap {
+        min
+    } else if max - value <= snap {
+        max
+    } else {
+        value
+    }
 }
 
 /// Caps Lock 亮着没有：与语言栏按钮同一套判定（低位为 1 表示锁定键亮着）。
@@ -490,6 +512,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 mod tests {
     use super::*;
 
+    /// 测试里的阴影留白（也是吸边距离）。
+    const SNAP: i32 = 16;
+
     fn work() -> RECT {
         RECT {
             left: 0,
@@ -501,15 +526,25 @@ mod tests {
 
     #[test]
     fn the_content_sits_flush_with_the_work_area_edge() {
-        assert_eq!(clamp_in(work(), (-30, 500), (200, 40)), (0, 500));
-        assert_eq!(clamp_in(work(), (1900, 500), (200, 40)), (1720, 500));
-        assert_eq!(clamp_in(work(), (500, -12), (200, 40)), (500, 0));
-        assert_eq!(clamp_in(work(), (500, 1030), (200, 40)), (500, 1000));
+        assert_eq!(clamp_in(work(), (-30, 500), (200, 40), SNAP), (0, 500));
+        assert_eq!(clamp_in(work(), (1900, 500), (200, 40), SNAP), (1720, 500));
+        assert_eq!(clamp_in(work(), (500, -12), (200, 40), SNAP), (500, 0));
+        assert_eq!(clamp_in(work(), (500, 1030), (200, 40), SNAP), (500, 1000));
     }
 
     #[test]
-    fn an_anchor_inside_the_work_area_is_kept() {
-        assert_eq!(clamp_in(work(), (812, 300), (200, 40)), (812, 300));
+    fn a_drop_within_one_shadow_width_of_the_edge_snaps_to_it() {
+        // 系统拖动只能把窗口顶边拖到 0，内容最多到 16；不吸就永远差一个阴影宽度。
+        assert_eq!(clamp_in(work(), (500, 16), (200, 40), SNAP), (500, 0));
+        assert_eq!(clamp_in(work(), (16, 500), (200, 40), SNAP), (0, 500));
+        assert_eq!(clamp_in(work(), (1704, 500), (200, 40), SNAP), (1720, 500));
+        assert_eq!(clamp_in(work(), (500, 984), (200, 40), SNAP), (500, 1000));
+    }
+
+    #[test]
+    fn an_anchor_away_from_the_edges_is_kept() {
+        assert_eq!(clamp_in(work(), (812, 300), (200, 40), SNAP), (812, 300));
+        assert_eq!(clamp_in(work(), (500, 17), (200, 40), SNAP), (500, 17));
     }
 
     #[test]
@@ -520,12 +555,12 @@ mod tests {
             right: 0,
             bottom: 1040,
         };
-        assert_eq!(clamp_in(left, (-2000, 500), (200, 40)), (-1920, 500));
-        assert_eq!(clamp_in(left, (-150, 500), (200, 40)), (-200, 500));
+        assert_eq!(clamp_in(left, (-2000, 500), (200, 40), SNAP), (-1920, 500));
+        assert_eq!(clamp_in(left, (-150, 500), (200, 40), SNAP), (-200, 500));
     }
 
     #[test]
     fn content_wider_than_the_work_area_starts_at_the_left_edge() {
-        assert_eq!(clamp_in(work(), (100, 0), (4000, 40)), (0, 0));
+        assert_eq!(clamp_in(work(), (100, 0), (4000, 40), SNAP), (0, 0));
     }
 }
