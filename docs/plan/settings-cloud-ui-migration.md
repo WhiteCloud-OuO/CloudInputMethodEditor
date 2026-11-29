@@ -207,8 +207,9 @@ Cloud UI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\C
 4. **下拉选择（combo）**
    已完成：`view::ComboBox` = `drop_down_button` + 辅助列表窗口（内置 `text_list`）。
    状态持有 `items` / `selected` / `expanded` / 过滤串；每帧 `sync()` + `handle(ctx, event)`，
-   `take_changed()` 返回新下标；支持 `set_enabled`、展开中 `set_items` 刷新、
-   `button.editable = true` 输入过滤；列表窗口 `no_activate`，展开时不抢焦点。
+   `take_changed()` 返回新下标；支持 `set_enabled`、`lock_items`（缺省 true，展开期间锁住列表快照；
+   关掉后改 `items` 立刻刷新）、`button.editable = true` 输入过滤；列表窗口 `no_activate`，
+   展开时不抢焦点。
    仍需按页接：外部改 `items` / `selected` 与 `take_changed` 写配置。
 
 5. **数字输入**

@@ -86,6 +86,8 @@ pub struct ComboBox {
     query: String,
     expanded: bool,
     enabled: bool,
+    /// 展开期间是否锁住列表快照：`true` 时外部改 `items` 不影响已打开的列表。
+    lock_items: bool,
     style: ComboBoxStyle,
     scroll: ScrollHandle,
     window: Option<WindowId>,
@@ -111,6 +113,7 @@ impl ComboBox {
             query: String::new(),
             expanded: false,
             enabled: true,
+            lock_items: true,
             style,
             scroll: ScrollHandle::new(0.0),
             window: None,
@@ -139,18 +142,36 @@ impl ComboBox {
         self.placeholder = text.into();
     }
 
-    /// 选项；展开期间改也会刷新已打开的列表。
+    /// 选项；展开期间默认锁住列表快照（`lock_items = true`），不会影响已打开的列表。
     pub fn set_items(&mut self, items: Vec<String>) {
+        let locked = self.expanded && self.lock_items;
         self.items = items;
         if self.selected.is_some_and(|index| index >= self.items.len()) {
             self.selected = None;
         }
         {
             let mut shared = self.shared.borrow_mut();
-            shared.items = self.items.clone();
             shared.selected = self.selected;
+            if !locked {
+                shared.items = self.items.clone();
+            }
         }
-        self.refresh();
+        if !locked {
+            self.refresh();
+        }
+    }
+
+    /// 展开期间是否锁住列表：缺省 `true`。改成 `false` 时如果列表正开着，会立刻同步当前 `items`。
+    pub fn set_lock_items(&mut self, lock: bool) {
+        self.lock_items = lock;
+        if !lock && self.expanded {
+            self.shared.borrow_mut().items = self.items.clone();
+            self.refresh();
+        }
+    }
+
+    pub fn lock_items(&self) -> bool {
+        self.lock_items
     }
 
     pub fn items(&self) -> &[String] {
@@ -300,14 +321,29 @@ impl ComboBox {
     }
 
     fn take_pending(&mut self) {
-        let Some(index) = self.shared.borrow_mut().pending.take() else {
-            return;
+        let (pending, text) = {
+            let mut shared = self.shared.borrow_mut();
+            let pending = shared.pending.take();
+            let text = pending.and_then(|index| shared.items.get(index).cloned());
+            (pending, text)
         };
-        self.selected = Some(index);
-        self.changed = Some(index);
+        if pending.is_none() {
+            return;
+        }
+        // 展开期间锁住快照时，外部 items 可能已经变了：优先用原下标，其次按文字找新下标。
+        let selected = pending.and_then(|index| {
+            let text = text.as_ref()?;
+            if self.items.get(index) == Some(text) {
+                Some(index)
+            } else {
+                self.items.iter().position(|item| item == text)
+            }
+        });
+        self.selected = selected;
+        self.changed = selected;
         self.query.clear();
         let mut shared = self.shared.borrow_mut();
-        shared.selected = self.selected;
+        shared.selected = selected;
         shared.query.clear();
     }
 
@@ -372,6 +408,7 @@ impl ComboBox {
         self.changed = None;
         {
             let mut shared = self.shared.borrow_mut();
+            shared.items = self.items.clone();
             shared.query = self.query.clone();
             shared.selected = self.selected;
             shared.pending = None;
@@ -612,5 +649,41 @@ mod tests {
         ];
         let visible = visible_items(&items, "ap", false);
         assert_eq!(visible, [0, 2]);
+    }
+
+    #[test]
+    fn lock_items_keeps_the_open_list_snapshot() {
+        let mut combo = ComboBox::new(
+            "combo",
+            vec!["甲".to_owned(), "乙".to_owned()],
+            ComboBoxStyle::default(),
+        );
+        assert!(combo.lock_items());
+        combo.expanded = true;
+        combo.set_items(vec!["丙".to_owned(), "丁".to_owned()]);
+        let expected = vec!["丙".to_owned(), "丁".to_owned()];
+        assert_eq!(combo.items(), expected.as_slice());
+        assert_eq!(
+            combo.shared.borrow().items,
+            ["甲".to_owned(), "乙".to_owned()]
+        );
+
+        combo.set_lock_items(false);
+        assert_eq!(combo.shared.borrow().items, expected);
+    }
+
+    #[test]
+    fn a_locked_selection_maps_back_by_text() {
+        let mut combo = ComboBox::new(
+            "combo",
+            vec!["甲".to_owned(), "乙".to_owned()],
+            ComboBoxStyle::default(),
+        );
+        combo.expanded = true;
+        combo.set_items(vec!["乙".to_owned(), "丙".to_owned()]);
+        combo.shared.borrow_mut().pending = Some(1);
+        combo.sync();
+        assert_eq!(combo.selected(), Some(0));
+        assert_eq!(combo.take_changed(), Some(0));
     }
 }
