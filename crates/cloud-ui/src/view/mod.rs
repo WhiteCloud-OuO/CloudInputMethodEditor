@@ -157,11 +157,11 @@ pub struct CheckBoxStyle {
     /// 边框与填充色。
     pub fore_color: Color,
 
-    /// 圆角矩形区域的底色。
+    /// 未选中时内部空白区域的颜色。
     pub back_color: Color,
 
-    /// 对勾颜色。
-    pub check_color: Color,
+    /// 内部两条直线的颜色。
+    pub line_color: Color,
 
     /// 对勾线宽（物理像素），缺省 1。
     pub check_thickness: f32,
@@ -179,7 +179,7 @@ impl Default for CheckBoxStyle {
             value: false,
             fore_color: Color::rgb(48, 108, 220),
             back_color: Color::rgb(32, 32, 40),
-            check_color: Color::rgb(255, 255, 255),
+            line_color: Color::rgb(255, 255, 255),
             check_thickness: 1.0,
             size: 18.0,
             radius: 8.0,
@@ -1344,7 +1344,7 @@ fn add_check_box(
         // 动画完成：整块只画一次 fore_color，避免内圈 / 填充交界处的抗锯齿暗缝。
         elements.push(Element::Path {
             commands: check_mark_path(x, y, size, style.check_thickness / scale),
-            color: style.check_color,
+            color: style.line_color,
         });
     } else {
         // 未选中（或动画中）先铺区域底色，再用一块从中心长出来的填充盖上去。
@@ -1375,7 +1375,7 @@ fn add_check_box(
             });
             elements.push(Element::Path {
                 commands: check_mark_path(x, y, size, style.check_thickness / scale),
-                color: fade(style.check_color, progress),
+                color: fade(style.line_color, progress),
             });
         }
     }
@@ -2104,6 +2104,61 @@ mod tests {
         assert_eq!(
             document.regions[1].handlers,
             [("check_box_value".to_owned(), "true".to_owned())]
+        );
+    }
+
+    #[test]
+    fn check_box_uses_fore_back_and_line_colors() {
+        let mut view = View::new(80.0, 60.0);
+        view.set_dpi(96);
+        let style = CheckBoxStyle {
+            fore_color: Color::rgb(1, 2, 3),
+            back_color: Color::rgb(4, 5, 6),
+            line_color: Color::rgb(7, 8, 9),
+            ..CheckBoxStyle::default()
+        };
+        view.column(StackStyle::gap(8.0), |ui| {
+            ui.check_box("off", style.clone());
+            ui.check_box(
+                "on",
+                CheckBoxStyle {
+                    value: true,
+                    ..style
+                },
+            );
+        });
+        let document = view.build(measure);
+        let colors: Vec<Color> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                Element::Path { color, .. } => Some(*color),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            colors
+                .iter()
+                .filter(|color| **color == Color::rgb(1, 2, 3))
+                .count(),
+            2,
+            "fore_color 只管两个外框"
+        );
+        assert_eq!(
+            colors
+                .iter()
+                .filter(|color| **color == Color::rgb(4, 5, 6))
+                .count(),
+            1,
+            "back_color 只管未选中的内部空白"
+        );
+        assert_eq!(
+            colors
+                .iter()
+                .filter(|color| **color == Color::rgb(7, 8, 9))
+                .count(),
+            1,
+            "line_color 只管两条直线"
         );
     }
 

@@ -110,23 +110,26 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 
 `View::check_box(name, CheckBoxStyle)` 是叶子控件（`NodeKind::Control`，尺寸固定为 `size`）：
 
-- 属性：`value`（是否选中）、`fore_color`（边框 / 填充色）、`back_color`（圆角矩形区域底色）、
-  `check_color`（对勾色）、`check_thickness`（对勾线宽，缺省 1 **物理像素**）、
+- 属性：`value`（是否选中）、`fore_color`（边框和填充色）、`back_color`（未选中时内部空白区域的颜色）、
+  `line_color`（内部两条直线的颜色）、`check_thickness`（两条直线的线宽，缺省 1 **物理像素**）、
   `size`（边框边长，缺省 18 **物理像素**）、`radius`（圆角半径，缺省 8 **物理像素**）；
-- 形状：外圈连续曲率圆角矩形用 `fore_color` 画边框，内圈同形 `back_color` 抠出区域，边框粗细固定
-  1 **物理像素**；圆角不是圆弧，而是超椭圆象限（指数 4），在切点处曲率为 0，与直边平滑相接。
+- 形状：外圈连续曲率圆角矩形用 `fore_color` 画边框，内圈同形 `back_color` 抠出未选中时的空白区域，
+  边框粗细固定 1 **物理像素**；圆角不是圆弧，而是超椭圆象限（指数 4），在切点处曲率为 0，与直边平滑相接。
   `radius` 是**视觉圆角**（45° 切角与同半径圆弧一致），超椭圆角区实际沿直边延伸到约
   `1.84 × radius`（最多到边长的一半，再大就退化成整块超椭圆），这样小半径的角也能看出圆润，
   而不是被直边吃掉；
 - `value == true` 时整块只画一次 `fore_color`（边框与填充同色，合并成一块，避免内圈和填充两条
-  抗锯齿边在交界处留下暗缝），并画一个由两条互相垂直、端点相接的直线构成的对勾：短段约
-  `0.275 × size`、长段约 `0.425 × size`，线宽由 `check_thickness` 控制；`value == false` 时只保留边框；
+  抗锯齿边在交界处留下暗缝），并画一个由两条互相垂直、端点相接的直线构成的对勾：颜色用
+  `line_color`，短段约 `0.275 × size`、长段约 `0.425 × size`，线宽由 `check_thickness` 控制；
+  `value == false` 时只保留边框和 `back_color` 的空白区域；
 - `value` 变化时填充块在 **80ms** 内从中心长大 / 收缩，不透明度同步渐变；对勾随同一进度淡入 / 淡出。
   首次显示就选中时直接满格，不播入场动画。`View::build` 得到的 `Document.animating` 为 true 时，
   `cloud-ui` 壳每 16ms 重绘一帧，动画结束自动停；
-- 鼠标**按下**就派 `AppEvent::RegionClicked(name)` 和 `AppEvent::CheckBoxChanged { name, value }`，
-  `value` 是取反后的新值；
-- 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`。
+- 鼠标**单击**派 `AppEvent::RegionClicked(name)`；值改变时派
+  `AppEvent::CheckBoxChanged { name, value }`，`value` 是取反后的新值；
+- 复选框没有 `group` / `index` 属性，也没有 `radio_group_get_value` / `radio_group_set_value`
+  这类按组设置 / 读取的方法；这些只属于单选按钮；
+- 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`；绘制前会吸附到设备像素网格。
 
 ## 主题
 

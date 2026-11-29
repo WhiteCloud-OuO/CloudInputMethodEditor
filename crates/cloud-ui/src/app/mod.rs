@@ -1712,7 +1712,7 @@ unsafe extern "system" fn wndproc(
                     .map(|region| region.name.clone());
                 if message == WM_LBUTTONDOWN {
                     // 单选按钮按「按下即选中」：在 down 就派 RegionClicked + RadioButtonChanged，
-                    // 不再等 up；普通按钮仍按「按下 + 松开」才触发。
+                    // 不再等 up；普通按钮 / 复选框仍按「按下 + 松开」才触发。
                     let radio = hit.as_ref().and_then(|name| {
                         window
                             .regions
@@ -1733,22 +1733,6 @@ unsafe extern "system" fn wndproc(
                                 Some((name.clone(), group, value))
                             })
                     });
-                    // 复选框同样「按下即切换」：派 RegionClicked + CheckBoxChanged。
-                    let check_box = hit.as_ref().and_then(|name| {
-                        window
-                            .regions
-                            .iter()
-                            .rev()
-                            .find(|region| region.name == *name)
-                            .and_then(|region| {
-                                let value = region
-                                    .handlers
-                                    .iter()
-                                    .find(|(event, _)| event == "check_box_value")
-                                    .map(|(_, value)| value == "true")?;
-                                Some((name.clone(), value))
-                            })
-                    });
                     if let Some((name, group, value)) = radio {
                         window.push(hwnd, AppEvent::RegionClicked(name.clone()));
                         if !value {
@@ -1762,16 +1746,6 @@ unsafe extern "system" fn wndproc(
                             );
                         }
                         window.pressed_region = None;
-                    } else if let Some((name, value)) = check_box {
-                        window.push(hwnd, AppEvent::RegionClicked(name.clone()));
-                        window.push(
-                            hwnd,
-                            AppEvent::CheckBoxChanged {
-                                name,
-                                value: !value,
-                            },
-                        );
-                        window.pressed_region = None;
                     } else {
                         window.pressed_region = hit;
                     }
@@ -1784,7 +1758,29 @@ unsafe extern "system" fn wndproc(
                     && let Some(name) = window.pressed_region.take()
                     && hit.as_deref() == Some(name.as_str())
                 {
-                    window.push(hwnd, AppEvent::RegionClicked(name));
+                    // 复选框按标准「单击」切换：按下时只记 pressed_region，松开还在同一区域才生效。
+                    let check_box = window
+                        .regions
+                        .iter()
+                        .rev()
+                        .find(|region| region.name == name)
+                        .and_then(|region| {
+                            region
+                                .handlers
+                                .iter()
+                                .find(|(event, _)| event == "check_box_value")
+                                .map(|(_, value)| value == "true")
+                        });
+                    window.push(hwnd, AppEvent::RegionClicked(name.clone()));
+                    if let Some(value) = check_box {
+                        window.push(
+                            hwnd,
+                            AppEvent::CheckBoxChanged {
+                                name,
+                                value: !value,
+                            },
+                        );
+                    }
                 }
                 window.push(
                     hwnd,
