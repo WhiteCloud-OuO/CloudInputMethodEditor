@@ -1166,9 +1166,10 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   滑块是 `Element::Circle`，直径 = 高度 - 6px，圆心落在胶囊圆头的中心，打开用 `on_slider_color`、
   关闭用 `off_slider_color`。`SwitchStyle::new(border, back)` 和 `sync_colors()` 让 `fill_color` / 滑块色
   按缺省规则跟随（填充 = 边框，打开滑块 = 背景，关闭滑块 = 边框）。
-  开关动画 `SWITCH_ANIMATION` 是 120ms：`progress` 线性驱动填充 alpha，`position` 用三次 ease-out
+  开关动画 `SWITCH_ANIMATION` 是 240ms：`progress` 线性驱动填充 alpha，`position` 用三次 ease-out
   驱动滑块（两个方向都从初速减速到 0），中断时从当前 `progress` / `position` 重新起动画；滑块颜色
-  也按 `progress` 在两色之间混合。宽高同样先吸附设备像素；点击（up 且仍在同一区域）派
+  按 R / G / B / A 分量分别插值（false → true 是 off → on，true → false 反向）。
+  宽高同样先吸附设备像素；点击（up 且仍在同一区域）派
   `RegionClicked` + `SwitchChanged`。
   布局核心有一个配套修正：带 `padding` 的容器在固有尺寸阶段要给子节点减去内边距
   （`intrinsic_size` 的 `content_width` / `content_height`），否则 `Auto` 宽的子节点会按整页宽测量、溢出右边界。

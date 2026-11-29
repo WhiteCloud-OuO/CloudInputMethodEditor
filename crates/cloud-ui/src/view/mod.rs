@@ -262,7 +262,7 @@ const SQUIRCLE_SEGMENTS: usize = 12;
 const FILL_ANIMATION: Duration = Duration::from_millis(80);
 
 /// 开关填充 / 滑块动画的时长。
-const SWITCH_ANIMATION: Duration = Duration::from_millis(120);
+const SWITCH_ANIMATION: Duration = Duration::from_millis(240);
 
 /// 一个填充动画：`from` → `to`，0 = 空、1 = 满。
 struct FillAnimation {
@@ -1658,7 +1658,16 @@ fn add_switch(
     let left = x + radius;
     let right = x + width - radius;
     let thumb_cx = left + (right - left) * position;
-    let slider_color = mix_color(style.off_slider_color, style.on_slider_color, progress);
+    // 滑块颜色按方向做分量插值：false → true 是 off → on，true → false 是 on → off。
+    let slider_color = if style.value {
+        mix_color(style.off_slider_color, style.on_slider_color, progress)
+    } else {
+        mix_color(
+            style.on_slider_color,
+            style.off_slider_color,
+            1.0 - progress,
+        )
+    };
     elements.push(Element::Circle {
         cx: thumb_cx,
         cy: y + height / 2.0,
@@ -1702,15 +1711,19 @@ fn fade(color: Color, progress: f32) -> Color {
     Color::rgba(color.r, color.g, color.b, alpha)
 }
 
-/// 按进度混合两种颜色（含 alpha）。
+/// 按进度对 R / G / B / A 四个分量分别做线性插值。
 fn mix_color(from: Color, to: Color, progress: f32) -> Color {
     let progress = progress.clamp(0.0, 1.0);
-    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * progress).round() as u8;
+    let component = |a: u8, b: u8| -> u8 {
+        let a = a as f32;
+        let b = b as f32;
+        (a + (b - a) * progress).round().clamp(0.0, 255.0) as u8
+    };
     Color::rgba(
-        mix(from.r, to.r),
-        mix(from.g, to.g),
-        mix(from.b, to.b),
-        mix(from.a, to.a),
+        component(from.r, to.r),
+        component(from.g, to.g),
+        component(from.b, to.b),
+        component(from.a, to.a),
     )
 }
 
@@ -2739,7 +2752,7 @@ mod tests {
             "第一帧填充还不透明度为 0"
         );
 
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(320));
         let mut view = View::new(120.0, 80.0);
         view.set_dpi(96);
         view.switch(
@@ -2750,7 +2763,7 @@ mod tests {
             },
         );
         let done = view.build(measure);
-        assert!(!done.animating, "120ms 后动画结束");
+        assert!(!done.animating, "240ms 后动画结束");
         let (cx, _, color) = circle(&done);
         assert!((cx - 36.0).abs() < 0.01, "结束时滑块在右边：{cx}");
         assert_eq!(color, Color::rgb(13, 14, 15));
@@ -2775,12 +2788,12 @@ mod tests {
             "第一帧仍是完整填充"
         );
 
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(320));
         let mut view = View::new(120.0, 80.0);
         view.set_dpi(96);
         view.switch("sw-anim", style);
         let empty = view.build(measure);
-        assert!(!empty.animating, "收缩也应在 120ms 内结束");
+        assert!(!empty.animating, "收缩也应在 240ms 内结束");
         let (cx, _, color) = circle(&empty);
         assert!((cx - 9.0).abs() < 0.01);
         assert_eq!(color, Color::rgb(16, 17, 18));
@@ -2801,6 +2814,15 @@ mod tests {
         let end_speed = (ease_out(1.0) - ease_out(1.0 - step)) / step;
         assert!(start_speed > end_speed);
         assert!(end_speed < 0.01);
+    }
+
+    #[test]
+    fn mix_color_interpolates_each_component() {
+        let from = Color::rgba(0, 10, 200, 100);
+        let to = Color::rgba(100, 20, 50, 200);
+        assert_eq!(mix_color(from, to, 0.0), from);
+        assert_eq!(mix_color(from, to, 1.0), to);
+        assert_eq!(mix_color(from, to, 0.5), Color::rgba(50, 15, 125, 150));
     }
 
     #[test]
