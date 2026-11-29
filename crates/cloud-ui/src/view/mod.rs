@@ -321,7 +321,7 @@ const DROP_DOWN_TEXT_PADDING: f32 = 12.0;
 const DROP_DOWN_CHEVRON_RIGHT_PADDING: f32 = 12.0;
 
 /// 下拉式按钮箭头单条直线的长度（物理像素）。
-const DROP_DOWN_CHEVRON_LENGTH: f32 = 6.0;
+const DROP_DOWN_CHEVRON_LENGTH: f32 = 7.5;
 
 /// 下拉式按钮箭头与文字之间的留白（物理像素）。
 const DROP_DOWN_CHEVRON_GAP: f32 = 8.0;
@@ -3743,7 +3743,7 @@ mod tests {
         let (from, to, thickness) = lines[0];
         let length = ((to.0 - from.0).powi(2) + (to.1 - from.1).powi(2)).sqrt();
         assert!((thickness * 1.5 - 1.0).abs() < 0.01, "线宽仍为 1 物理像素");
-        assert!((length * 1.5 - 6.0).abs() < 0.01, "箭头线长 6 物理像素");
+        assert!((length * 1.5 - 7.5).abs() < 0.01, "箭头线长 7.5 物理像素");
         let HitShape::RoundRect { width, height, .. } = &document.regions[0].shape else {
             panic!("下拉按钮命中区应是圆角矩形");
         };
