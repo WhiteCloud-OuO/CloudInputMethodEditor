@@ -1934,6 +1934,8 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
   组合出 `Label`（多段彩色）/ `TextBlock`（多行、行距）/ `StaticShape`（线 / 矩形 / 圆角矩形 / 圆 / 路径）/
   `StaticImage`（`Arc<Pixmap>`，文件或句柄）/ `Panel`（相对坐标子控件；缺省无填充，边缘
   `#FFE0E0E0`、1 点，`fill` 可选）。`Label` 缺省候选词字体，`TextBlock` 缺省序号字体。
+  `TextBlock` 另有 `width` / `auto_text_wrapping`：为真时按 `width` 自动折行（中文逐字、ASCII 按词，
+  显式 `\n` 优先），折行算法 `wrap_text` 同时给云朵 `View` 与页面布局测量复用。
   它们落在 `Element` 的控件变体上，`draw_element` 返回 `None`（**没有命中框**，不参与 hover / click /
   `element` 编号）；面板的子控件用 `origin` 平移递归绘制。Lua 端 `set_content` 解析 `label` /
   `text_block` / `static_shape` / `static_image` / `panel`（面板嵌套上限 8 层）。

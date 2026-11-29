@@ -4853,7 +4853,7 @@ fn parse_label(table: &mlua::Table) -> mlua::Result<Element> {
     }))
 }
 
-/// `text_block`：多行文本，统一颜色、行距可调。
+/// `text_block`：多行文本，统一颜色、行距可调；`auto_text_wrapping` 为真时按 `w` 折行。
 fn parse_text_block(table: &mlua::Table) -> mlua::Result<Element> {
     let text: String = table
         .get("text")
@@ -4868,6 +4868,10 @@ fn parse_text_block(table: &mlua::Table) -> mlua::Result<Element> {
         line_spacing: number(table, "line_spacing", 2.0)?.clamp(-size * 2.0, size * 4.0),
         color: color(table, "color", false)?.unwrap_or(Color::rgb(0, 0, 0)),
         text,
+        width: number(table, "w", 0.0)?.clamp(0.0, 100_000.0),
+        auto_text_wrapping: table
+            .get::<Option<bool>>("auto_text_wrapping")?
+            .unwrap_or(false),
     }))
 }
 

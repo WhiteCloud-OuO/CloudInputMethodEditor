@@ -102,7 +102,7 @@ Cloud UI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\C
 ## 4. 逐页缺口
 
 > 记号：✅ 现有直接可用；🟡 需要组合 / 小改；🔴 需要新增 cloud-ui 能力。
-> 所有页面都缺「自动换行说明文字」（`Label` 只画单行、`TextBlock` 只按 `\n` 分行），下面不再逐页重复。
+> 长说明统一用 `View::text_block` + `auto_text_wrapping`（本轮已加），不再逐页重复。
 
 ### 4.1 输入（input）
 
@@ -111,7 +111,7 @@ Cloud UI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\C
 - 🟡 方案专属面板动态插入：`View` 每次重建，按当前方案只添加对应面板即可（现有页也是这个做法）；但面板卡片（`scheme_card`：边框 + 圆角 + 内边距）要自己用 `panel` 拼，`PanelStyle` 没有边框。
 - 🟡 勾选列表（模糊音 / 符号映射 / 成对补全 / 双键表）：`check_box` 行 + 固定高度滚动容器；`scroll_list` 的「列表内滚动、页面滚动不受影响」需要在 cloud-ui 里补一个固定高度的可滚动控件容器（`scrollable_page` 是页面级、宽度 100%）。
 - 🔴 左侧 140 点标签列 + 右侧控件：`View` 没有给任意节点设置宽度的 API（只有控件样式里的固定宽），要补 `View` 的尺寸 / 伸缩 API。
-- 🔴 长说明文字换行 + 最大行数。
+- 🟡 长说明文字：用 `text_block` + `auto_text_wrapping`（已具备）；`max_lines` / 省略号暂未做。
 
 ### 4.2 候选（candidates）
 
@@ -189,9 +189,11 @@ Cloud UI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\C
    现状：只有控件样式里的固定宽，无法做 140 点标签列、表格列、导航栏宽度。
    底层 `cloud-ui-core` 的 `Node` 已支持，只需暴露。
 
-2. **`View::paragraph`（自动换行文本）**
-   支持 `wrap`、`max_lines`、省略号、行距、颜色 / 字号；measure 时按可用宽度折行（中文按字符、英文按词），build 时输出 `Element::TextBlock`（或按行拆 `Label`）。
-   现状：`Label` 单行、`TextBlock` 只按 `\n` 分行；设置页几乎每个说明都是长段落。
+2. **`View::text_block` 与 `auto_text_wrapping`**
+   `TextBlockStyle { size, slot, color, line_spacing, auto_text_wrapping }` + `View::text_block(text, style)`；
+   自动换行按控件宽度折行（中文逐字、ASCII 按词，显式 `\n` 优先），宽度来自 `set_width` /
+   `set_width_percent` / 父容器；无宽度时按父容器可用宽度折行。测量与绘制共用渲染器的 `wrap_text`。
+   现状：已完成（`View::text_block` + 渲染器 `TextBlock.width/auto_text_wrapping`）。
 
 3. **表格**
    `View::table(style, rows)` 或 `View::grid(columns, gap, add)` + `View::cell(column, span)`；
@@ -302,7 +304,7 @@ Cloud UI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\C
 CloudUI（先做）：
 
 1. `feat(view): 暴露节点尺寸与伸缩`
-2. `feat(view): 自动换行段落`
+2. `feat(view): text_block 自动换行`
 3. `feat(view): 表格与单元格`
 4. `feat(view): 下拉选择组件`
 5. `feat(view): 数字输入`
