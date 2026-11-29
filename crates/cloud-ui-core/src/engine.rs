@@ -347,6 +347,13 @@ fn layout_flex(
                 cross_size(size, direction) + cross_margin(margin, direction)
             })
             .fold(0.0, f32::max);
+        // 不换行时整条 flex 线占满容器的交叉轴：子项的 `Align::Center` / `End` / `Stretch`
+        // 要相对容器对齐，而不是相对「最宽的那个兄弟」。容器交叉轴由内容撑开时两者相等。
+        let line_cross_size = if wrap {
+            line_cross_size
+        } else {
+            line_cross_size.max(cross_size(content, direction))
+        };
         let free = if main.is_finite() {
             (main - line_main_size).max(0.0)
         } else {
@@ -864,9 +871,9 @@ mod tests {
             Constraints::tight(Size::new(100.0, 50.0)),
             &mut NoopMeasure,
         );
-        // 两项 + 10 gap = 50，剩余 50，从 25 开始；交叉轴按最高的一项（20）居中。
-        assert_eq!(rect(&result, first), Rect::new(25.0, 5.0, 20.0, 10.0));
-        assert_eq!(rect(&result, second), Rect::new(55.0, 0.0, 20.0, 20.0));
+        // 两项 + 10 gap = 50，剩余 50，从 25 开始；交叉轴按容器高度 50 居中。
+        assert_eq!(rect(&result, first), Rect::new(25.0, 20.0, 20.0, 10.0));
+        assert_eq!(rect(&result, second), Rect::new(55.0, 15.0, 20.0, 20.0));
     }
 
     #[test]

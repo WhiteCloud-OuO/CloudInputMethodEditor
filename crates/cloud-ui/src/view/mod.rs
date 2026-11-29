@@ -1034,6 +1034,80 @@ impl View {
         self.push(node, Widget::Spacer)
     }
 
+    /// 给节点设固定宽度（点）；负数按 0 处理。
+    ///
+    /// 尺寸是**布局点**（96 DPI 下 1 点 = 1 像素），不是控件样式里那种物理像素；
+    /// 只改变布局盒，控件自己的绘制尺寸（如单选圆的直径）仍由样式决定。
+    pub fn set_width(&mut self, id: NodeId, width: f32) -> &mut Self {
+        self.node_mut(id).width = SizeSpec::Fixed(width.max(0.0));
+        self
+    }
+
+    /// 宽度占父容器内容宽度的比例（0–1），超出范围夹到 0 / 1。
+    pub fn set_width_percent(&mut self, id: NodeId, ratio: f32) -> &mut Self {
+        self.node_mut(id).width = SizeSpec::Percent(ratio.clamp(0.0, 1.0));
+        self
+    }
+
+    /// 固定高度（点）；负数按 0 处理。
+    pub fn set_height(&mut self, id: NodeId, height: f32) -> &mut Self {
+        self.node_mut(id).height = SizeSpec::Fixed(height.max(0.0));
+        self
+    }
+
+    /// 高度占父容器内容高度的比例（0–1），超出范围夹到 0 / 1。
+    pub fn set_height_percent(&mut self, id: NodeId, ratio: f32) -> &mut Self {
+        self.node_mut(id).height = SizeSpec::Percent(ratio.clamp(0.0, 1.0));
+        self
+    }
+
+    /// 最小宽度（点）。
+    pub fn set_min_width(&mut self, id: NodeId, width: f32) -> &mut Self {
+        self.node_mut(id).min_width = width.max(0.0);
+        self
+    }
+
+    /// 最大宽度（点）；缺省不限制。
+    pub fn set_max_width(&mut self, id: NodeId, width: f32) -> &mut Self {
+        self.node_mut(id).max_width = width.max(0.0);
+        self
+    }
+
+    /// 最小高度（点）。
+    pub fn set_min_height(&mut self, id: NodeId, height: f32) -> &mut Self {
+        self.node_mut(id).min_height = height.max(0.0);
+        self
+    }
+
+    /// 最大高度（点）；缺省不限制。
+    pub fn set_max_height(&mut self, id: NodeId, height: f32) -> &mut Self {
+        self.node_mut(id).max_height = height.max(0.0);
+        self
+    }
+
+    /// 父容器有剩余空间时，按 `grow` 的比例分给这个节点；0 表示不参与分配。
+    pub fn set_grow(&mut self, id: NodeId, grow: f32) -> &mut Self {
+        self.node_mut(id).grow = grow.max(0.0);
+        self
+    }
+
+    /// 空间不足时按 `shrink` 的比例压缩这个节点；缺省 1。
+    pub fn set_shrink(&mut self, id: NodeId, shrink: f32) -> &mut Self {
+        self.node_mut(id).shrink = shrink.max(0.0);
+        self
+    }
+
+    /// 覆盖父容器的交叉轴对齐方式（`Align::Start` / `Center` / `End` / `Stretch`）。
+    pub fn set_align_self(&mut self, id: NodeId, align: Align) -> &mut Self {
+        self.node_mut(id).align_self = Some(align);
+        self
+    }
+
+    /// 按 id 取节点；`NodeId` 只能来自同一个 `View`，越界按调用错误 panic。
+    fn node_mut(&mut self, id: NodeId) -> &mut Node {
+        &mut self.tree.nodes[id]
+    }
+
     /// 上一次 `build` 时某个可滚动页面容器的可滚范围。
     pub fn scrollable_page_metrics(&self, name: &str) -> Option<ScrollablePageMetrics> {
         self.pages.get(name).copied()
@@ -2549,6 +2623,143 @@ mod tests {
         assert_eq!(text, "标题");
         assert!((*x - 16.0).abs() < 0.01);
         assert!((*y - 16.0).abs() < 0.01);
+    }
+
+    /// 文档里某段文字的左边界；用来验证布局位移。
+    fn text_x(document: &Document, text: &str) -> f32 {
+        document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::Text { x, text: line, .. } if line.as_str() == text => Some(*x),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("没有找到文字 {text:?}"))
+    }
+
+    #[test]
+    fn size_setters_write_the_node_and_clamp_bad_values() {
+        let mut view = View::new(400.0, 300.0);
+        let a = view.label("a", LabelStyle::default());
+        let b = view.label("b", LabelStyle::default());
+
+        view.set_width(a, 140.0)
+            .set_height(a, 20.0)
+            .set_min_width(a, 50.0)
+            .set_max_width(a, 200.0)
+            .set_min_height(a, 10.0)
+            .set_max_height(a, 30.0)
+            .set_width_percent(b, 0.25)
+            .set_height_percent(b, 0.5)
+            .set_grow(b, 2.0)
+            .set_shrink(b, 0.0)
+            .set_align_self(b, Align::Center);
+
+        let node_a = &view.tree.nodes[a];
+        assert_eq!(node_a.width, SizeSpec::Fixed(140.0));
+        assert_eq!(node_a.height, SizeSpec::Fixed(20.0));
+        assert_eq!(node_a.min_width, 50.0);
+        assert_eq!(node_a.max_width, 200.0);
+        assert_eq!(node_a.min_height, 10.0);
+        assert_eq!(node_a.max_height, 30.0);
+
+        let node_b = &view.tree.nodes[b];
+        assert_eq!(node_b.width, SizeSpec::Percent(0.25));
+        assert_eq!(node_b.height, SizeSpec::Percent(0.5));
+        assert_eq!(node_b.grow, 2.0);
+        assert_eq!(node_b.shrink, 0.0);
+        assert_eq!(node_b.align_self, Some(Align::Center));
+
+        // 非法值按边界夹住，不把负尺寸带进布局。
+        view.set_width(a, -10.0).set_width_percent(b, 2.0);
+        assert_eq!(view.tree.nodes[a].width, SizeSpec::Fixed(0.0));
+        assert_eq!(view.tree.nodes[b].width, SizeSpec::Percent(1.0));
+    }
+
+    #[test]
+    fn fixed_width_shifts_the_next_item_in_a_row() {
+        let mut view = View::new(400.0, 100.0);
+        view.row(StackStyle::gap(8.0), |ui| {
+            let a = ui.label("a", LabelStyle::default());
+            ui.set_width(a, 100.0);
+            ui.label("b", LabelStyle::default());
+        });
+
+        let document = view.build(measure);
+        assert!((text_x(&document, "a") - 0.0).abs() < 0.01);
+        assert!((text_x(&document, "b") - 108.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn percent_width_is_relative_to_the_parent_content_width() {
+        let mut view = View::new(400.0, 100.0);
+        let row = view.row(StackStyle::gap(0.0), |ui| {
+            let a = ui.label("a", LabelStyle::default());
+            ui.set_width_percent(a, 0.5);
+            ui.label("b", LabelStyle::default());
+        });
+        // 父容器宽度要确定，百分比才有意义。
+        view.set_width(row, 400.0);
+
+        let document = view.build(measure);
+        let b = text_x(&document, "b");
+        assert!((b - 200.0).abs() < 0.01, "b.x={b}");
+    }
+
+    #[test]
+    fn grow_takes_the_remaining_row_space() {
+        let mut view = View::new(400.0, 100.0);
+        let row = view.row(StackStyle::gap(8.0), |ui| {
+            let a = ui.label("a", LabelStyle::default());
+            ui.set_width(a, 100.0);
+            let filler = ui.spacer(0.0, 0.0);
+            ui.set_grow(filler, 1.0);
+            ui.label("b", LabelStyle::default());
+        });
+        view.set_width(row, 400.0);
+
+        let document = view.build(measure);
+        let b_width = measure("b", FontSlot::Candidate, LabelStyle::default().size).0;
+        assert!((text_x(&document, "b") + b_width - 400.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn align_self_overrides_the_column_alignment() {
+        let mut view = View::new(400.0, 100.0);
+        let column = view.column(StackStyle::gap(8.0), |ui| {
+            let a = ui.label("abc", LabelStyle::default());
+            ui.set_align_self(a, Align::Center);
+        });
+        view.set_width(column, 400.0);
+
+        let document = view.build(measure);
+        let width = measure("abc", FontSlot::Candidate, LabelStyle::default().size).0;
+        let x = text_x(&document, "abc");
+        assert!(
+            (x - (400.0 - width) / 2.0).abs() < 0.01,
+            "x={x} width={width}"
+        );
+    }
+
+    #[test]
+    fn stretch_fills_the_column_content_width() {
+        let mut view = View::new(400.0, 100.0);
+        let column = view.column(StackStyle::gap(0.0), |ui| {
+            let panel = ui.panel(PanelStyle::default(), |_| {});
+            ui.set_align_self(panel, Align::Stretch);
+        });
+        view.set_width(column, 400.0);
+
+        let document = view.build(measure);
+        let width = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::Rect { width, .. } => Some(*width),
+                _ => None,
+            })
+            .expect("面板应画出一个矩形");
+        assert!((width - 400.0).abs() < 0.01, "width={width}");
     }
 
     #[test]
