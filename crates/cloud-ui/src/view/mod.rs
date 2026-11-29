@@ -261,6 +261,9 @@ const SQUIRCLE_SEGMENTS: usize = 12;
 /// 填充类动画（单选按钮的填充圆、复选框的填充块）的时长。
 const FILL_ANIMATION: Duration = Duration::from_millis(80);
 
+/// 开关填充 / 滑块动画的时长。
+const SWITCH_ANIMATION: Duration = Duration::from_millis(150);
+
 /// 一个填充动画：`from` → `to`，0 = 空、1 = 满。
 struct FillAnimation {
     value: bool,
@@ -270,9 +273,23 @@ struct FillAnimation {
     running: bool,
 }
 
+/// 开关动画：填充进度线性变化，滑块位置用 ease-out 产生阻尼感。
+struct SwitchAnimation {
+    value: bool,
+    progress: f32,
+    position: f32,
+    from_progress: f32,
+    to_progress: f32,
+    from_position: f32,
+    to_position: f32,
+    started: Instant,
+    running: bool,
+}
+
 thread_local! {
     static RADIO_ANIMATIONS: RefCell<HashMap<String, FillAnimation>> = RefCell::new(HashMap::new());
     static CHECK_ANIMATIONS: RefCell<HashMap<String, FillAnimation>> = RefCell::new(HashMap::new());
+    static SWITCH_ANIMATIONS: RefCell<HashMap<String, SwitchAnimation>> = RefCell::new(HashMap::new());
     static FILL_ANIMATING: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -332,6 +349,61 @@ fn fill_current(animation: &FillAnimation, now: Instant) -> f32 {
         return animation.to;
     }
     animation.from + (animation.to - animation.from) * t
+}
+
+/// 算这个开关这一帧的填充进度和滑块位置（都是 0–1），并推进 / 结束动画。
+///
+/// 填充进度线性变化；滑块位置走 ease-out，两个方向都从初速逐渐减速到 0。
+fn switch_progress(name: &str, value: bool) -> (f32, f32) {
+    SWITCH_ANIMATIONS.with(|animations| {
+        let mut animations = animations.borrow_mut();
+        let now = Instant::now();
+        let target = if value { 1.0 } else { 0.0 };
+        let animation = animations
+            .entry(name.to_owned())
+            .or_insert_with(|| SwitchAnimation {
+                value,
+                progress: target,
+                position: target,
+                from_progress: target,
+                to_progress: target,
+                from_position: target,
+                to_position: target,
+                started: now,
+                running: false,
+            });
+        if animation.value != value {
+            animation.value = value;
+            animation.from_progress = animation.progress;
+            animation.from_position = animation.position;
+            animation.to_progress = target;
+            animation.to_position = target;
+            animation.started = now;
+            animation.running = true;
+        }
+        if animation.running {
+            let elapsed = now.duration_since(animation.started).as_secs_f32();
+            let t = (elapsed / SWITCH_ANIMATION.as_secs_f32()).min(1.0);
+            if t >= 1.0 {
+                animation.progress = animation.to_progress;
+                animation.position = animation.to_position;
+                animation.running = false;
+            } else {
+                animation.progress =
+                    animation.from_progress + (animation.to_progress - animation.from_progress) * t;
+                animation.position = animation.from_position
+                    + (animation.to_position - animation.from_position) * ease_out(t);
+                FILL_ANIMATING.with(|flag| flag.set(true));
+            }
+        }
+        (animation.progress, animation.position)
+    })
+}
+
+/// 三次 ease-out：t=0 时速度最大，t=1 时速度为 0。
+fn ease_out(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
 }
 
 /// 列 / 行容器的间距与内边距。
@@ -399,6 +471,8 @@ enum Widget {
     Switch {
         name: String,
         style: SwitchStyle,
+        progress: f32,
+        position: f32,
     },
     Panel {
         style: PanelStyle,
@@ -766,14 +840,18 @@ impl View {
     /// 一个开关；`name` 会出现在 `AppEvent::RegionClicked` /
     /// [`AppEvent::SwitchChanged`](crate::AppEvent::SwitchChanged) 里。
     pub fn switch(&mut self, name: impl Into<String>, style: SwitchStyle) -> NodeId {
+        let name = name.into();
+        let (progress, position) = switch_progress(&name, style.value);
         let mut node = Node::new(NodeKind::Control);
         node.width = SizeSpec::Fixed(style.width / self.scale);
         node.height = SizeSpec::Fixed(style.height / self.scale);
         self.push(
             node,
             Widget::Switch {
-                name: name.into(),
+                name,
                 style,
+                progress,
+                position,
             },
         )
     }
@@ -1009,7 +1087,12 @@ impl View {
                 *progress,
                 self.scale,
             ),
-            Some(Widget::Switch { name, style }) => add_switch(
+            Some(Widget::Switch {
+                name,
+                style,
+                progress,
+                position,
+            }) => add_switch(
                 target.elements,
                 regions,
                 local,
@@ -1017,6 +1100,8 @@ impl View {
                 clip,
                 name,
                 style,
+                *progress,
+                *position,
                 self.scale,
             ),
             Some(Widget::ListBox {
@@ -1507,6 +1592,8 @@ fn add_switch(
     clip: Option<Rect>,
     name: &str,
     style: &SwitchStyle,
+    progress: f32,
+    position: f32,
     scale: f32,
 ) {
     // 尺寸、边框、滑块内边距都是物理像素；先吸附到设备像素网格，避免 1px 边框发虚。
@@ -1517,8 +1604,10 @@ fn add_switch(
     let radius = height / 2.0;
     let border = (1.0 / scale).min(height / 2.0);
     let thumb_radius = ((height - SWITCH_THUMB_GAP / scale) / 2.0).max(0.0);
+    let progress = progress.clamp(0.0, 1.0);
+    let position = position.clamp(0.0, 1.0);
 
-    // 外圈胶囊是边框色；内部按状态铺 back_color（关）或 fill_color（开）。
+    // 外圈胶囊永远是边框色。
     elements.push(Element::Rect {
         x,
         y,
@@ -1532,8 +1621,8 @@ fn add_switch(
     let inner_width = (width - border * 2.0).max(0.0);
     let inner_height = (height - border * 2.0).max(0.0);
     let inner_radius = ((height - border * 2.0) / 2.0).max(0.0);
-    if style.value {
-        // 填充色与边框色相同时不再叠内圈，避免抗锯齿边在交界处留下暗缝。
+    if progress >= 1.0 {
+        // 填充完成时不再铺背景：填充色与边框色相同就只留外圈，不同就叠内圈。
         if style.fill_color != style.border_color {
             elements.push(Element::Rect {
                 x: inner_x,
@@ -1553,19 +1642,23 @@ fn add_switch(
             radius: inner_radius,
             color: style.back_color,
         });
+        if progress > 0.0 {
+            elements.push(Element::Rect {
+                x: inner_x,
+                y: inner_y,
+                width: inner_width,
+                height: inner_height,
+                radius: inner_radius,
+                color: fade(style.fill_color, progress),
+            });
+        }
     }
 
-    // 滑块始终居中在胶囊的圆头里：关闭在左，打开在右。
-    let thumb_cx = if style.value {
-        x + width - radius
-    } else {
-        x + radius
-    };
-    let slider_color = if style.value {
-        style.on_slider_color
-    } else {
-        style.off_slider_color
-    };
+    // 滑块在左右两个圆头中心之间平移；位置已经由 ease-out 算好阻尼。
+    let left = x + radius;
+    let right = x + width - radius;
+    let thumb_cx = left + (right - left) * position;
+    let slider_color = mix_color(style.off_slider_color, style.on_slider_color, progress);
     elements.push(Element::Circle {
         cx: thumb_cx,
         cy: y + height / 2.0,
@@ -1607,6 +1700,18 @@ fn snap_length(length: f32, scale: f32) -> f32 {
 fn fade(color: Color, progress: f32) -> Color {
     let alpha = (color.a as f32 * progress.clamp(0.0, 1.0)).round() as u8;
     Color::rgba(color.r, color.g, color.b, alpha)
+}
+
+/// 按进度混合两种颜色（含 alpha）。
+fn mix_color(from: Color, to: Color, progress: f32) -> Color {
+    let progress = progress.clamp(0.0, 1.0);
+    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * progress).round() as u8;
+    Color::rgba(
+        mix(from.r, to.r),
+        mix(from.g, to.g),
+        mix(from.b, to.b),
+        mix(from.a, to.a),
+    )
 }
 
 /// 连续曲率的圆角矩形：四角是超椭圆象限，在切点处曲率为 0，与直边平滑相接。
@@ -2575,6 +2680,127 @@ mod tests {
         assert_eq!(style.fill_color, Color::rgb(1, 2, 3));
         assert_eq!(style.on_slider_color, Color::rgb(4, 5, 6));
         assert_eq!(style.off_slider_color, Color::rgb(1, 2, 3));
+    }
+
+    #[test]
+    fn switch_animates_fill_and_thumb_with_damping() {
+        let style = SwitchStyle {
+            border_color: Color::rgb(1, 2, 3),
+            back_color: Color::rgb(4, 5, 6),
+            fill_color: Color::rgb(10, 11, 12),
+            on_slider_color: Color::rgb(13, 14, 15),
+            off_slider_color: Color::rgb(16, 17, 18),
+            ..SwitchStyle::default()
+        };
+        let circle = |document: &Document| -> (f32, f32, Color) {
+            document
+                .elements
+                .iter()
+                .find_map(|element| match element {
+                    Element::Circle { cx, cy, color, .. } => Some((*cx, *cy, *color)),
+                    _ => None,
+                })
+                .expect("应有圆形滑块")
+        };
+        let rect_colors = |document: &Document| -> Vec<Color> {
+            document
+                .elements
+                .iter()
+                .filter_map(|element| match element {
+                    Element::Rect { color, .. } => Some(*color),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        let mut view = View::new(120.0, 80.0);
+        view.set_dpi(96);
+        view.switch("sw-anim", style.clone());
+        let idle = view.build(measure);
+        assert!(!idle.animating, "关闭状态不跑动画");
+
+        let mut view = View::new(120.0, 80.0);
+        view.set_dpi(96);
+        view.switch(
+            "sw-anim",
+            SwitchStyle {
+                value: true,
+                ..style.clone()
+            },
+        );
+        let start = view.build(measure);
+        assert!(start.animating, "false → true 已开始");
+        let (cx, _, color) = circle(&start);
+        assert!((cx - 9.0).abs() < 0.01, "第一帧滑块还在左边：{cx}");
+        assert_eq!(color, Color::rgb(16, 17, 18));
+        assert_eq!(
+            rect_colors(&start),
+            [Color::rgb(1, 2, 3), Color::rgb(4, 5, 6)],
+            "第一帧填充还不透明度为 0"
+        );
+
+        std::thread::sleep(Duration::from_millis(200));
+        let mut view = View::new(120.0, 80.0);
+        view.set_dpi(96);
+        view.switch(
+            "sw-anim",
+            SwitchStyle {
+                value: true,
+                ..style.clone()
+            },
+        );
+        let done = view.build(measure);
+        assert!(!done.animating, "150ms 后动画结束");
+        let (cx, _, color) = circle(&done);
+        assert!((cx - 36.0).abs() < 0.01, "结束时滑块在右边：{cx}");
+        assert_eq!(color, Color::rgb(13, 14, 15));
+        assert_eq!(
+            rect_colors(&done),
+            [Color::rgb(1, 2, 3), Color::rgb(10, 11, 12)],
+            "结束时填充完全不透明"
+        );
+
+        // true → false：反向动画从完整填充开始，结束后回到背景和左侧滑块。
+        let mut view = View::new(120.0, 80.0);
+        view.set_dpi(96);
+        view.switch("sw-anim", style.clone());
+        let shrinking = view.build(measure);
+        assert!(shrinking.animating, "true → false 已开始");
+        let (cx, _, color) = circle(&shrinking);
+        assert!((cx - 36.0).abs() < 0.01);
+        assert_eq!(color, Color::rgb(13, 14, 15));
+        assert_eq!(
+            rect_colors(&shrinking),
+            [Color::rgb(1, 2, 3), Color::rgb(10, 11, 12)],
+            "第一帧仍是完整填充"
+        );
+
+        std::thread::sleep(Duration::from_millis(200));
+        let mut view = View::new(120.0, 80.0);
+        view.set_dpi(96);
+        view.switch("sw-anim", style);
+        let empty = view.build(measure);
+        assert!(!empty.animating, "收缩也应在 150ms 内结束");
+        let (cx, _, color) = circle(&empty);
+        assert!((cx - 9.0).abs() < 0.01);
+        assert_eq!(color, Color::rgb(16, 17, 18));
+        assert_eq!(
+            rect_colors(&empty),
+            [Color::rgb(1, 2, 3), Color::rgb(4, 5, 6)]
+        );
+    }
+
+    #[test]
+    fn ease_out_starts_fast_and_ends_slow() {
+        assert!((ease_out(0.0)).abs() < 0.001);
+        assert!((ease_out(1.0) - 1.0).abs() < 0.001);
+        assert!((ease_out(0.5) - 0.875).abs() < 0.001);
+        assert!(ease_out(0.25) > 0.25);
+        let step = 1e-3;
+        let start_speed = (ease_out(step) - ease_out(0.0)) / step;
+        let end_speed = (ease_out(1.0) - ease_out(1.0 - step)) / step;
+        assert!(start_speed > end_speed);
+        assert!(end_speed < 0.01);
     }
 
     #[test]
