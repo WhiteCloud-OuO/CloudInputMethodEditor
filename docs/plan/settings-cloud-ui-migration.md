@@ -205,8 +205,10 @@ Cloud UI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\C
    仍需按页接：各设置页的行内容与空状态。
 
 4. **下拉选择（combo）**
-   把 demo 里「`drop_down_button` + 独立列表窗口 + 选中回写」的模式固化成可复用组件：选项列表、当前项、禁用态、跟随窗口移动 / 主题。
-   现状：只有按钮本体；设置页有 ~10 个下拉。
+   已完成：`view::ComboBox` = `drop_down_button` + 辅助列表窗口（内置 `text_list`）。
+   状态持有 `items` / `selected` / `expanded`，`handle(ctx, event)` 负责展开 / 收起 / 跟随移动 /
+   取回选择，`take_changed()` 返回新下标；列表窗口点行 / Esc / 点回主窗口收起。
+   仍需按页接：外部改 `items` / `selected` 与 `take_changed` 写配置。
 
 5. **数字输入**
    `View::number_box`：最小值 / 最大值 / 步长 / 非法输入回退；或至少给 `text_edit` 加数值校验与 placeholder。

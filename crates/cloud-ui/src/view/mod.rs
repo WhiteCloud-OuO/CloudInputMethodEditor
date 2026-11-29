@@ -27,6 +27,7 @@ use cloudime_render::{
     ScrollHandle, ScrollTarget, WindowGlyph,
 };
 
+mod combo;
 mod list_box;
 mod scrollable_page;
 pub mod text_edit;
@@ -34,6 +35,7 @@ mod text_list;
 mod theme;
 mod title_bar;
 
+pub use combo::{ComboBox, ComboBoxStyle};
 pub use list_box::{ListBoxState, ListBoxStyle, ListItem};
 pub use scrollable_page::{ScrollablePageMetrics, ScrollablePageState, ScrollablePageStyle};
 pub use text_edit::TextEditStyle;
