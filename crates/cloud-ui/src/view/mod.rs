@@ -220,7 +220,7 @@ pub struct SwitchStyle {
 impl SwitchStyle {
     /// 用边框色和背景色造一份样式，填充 / 两种滑块色按缺省规则跟随。
     pub fn new(border_color: Color, back_color: Color) -> Self {
-        Self {
+        let mut style = Self {
             value: false,
             border_color,
             back_color,
@@ -229,7 +229,17 @@ impl SwitchStyle {
             off_slider_color: border_color,
             width: 45.0,
             height: 18.0,
-        }
+        };
+        style.sync_colors();
+        style
+    }
+
+    /// 把填充色 / 两种滑块色重新同步到边框色和背景色的缺省关系：
+    /// 填充 = 边框，打开滑块 = 背景，关闭滑块 = 边框。
+    pub fn sync_colors(&mut self) {
+        self.fill_color = self.border_color;
+        self.on_slider_color = self.back_color;
+        self.off_slider_color = self.border_color;
     }
 }
 
@@ -2546,6 +2556,22 @@ mod tests {
     #[test]
     fn switch_colors_follow_border_and_back_by_default() {
         let style = SwitchStyle::new(Color::rgb(1, 2, 3), Color::rgb(4, 5, 6));
+        assert_eq!(style.fill_color, Color::rgb(1, 2, 3));
+        assert_eq!(style.on_slider_color, Color::rgb(4, 5, 6));
+        assert_eq!(style.off_slider_color, Color::rgb(1, 2, 3));
+    }
+
+    #[test]
+    fn switch_sync_colors_reapplies_the_default_relationships() {
+        let mut style = SwitchStyle {
+            border_color: Color::rgb(1, 2, 3),
+            back_color: Color::rgb(4, 5, 6),
+            fill_color: Color::rgb(7, 8, 9),
+            on_slider_color: Color::rgb(10, 11, 12),
+            off_slider_color: Color::rgb(13, 14, 15),
+            ..SwitchStyle::default()
+        };
+        style.sync_colors();
         assert_eq!(style.fill_color, Color::rgb(1, 2, 3));
         assert_eq!(style.on_slider_color, Color::rgb(4, 5, 6));
         assert_eq!(style.off_slider_color, Color::rgb(1, 2, 3));

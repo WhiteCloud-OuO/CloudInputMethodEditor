@@ -144,6 +144,7 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
   打开时内圈铺 `fill_color`；`fill_color` 与 `border_color` 相同时不再叠内圈，避免交界处出现暗缝；
 - 圆形滑块直径 = 高度 - 6 **物理像素**，居中在胶囊的圆头里；`value == true` 时在右端、用
   `on_slider_color`，`value == false` 时在左端、用 `off_slider_color`；
+- `SwitchStyle::sync_colors()` 重新同步颜色：填充 = 边框，打开滑块 = 背景，关闭滑块 = 边框；
 - 鼠标单击（按下 + 松开在同一区域）派 `AppEvent::RegionClicked(name)` 和
   `AppEvent::SwitchChanged { name, value }`，`value` 是取反后的新值；
 - 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`；绘制前吸附到设备像素网格。
