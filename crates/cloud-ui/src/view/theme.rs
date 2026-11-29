@@ -163,7 +163,7 @@ impl Theme {
             back_color: self.surface_alt,
             check_color: self.accent_text,
             size: 18.0,
-            radius: 3.0,
+            radius: 8.0,
         }
     }
 

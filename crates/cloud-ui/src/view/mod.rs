@@ -165,7 +165,7 @@ pub struct CheckBoxStyle {
     /// 边框边长（物理像素），缺省 18。
     pub size: f32,
 
-    /// 圆角半径（物理像素），缺省 3；采用连续曲率的超椭圆圆角。
+    /// 圆角半径（物理像素），缺省 8；采用连续曲率的超椭圆圆角。
     pub radius: f32,
 }
 
@@ -177,7 +177,7 @@ impl Default for CheckBoxStyle {
             back_color: Color::rgb(32, 32, 40),
             check_color: Color::rgb(255, 255, 255),
             size: 18.0,
-            radius: 3.0,
+            radius: 8.0,
         }
     }
 }
@@ -2067,7 +2067,7 @@ mod tests {
             panic!("命中区域应是圆角矩形");
         };
         assert!((*width - 12.0).abs() < 0.01);
-        assert!((*radius - 2.0).abs() < 0.01, "3 物理像素 = 2 点");
+        assert!((*radius - 8.0 / 1.5).abs() < 0.01, "圆角按物理像素换算");
     }
 
     /// 面板里的元素先画背景，再画子项。
