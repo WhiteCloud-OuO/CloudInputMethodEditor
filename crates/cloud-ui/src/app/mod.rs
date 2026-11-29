@@ -463,6 +463,15 @@ impl WindowId {
         self.0
     }
 
+    /// 让这块窗口重画一帧；`WM_PAINT` 会重新跑 `Application::update` / `view`。
+    pub fn request_redraw(self) {
+        if self.is_open() {
+            unsafe {
+                let _ = InvalidateRect(Some(self.hwnd()), None, false);
+            }
+        }
+    }
+
     /// 窗口是否还开着。
     pub fn is_open(self) -> bool {
         WINDOWS.with(|windows| windows.borrow().contains_key(&self.0))
