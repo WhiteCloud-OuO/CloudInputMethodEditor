@@ -200,7 +200,8 @@ Cloud UI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\C
 3. **表格**
    已完成：`View::table(TableStyle, |table| …)`，支持表头（可选底色）、数据行、整行内容、
    分隔线；单元格用 `TableRow::cell` / `label` / `text_block` / `blank`，可跨列（`cell_span`）。
-   列宽沿用 `GridTrack`，表格内部列间距为 0、横向间隔由 `cell_padding` 提供，表头底色能连成一条。
+   列宽沿用 `GridTrack`，表格内部列间距为 0、横向间隔由 `cell_padding` 提供，表头底色能连成一条；
+   列请用 `Fixed` / `Percent` / `Fraction`（单元格撑满列宽，`Auto` 会按整表宽度计量）。
    仍需按页接：各设置页的行内容与空状态。
 
 4. **下拉选择（combo）**

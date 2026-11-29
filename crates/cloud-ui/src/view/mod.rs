@@ -644,6 +644,9 @@ impl Default for GridStyle {
 ///
 /// 列宽沿用 `GridTrack`；表格内部列间距固定 0，横向间隔由 `cell_padding` 提供，
 /// 这样表头各格的底色能连成一整条。
+///
+/// 注意：表格单元格会撑满列宽，`Auto` 轨道会按整张表宽度计量；表格列请用
+/// `Fixed` / `Percent` / `Fraction`。
 #[derive(Debug, Clone)]
 pub struct TableStyle {
     pub columns: Vec<GridTrack>,
