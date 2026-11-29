@@ -1354,10 +1354,14 @@ fn add_check_box(
 }
 
 /// 连续曲率的圆角矩形：四角是超椭圆象限，在切点处曲率为 0，与直边平滑相接。
+///
+/// `radius` 是**视觉圆角**：45° 处的切角与半径相同的圆弧一致。超椭圆在同样角区里比圆弧
+/// 更“鼓”，所以实际角区沿直边延伸到 `radius × 1.84`，再靠连续曲率把直边揉进角里；
+/// 直接把角区取成 `radius` 会让 3px 的角只裁掉不到 1 个像素，看起来仍是个方块。
 fn squircle_path(x: f32, y: f32, width: f32, height: f32, radius: f32) -> Vec<PathCommand> {
-    let radius = radius.clamp(0.0, width.min(height) * 0.5);
+    let extent = (radius.max(0.0) * squircle_extent_scale()).min(width.min(height) * 0.5);
     let mut commands = Vec::with_capacity(SQUIRCLE_SEGMENTS * 4 + 6);
-    if radius <= 0.0 {
+    if extent <= f32::EPSILON {
         commands.push(PathCommand::MoveTo(x, y));
         commands.push(PathCommand::LineTo(x + width, y));
         commands.push(PathCommand::LineTo(x + width, y + height));
@@ -1367,49 +1371,56 @@ fn squircle_path(x: f32, y: f32, width: f32, height: f32, radius: f32) -> Vec<Pa
     }
 
     let half_pi = std::f32::consts::FRAC_PI_2;
-    commands.push(PathCommand::MoveTo(x + radius, y));
-    commands.push(PathCommand::LineTo(x + width - radius, y));
+    commands.push(PathCommand::MoveTo(x + extent, y));
+    commands.push(PathCommand::LineTo(x + width - extent, y));
     push_squircle_corner(
         &mut commands,
-        (x + width - radius, y + radius),
+        (x + width - extent, y + extent),
         1.0,
         -1.0,
-        radius,
+        extent,
         0.0,
         half_pi,
     );
-    commands.push(PathCommand::LineTo(x + width, y + height - radius));
+    commands.push(PathCommand::LineTo(x + width, y + height - extent));
     push_squircle_corner(
         &mut commands,
-        (x + width - radius, y + height - radius),
+        (x + width - extent, y + height - extent),
         1.0,
         1.0,
-        radius,
+        extent,
         half_pi,
         0.0,
     );
-    commands.push(PathCommand::LineTo(x + radius, y + height));
+    commands.push(PathCommand::LineTo(x + extent, y + height));
     push_squircle_corner(
         &mut commands,
-        (x + radius, y + height - radius),
+        (x + extent, y + height - extent),
         -1.0,
         1.0,
-        radius,
+        extent,
         0.0,
         half_pi,
     );
-    commands.push(PathCommand::LineTo(x, y + radius));
+    commands.push(PathCommand::LineTo(x, y + extent));
     push_squircle_corner(
         &mut commands,
-        (x + radius, y + radius),
+        (x + extent, y + extent),
         -1.0,
         -1.0,
-        radius,
+        extent,
         half_pi,
         0.0,
     );
     commands.push(PathCommand::Close);
     commands
+}
+
+/// 让超椭圆在 45° 处的切角等于同半径圆弧所需的角区放大倍数。
+fn squircle_extent_scale() -> f32 {
+    // 圆弧：d = (√2 - 1) × radius；超椭圆：d = √2 × extent × (1 - 2^(-1/n))。
+    let superellipse = std::f32::consts::SQRT_2 * (1.0 - 0.5_f32.powf(1.0 / SQUIRCLE_EXPONENT));
+    (std::f32::consts::SQRT_2 - 1.0) / superellipse
 }
 
 /// 追加一个角的超椭圆象限；`(sx, sy)` 是从圆心指向角点的方向。
@@ -1984,6 +1995,24 @@ mod tests {
         assert_eq!(
             document.regions[1].handlers,
             [("check_box_value".to_owned(), "true".to_owned())]
+        );
+    }
+
+    #[test]
+    fn check_box_squircle_matches_the_requested_visual_radius() {
+        let path = squircle_path(0.0, 0.0, 18.0, 18.0, 3.0);
+        let closest = path
+            .iter()
+            .filter_map(|command| match command {
+                PathCommand::MoveTo(x, y) | PathCommand::LineTo(x, y) => Some((*x, *y)),
+                _ => None,
+            })
+            .map(|(x, y)| (x * x + y * y).sqrt())
+            .fold(f32::MAX, f32::min);
+        let expected = (std::f32::consts::SQRT_2 - 1.0) * 3.0;
+        assert!(
+            (closest - expected).abs() < 0.05,
+            "45° 切角应对应 3px 圆弧：{closest} vs {expected}"
         );
     }
 
