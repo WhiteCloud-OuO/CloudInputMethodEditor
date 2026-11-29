@@ -6,7 +6,8 @@
 //! // 状态
 //! combo: cloud_ui::ComboBox,
 //!
-//! // update：把主窗口事件交给它（处理展开 / 收起 / 移动跟随 / 取回选择）
+//! // update：每帧先 sync（吸收列表窗口的选择），再把主窗口事件交给它
+//! self.combo.sync();
 //! for event in ctx.events() {
 //!     self.combo.handle(ctx, event);
 //! }
@@ -18,20 +19,21 @@
 //! self.combo.view(&mut view);
 //! ```
 //!
-//! 列表窗口是普通独立窗口（`Context::open_window`），点行 / Esc / 点回主窗口都会收起；
-//! 收起后主窗口重新拿到焦点，`handle` 把选择写回 `ComboBox`。
+//! 列表窗口是普通独立窗口（`Context::open_window`）且 `no_activate`：展开时不抢键盘焦点，
+//! 可编辑 combo 能一边输入一边过滤；点行 / Esc / 点回主窗口 / 主窗口失去焦点都会收起。
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
-    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+    GetCursorPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
 };
 
 use cloud_ui_core::NodeId;
-use cloudime_render::{Document, ScrollHandle, TextListStyle};
+use cloudime_render::{Document, ScrollHandle, TextListStyle, visible_items};
 
 use crate::app::{AppEvent, Application, Context, Decorations, WindowId, WindowOptions};
 use crate::monitor;
@@ -41,11 +43,12 @@ use crate::view::{DropDownButtonStyle, TextListState, Theme, View};
 /// 下拉按钮与列表窗口的样式。
 #[derive(Debug, Clone)]
 pub struct ComboBoxStyle {
-    /// 按钮外观；`text` / `expanded` 由 [`ComboBox`] 每次绘制时覆盖。
+    /// 按钮外观；`text` / `expanded` / `editable` 由 [`ComboBox`] 每次绘制时覆盖。
+    /// `button.editable = true` 表示可输入过滤。
     pub button: DropDownButtonStyle,
     /// 列表里的文本样式；`width` / `height` / `auto_height` 由 [`ComboBox`] 覆盖。
     pub list: TextListStyle,
-    /// 列表窗口背景（列表 `fill` 为 `None` 时用它）。
+    /// 列表窗口背景（列表 `fill` 为 `None` 时用它），以及禁用态配色来源。
     pub theme: Theme,
     /// 列表最大高度（点）。
     pub max_list_height: f32,
@@ -65,9 +68,12 @@ impl Default for ComboBoxStyle {
     }
 }
 
-/// 与列表窗口共享的选择结果。
+/// 与列表窗口共享的状态。
 #[derive(Default)]
 struct Shared {
+    items: Vec<String>,
+    query: String,
+    selected: Option<usize>,
     pending: Option<usize>,
 }
 
@@ -77,7 +83,9 @@ pub struct ComboBox {
     items: Vec<String>,
     selected: Option<usize>,
     placeholder: String,
+    query: String,
     expanded: bool,
+    enabled: bool,
     style: ComboBoxStyle,
     scroll: ScrollHandle,
     window: Option<WindowId>,
@@ -91,16 +99,22 @@ pub struct ComboBox {
 impl ComboBox {
     /// 建一个下拉框；`name` 同时是按钮命中区域名与列表控件的名字前缀。
     pub fn new(name: impl Into<String>, items: Vec<String>, style: ComboBoxStyle) -> Self {
+        let shared = Rc::new(RefCell::new(Shared {
+            items: items.clone(),
+            ..Shared::default()
+        }));
         Self {
             name: name.into(),
             items,
             selected: None,
             placeholder: String::new(),
+            query: String::new(),
             expanded: false,
+            enabled: true,
             style,
             scroll: ScrollHandle::new(0.0),
             window: None,
-            shared: Rc::new(RefCell::new(Shared::default())),
+            shared,
             changed: None,
             button_rect: None,
             list_height: 0.0,
@@ -108,17 +122,35 @@ impl ComboBox {
         }
     }
 
-    /// 未选中时按钮上显示的文字。
+    /// 禁用后按钮变灰、不响应点击；已展开的列表会收起。
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+        if !enabled {
+            self.close();
+        }
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// 未选中时按钮上显示的文字（可编辑模式下不显示 placeholder）。
     pub fn set_placeholder(&mut self, text: impl Into<String>) {
         self.placeholder = text.into();
     }
 
-    /// 选项（改了之后下次展开生效）。
+    /// 选项；展开期间改也会刷新已打开的列表。
     pub fn set_items(&mut self, items: Vec<String>) {
         self.items = items;
         if self.selected.is_some_and(|index| index >= self.items.len()) {
             self.selected = None;
         }
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.items = self.items.clone();
+            shared.selected = self.selected;
+        }
+        self.refresh();
     }
 
     pub fn items(&self) -> &[String] {
@@ -129,8 +161,16 @@ impl ComboBox {
         self.selected
     }
 
+    /// 外部选中一项；可编辑模式会清掉过滤串，让按钮显示整项文字。
     pub fn set_selected(&mut self, index: Option<usize>) {
         self.selected = index.filter(|index| *index < self.items.len());
+        self.query.clear();
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.selected = self.selected;
+            shared.query.clear();
+        }
+        self.refresh();
     }
 
     /// 当前显示的文字（没选中时是 placeholder）。
@@ -157,14 +197,32 @@ impl ComboBox {
     /// 把下拉按钮画进 `view`；名字就是 `ComboBox::new` 的 `name`。
     pub fn view(&self, view: &mut View) -> NodeId {
         let mut style = self.style.button.clone();
-        style.text = self.selected_text().to_owned();
+        style.editable = self.style.button.editable && self.enabled;
         style.expanded = self.expanded;
+        style.text = if style.editable && !self.query.is_empty() {
+            self.query.clone()
+        } else {
+            self.selected_text().to_owned()
+        };
+        if !self.enabled {
+            style.background = self.style.theme.surface_alt;
+            style.text_color = self.style.theme.muted;
+            style.chevron_color = self.style.theme.muted;
+        }
         view.drop_down_button(self.name.clone(), style)
     }
 
-    /// 处理主窗口事件：展开 / 收起、跟随主窗口移动、焦点回来时取回选择。
+    /// 每帧调用：吸收列表窗口已写回的选择、清理已关闭的列表。
+    pub fn sync(&mut self) {
+        self.sync_pending();
+    }
+
+    /// 处理主窗口事件：展开 / 收起、输入过滤、跟随移动、点回主窗口收起。
     pub fn handle(&mut self, ctx: &Context, event: &AppEvent) {
-        self.sync_closed();
+        self.sync();
+        if !self.enabled {
+            return;
+        }
         match event {
             AppEvent::DropDownButtonChanged { name, expanded } if *name == self.name => {
                 if *expanded {
@@ -173,11 +231,26 @@ impl ComboBox {
                     self.close();
                 }
             }
-            AppEvent::Moved => self.on_moved(ctx),
-            AppEvent::Focused(true) if self.window.is_some() => {
-                self.take_pending();
+            AppEvent::TextChanged { name, text } if self.editable_name(name) => {
+                self.on_text(ctx, text);
+            }
+            AppEvent::TextKey { name, vk, .. }
+                if self.editable_name(name) && *vk == VK_ESCAPE.0 as u32 =>
+            {
                 self.close();
             }
+            AppEvent::Moved => self.on_moved(ctx),
+            AppEvent::Key { vk, pressed: true }
+                if self.window.is_some() && *vk == VK_ESCAPE.0 as u32 =>
+            {
+                self.close()
+            }
+            AppEvent::MouseButton { pressed: true, .. }
+                if self.window.is_some() && !self.cursor_in_button(ctx) =>
+            {
+                self.close()
+            }
+            AppEvent::Focused(false) if self.window.is_some() => self.close(),
             _ => {}
         }
     }
@@ -185,6 +258,71 @@ impl ComboBox {
     /// 用户选了新的一项时返回它（只返回一次）。
     pub fn take_changed(&mut self) -> Option<usize> {
         self.changed.take()
+    }
+
+    fn editable_name(&self, name: &str) -> bool {
+        self.style.button.editable && name == format!("{}/edit", self.name)
+    }
+
+    fn on_text(&mut self, ctx: &Context, text: &str) {
+        if text == self.query {
+            return;
+        }
+        self.query = text.to_owned();
+        self.selected = None;
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.query = self.query.clone();
+            shared.selected = None;
+        }
+        self.refresh();
+        if !self.expanded {
+            self.open(ctx);
+        }
+    }
+
+    fn sync_pending(&mut self) {
+        let had_pending = self.shared.borrow().pending.is_some();
+        self.take_pending();
+        if had_pending {
+            if let Some(window) = self.window.take() {
+                window.close();
+            }
+            self.expanded = false;
+            return;
+        }
+        if let Some(window) = self.window
+            && !window.is_open()
+        {
+            self.window = None;
+            self.expanded = false;
+        }
+    }
+
+    fn take_pending(&mut self) {
+        let Some(index) = self.shared.borrow_mut().pending.take() else {
+            return;
+        };
+        self.selected = Some(index);
+        self.changed = Some(index);
+        self.query.clear();
+        let mut shared = self.shared.borrow_mut();
+        shared.selected = self.selected;
+        shared.query.clear();
+    }
+
+    fn close(&mut self) {
+        self.take_pending();
+        if let Some(window) = self.window.take() {
+            window.close();
+        }
+        self.expanded = false;
+    }
+
+    fn refresh(&self) {
+        if let Some(window) = self.window {
+            window.request_redraw();
+        }
     }
 
     fn on_moved(&mut self, ctx: &Context) {
@@ -198,35 +336,22 @@ impl ComboBox {
         self.place(ctx);
     }
 
-    /// 列表窗口已经自己关掉时，把状态收回来。
-    fn sync_closed(&mut self) {
-        let Some(window) = self.window else {
-            return;
+    fn cursor_in_button(&self, ctx: &Context) -> bool {
+        let Some(rect) = ctx.region_screen_rect(&self.name) else {
+            return false;
         };
-        if !window.is_open() {
-            self.window = None;
-            self.expanded = false;
-            self.take_pending();
+        let mut point = POINT::default();
+        if unsafe { GetCursorPos(&mut point) }.is_err() {
+            return false;
         }
-    }
-
-    fn take_pending(&mut self) {
-        if let Some(index) = self.shared.borrow_mut().pending.take() {
-            self.selected = Some(index);
-            self.changed = Some(index);
-        }
-    }
-
-    fn close(&mut self) {
-        self.take_pending();
-        if let Some(window) = self.window.take() {
-            window.close();
-        }
-        self.expanded = false;
+        point.x >= rect.0
+            && point.x < rect.0 + rect.2
+            && point.y >= rect.1
+            && point.y < rect.1 + rect.3
     }
 
     fn open(&mut self, ctx: &Context) {
-        if self.window.is_some() || self.items.is_empty() {
+        if self.window.is_some() || self.items.is_empty() || !self.enabled {
             return;
         }
         let Some(rect) = ctx.region_screen_rect(&self.name) else {
@@ -234,16 +359,23 @@ impl ComboBox {
         };
         let scale = ctx.dpi() as f32 / 96.0;
         let width = rect.2 as f32 / scale;
-        let content = self.items.len() as f32 * self.style.list.row_height
-            + (self.items.len().saturating_sub(1)) as f32 * self.style.list.gap
+        let visible = visible_items(&self.items, &self.query, false);
+        let rows = visible.len().max(1);
+        let content = rows as f32 * self.style.list.row_height
+            + (rows.saturating_sub(1)) as f32 * self.style.list.gap
             + self.style.list.content_gap * 2.0;
         let height = content
             .min(self.style.max_list_height)
             .max(self.style.list.row_height + self.style.list.content_gap * 2.0);
         self.list_height = height;
-        self.scroll_to_selected(height);
-        self.shared.borrow_mut().pending = None;
+        self.scroll_to_selected(height, &visible);
         self.changed = None;
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.query = self.query.clone();
+            shared.selected = self.selected;
+            shared.pending = None;
+        }
 
         let mut list_style = self.style.list;
         list_style.width = Some(width);
@@ -252,12 +384,11 @@ impl ComboBox {
 
         let list = ComboList {
             name: self.name.clone(),
-            items: self.items.clone(),
+            owner: ctx.hwnd(),
             shared: Rc::clone(&self.shared),
             style: list_style,
             theme: self.style.theme,
             scroll: self.scroll.clone(),
-            selected: self.selected,
             pointer: None,
         };
         let options = WindowOptions {
@@ -265,6 +396,7 @@ impl ComboBox {
             size: (width, height),
             decorations: Decorations::None,
             top_most: true,
+            no_activate: true,
             movable: false,
             shadow: true,
             corner_radius: self.style.list.radius,
@@ -281,16 +413,19 @@ impl ComboBox {
         self.place(ctx);
     }
 
-    fn scroll_to_selected(&self, list_height: f32) {
+    fn scroll_to_selected(&self, list_height: f32, visible: &[usize]) {
         let Some(index) = self.selected else {
             return;
         };
+        let Some(position) = visible.iter().position(|item| *item == index) else {
+            return;
+        };
         let row = self.style.list.row_height + self.style.list.gap;
-        let content = self.items.len() as f32 * self.style.list.row_height
-            + self.items.len().saturating_sub(1) as f32 * self.style.list.gap
+        let content = visible.len() as f32 * self.style.list.row_height
+            + visible.len().saturating_sub(1) as f32 * self.style.list.gap
             + self.style.list.content_gap * 2.0;
         let max = (content - list_height).max(0.0);
-        self.scroll.set((index as f32 * row).clamp(0.0, max));
+        self.scroll.set((position as f32 * row).clamp(0.0, max));
     }
 
     /// 把列表窗口放到按钮下方；下方放不下就翻到上方，再不行夹进工作区。
@@ -338,13 +473,25 @@ impl ComboBox {
 /// 列表窗口里的应用。
 struct ComboList {
     name: String,
-    items: Vec<String>,
+    owner: HWND,
     shared: Rc<RefCell<Shared>>,
     style: TextListStyle,
     theme: Theme,
     scroll: ScrollHandle,
-    selected: Option<usize>,
     pointer: Option<(f32, f32)>,
+}
+
+impl ComboList {
+    fn wake_owner(&self) {
+        unsafe {
+            let _ = InvalidateRect(Some(self.owner), None, false);
+        }
+    }
+
+    fn close(&self, ctx: &Context) {
+        self.wake_owner();
+        ctx.close();
+    }
 }
 
 impl Application for ComboList {
@@ -357,11 +504,10 @@ impl Application for ComboList {
                         .and_then(|suffix| suffix.parse::<usize>().ok())
                     {
                         self.shared.borrow_mut().pending = Some(index);
-                        ctx.close();
+                        self.close(ctx);
                     }
                 }
-                AppEvent::Key { vk, pressed: true } if *vk == VK_ESCAPE.0 as u32 => ctx.close(),
-                AppEvent::Focused(false) => ctx.close(),
+                AppEvent::Key { vk, pressed: true } if *vk == VK_ESCAPE.0 as u32 => self.close(ctx),
                 AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
                 AppEvent::MouseLeft => self.pointer = None,
                 _ => {}
@@ -380,12 +526,20 @@ impl Application for ComboList {
         style.width = Some(width);
         style.height = Some(height);
         style.auto_height = false;
+        let shared = self.shared.borrow();
         let state = TextListState {
-            selected: self.selected,
+            selected: shared.selected,
             scroll: self.scroll.clone(),
             h_scroll: ScrollHandle::new(0.0),
         };
-        view.text_list(self.name.clone(), &self.items, "", false, style, state);
+        view.text_list(
+            self.name.clone(),
+            &shared.items,
+            &shared.query,
+            false,
+            style,
+            state,
+        );
         view.build(|text, slot, size| ctx.measure_text(text, slot, size))
     }
 }
@@ -433,5 +587,30 @@ mod tests {
             element,
             cloudime_render::Element::Text { text, .. } if text == "乙"
         )));
+    }
+
+    #[test]
+    fn a_disabled_combo_uses_the_muted_colors() {
+        let mut combo = ComboBox::new("combo", vec!["甲".to_owned()], ComboBoxStyle::default());
+        combo.set_enabled(false);
+        let mut view = View::new(300.0, 80.0);
+        combo.view(&mut view);
+        let document = view.build(measure);
+        let theme = combo.style().theme;
+        assert!(document.elements.iter().any(|element| matches!(
+            element,
+            cloudime_render::Element::Rect { color, .. } if *color == theme.surface_alt
+        )));
+    }
+
+    #[test]
+    fn editing_filters_the_visible_items() {
+        let items = vec![
+            "apple".to_owned(),
+            "banana".to_owned(),
+            "apricot".to_owned(),
+        ];
+        let visible = visible_items(&items, "ap", false);
+        assert_eq!(visible, [0, 2]);
     }
 }
