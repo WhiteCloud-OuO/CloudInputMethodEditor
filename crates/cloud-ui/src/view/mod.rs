@@ -224,8 +224,8 @@ impl Default for SwitchStyle {
     }
 }
 
-/// 开关滑块与轨道外缘的距离（物理像素）。
-const SWITCH_THUMB_PADDING: f32 = 2.0;
+/// 开关滑块直径比轨道高度小的物理像素数。
+const SWITCH_THUMB_GAP: f32 = 6.0;
 
 /// 连续曲率圆角的超椭圆指数：大于 2 时圆角在切点处曲率为 0，与直边平滑相接。
 const SQUIRCLE_EXPONENT: f32 = 4.0;
@@ -1491,8 +1491,7 @@ fn add_switch(
     let y = snap_local(rect.y, drawn.1, scale);
     let radius = height / 2.0;
     let border = (1.0 / scale).min(height / 2.0);
-    let padding = (SWITCH_THUMB_PADDING / scale).min((height - border * 2.0).max(0.0) / 2.0);
-    let thumb_radius = ((height - padding * 2.0) / 2.0).max(0.0);
+    let thumb_radius = ((height - SWITCH_THUMB_GAP / scale) / 2.0).max(0.0);
 
     // 外圈胶囊是边框色；未打开时用 back_color 抠出内部，打开时整块就是 fore_color 填充。
     elements.push(Element::Rect {
@@ -1515,11 +1514,11 @@ fn add_switch(
         });
     }
 
-    // 滑块贴着胶囊的圆头：关闭在左，打开在右。
+    // 滑块始终居中在胶囊的圆头里：关闭在左，打开在右。
     let thumb_cx = if style.value {
-        x + width - padding - thumb_radius
+        x + width - radius
     } else {
-        x + padding + thumb_radius
+        x + radius
     };
     elements.push(Element::Circle {
         cx: thumb_cx,
@@ -2471,7 +2470,7 @@ mod tests {
         assert_eq!(circles.len(), 2);
         let (cx, cy, radius, color) = circles[0];
         assert!((cx - 9.0).abs() < 0.01, "关闭时滑块在左：{cx}");
-        assert!((cy - 9.0).abs() < 0.01 && (radius - 7.0).abs() < 0.01);
+        assert!((cy - 9.0).abs() < 0.01 && (radius - 6.0).abs() < 0.01);
         assert_eq!(color, Color::rgb(7, 8, 9));
         let (cx, cy, _, _) = circles[1];
         assert!((cx - 36.0).abs() < 0.01, "打开时滑块在右：{cx}");
@@ -2529,6 +2528,19 @@ mod tests {
         let (_, _, inner_width, _, inner_radius) = rects[1];
         assert!((inner_width - (30.0 - 2.0 / 1.5)).abs() < 0.01);
         assert!((inner_radius - 8.0 / 1.5).abs() < 0.01);
+
+        let thumb_radius = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::Circle { radius, .. } => Some(*radius),
+                _ => None,
+            })
+            .expect("应有圆形滑块");
+        assert!(
+            (thumb_radius - 4.0).abs() < 0.01,
+            "18 物理像素高、直径差 6px：12px 直径 = 8 点，半径 4 点"
+        );
 
         let HitShape::RoundRect { width, height, .. } = &document.regions[0].shape else {
             panic!("开关命中区应是胶囊");

@@ -140,7 +140,7 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
   `height`（轨道高度，缺省 18 **物理像素**）；
 - 形状：胶囊轨道（圆角半径 = 高度 / 2）用 `fore_color` 画边框；关闭时内圈用 `back_color` 抠出
   1 **物理像素**边框，打开时整块是 `fore_color` 填充；
-- 圆形滑块直径 = 高度 - 4 **物理像素**，距轨道外缘 2 **物理像素**；`value == true` 时在右端，
+- 圆形滑块直径 = 高度 - 6 **物理像素**，居中在胶囊的圆头里；`value == true` 时在右端，
   `value == false` 时在左端；
 - 鼠标单击（按下 + 松开在同一区域）派 `AppEvent::RegionClicked(name)` 和
   `AppEvent::SwitchChanged { name, value }`，`value` 是取反后的新值；

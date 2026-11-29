@@ -1162,8 +1162,8 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   绘制前按 `drawn + local` 把位置和边长吸附到设备像素：布局给出半个像素时，1px 边框会被抗锯齿
   摊到两列，加上 8px 圆角把整条边变成超椭圆曲线，看起来会像左/右边弯掉（demo 里第二个复选框踩过）。
   开关（`SwitchStyle`）用 `Element::Rect` 画胶囊轨道（圆角半径 = 高度 / 2）：关闭时再套一层
-  `back_color` 内圈抠出 1px 边框，打开时整块是 `fore_color`；滑块是 `Element::Circle`，直径 = 高度 - 4px、
-  距轨道外缘 2px，打开靠右、关闭靠左。宽高同样先吸附设备像素；点击（up 且仍在同一区域）派
+  `back_color` 内圈抠出 1px 边框，打开时整块是 `fore_color`；滑块是 `Element::Circle`，直径 = 高度 - 6px，
+  圆心落在胶囊圆头的中心（打开靠右、关闭靠左）。宽高同样先吸附设备像素；点击（up 且仍在同一区域）派
   `RegionClicked` + `SwitchChanged`。
   布局核心有一个配套修正：带 `padding` 的容器在固有尺寸阶段要给子节点减去内边距
   （`intrinsic_size` 的 `content_width` / `content_height`），否则 `Auto` 宽的子节点会按整页宽测量、溢出右边界。
