@@ -640,6 +640,214 @@ impl Default for GridStyle {
     }
 }
 
+/// 表格样式（`View::table` 用）：列轨道、行距、整体 / 单元格内边距、表头底色与分隔线。
+///
+/// 列宽沿用 `GridTrack`；表格内部列间距固定 0，横向间隔由 `cell_padding` 提供，
+/// 这样表头各格的底色能连成一整条。
+#[derive(Debug, Clone)]
+pub struct TableStyle {
+    pub columns: Vec<GridTrack>,
+    pub row_gap: f32,
+    /// 表格外框内边距。
+    pub padding: Edges,
+    /// 每个单元格的内边距。
+    pub cell_padding: Edges,
+    /// 表头行的底色；`None` 不画表头底色。
+    pub header_background: Option<Color>,
+    /// 分隔线颜色。
+    pub separator_color: Color,
+    /// 分隔线粗细（点）；<= 0 时 `separator` 不占行。
+    pub separator_thickness: f32,
+}
+
+impl TableStyle {
+    /// 只给列轨道，其余用缺省。
+    pub fn new(columns: Vec<GridTrack>) -> Self {
+        Self {
+            columns,
+            ..Self::default()
+        }
+    }
+}
+
+impl Default for TableStyle {
+    fn default() -> Self {
+        Self {
+            columns: vec![GridTrack::Fraction(1.0)],
+            row_gap: 0.0,
+            padding: Edges::default(),
+            cell_padding: Edges {
+                left: 8.0,
+                right: 8.0,
+                top: 4.0,
+                bottom: 4.0,
+            },
+            header_background: None,
+            separator_color: Color::rgb(58, 58, 70),
+            separator_thickness: 1.0,
+        }
+    }
+}
+
+/// `View::table` 的构建作用域。
+pub struct Table<'a> {
+    view: &'a mut View,
+    grid: NodeId,
+    previous: NodeId,
+    columns: usize,
+    row: usize,
+    cell_padding: Edges,
+    header_background: Option<Color>,
+    separator_color: Color,
+    separator_thickness: f32,
+}
+
+impl Drop for Table<'_> {
+    fn drop(&mut self) {
+        self.view.current = self.previous;
+    }
+}
+
+impl Table<'_> {
+    /// 表头行：各格用 `header_background` 作底色。
+    pub fn header(&mut self, add: impl FnOnce(&mut TableRow<'_>)) {
+        self.row_inner(true, add);
+    }
+
+    /// 普通数据行。
+    pub fn row(&mut self, add: impl FnOnce(&mut TableRow<'_>)) {
+        self.row_inner(false, add);
+    }
+
+    /// 占满整行的内容（空状态、错误提示等）。
+    pub fn spanning(&mut self, add: impl FnOnce(&mut View)) -> NodeId {
+        self.view.current = self.grid;
+        let id = self.view.panel(
+            PanelStyle {
+                background: Color::rgba(0, 0, 0, 0),
+                radius: 0.0,
+                padding: self.cell_padding,
+            },
+            add,
+        );
+        self.view
+            .set_grid_row(id, self.row)
+            .set_grid_column(id, 0)
+            .set_column_span(id, self.columns)
+            .set_width_percent(id, 1.0);
+        self.row += 1;
+        id
+    }
+
+    /// 一行分隔线；占满整行，粗细由样式给。
+    pub fn separator(&mut self) {
+        if self.separator_thickness <= 0.0 {
+            return;
+        }
+        self.view.current = self.grid;
+        let id = self.view.panel(
+            PanelStyle {
+                background: self.separator_color,
+                radius: 0.0,
+                padding: Edges::default(),
+            },
+            |_| {},
+        );
+        self.view
+            .set_grid_row(id, self.row)
+            .set_grid_column(id, 0)
+            .set_column_span(id, self.columns)
+            .set_height(id, self.separator_thickness)
+            .set_width_percent(id, 1.0);
+        self.row += 1;
+    }
+
+    fn row_inner(&mut self, header: bool, add: impl FnOnce(&mut TableRow<'_>)) {
+        self.view.current = self.grid;
+        {
+            let mut row = TableRow {
+                view: &mut *self.view,
+                grid: self.grid,
+                row: self.row,
+                column: 0,
+                columns: self.columns,
+                cell_padding: self.cell_padding,
+                header_background: self.header_background,
+                header,
+            };
+            add(&mut row);
+        }
+        self.row += 1;
+    }
+}
+
+/// 表格里的一行；`cell` 自动按列往后排。
+pub struct TableRow<'a> {
+    view: &'a mut View,
+    grid: NodeId,
+    row: usize,
+    column: usize,
+    columns: usize,
+    cell_padding: Edges,
+    header_background: Option<Color>,
+    header: bool,
+}
+
+impl TableRow<'_> {
+    /// 放一个单元格，内容由 `add` 画到单元格里。
+    pub fn cell(&mut self, add: impl FnOnce(&mut View)) -> NodeId {
+        self.cell_span(1, add)
+    }
+
+    /// 放一个跨 `span` 列的单元格。
+    pub fn cell_span(&mut self, span: usize, add: impl FnOnce(&mut View)) -> NodeId {
+        let column = self.column.min(self.columns.saturating_sub(1));
+        let span = span.max(1).min(self.columns.saturating_sub(column).max(1));
+        let background = if self.header {
+            self.header_background.unwrap_or(Color::rgba(0, 0, 0, 0))
+        } else {
+            Color::rgba(0, 0, 0, 0)
+        };
+        self.view.current = self.grid;
+        let id = self.view.panel(
+            PanelStyle {
+                background,
+                radius: 0.0,
+                padding: self.cell_padding,
+            },
+            add,
+        );
+        self.view
+            .set_grid_row(id, self.row)
+            .set_grid_column(id, column)
+            .set_column_span(id, span)
+            .set_width_percent(id, 1.0);
+        self.column += span;
+        id
+    }
+
+    /// 单元格里放一行文字。
+    pub fn label(&mut self, text: impl Into<String>, style: LabelStyle) -> NodeId {
+        let text = text.into();
+        self.cell(move |ui| {
+            ui.label(text, style);
+        })
+    }
+
+    /// 单元格里放一个文本块（自动换行 / 限制行数的说明文字）。
+    pub fn text_block(&mut self, text: impl Into<String>, style: TextBlockStyle) -> NodeId {
+        let text = text.into();
+        self.cell(move |ui| {
+            ui.text_block(text, style);
+        })
+    }
+
+    /// 空单元格（保留内边距）。
+    pub fn blank(&mut self) -> NodeId {
+        self.cell(|_| {})
+    }
+}
+
 #[derive(Debug, Clone)]
 enum Widget {
     Label {
@@ -868,6 +1076,67 @@ impl View {
             Widget::Container,
             add,
         )
+    }
+
+    /// 表格：列轨道 + 表头 / 数据行 / 分隔线 / 整行内容。
+    ///
+    /// 用法：
+    ///
+    /// ```ignore
+    /// let table = view.table(TableStyle::new(vec![
+    ///     GridTrack::Fraction(1.0),
+    ///     GridTrack::Fixed(120.0),
+    /// ]), |table| {
+    ///     table.header(|row| {
+    ///         row.label("名称", LabelStyle::default());
+    ///         row.label("操作", LabelStyle::default());
+    ///     });
+    ///     table.separator();
+    ///     table.row(|row| {
+    ///         row.label("示例", LabelStyle::default());
+    ///         row.cell(|ui| {
+    ///             ui.button("remove", "删除", ButtonStyle::default());
+    ///         });
+    ///     });
+    /// });
+    /// ```
+    pub fn table(&mut self, style: TableStyle, add: impl FnOnce(&mut Table<'_>)) -> NodeId {
+        let TableStyle {
+            columns,
+            row_gap,
+            padding,
+            cell_padding,
+            header_background,
+            separator_color,
+            separator_thickness,
+        } = style;
+        let column_count = columns.len().max(1);
+        let grid = self.grid(
+            GridStyle {
+                columns,
+                rows: Vec::new(),
+                gap: 0.0,
+                row_gap: Some(row_gap),
+                column_gap: Some(0.0),
+                padding,
+            },
+            |_| {},
+        );
+        let previous = self.current;
+        self.current = grid;
+        let mut table = Table {
+            view: self,
+            grid,
+            previous,
+            columns: column_count,
+            row: 0,
+            cell_padding,
+            header_background,
+            separator_color,
+            separator_thickness,
+        };
+        add(&mut table);
+        grid
     }
 
     /// 有背景的容器。
@@ -3019,6 +3288,77 @@ mod tests {
             .expect("应有 next 文字");
         assert!((next_x - 0.0).abs() < 0.01, "next.x={next_x}");
         assert!(next_y > 0.0, "next.y={next_y}");
+    }
+
+    #[test]
+    fn table_builds_header_separator_and_rows() {
+        let mut view = View::new(200.0, 200.0);
+        let table = view.table(
+            TableStyle {
+                columns: vec![GridTrack::Fraction(1.0), GridTrack::Fixed(60.0)],
+                cell_padding: Edges::default(),
+                separator_thickness: 2.0,
+                ..TableStyle::default()
+            },
+            |table| {
+                table.header(|row| {
+                    row.label("h1", LabelStyle::default());
+                    row.label("h2", LabelStyle::default());
+                });
+                table.separator();
+                table.row(|row| {
+                    row.label("a", LabelStyle::default());
+                    row.label("b", LabelStyle::default());
+                });
+            },
+        );
+        view.set_width(table, 200.0);
+
+        let document = view.build(measure);
+        let line_height = measure("国", FontSlot::Candidate, 16.0).1;
+        let h2 = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::Text { x, text, .. } if text == "h2" => Some(*x),
+                _ => None,
+            })
+            .unwrap();
+        assert!((h2 - 140.0).abs() < 0.01, "h2.x={h2}");
+
+        let separator = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::Rect {
+                    y, height, width, ..
+                } if (*height - 2.0).abs() < 0.01 => Some((*y, *width)),
+                _ => None,
+            })
+            .expect("应有分隔线");
+        assert!(
+            (separator.0 - line_height).abs() < 0.01,
+            "separator.y={}",
+            separator.0
+        );
+        assert!(
+            (separator.1 - 200.0).abs() < 0.01,
+            "separator.width={}",
+            separator.1
+        );
+
+        let body_y = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::Text { y, text, .. } if text == "a" => Some(*y),
+                _ => None,
+            })
+            .unwrap();
+        assert!(
+            (body_y - (line_height + 2.0)).abs() < 0.01,
+            "body.y={body_y}"
+        );
     }
 
     #[test]
