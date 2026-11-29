@@ -39,6 +39,7 @@ README.md 只介绍项目，所有技术内容放在这里，分四类：前三�
 | [plan/0.1.4-beta.2.2.md](plan/0.1.4-beta.2.2.md) | 0.1.4-beta.2.2 飞天静态表与 42 顶（2026-11-28）：`sbft` 基础表、106 万条 4 码 extended、42 延迟顶、`sssS` / `ssSs` 大写过滤；2.2b-a `a` 拼音反查与部首标注；2.2b-b 笔画反查；2.2b-c 形码用户词；2.2b-d 全量提示（缩减码 / 声声词 / 声笔字 / 数选）；2.2b-e 组合变换；2.2b-f V 模式 `v#` / `v@`；2.2b-g 过滤强度 / 动态笔画筛选 |
 | [plan/mcp-client.md](plan/mcp-client.md) | MCP Client（2026-10-28）：独立 sidecar + 命名管道 + Lua 异步调用，配置、生命周期与验收 |
 | [plan/game-compat-tsf-uielement.md](plan/game-compat-tsf-uielement.md) | 游戏兼容 P1/P2 实施计划（2026-11-10）：协议 v24、DLL 帧缓存、UIElement COM、服务端抑制与动作、本地测试宿主；安装方式选择、系统目录/兜底副本、开发脚本、签名门槛与 CS2 验收 |
+| [plan/settings-cloud-ui-migration.md](plan/settings-cloud-ui-migration.md) | 设置程序迁到 cloud-ui（2026-11-29）：宿主与系统对话框决策、8 个分节页的逐页控件缺口、先补的 cloud-ui 能力（尺寸 / 段落 / 表格 / 下拉 / 数字框 / 图片 / 焦点 / 后台投递）、分阶段迁移与验证矩阵 |
 | [notes/crate-notes.md](notes/crate-notes.md) | 各 crate / app / tool 的实现要点：入口类型、数据文件、常数、生成命令 |
 | [notes/performance.md](notes/performance.md) | 历次性能优化：起因、定位方法、改法、数字前后对比与经验 |
 | [notes/release.md](notes/release.md) | 发版流程：CHANGELOG、标签触发的 CI 打包、产品数据包、签名的 Secrets、官网用的 `releases.json` |
