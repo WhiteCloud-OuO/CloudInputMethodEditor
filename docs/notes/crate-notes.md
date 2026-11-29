@@ -1,6 +1,6 @@
 # 各 crate 的实现要点
 
-CLAUDE.md 只保留目录地图与规则，每个 crate / app / tool 的实现细节收在这里：入口类型、数据文件、常数、生成命令。
+BasicRules.md 只保留目录地图与规则，每个 crate / app / tool 的实现细节收在这里：入口类型、数据文件、常数、生成命令。
 改了实现要同步改这里；与代码冲突时以代码为准。
 
 ## crates/cloudime-dictionary
@@ -1054,8 +1054,9 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   `WM_MOUSELEAVE` 发 `MouseLeft`，重复坐标的 `WM_MOUSEMOVE` 会去重，避免重绘反馈环），
   `Context` 提供尺寸、DPI、`request_redraw`、`close`、最小化 / 最大化 / 显示 / 隐藏
   （`minimize` / `toggle_maximize` / `show` / `hide`）。窗口仍只在 UI 线程用，`Application` 不要求 `Send`。
-  `apps/cloud-ui-demo` 是最小回归示例；`apps/cloud-ui-demo/installer/` 是独立应用打包参考
-  （`build.rs` 嵌 manifest + 图标，Inno Setup 按用户安装 / 卸载，不混入输入法安装包）。
+  `apps/cloud-ui-demo` 已迁到 `D:\Programming\RUST\CloudUI\apps\cloud-ui-demo`，是最小回归示例；
+  那边的 `installer/` 是独立应用打包参考（`build.rs` 嵌 manifest + 图标，Inno Setup 按用户安装 / 卸载）。
+  本仓库不再构建该示例，只保留输入法集成所需的 `cloud-ui` 代码副本。
   `View::text_edit` / `text_box` 生成的 `Element::TextEdit` / `TextBox` 由 `app` 的 `sync_text_edits`
   配 RichEdit 宿主（`Document::text_edits()` + `text_boxes()` 统一处理）；多行宿主建好后要
   `ensure_layout()`，再把 `scroll_info()` 回写成 `TextBox.h_scroll` / `v_scroll`，渲染器才画内部滚动条。

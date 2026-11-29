@@ -1,10 +1,11 @@
 # AGENTS.md
 
-仓库级说明的唯一来源是 [CLAUDE.md](CLAUDE.md)（仓库现状、目录地图、常用命令），动手前先完整读它。
-- CLAUDE.md 末尾那行 `@docs/contributing.md` 是 Claude Code 的导入语法，OpenCode 不会展开，**要自己打开 [docs/contributing.md](docs/contributing.md) 读完**：架构约束、代码组织、命名与注释、版本号、提交信息、文档同步、提交前检查、外部 PR 规则。
+仓库级说明的唯一来源是 [BasicRules.md](BasicRules.md)（仓库现状、目录地图、常用命令），动手前先完整读它。
+- BasicRules.md 末尾那行 `@docs/contributing.md` 是 Claude Code 的导入语法，OpenCode 不会展开，**要自己打开 [docs/contributing.md](docs/contributing.md) 读完**：架构约束、代码组织、命名与注释、版本号、提交信息、文档同步、提交前检查、外部 PR 规则。
 - 动手改某个 crate 之前读 [docs/notes/crate-notes.md](docs/notes/crate-notes.md) 的对应章节，改完把数据文件、常数、生成命令的变动同步回去。
+- 输入法 UI 改动先在 `D:\Programming\RUST\CloudUI` 做原型验证，确认可行后再同步回本仓库；Cloud UI 的主仓库是 CloudUI，`cloud-ui-demo.exe` 的构建也在那边。
 
-本文件只是速查，不另立规矩；与上面三份冲突时以它们为准，仓库级改动仍只改 CLAUDE.md。
+本文件只是速查，不另立规矩；与上面三份冲突时以它们为准，仓库级改动仍只改 BasicRules.md。
 
 ## 命令
 

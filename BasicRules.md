@@ -1,6 +1,12 @@
-# CLAUDE.md
+# BasicRules.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+本文件是云朵输入法的基本规则：仓库现状、目录地图、常用命令和不能踩的坑。给 AI 编码助手的补充速查见 `AGENTS.md`。
+
+## Cloud UI 与输入法 UI 的分工
+
+- 输入法 UI 的改动，先在 `D:\Programming\RUST\CloudUI` 做原型和验证；确认可行后，再更新/同步到本仓库的输入法集成。
+- `cloud-ui-demo.exe` 的构建、编译、控件原型和 Cloud UI 文档统一在 `D:\Programming\RUST\CloudUI`；本仓库不再构建 Cloud UI Demo。
+- `D:\Programming\RUST\CloudUI` 是 Cloud UI 的主仓库：新控件、主题、渲染层、示例和文档都提交在那边。本仓库只保留输入法运行所需的 Cloud UI 代码副本/集成，Cloud UI 的更新以 CloudUI 为准。
 
 ## 仓库现状
 
@@ -31,7 +37,7 @@ Windows 输入法（只做 Windows，上游的 macOS / Linux 壳已删除）。C
 - `apps/cli`：Core 的验证工具：查询、逐键计时、输入日志回放、整句评测、常数扫描。排序 / 整句 / 纠错的改动先跑它再合。
 - `apps/mcp`：只读 stdio MCP Server `cloudime-mcp-server`，给外部 AI 客户端查询拼音 / 词库；不依赖 TSF DLL，不接触当前输入会话。见 `docs/plan/mcp-server.md`。
 - `apps/mcp-client`：MCP Client sidecar `cloudime-mcp-client`，由 Server 在脚本显式 `cloudime.mcp.start` 时启动，经命名管道把 Lua 的 `cloudime.mcp.*` 转给外部 MCP Server。见 `docs/plan/mcp-client.md`。
-- `apps/cloud-ui-demo`：`cloud-ui` 的独立窗口示例（普通 Win32 窗口 + `Document` 渲染 + 无边框标题栏 + 多窗口 + 托盘 + 窗口蒙版），验证 UI 库脱离 Server 运行；`installer/` 是独立应用打包参考，不混入输入法安装包。见 `docs/design/cloud-ui-app.md`。
+- `apps/cloud-ui-demo`：已迁到 `D:\Programming\RUST\CloudUI\apps\cloud-ui-demo`；本仓库不再保留该示例与安装包。
 - `apps/windows`：`server`（Server 进程：Engine + IPC + 自绘候选窗与状态条）+ `tsf`（TSF DLL）+ `settings`（WinUI 3）+ `installer`（Inno）。DLL 不能带 Engine 的依赖树，所以是两个 package。
 - `tools/dict-convert`、`tools/corpus`：产品数据生成（词库 / 语言模型 / 英文词表），词库合并输出到 `WordBank/Dict.db`、语言模型与英文 TSV 中间产物输出到 `data/generated/`（都 gitignore）。
 - `assets/`：随包数据源与样例，各目录有 README 写来源与许可。雾凇拼音（GPL）已彻底移除，不要再引入。
@@ -66,9 +72,10 @@ cargo run -p cloudime-cli -- <拼音>...          # Core 的主要验证方式�
 
 - **功能与使用体验优先于安装包体积**：不要为了省几 MB 去砍词库、语言模型、候选数量或交互能力；数据变大不是阻塞发版的理由。
   只有用户能感知的启动、内存、输入延迟才需要取舍，并且要用实测或评测数字说明。
-- **改了 `cloud-ui` 界面库要同步 CloudUI 仓库**：`crates/cloud-ui`、`crates/cloud-ui-core`、`crates/cloud-ui-types` 在
-  `D:\Programming\RUST\CloudUI` 里有独立副本；接口、行为、修复或对应文档的改动，同一个任务里必须把等价改动同步过去。
-  渲染器两边包名不同（本仓库 `cloudime-render`、CloudUI 里 `cloud-ui-render`），不要整目录覆盖。详见
+- **Cloud UI 的主仓库是 CloudUI，本仓库只留输入法集成**：控件、主题、渲染层、`apps/cloud-ui-demo` 与 Cloud UI 文档先在
+  `D:\Programming\RUST\CloudUI` 做原型、验证、提交；本仓库的 `crates/cloud-ui`、`crates/cloud-ui-core`、
+  `crates/cloud-ui-types`、`crates/cloudime-render` 是 IME 集成副本，只承载输入法需要的那部分差异。
+  通用改动回同步到 CloudUI；渲染器两边包名不同（本仓库 `cloudime-render`、CloudUI 里 `cloud-ui-render`），不要整目录覆盖。详见
   `docs/contributing.md`「CloudUI 同步」。
 
 @docs/contributing.md

@@ -8,7 +8,7 @@
       3) 找 ISCC.exe（PATH 或常见安装位置）；
       4) iscc /DAppVersion=<版本> 编脚本，成品在 target\installer\cloudime-<版本>-windows-x86_64-setup.exe。
     随包数据（.qj / .tsv）直接由 .iss 从仓库 data\generated 与 assets 里取，不另建暂存目录；
-    确保打包前 data\generated 里的 .qj 是最新的（打包流程见仓库 CLAUDE.md）。
+    确保打包前 data\generated 里的 .qj 是最新的（打包流程见仓库 BasicRules.md）。
     uiAccess 跟着 -Sign 走，不用手设 CLOUDIME_UIACCESS（见 -Sign）。
 .PARAMETER SkipBuild
     跳过 cargo build（数据或 .iss 改了、二进制没变时重编安装包用）。

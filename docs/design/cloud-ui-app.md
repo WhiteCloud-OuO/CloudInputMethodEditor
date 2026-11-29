@@ -1,5 +1,9 @@
 # cloud-ui 独立应用宿主（2026-10-28）
 
+> Cloud UI 的主仓库已迁到 `D:\Programming\RUST\CloudUI`：控件、渲染层、`apps/cloud-ui-demo` 与 Cloud UI 文档都在那边开发。
+> 本文出现的 `apps/cloud-ui-demo` 路径、`cargo run -p cloud-ui-demo` 命令均指 CloudUI 仓库里的对应目录。
+> 本文保留输入法集成的视角（`auxiliary` / `script_window` 等 IME 分支）；通用 Cloud UI 设计以 CloudUI 仓库的 `docs/design/cloud-ui-app.md` 为准。
+
 目标：把 `cloud-ui` 从「Server 进程内的 IME 悬浮窗壳」扩展成 **Windows 专用的应用 UI 库**，
 让独立 exe 也能复用它，方向类似 egui / gpui，但**不做跨平台**。
 

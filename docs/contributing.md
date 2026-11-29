@@ -72,8 +72,10 @@
 
 ## CloudUI 同步
 
-- `crates/cloud-ui`、`crates/cloud-ui-core`、`crates/cloud-ui-types` 在 `D:\Programming\RUST\CloudUI` 里有**独立 workspace 副本**（渲染器在那边叫 `cloud-ui-render`，本仓库叫 `cloudime-render`）。
-- **改了这些 UI 库 crate 的接口、行为、修复或对应文档，同一个任务里必须把等价改动同步到 CloudUI 的对应 crate / 文档**；不要只改 CloudIME 这一边。
+- **Cloud UI 的主仓库是 `D:\Programming\RUST\CloudUI`**：`crates/cloud-ui`、`cloud-ui-core`、`cloud-ui-types`、`cloud-ui-render`、`apps/cloud-ui-demo` 与 Cloud UI 设计文档都在那边开发、构建和提交。
+- **输入法 UI 的改动先去 CloudUI 做原型验证**，确认可行后再同步回本仓库的输入法集成；不要在本仓库直接开新控件 / 改主题 / 改渲染行为。`cloud-ui-demo.exe` 只在 CloudUI 构建，本仓库不再保留该示例。
+- 本仓库的 `crates/cloud-ui`、`crates/cloud-ui-core`、`crates/cloud-ui-types`、`crates/cloudime-render` 是输入法运行所需的集成副本（渲染器在 CloudUI 叫 `cloud-ui-render`，本仓库叫 `cloudime-render`），只承载 IME 集成需要的差异（如 `feature = "ime"`）。
+- **改了这些 UI 库 crate 的公共接口、行为或修复，回同步到 CloudUI 的对应 crate / 文档**；本仓库独有的 IME 集成差异（`auxiliary` 的键位映射、`script_window` 等）不回同步。
 - 两边分别跑 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace --locked`。
 - 不要整目录复制：两边顶部的模块说明、特性开关与依赖名可能不同（例如 `cloud-ui-render` / `cloudime-render`）；只改等价部分，并保持 CloudUI 仓库自己的写法。
 - CloudUI 是独立 Git 仓库，提交信息同样按 Conventional Commits 写，不要混进本仓库的提交。

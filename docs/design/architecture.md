@@ -50,7 +50,7 @@ cloudime/
 │   ├── cli/                    # 测试工具：查询、逐键计时、输入日志回放评测、整句评测
 │   ├── mcp/                    # 只读 stdio MCP Server：主词库 + 导入词库的拼音 / 候选查询
 │   ├── mcp-client/             # MCP Client sidecar：按 mcp.toml 连接外部 Server，经命名管道供 Server 调用
-│   ├── cloud-ui-demo/          # cloud-ui 独立窗口示例（普通 Win32 窗口 + Document；installer/ 是独立应用打包参考）
+│   ├── cloud-ui-demo/          # 已迁到 D:\Programming\RUST\CloudUI\apps\cloud-ui-demo，本仓库不再保留
 │   └── windows/                # Windows 壳：server（Server 进程：IPC 分派 + Engine + 命名管道 + 自绘候选窗）、settings（设置程序）、tsf（TSF 文本服务 DLL，cdylib）
 │
 ├── tools/

@@ -7,7 +7,7 @@
 **完整安装**另外把两份 DLL 写进 `C:\Windows\System32\IME\CloudIME` 与 `SysWOW64\IME\CloudIME` 并注册那两份
 （CS2 这类要求输入法模块待在系统目录的游戏才认）。未签名的包只有推荐安装，见下文「安装方式」。
 
-> 独立应用（例如 `apps/cloud-ui-demo`）有自己的示例安装包，见 `apps/cloud-ui-demo/installer/README.md`；
+> 独立应用（例如 CloudUI 仓库的 `apps/cloud-ui-demo`）有自己的示例安装包，见该仓库的 `apps/cloud-ui-demo/installer/README.md`；
 > 它不混进本安装包，也不注册 TSF / 不写输入法数据。
 
 ## 安装布局
