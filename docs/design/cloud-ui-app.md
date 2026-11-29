@@ -133,9 +133,9 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
   这类按组设置 / 读取的方法；这些只属于单选按钮；
 - 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`；绘制前会吸附到设备像素网格。
 
-`enabled == false` 的单选按钮 / 复选框 / 开关统一转成灰阶（按亮度去色）并压到一半不透明度；
+`enabled == false` 的单选按钮 / 复选框 / 开关 / 数值滑轨统一转成灰阶（按亮度去色）并压到一半不透明度；
 命中区域带一个 `disabled` 处理器，窗口壳命中后直接吞掉这次点击，不派任何 `RegionClicked` /
-`*Changed` 事件。
+`*Changed` / `SlideRailChanged` 事件。
 
 ## switch（开关）
 
@@ -166,8 +166,8 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 尺寸为 `width × 18`）：
 
 - 属性：`value` / `minimum` / `maximum`（都是 `i64`，`value` 夹在范围内）、
-  `width`（滑槽宽度，缺省 120 **物理像素**）、`sliding_slot_color`（滑槽颜色）、
-  `slider_color`（滑块颜色）；
+  `enabled`（是否可交互，缺省 true）、`width`（滑槽宽度，缺省 120 **物理像素**）、
+  `sliding_slot_color`（滑槽颜色）、`slider_color`（滑块颜色）；
 - 底层滑槽：胶囊矩形，高度固定 6 **物理像素**、圆角 3，垂直居中；
 - 顶层滑块：圆形，直径 18 **物理像素**，圆心在 `[9, width - 9]` 之间按
   `(value - minimum) / (maximum - minimum)` 线性移动；`minimum == maximum` 时停在最左端；

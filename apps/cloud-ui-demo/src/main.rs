@@ -440,6 +440,17 @@ impl Application for Demo {
                 row.numeric_slide_rail("slide-rail", style);
                 row.label(format!("{} / 100", self.slide_value), theme.label());
             });
+            ui.row(StackStyle::gap(12.0), |row| {
+                row.label("禁用滑轨：", theme.muted());
+                let mut style = theme.numeric_slide_rail();
+                style.width = 160.0;
+                style.minimum = 0;
+                style.maximum = 100;
+                style.value = 60;
+                style.enabled = false;
+                row.numeric_slide_rail("disabled-slide-rail", style);
+                row.label("60 / 100", theme.muted());
+            });
             ui.spacer(0.0, 6.0);
             let mut notes_style = theme.text_box(80.0);
             notes_style.auto_line_wrap = wrap_notes;

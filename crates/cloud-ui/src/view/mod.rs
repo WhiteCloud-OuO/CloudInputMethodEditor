@@ -284,6 +284,9 @@ pub struct NumericSlideRailStyle {
     /// 最大值。
     pub maximum: i64,
 
+    /// 是否可交互；`false` 时不响应拖动，外观转灰。
+    pub enabled: bool,
+
     /// 滑槽宽度（物理像素），缺省 120。
     pub width: f32,
 
@@ -300,6 +303,7 @@ impl Default for NumericSlideRailStyle {
             value: 0,
             minimum: 0,
             maximum: 100,
+            enabled: true,
             width: 120.0,
             sliding_slot_color: Color::rgb(58, 58, 70),
             slider_color: Color::rgb(48, 108, 220),
@@ -1866,6 +1870,16 @@ fn add_numeric_slide_rail(
         ((value as f64 - minimum as f64) / (maximum as f64 - minimum as f64)) as f32
     };
     let center_x = left + (right - left) * fraction;
+    let slot_color = if style.enabled {
+        style.sliding_slot_color
+    } else {
+        disabled_color(style.sliding_slot_color)
+    };
+    let slider_color = if style.enabled {
+        style.slider_color
+    } else {
+        disabled_color(style.slider_color)
+    };
 
     // 底层：极细的胶囊滑槽，垂直居中。
     elements.push(Element::Rect {
@@ -1874,14 +1888,14 @@ fn add_numeric_slide_rail(
         width,
         height: track_height,
         radius: track_height / 2.0,
-        color: style.sliding_slot_color,
+        color: slot_color,
     });
     // 顶层：圆形滑块。
     elements.push(Element::Circle {
         cx: center_x,
         cy: center_y,
         radius: thumb_radius,
-        color: style.slider_color,
+        color: slider_color,
     });
 
     // 只有滑块有命中区域；拖动时窗口壳按这里登记的绝对 x 范围换算 0–1 的值。
@@ -1906,6 +1920,9 @@ fn add_numeric_slide_rail(
                 maximum
             ),
         ));
+        if !style.enabled {
+            region.handlers.push(("disabled".to_owned(), String::new()));
+        }
         regions.push(region);
     }
 }
@@ -3079,6 +3096,18 @@ mod tests {
                     ..SwitchStyle::default()
                 },
             );
+            ui.numeric_slide_rail(
+                "disabled-slide",
+                NumericSlideRailStyle {
+                    value: 60,
+                    minimum: 0,
+                    maximum: 100,
+                    enabled: false,
+                    width: 120.0,
+                    sliding_slot_color: Color::rgb(200, 10, 10),
+                    slider_color: Color::rgb(10, 200, 10),
+                },
+            );
         });
         let document = view.build(measure);
         let colors: Vec<Color> = document
@@ -3097,7 +3126,7 @@ mod tests {
             assert_eq!(color.g, color.b, "禁用态应无彩色分量：{color:?}");
             assert!(color.a < 255, "禁用态应降低不透明度：{color:?}");
         }
-        assert_eq!(document.regions.len(), 3);
+        assert_eq!(document.regions.len(), 4);
         for region in &document.regions {
             assert!(
                 region.handlers.iter().any(|(event, _)| event == "disabled"),
@@ -3178,6 +3207,7 @@ mod tests {
                         value: *value,
                         minimum: 0,
                         maximum: 100,
+                        enabled: true,
                         width: 120.0,
                         sliding_slot_color: Color::rgb(1, 2, 3),
                         slider_color: Color::rgb(4, 5, 6),

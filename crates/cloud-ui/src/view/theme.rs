@@ -181,6 +181,7 @@ impl Theme {
             value: 0,
             minimum: 0,
             maximum: 100,
+            enabled: true,
             width: 120.0,
             sliding_slot_color: self.border,
             slider_color: self.accent,
