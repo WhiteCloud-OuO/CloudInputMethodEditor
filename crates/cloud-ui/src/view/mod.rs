@@ -162,6 +162,9 @@ pub struct CheckBoxStyle {
     /// 对勾颜色。
     pub check_color: Color,
 
+    /// 对勾线宽（物理像素），缺省 1。
+    pub check_thickness: f32,
+
     /// 边框边长（物理像素），缺省 18。
     pub size: f32,
 
@@ -176,14 +179,12 @@ impl Default for CheckBoxStyle {
             fore_color: Color::rgb(48, 108, 220),
             back_color: Color::rgb(32, 32, 40),
             check_color: Color::rgb(255, 255, 255),
+            check_thickness: 1.0,
             size: 18.0,
             radius: 8.0,
         }
     }
 }
-
-/// 复选框对勾的线宽（物理像素）。
-const CHECK_MARK_THICKNESS: f32 = 2.0;
 
 /// 连续曲率圆角的超椭圆指数：大于 2 时圆角在切点处曲率为 0，与直边平滑相接。
 const SQUIRCLE_EXPONENT: f32 = 4.0;
@@ -1309,27 +1310,25 @@ fn add_check_box(
         color: style.fore_color,
     });
 
-    // 内圈用区域底色盖出边框；填充与内圈同形，选中时整块变成 fore_color。
-    let inner = squircle_path(
-        x + border,
-        y + border,
-        size - border * 2.0,
-        size - border * 2.0,
-        (radius - border).max(0.0),
-    );
-    elements.push(Element::Path {
-        commands: inner.clone(),
-        color: style.back_color,
-    });
-
     if style.value {
+        // 边框与填充同色。选中时整块只画一次 fore_color：先铺 back_color、
+        // 再用同形路径盖 fill 会让两条抗锯齿边在交界处混出一圈暗缝。
+        elements.push(Element::Path {
+            commands: check_mark_path(x, y, size, style.check_thickness / scale),
+            color: style.check_color,
+        });
+    } else {
+        // 未选中时用区域底色盖出 1 物理像素的边框。
+        let inner = squircle_path(
+            x + border,
+            y + border,
+            size - border * 2.0,
+            size - border * 2.0,
+            (radius - border).max(0.0),
+        );
         elements.push(Element::Path {
             commands: inner,
-            color: style.fore_color,
-        });
-        elements.push(Element::Path {
-            commands: check_mark_path(x, y, size, CHECK_MARK_THICKNESS / scale),
-            color: style.check_color,
+            color: style.back_color,
         });
     }
 
@@ -1981,12 +1980,43 @@ mod tests {
             );
         });
         let document = view.build(measure);
-        let paths: Vec<&Element> = document
+        let paths: Vec<Color> = document
             .elements
             .iter()
-            .filter(|element| matches!(element, Element::Path { .. }))
+            .filter_map(|element| match element {
+                Element::Path { color, .. } => Some(*color),
+                _ => None,
+            })
             .collect();
-        assert_eq!(paths.len(), 6, "未选中各 2 条路径，选中再加填充与对勾");
+        assert_eq!(
+            paths.len(),
+            4,
+            "未选中：外框 + 内圈；选中：外框 + 对勾（填充和外框同色，合并成一次）"
+        );
+        assert_eq!(
+            paths
+                .iter()
+                .filter(|color| **color == Color::rgb(48, 108, 220))
+                .count(),
+            2,
+            "两个外框"
+        );
+        assert_eq!(
+            paths
+                .iter()
+                .filter(|color| **color == Color::rgb(32, 32, 40))
+                .count(),
+            1,
+            "未选中的内圈"
+        );
+        assert_eq!(
+            paths
+                .iter()
+                .filter(|color| **color == Color::rgb(255, 255, 255))
+                .count(),
+            1,
+            "选中的对勾"
+        );
         assert_eq!(document.regions.len(), 2);
         assert_eq!(
             document.regions[0].handlers,

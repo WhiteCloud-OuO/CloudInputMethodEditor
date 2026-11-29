@@ -162,6 +162,7 @@ impl Theme {
             fore_color: self.accent,
             back_color: self.surface_alt,
             check_color: self.accent_text,
+            check_thickness: 1.0,
             size: 18.0,
             radius: 8.0,
         }
