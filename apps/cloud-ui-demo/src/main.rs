@@ -3,6 +3,9 @@
 //! release 编成 GUI 子系统，避免独立应用弹控制台；debug 保留控制台看 `tracing` 警告。
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
 use cloud_ui::{
     AppEvent, Application, CLOSE_ACTION, Context, Decorations, ListBoxState, ListItem,
     MAXIMIZE_ACTION, MINIMIZE_ACTION, MessageDialog, ScrollablePageState, StackStyle,
@@ -10,6 +13,8 @@ use cloud_ui::{
     View, WindowMask, WindowOptions, run_native,
 };
 use cloudime_render::Document;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Gdi::InvalidateRect;
 
 const LIST_ROWS: usize = 5;
 const LIST_HEIGHT: f32 = 170.0;
@@ -35,12 +40,9 @@ struct Demo {
     /// 列表状态建一次、每帧 `clone()`：滚动偏移在共享句柄里，由窗口壳直接写。
     log: ListBoxState,
     list: ListBoxState,
-    recent: TextListState,
     page: ScrollablePageState,
     /// 多行编辑框是否自动换行；`false` 时底部出水平滚动条。
     wrap_notes: bool,
-    /// 文本列表放不下时是出水平滚动条（true）还是截断（false，缺省）。
-    h_scroll_text: bool,
     light: bool,
     masked: bool,
     dialog_result: Option<u8>,
@@ -75,6 +77,10 @@ struct Demo {
     dropdown_expanded: bool,
     /// 编辑模式下拉按钮的展开状态。
     dropdown_expanded_edit: bool,
+    /// 辅助窗口里点中的文本；主窗口下一帧取走并写进下拉按钮。
+    list_selection: Rc<RefCell<Option<String>>>,
+    /// 文本列表辅助窗口是否已经打开。
+    list_open: Rc<Cell<bool>>,
 }
 
 impl Demo {
@@ -96,6 +102,30 @@ impl Demo {
         } else {
             Theme::dark()
         }
+    }
+
+    /// 打开文本列表辅助窗口；同一时间只开一个。
+    fn open_list_window(&self, ctx: &Context) {
+        if self.list_open.get() {
+            return;
+        }
+        self.list_open.set(true);
+        let _ = ctx.open_window(
+            WindowOptions {
+                title: "选择文本".to_owned(),
+                size: (300.0, 340.0),
+                min_size: Some((220.0, 200.0)),
+                // 主窗口是分层窗口；辅助窗口要置顶才会出现在它上面。
+                top_most: true,
+                ..WindowOptions::default()
+            },
+            ListPopup {
+                selection: self.list_selection.clone(),
+                open: self.list_open.clone(),
+                main_hwnd: ctx.hwnd(),
+                state: TextListState::default(),
+            },
+        );
     }
 }
 
@@ -145,13 +175,15 @@ impl Application for Demo {
                     self.switch_event = Some(format!("{name} → {value}"));
                 }
                 AppEvent::SlideRailChanged { value, .. } => self.slide_value = *value,
-                AppEvent::DropDownButtonChanged { name, expanded } => match name.as_str() {
-                    "dropdown-label" => self.dropdown_expanded = *expanded,
-                    "dropdown-edit" => self.dropdown_expanded_edit = *expanded,
-                    _ => {}
-                },
-                AppEvent::RegionClicked(name) if name == "text_wrap" => {
-                    self.h_scroll_text = !self.h_scroll_text
+                AppEvent::DropDownButtonChanged { name, expanded } => {
+                    match name.as_str() {
+                        "dropdown-label" => self.dropdown_expanded = *expanded,
+                        "dropdown-edit" => self.dropdown_expanded_edit = *expanded,
+                        _ => {}
+                    }
+                    if *expanded {
+                        self.open_list_window(ctx);
+                    }
                 }
                 AppEvent::RegionClicked(name) if name == "notes_wrap" => {
                     self.wrap_notes = !self.wrap_notes
@@ -228,10 +260,6 @@ impl Application for Demo {
                         && let Ok(index) = index.parse::<usize>()
                     {
                         self.list.selected = Some(index);
-                    } else if let Some(index) = name.strip_prefix("recent#")
-                        && let Ok(index) = index.parse::<usize>()
-                    {
-                        self.recent.selected = Some(index);
                     }
                 }
                 AppEvent::TextChanged { name, text } if name == "input" => {
@@ -251,6 +279,11 @@ impl Application for Demo {
                 }
                 _ => {}
             }
+        }
+        if let Some(text) = self.list_selection.borrow_mut().take() {
+            self.dropdown_text = text;
+            self.dropdown_expanded = false;
+            self.dropdown_expanded_edit = false;
         }
         ctx.set_mask(self.masked.then(|| WindowMask::dim(0.35)));
     }
@@ -277,7 +310,6 @@ impl Application for Demo {
         let selected = self.list.selected;
         let log_state = self.log.clone();
         let list_state = self.list.clone();
-        let recent_state = self.recent.clone();
         let page_state = self.page.clone();
         let wrap_notes = self.wrap_notes;
         let double_click = self.double_click.clone();
@@ -328,15 +360,6 @@ impl Application for Demo {
                     theme.muted(),
                 );
                 row.flex_spacer();
-                row.button(
-                    "text_wrap",
-                    if self.h_scroll_text {
-                        "文本列表：横向滚动"
-                    } else {
-                        "文本列表：截断"
-                    },
-                    theme.button(),
-                );
                 row.button(
                     "notes_wrap",
                     if wrap_notes {
@@ -497,27 +520,6 @@ impl Application for Demo {
             );
             ui.list_box("list", &items, list_style, list_state);
             ui.spacer(0.0, 8.0);
-            ui.label(
-                "文本列表（用上面的输入框做模糊过滤，点行选中）：",
-                theme.muted(),
-            );
-            let text_items: Vec<String> = TEXT_LIST.iter().map(|text| (*text).to_owned()).collect();
-            let mut text_style = theme.text_list();
-            text_style.allow_text_wrapping = !self.h_scroll_text;
-            // 固定视口：同时有竖向与横向滚动条，方便验证拖拽 / 滚轮。
-            text_style.auto_height = false;
-            text_style.height = Some(140.0);
-            // 缩到内容宽度的三分之一，才看得出截断 / 横向滚动。
-            text_style.width = Some((width - 48.0) / 3.0);
-            ui.text_list(
-                "recent",
-                &text_items,
-                &typed,
-                true,
-                text_style,
-                recent_state,
-            );
-            ui.spacer(0.0, 8.0);
             ui.label("可滚动页面（滚轮 / 拖动滚动条）：", theme.muted());
             ui.scrollable_page("page", theme.scrollable_page(110.0), page_state, |page| {
                 for index in 0..10 {
@@ -551,6 +553,58 @@ impl Application for Demo {
                 );
                 row.button("hide", "隐藏到托盘", theme.button());
             });
+        });
+        view.build(|text, slot, size| ctx.measure_text(text, slot, size))
+    }
+}
+
+/// 文本列表辅助窗口：点一行把文本写回主窗口的下拉按钮。
+struct ListPopup {
+    selection: Rc<RefCell<Option<String>>>,
+    open: Rc<Cell<bool>>,
+    main_hwnd: HWND,
+    state: TextListState,
+}
+
+impl Drop for ListPopup {
+    fn drop(&mut self) {
+        self.open.set(false);
+    }
+}
+
+impl Application for ListPopup {
+    fn update(&mut self, ctx: &mut Context) {
+        for event in ctx.events() {
+            if let AppEvent::RegionClicked(name) = event
+                && let Some(index) = name
+                    .strip_prefix("popup#")
+                    .and_then(|index| index.parse::<usize>().ok())
+                && let Some(text) = TEXT_LIST.get(index)
+            {
+                *self.selection.borrow_mut() = Some((*text).to_owned());
+                self.open.set(false);
+                unsafe {
+                    let _ = InvalidateRect(Some(self.main_hwnd), None, false);
+                }
+                ctx.close();
+            }
+        }
+    }
+
+    fn view(&mut self, ctx: &Context) -> Document {
+        let (width, height) = ctx.size();
+        let theme = Theme::dark();
+        let items: Vec<String> = TEXT_LIST.iter().map(|text| (*text).to_owned()).collect();
+        let mut view = View::new(width, height);
+        view.set_dpi(ctx.dpi());
+        view.background(theme.background);
+        view.column(StackStyle::padded(8.0, 12.0), |ui| {
+            ui.label("点一行填入下拉按钮：", theme.muted());
+            let mut style = theme.text_list();
+            style.auto_height = false;
+            style.height = Some((height - 64.0).max(120.0));
+            style.width = Some((width - 24.0).max(120.0));
+            ui.text_list("popup", &items, "", false, style, self.state.clone());
         });
         view.build(|text, slot, size| ctx.measure_text(text, slot, size))
     }

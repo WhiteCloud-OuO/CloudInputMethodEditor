@@ -470,6 +470,7 @@ dependencies = [
  "embed-manifest",
  "tracing",
  "tracing-subscriber",
+ "windows",
  "winresource",
 ]
 
