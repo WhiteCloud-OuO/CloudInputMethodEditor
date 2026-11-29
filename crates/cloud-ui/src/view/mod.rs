@@ -187,6 +187,46 @@ impl Default for CheckBoxStyle {
     }
 }
 
+/// 开关样式：胶囊型轨道 + 圆形滑块。
+///
+/// 宽高、边框、滑块内边距都按**物理像素**解释，`View::set_dpi` 负责换算成点。
+#[derive(Debug, Clone)]
+pub struct SwitchStyle {
+    /// 当前是否打开；`true` 时轨道填充可见、滑块在右侧。
+    pub value: bool,
+
+    /// 边框与轨道填充色。
+    pub fore_color: Color,
+
+    /// 未打开时胶囊内部的底色。
+    pub back_color: Color,
+
+    /// 圆形滑块颜色。
+    pub thumb_color: Color,
+
+    /// 轨道宽度（物理像素），缺省 45。
+    pub width: f32,
+
+    /// 轨道高度（物理像素），缺省 18。
+    pub height: f32,
+}
+
+impl Default for SwitchStyle {
+    fn default() -> Self {
+        Self {
+            value: false,
+            fore_color: Color::rgb(48, 108, 220),
+            back_color: Color::rgb(32, 32, 40),
+            thumb_color: Color::rgb(255, 255, 255),
+            width: 45.0,
+            height: 18.0,
+        }
+    }
+}
+
+/// 开关滑块与轨道外缘的距离（物理像素）。
+const SWITCH_THUMB_PADDING: f32 = 2.0;
+
 /// 连续曲率圆角的超椭圆指数：大于 2 时圆角在切点处曲率为 0，与直边平滑相接。
 const SQUIRCLE_EXPONENT: f32 = 4.0;
 
@@ -330,6 +370,10 @@ enum Widget {
         name: String,
         style: CheckBoxStyle,
         progress: f32,
+    },
+    Switch {
+        name: String,
+        style: SwitchStyle,
     },
     Panel {
         style: PanelStyle,
@@ -694,6 +738,21 @@ impl View {
         )
     }
 
+    /// 一个开关；`name` 会出现在 `AppEvent::RegionClicked` /
+    /// [`AppEvent::SwitchChanged`](crate::AppEvent::SwitchChanged) 里。
+    pub fn switch(&mut self, name: impl Into<String>, style: SwitchStyle) -> NodeId {
+        let mut node = Node::new(NodeKind::Control);
+        node.width = SizeSpec::Fixed(style.width / self.scale);
+        node.height = SizeSpec::Fixed(style.height / self.scale);
+        self.push(
+            node,
+            Widget::Switch {
+                name: name.into(),
+                style,
+            },
+        )
+    }
+
     /// 固定尺寸的空位。
     pub fn spacer(&mut self, width: f32, height: f32) -> NodeId {
         let mut node = Node::new(NodeKind::Control);
@@ -925,6 +984,16 @@ impl View {
                 *progress,
                 self.scale,
             ),
+            Some(Widget::Switch { name, style }) => add_switch(
+                target.elements,
+                regions,
+                local,
+                drawn,
+                clip,
+                name,
+                style,
+                self.scale,
+            ),
             Some(Widget::ListBox {
                 name,
                 items,
@@ -1146,6 +1215,10 @@ where
                     size.min(constraints.max_height),
                 )
             }
+            Widget::Switch { style, .. } => Size::new(
+                (style.width / self.scale).min(constraints.max_width),
+                (style.height / self.scale).min(constraints.max_height),
+            ),
             Widget::ListBox { style, .. } => list_box::measure(style, constraints),
             Widget::TextList {
                 items,
@@ -1394,6 +1467,81 @@ fn add_check_box(
         let mut region = Region::new(name, shape, false);
         region.handlers.push((
             "check_box_value".to_owned(),
+            if style.value { "true" } else { "false" }.to_owned(),
+        ));
+        regions.push(region);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_switch(
+    elements: &mut Vec<Element>,
+    regions: &mut Vec<Region>,
+    rect: Rect,
+    drawn: (f32, f32),
+    clip: Option<Rect>,
+    name: &str,
+    style: &SwitchStyle,
+    scale: f32,
+) {
+    // 尺寸、边框、滑块内边距都是物理像素；先吸附到设备像素网格，避免 1px 边框发虚。
+    let width = snap_length((style.width / scale).max(2.0 / scale), scale);
+    let height = snap_length((style.height / scale).max(2.0 / scale), scale);
+    let x = snap_local(rect.x, drawn.0, scale);
+    let y = snap_local(rect.y, drawn.1, scale);
+    let radius = height / 2.0;
+    let border = (1.0 / scale).min(height / 2.0);
+    let padding = (SWITCH_THUMB_PADDING / scale).min((height - border * 2.0).max(0.0) / 2.0);
+    let thumb_radius = ((height - padding * 2.0) / 2.0).max(0.0);
+
+    // 外圈胶囊是边框色；未打开时用 back_color 抠出内部，打开时整块就是 fore_color 填充。
+    elements.push(Element::Rect {
+        x,
+        y,
+        width,
+        height,
+        radius,
+        color: style.fore_color,
+    });
+    if !style.value {
+        let inner_radius = ((height - border * 2.0) / 2.0).max(0.0);
+        elements.push(Element::Rect {
+            x: x + border,
+            y: y + border,
+            width: (width - border * 2.0).max(0.0),
+            height: (height - border * 2.0).max(0.0),
+            radius: inner_radius,
+            color: style.back_color,
+        });
+    }
+
+    // 滑块贴着胶囊的圆头：关闭在左，打开在右。
+    let thumb_cx = if style.value {
+        x + width - padding - thumb_radius
+    } else {
+        x + padding + thumb_radius
+    };
+    elements.push(Element::Circle {
+        cx: thumb_cx,
+        cy: y + height / 2.0,
+        radius: thumb_radius,
+        color: style.thumb_color,
+    });
+
+    let shape = shift_shape(
+        HitShape::RoundRect {
+            x,
+            y,
+            width,
+            height,
+            radius,
+        },
+        drawn,
+    );
+    if let Some(shape) = clip_shape(shape, clip) {
+        let mut region = Region::new(name, shape, false);
+        region.handlers.push((
+            "switch_value".to_owned(),
             if style.value { "true" } else { "false" }.to_owned(),
         ));
         regions.push(region);
@@ -2254,6 +2402,139 @@ mod tests {
             (first.0 * second.0 + first.1 * second.1).abs() < 0.01,
             "两段仍然互相垂直"
         );
+    }
+
+    #[test]
+    fn switch_draws_track_and_thumb_on_the_correct_side() {
+        let mut view = View::new(120.0, 80.0);
+        view.set_dpi(96);
+        let style = SwitchStyle {
+            fore_color: Color::rgb(1, 2, 3),
+            back_color: Color::rgb(4, 5, 6),
+            thumb_color: Color::rgb(7, 8, 9),
+            ..SwitchStyle::default()
+        };
+        view.column(StackStyle::gap(8.0), |ui| {
+            ui.switch("off", style.clone());
+            ui.switch(
+                "on",
+                SwitchStyle {
+                    value: true,
+                    ..style
+                },
+            );
+        });
+        let document = view.build(measure);
+
+        let rects: Vec<(f32, f32, f32, f32, f32, Color)> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                Element::Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                    radius,
+                    color,
+                } => Some((*x, *y, *width, *height, *radius, *color)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rects.len(), 3, "关闭：外框 + 内圈；打开：外框");
+        let (x, y, width, height, radius, color) = rects[0];
+        assert!((x - 0.0).abs() < 0.01 && (y - 0.0).abs() < 0.01);
+        assert!((width - 45.0).abs() < 0.01 && (height - 18.0).abs() < 0.01);
+        assert!((radius - 9.0).abs() < 0.01);
+        assert_eq!(color, Color::rgb(1, 2, 3));
+        let (x, y, width, height, radius, color) = rects[1];
+        assert!((x - 1.0).abs() < 0.01 && (y - 1.0).abs() < 0.01);
+        assert!((width - 43.0).abs() < 0.01 && (height - 16.0).abs() < 0.01);
+        assert!((radius - 8.0).abs() < 0.01);
+        assert_eq!(color, Color::rgb(4, 5, 6));
+        assert!((rects[2].1 - 26.0).abs() < 0.01);
+        assert_eq!(rects[2].5, Color::rgb(1, 2, 3));
+
+        let circles: Vec<(f32, f32, f32, Color)> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                Element::Circle {
+                    cx,
+                    cy,
+                    radius,
+                    color,
+                } => Some((*cx, *cy, *radius, *color)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(circles.len(), 2);
+        let (cx, cy, radius, color) = circles[0];
+        assert!((cx - 9.0).abs() < 0.01, "关闭时滑块在左：{cx}");
+        assert!((cy - 9.0).abs() < 0.01 && (radius - 7.0).abs() < 0.01);
+        assert_eq!(color, Color::rgb(7, 8, 9));
+        let (cx, cy, _, _) = circles[1];
+        assert!((cx - 36.0).abs() < 0.01, "打开时滑块在右：{cx}");
+        assert!((cy - 35.0).abs() < 0.01);
+
+        assert_eq!(document.regions.len(), 2);
+        let HitShape::RoundRect {
+            width,
+            height,
+            radius,
+            ..
+        } = &document.regions[0].shape
+        else {
+            panic!("开关命中区应是胶囊");
+        };
+        assert!((*width - 45.0).abs() < 0.01);
+        assert!((*height - 18.0).abs() < 0.01);
+        assert!((*radius - 9.0).abs() < 0.01);
+        assert_eq!(
+            document.regions[0].handlers,
+            [("switch_value".to_owned(), "false".to_owned())]
+        );
+        assert_eq!(
+            document.regions[1].handlers,
+            [("switch_value".to_owned(), "true".to_owned())]
+        );
+    }
+
+    #[test]
+    fn switch_keeps_physical_size_and_border_at_higher_dpi() {
+        let mut view = View::new(120.0, 80.0);
+        view.set_dpi(144);
+        view.switch("sw", SwitchStyle::default());
+        let document = view.build(measure);
+        let rects: Vec<(f32, f32, f32, f32, f32)> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                Element::Rect {
+                    width,
+                    height,
+                    radius,
+                    x,
+                    y,
+                    ..
+                } => Some((*x, *y, *width, *height, *radius)),
+                _ => None,
+            })
+            .collect();
+        let (x, y, width, height, radius) = rects[0];
+        assert!((x - 0.0).abs() < 0.01 && (y - 0.0).abs() < 0.01);
+        assert!((width - 30.0).abs() < 0.01, "45 物理像素 = 30 点");
+        assert!((height - 12.0).abs() < 0.01, "18 物理像素 = 12 点");
+        assert!((radius - 6.0).abs() < 0.01);
+        let (_, _, inner_width, _, inner_radius) = rects[1];
+        assert!((inner_width - (30.0 - 2.0 / 1.5)).abs() < 0.01);
+        assert!((inner_radius - 8.0 / 1.5).abs() < 0.01);
+
+        let HitShape::RoundRect { width, height, .. } = &document.regions[0].shape else {
+            panic!("开关命中区应是胶囊");
+        };
+        assert!((*width - 30.0).abs() < 0.01);
+        assert!((*height - 12.0).abs() < 0.01);
     }
 
     #[test]

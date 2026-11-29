@@ -206,6 +206,9 @@ pub enum AppEvent {
     /// 复选框被点击；`value` 是点击后的新值（在原来状态上取反）。
     CheckBoxChanged { name: String, value: bool },
 
+    /// 开关被点击；`value` 是切换后的新值（在原来状态上取反）。
+    SwitchChanged { name: String, value: bool },
+
     /// 左键双击某个区域；`name` 与 [`RegionClicked`](Self::RegionClicked) 相同
     /// （文本列表的可见行是 `名字#原下标`）。
     RegionDoubleClicked(String),
@@ -1758,7 +1761,8 @@ unsafe extern "system" fn wndproc(
                     && let Some(name) = window.pressed_region.take()
                     && hit.as_deref() == Some(name.as_str())
                 {
-                    // 复选框按标准「单击」切换：按下时只记 pressed_region，松开还在同一区域才生效。
+                    // 复选框 / 开关按标准「单击」切换：按下时只记 pressed_region，松开还在
+                    // 同一区域才生效。
                     let check_box = window
                         .regions
                         .iter()
@@ -1771,11 +1775,32 @@ unsafe extern "system" fn wndproc(
                                 .find(|(event, _)| event == "check_box_value")
                                 .map(|(_, value)| value == "true")
                         });
+                    let switch = window
+                        .regions
+                        .iter()
+                        .rev()
+                        .find(|region| region.name == name)
+                        .and_then(|region| {
+                            region
+                                .handlers
+                                .iter()
+                                .find(|(event, _)| event == "switch_value")
+                                .map(|(_, value)| value == "true")
+                        });
                     window.push(hwnd, AppEvent::RegionClicked(name.clone()));
                     if let Some(value) = check_box {
                         window.push(
                             hwnd,
                             AppEvent::CheckBoxChanged {
+                                name: name.clone(),
+                                value: !value,
+                            },
+                        );
+                    }
+                    if let Some(value) = switch {
+                        window.push(
+                            hwnd,
+                            AppEvent::SwitchChanged {
                                 name,
                                 value: !value,
                             },

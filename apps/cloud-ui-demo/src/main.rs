@@ -61,6 +61,12 @@ struct Demo {
     check_b: bool,
     /// 最近一次复选框状态改变。
     check_event: Option<String>,
+    /// 第一个开关是否打开。
+    switch_a: bool,
+    /// 第二个开关是否打开（初始打开）。
+    switch_b: bool,
+    /// 最近一次开关状态改变。
+    switch_event: Option<String>,
 }
 
 impl Demo {
@@ -69,6 +75,7 @@ impl Demo {
         Self {
             notes: "第一行：普通内容\n第二行：这是一段特别特别长的文本，用来验证多行编辑框底部的水平滚动条；拖动或滚轮都能滚动。\n第三行\n第四行\n第五行\n第六行\n第七行\n第八行\n第九行：结尾。".to_owned(),
             check_b: true,
+            switch_b: true,
             ..Self::default()
         }
     }
@@ -118,6 +125,14 @@ impl Application for Demo {
                         _ => {}
                     }
                     self.check_event = Some(format!("{name} → {value}"));
+                }
+                AppEvent::SwitchChanged { name, value } => {
+                    match name.as_str() {
+                        "switch-a" => self.switch_a = *value,
+                        "switch-b" => self.switch_b = *value,
+                        _ => {}
+                    }
+                    self.switch_event = Some(format!("{name} → {value}"));
                 }
                 AppEvent::RegionClicked(name) if name == "text_wrap" => {
                     self.h_scroll_text = !self.h_scroll_text
@@ -366,6 +381,24 @@ impl Application for Demo {
                 row.label("B（初始选中）", theme.label());
                 row.label(
                     self.check_event.as_deref().map_or_else(
+                        || "最近改变：—".to_owned(),
+                        |event| format!("最近改变：{event}"),
+                    ),
+                    theme.muted(),
+                );
+            });
+            ui.row(StackStyle::gap(12.0), |row| {
+                row.label("开关：", theme.muted());
+                let mut style = theme.switch();
+                style.value = self.switch_a;
+                row.switch("switch-a", style);
+                row.label("关", theme.label());
+                let mut style = theme.switch();
+                style.value = self.switch_b;
+                row.switch("switch-b", style);
+                row.label("开", theme.label());
+                row.label(
+                    self.switch_event.as_deref().map_or_else(
                         || "最近改变：—".to_owned(),
                         |event| format!("最近改变：{event}"),
                     ),

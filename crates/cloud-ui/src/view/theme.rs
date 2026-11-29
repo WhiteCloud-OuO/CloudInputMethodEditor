@@ -7,7 +7,7 @@ use cloudime_render::{Color, FontSlot};
 
 use super::{
     ButtonStyle, CheckBoxStyle, IconButtonStyle, LabelStyle, ListBoxStyle, PanelStyle,
-    RadioButtonStyle, ScrollablePageStyle, TextEditStyle, TitleBarStyle,
+    RadioButtonStyle, ScrollablePageStyle, SwitchStyle, TextEditStyle, TitleBarStyle,
 };
 
 /// 独立应用的颜色与尺寸。
@@ -165,6 +165,18 @@ impl Theme {
             check_thickness: 1.0,
             size: 18.0,
             radius: 8.0,
+        }
+    }
+
+    /// 开关（value 由调用方填）。
+    pub fn switch(&self) -> SwitchStyle {
+        SwitchStyle {
+            value: false,
+            fore_color: self.accent,
+            back_color: self.surface_alt,
+            thumb_color: self.accent_text,
+            width: 45.0,
+            height: 18.0,
         }
     }
 

@@ -75,6 +75,6 @@ pub use script_window::{ScriptWindowEvents, ScriptWindows};
 pub use view::{
     ButtonStyle, CLOSE_ACTION, CheckBoxStyle, IconButtonStyle, LabelStyle, ListBoxState,
     ListBoxStyle, ListItem, MAXIMIZE_ACTION, MINIMIZE_ACTION, PanelStyle, RadioButtonStyle,
-    ScrollablePageMetrics, ScrollablePageState, ScrollablePageStyle, StackStyle, TextEditStyle,
-    TextListState, Theme, TitleBarIcons, TitleBarStyle, View,
+    ScrollablePageMetrics, ScrollablePageState, ScrollablePageStyle, StackStyle, SwitchStyle,
+    TextEditStyle, TextListState, Theme, TitleBarIcons, TitleBarStyle, View,
 };
