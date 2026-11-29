@@ -15,6 +15,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::thread::LocalKey;
 use std::time::{Duration, Instant};
 
 use cloud_ui_core::{
@@ -192,11 +193,11 @@ const SQUIRCLE_EXPONENT: f32 = 4.0;
 /// 每个圆角采样的段数；18 物理像素下每段不到半个像素。
 const SQUIRCLE_SEGMENTS: usize = 12;
 
-/// 单选按钮填充圆的动画时长。
-const RADIO_ANIMATION: Duration = Duration::from_millis(80);
+/// 填充类动画（单选按钮的填充圆、复选框的填充块）的时长。
+const FILL_ANIMATION: Duration = Duration::from_millis(80);
 
-/// 一个单选按钮的填充圆动画：`from` → `to`，0 = 空、1 = 满。
-struct RadioAnimation {
+/// 一个填充动画：`from` → `to`，0 = 空、1 = 满。
+struct FillAnimation {
     value: bool,
     from: f32,
     to: f32,
@@ -205,18 +206,32 @@ struct RadioAnimation {
 }
 
 thread_local! {
-    static RADIO_ANIMATIONS: RefCell<HashMap<String, RadioAnimation>> = RefCell::new(HashMap::new());
-    static RADIO_ANIMATING: Cell<bool> = const { Cell::new(false) };
+    static RADIO_ANIMATIONS: RefCell<HashMap<String, FillAnimation>> = RefCell::new(HashMap::new());
+    static CHECK_ANIMATIONS: RefCell<HashMap<String, FillAnimation>> = RefCell::new(HashMap::new());
+    static FILL_ANIMATING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// 算这个 radio 这一帧的填充进度（0–1），并推进 / 结束动画。
 fn radio_progress(name: &str, value: bool) -> f32 {
-    RADIO_ANIMATIONS.with(|animations| {
+    fill_progress(&RADIO_ANIMATIONS, name, value)
+}
+
+/// 算这个复选框这一帧的填充进度（0–1），并推进 / 结束动画。
+fn check_progress(name: &str, value: bool) -> f32 {
+    fill_progress(&CHECK_ANIMATIONS, name, value)
+}
+
+fn fill_progress(
+    map: &'static LocalKey<RefCell<HashMap<String, FillAnimation>>>,
+    name: &str,
+    value: bool,
+) -> f32 {
+    map.with(|animations| {
         let mut animations = animations.borrow_mut();
         let now = Instant::now();
         let animation = animations
             .entry(name.to_owned())
-            .or_insert_with(|| RadioAnimation {
+            .or_insert_with(|| FillAnimation {
                 value,
                 from: if value { 1.0 } else { 0.0 },
                 to: if value { 1.0 } else { 0.0 },
@@ -225,29 +240,29 @@ fn radio_progress(name: &str, value: bool) -> f32 {
             });
         if animation.value != value {
             animation.value = value;
-            animation.from = radio_current(animation, now);
+            animation.from = fill_current(animation, now);
             animation.to = if value { 1.0 } else { 0.0 };
             animation.started = now;
             animation.running = true;
         }
-        let progress = radio_current(animation, now);
+        let progress = fill_current(animation, now);
         if animation.running {
             if progress == animation.to {
                 animation.running = false;
             } else {
-                RADIO_ANIMATING.with(|flag| flag.set(true));
+                FILL_ANIMATING.with(|flag| flag.set(true));
             }
         }
         progress
     })
 }
 
-fn radio_current(animation: &RadioAnimation, now: Instant) -> f32 {
+fn fill_current(animation: &FillAnimation, now: Instant) -> f32 {
     if !animation.running {
         return animation.to;
     }
     let elapsed = now.duration_since(animation.started).as_secs_f32();
-    let t = (elapsed / RADIO_ANIMATION.as_secs_f32()).min(1.0);
+    let t = (elapsed / FILL_ANIMATION.as_secs_f32()).min(1.0);
     if t >= 1.0 {
         return animation.to;
     }
@@ -314,6 +329,7 @@ enum Widget {
     CheckBox {
         name: String,
         style: CheckBoxStyle,
+        progress: f32,
     },
     Panel {
         style: PanelStyle,
@@ -405,7 +421,7 @@ impl View {
         root.width = SizeSpec::Fixed(width.max(1.0));
         root.height = SizeSpec::Fixed(height.max(1.0));
         let tree = PageTree::new(root);
-        RADIO_ANIMATING.with(|flag| flag.set(false));
+        FILL_ANIMATING.with(|flag| flag.set(false));
         Self {
             tree,
             widgets: HashMap::new(),
@@ -662,6 +678,8 @@ impl View {
     /// 一个复选框；`name` 会出现在 `AppEvent::RegionClicked` /
     /// [`AppEvent::CheckBoxChanged`](crate::AppEvent::CheckBoxChanged) 里。
     pub fn check_box(&mut self, name: impl Into<String>, style: CheckBoxStyle) -> NodeId {
+        let name = name.into();
+        let progress = check_progress(&name, style.value);
         let mut node = Node::new(NodeKind::Control);
         let size = style.size / self.scale;
         node.width = SizeSpec::Fixed(size);
@@ -669,8 +687,9 @@ impl View {
         self.push(
             node,
             Widget::CheckBox {
-                name: name.into(),
+                name,
                 style,
+                progress,
             },
         )
     }
@@ -739,7 +758,7 @@ impl View {
             );
         }
         self.pages = pages;
-        document.animating = RADIO_ANIMATING.with(Cell::get);
+        document.animating = FILL_ANIMATING.with(Cell::get);
         document
     }
 
@@ -891,7 +910,11 @@ impl View {
                 *progress,
                 self.scale,
             ),
-            Some(Widget::CheckBox { name, style }) => add_check_box(
+            Some(Widget::CheckBox {
+                name,
+                style,
+                progress,
+            }) => add_check_box(
                 target.elements,
                 regions,
                 local,
@@ -899,6 +922,7 @@ impl View {
                 clip,
                 name,
                 style,
+                *progress,
                 self.scale,
             ),
             Some(Widget::ListBox {
@@ -1296,12 +1320,14 @@ fn add_check_box(
     clip: Option<Rect>,
     name: &str,
     style: &CheckBoxStyle,
+    progress: f32,
     scale: f32,
 ) {
     // `style.size` / `radius` 是物理像素；这里换成点，边框固定 1 物理像素。
     let size = (style.size / scale).max(6.0 / scale);
     let radius = (style.radius / scale).clamp(0.0, size * 0.5);
     let border = (1.0 / scale).min(size * 0.5);
+    let progress = progress.clamp(0.0, 1.0);
     let (x, y) = (rect.x, rect.y);
 
     let outer = squircle_path(x, y, size, size, radius);
@@ -1310,15 +1336,14 @@ fn add_check_box(
         color: style.fore_color,
     });
 
-    if style.value {
-        // 边框与填充同色。选中时整块只画一次 fore_color：先铺 back_color、
-        // 再用同形路径盖 fill 会让两条抗锯齿边在交界处混出一圈暗缝。
+    if style.value && progress >= 1.0 {
+        // 动画完成：整块只画一次 fore_color，避免内圈 / 填充交界处的抗锯齿暗缝。
         elements.push(Element::Path {
             commands: check_mark_path(x, y, size, style.check_thickness / scale),
             color: style.check_color,
         });
     } else {
-        // 未选中时用区域底色盖出 1 物理像素的边框。
+        // 未选中（或动画中）先铺区域底色，再用一块从中心长出来的填充盖上去。
         let inner = squircle_path(
             x + border,
             y + border,
@@ -1330,6 +1355,25 @@ fn add_check_box(
             commands: inner,
             color: style.back_color,
         });
+
+        if progress > 0.0 {
+            let fill_size = size * progress;
+            let fill = squircle_path(
+                x + (size - fill_size) * 0.5,
+                y + (size - fill_size) * 0.5,
+                fill_size,
+                fill_size,
+                radius * progress,
+            );
+            elements.push(Element::Path {
+                commands: fill,
+                color: fade(style.fore_color, progress),
+            });
+            elements.push(Element::Path {
+                commands: check_mark_path(x, y, size, style.check_thickness / scale),
+                color: fade(style.check_color, progress),
+            });
+        }
     }
 
     let shape = shift_shape(
@@ -1350,6 +1394,12 @@ fn add_check_box(
         ));
         regions.push(region);
     }
+}
+
+/// 按进度淡化颜色（保留原 alpha）。
+fn fade(color: Color, progress: f32) -> Color {
+    let alpha = (color.a as f32 * progress.clamp(0.0, 1.0)).round() as u8;
+    Color::rgba(color.r, color.g, color.b, alpha)
 }
 
 /// 连续曲率的圆角矩形：四角是超椭圆象限，在切点处曲率为 0，与直边平滑相接。
@@ -2041,6 +2091,82 @@ mod tests {
         assert_eq!(
             document.regions[1].handlers,
             [("check_box_value".to_owned(), "true".to_owned())]
+        );
+    }
+
+    #[test]
+    fn check_box_animates_the_fill_between_false_and_true() {
+        let mut view = View::new(80.0, 60.0);
+        view.set_dpi(96);
+        view.check_box("check-anim", CheckBoxStyle::default());
+        let idle = view.build(measure);
+        assert!(!idle.animating, "未选中不跑动画");
+
+        let mut view = View::new(80.0, 60.0);
+        view.set_dpi(96);
+        view.check_box(
+            "check-anim",
+            CheckBoxStyle {
+                value: true,
+                ..CheckBoxStyle::default()
+            },
+        );
+        let start = view.build(measure);
+        assert!(start.animating, "false → true 已开始，80ms 内还要重绘");
+        assert!(
+            !start.elements.iter().any(|element| matches!(
+                element,
+                Element::Path {
+                    color,
+                    ..
+                } if *color == Color::rgb(255, 255, 255)
+            )),
+            "动画刚开始时对勾还没出现"
+        );
+
+        std::thread::sleep(Duration::from_millis(120));
+        let mut view = View::new(80.0, 60.0);
+        view.set_dpi(96);
+        view.check_box(
+            "check-anim",
+            CheckBoxStyle {
+                value: true,
+                ..CheckBoxStyle::default()
+            },
+        );
+        let done = view.build(measure);
+        assert!(!done.animating, "80ms 后动画结束");
+        assert!(
+            done.elements.iter().any(|element| matches!(
+                element,
+                Element::Path {
+                    color,
+                    ..
+                } if *color == Color::rgb(255, 255, 255)
+            )),
+            "动画结束后对勾完全显示"
+        );
+
+        // true → false：又开始一段收缩，完成后只剩外框和内圈。
+        let mut view = View::new(80.0, 60.0);
+        view.set_dpi(96);
+        view.check_box("check-anim", CheckBoxStyle::default());
+        let shrinking = view.build(measure);
+        assert!(shrinking.animating, "true → false 已开始");
+        std::thread::sleep(Duration::from_millis(120));
+        let mut view = View::new(80.0, 60.0);
+        view.set_dpi(96);
+        view.check_box("check-anim", CheckBoxStyle::default());
+        let empty = view.build(measure);
+        assert!(!empty.animating, "收缩也应在 80ms 内结束");
+        assert_eq!(
+            empty
+                .elements
+                .iter()
+                .filter(|element| matches!(element, Element::Path { .. }))
+                .count(),
+            2,
+            "收缩完成只剩外框和内圈"
         );
     }
 
