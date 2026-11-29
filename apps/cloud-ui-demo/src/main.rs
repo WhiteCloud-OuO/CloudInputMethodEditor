@@ -55,6 +55,12 @@ struct Demo {
     radio_event: Option<String>,
     /// 第二组最近一次状态改变。
     radio_event2: Option<String>,
+    /// 第一个复选框是否选中。
+    check_a: bool,
+    /// 第二个复选框是否选中（初始选中）。
+    check_b: bool,
+    /// 最近一次复选框状态改变。
+    check_event: Option<String>,
 }
 
 impl Demo {
@@ -62,6 +68,7 @@ impl Demo {
     fn new() -> Self {
         Self {
             notes: "第一行：普通内容\n第二行：这是一段特别特别长的文本，用来验证多行编辑框底部的水平滚动条；拖动或滚轮都能滚动。\n第三行\n第四行\n第五行\n第六行\n第七行\n第八行\n第九行：结尾。".to_owned(),
+            check_b: true,
             ..Self::default()
         }
     }
@@ -103,6 +110,14 @@ impl Application for Demo {
                         self.radio_choice2 = index;
                         self.radio_event2 = Some(format!("{name} → 选中"));
                     }
+                }
+                AppEvent::CheckBoxChanged { name, value } => {
+                    match name.as_str() {
+                        "check-a" => self.check_a = *value,
+                        "check-b" => self.check_b = *value,
+                        _ => {}
+                    }
+                    self.check_event = Some(format!("{name} → {value}"));
                 }
                 AppEvent::RegionClicked(name) if name == "text_wrap" => {
                     self.h_scroll_text = !self.h_scroll_text
@@ -333,6 +348,24 @@ impl Application for Demo {
                 row.label(format!("true 序号：{selected}"), theme.muted());
                 row.label(
                     self.radio_event2.as_deref().map_or_else(
+                        || "最近改变：—".to_owned(),
+                        |event| format!("最近改变：{event}"),
+                    ),
+                    theme.muted(),
+                );
+            });
+            ui.row(StackStyle::gap(12.0), |row| {
+                row.label("复选框：", theme.muted());
+                let mut style = theme.check_box();
+                style.value = self.check_a;
+                row.check_box("check-a", style);
+                row.label("A", theme.label());
+                let mut style = theme.check_box();
+                style.value = self.check_b;
+                row.check_box("check-b", style);
+                row.label("B（初始选中）", theme.label());
+                row.label(
+                    self.check_event.as_deref().map_or_else(
                         || "最近改变：—".to_owned(),
                         |event| format!("最近改变：{event}"),
                     ),

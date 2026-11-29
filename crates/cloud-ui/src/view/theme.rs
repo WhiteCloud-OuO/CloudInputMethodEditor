@@ -6,8 +6,8 @@
 use cloudime_render::{Color, FontSlot};
 
 use super::{
-    ButtonStyle, IconButtonStyle, LabelStyle, ListBoxStyle, PanelStyle, RadioButtonStyle,
-    ScrollablePageStyle, TextEditStyle, TitleBarStyle,
+    ButtonStyle, CheckBoxStyle, IconButtonStyle, LabelStyle, ListBoxStyle, PanelStyle,
+    RadioButtonStyle, ScrollablePageStyle, TextEditStyle, TitleBarStyle,
 };
 
 /// 独立应用的颜色与尺寸。
@@ -152,6 +152,18 @@ impl Theme {
             fore_color: self.accent,
             back_color: self.surface_alt,
             diameter: 18.0,
+        }
+    }
+
+    /// 复选框（value 由调用方填）。
+    pub fn check_box(&self) -> CheckBoxStyle {
+        CheckBoxStyle {
+            value: false,
+            fore_color: self.accent,
+            back_color: self.surface_alt,
+            check_color: self.accent_text,
+            size: 18.0,
+            radius: 3.0,
         }
     }
 

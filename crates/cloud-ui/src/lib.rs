@@ -73,8 +73,8 @@ pub use render_settings::RenderSettings;
 pub use script_window::{ScriptWindowEvents, ScriptWindows};
 #[cfg(windows)]
 pub use view::{
-    ButtonStyle, CLOSE_ACTION, IconButtonStyle, LabelStyle, ListBoxState, ListBoxStyle, ListItem,
-    MAXIMIZE_ACTION, MINIMIZE_ACTION, PanelStyle, RadioButtonStyle, ScrollablePageMetrics,
-    ScrollablePageState, ScrollablePageStyle, StackStyle, TextEditStyle, TextListState, Theme,
-    TitleBarIcons, TitleBarStyle, View,
+    ButtonStyle, CLOSE_ACTION, CheckBoxStyle, IconButtonStyle, LabelStyle, ListBoxState,
+    ListBoxStyle, ListItem, MAXIMIZE_ACTION, MINIMIZE_ACTION, PanelStyle, RadioButtonStyle,
+    ScrollablePageMetrics, ScrollablePageState, ScrollablePageStyle, StackStyle, TextEditStyle,
+    TextListState, Theme, TitleBarIcons, TitleBarStyle, View,
 };

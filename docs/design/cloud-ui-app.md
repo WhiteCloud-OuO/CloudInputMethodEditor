@@ -78,7 +78,7 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
     `scrollable_page` 额外带固定视口、裁剪与滚动条；
   - **子页面容器**：`list_box`（`NodeKind::ListBox`，已实现）；`SubpageContainer` 预留给通用子页面，后续实现。
 - 布局分组：`column` / `row` 用 `Stem`，只负责结构与布局，不算上面两类容器；
-- 控件：`label`、`button`、`radio_button`、`spacer`、`text_edit`、`text_box`、`text_list`，外加整窗 `background`；
+- 控件：`label`、`button`、`radio_button`、`check_box`、`spacer`、`text_edit`、`text_box`、`text_list`，外加整窗 `background`；
 - 布局：`cloud_ui_core` 的 measure-arrange，文字尺寸由 `Painter::measure_text` 提供；
 - 输出：`View::build(measure)` 生成 `Document`，按钮 / 列表行同时写入 `Document.regions`；
 - 事件：`Context::measure_text` 给 view 用，`AppEvent::RegionClicked(name)` 让应用知道
@@ -106,6 +106,20 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 - `View::radio_group_set_value(group, index) -> bool` 把这个 group 里 `index` 的按钮设为 `true`、同组其他设为 `false`；
   状态变化时触发 80ms 动画。找不到 group / index 返回 `false`。
 
+## check_box（复选框）
+
+`View::check_box(name, CheckBoxStyle)` 是叶子控件（`NodeKind::Control`，尺寸固定为 `size`）：
+
+- 属性：`value`（是否选中）、`fore_color`（边框 / 填充色）、`back_color`（圆角矩形区域底色）、
+  `check_color`（对勾色）、`size`（边框边长，缺省 18 **物理像素**）、`radius`（圆角半径，缺省 3 **物理像素**）；
+- 形状：外圈连续曲率圆角矩形用 `fore_color` 画边框，内圈同形 `back_color` 抠出区域，边框粗细固定
+  1 **物理像素**；圆角不是圆弧，而是超椭圆象限（指数 4），在切点处曲率为 0，与直边平滑相接；
+- `value == true` 时再叠一块铺满内圈的 `fore_color` 填充，并画一个由两条互相垂直、端点相接的直线
+  构成的对勾（后一段略长），线宽 2 物理像素；`value == false` 时只保留边框；
+- 鼠标**按下**就派 `AppEvent::RegionClicked(name)` 和 `AppEvent::CheckBoxChanged { name, value }`，
+  `value` 是取反后的新值；
+- 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`。
+
 ## 主题
 
 `view::Theme` 是一套独立应用的颜色 / 字号 / 圆角，不读 IME 的 `ThemeFile`：
@@ -113,7 +127,7 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 - 颜色：`background` / `surface` / `surface_alt` / `border` / `text` / `muted` / `accent` / `accent_text`；
 - 尺寸：`radius` / `font_size` / `title_size` / `muted_size` / `button_height` / `row_height`；
 - `Theme::dark()` / `Theme::light()` 两套缺省值，`Default` 是深色；
-- 派生样式：`title()` / `label()` / `muted()` / `button()` / `radio_button()` / `panel()` / `list_box(height)` /
+- 派生样式：`title()` / `label()` / `muted()` / `button()` / `radio_button()` / `check_box()` / `panel()` / `list_box(height)` /
   `text_list()` / `text_edit()` / `text_box(height)` / `scrollable_page(height)`。
   换主题 = 换一本 `Theme` 再重建一帧，控件样式跟着走。
 

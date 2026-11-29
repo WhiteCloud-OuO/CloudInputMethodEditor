@@ -22,8 +22,8 @@ use cloud_ui_core::{
     NodeKind, PageTree, Rect, Size, SizeSpec, layout,
 };
 use cloudime_render::{
-    Color, Document, Element, FontSlot, HitShape, ListBox, Region, ScrollAxis, ScrollHandle,
-    ScrollTarget, WindowGlyph,
+    Color, Document, Element, FontSlot, HitShape, ListBox, PathCommand, Region, ScrollAxis,
+    ScrollHandle, ScrollTarget, WindowGlyph,
 };
 
 mod list_box;
@@ -145,6 +145,52 @@ impl Default for RadioButtonStyle {
     }
 }
 
+/// 复选框样式：一个连续曲率圆角矩形的可点击控件。
+///
+/// 边框、圆角半径、对勾线宽都按**物理像素**解释，`View::set_dpi` 负责换算成点。
+#[derive(Debug, Clone)]
+pub struct CheckBoxStyle {
+    /// 当前是否选中；`true` 时画填充与对勾，`false` 时只留边框。
+    pub value: bool,
+
+    /// 边框与填充色。
+    pub fore_color: Color,
+
+    /// 圆角矩形区域的底色。
+    pub back_color: Color,
+
+    /// 对勾颜色。
+    pub check_color: Color,
+
+    /// 边框边长（物理像素），缺省 18。
+    pub size: f32,
+
+    /// 圆角半径（物理像素），缺省 3；采用连续曲率的超椭圆圆角。
+    pub radius: f32,
+}
+
+impl Default for CheckBoxStyle {
+    fn default() -> Self {
+        Self {
+            value: false,
+            fore_color: Color::rgb(48, 108, 220),
+            back_color: Color::rgb(32, 32, 40),
+            check_color: Color::rgb(255, 255, 255),
+            size: 18.0,
+            radius: 3.0,
+        }
+    }
+}
+
+/// 复选框对勾的线宽（物理像素）。
+const CHECK_MARK_THICKNESS: f32 = 2.0;
+
+/// 连续曲率圆角的超椭圆指数：大于 2 时圆角在切点处曲率为 0，与直边平滑相接。
+const SQUIRCLE_EXPONENT: f32 = 4.0;
+
+/// 每个圆角采样的段数；18 物理像素下每段不到半个像素。
+const SQUIRCLE_SEGMENTS: usize = 12;
+
 /// 单选按钮填充圆的动画时长。
 const RADIO_ANIMATION: Duration = Duration::from_millis(80);
 
@@ -263,6 +309,10 @@ enum Widget {
         name: String,
         style: RadioButtonStyle,
         progress: f32,
+    },
+    CheckBox {
+        name: String,
+        style: CheckBoxStyle,
     },
     Panel {
         style: PanelStyle,
@@ -608,6 +658,22 @@ impl View {
             .unwrap_or(-1)
     }
 
+    /// 一个复选框；`name` 会出现在 `AppEvent::RegionClicked` /
+    /// [`AppEvent::CheckBoxChanged`](crate::AppEvent::CheckBoxChanged) 里。
+    pub fn check_box(&mut self, name: impl Into<String>, style: CheckBoxStyle) -> NodeId {
+        let mut node = Node::new(NodeKind::Control);
+        let size = style.size / self.scale;
+        node.width = SizeSpec::Fixed(size);
+        node.height = SizeSpec::Fixed(size);
+        self.push(
+            node,
+            Widget::CheckBox {
+                name: name.into(),
+                style,
+            },
+        )
+    }
+
     /// 固定尺寸的空位。
     pub fn spacer(&mut self, width: f32, height: f32) -> NodeId {
         let mut node = Node::new(NodeKind::Control);
@@ -824,6 +890,16 @@ impl View {
                 *progress,
                 self.scale,
             ),
+            Some(Widget::CheckBox { name, style }) => add_check_box(
+                target.elements,
+                regions,
+                local,
+                drawn,
+                clip,
+                name,
+                style,
+                self.scale,
+            ),
             Some(Widget::ListBox {
                 name,
                 items,
@@ -1038,6 +1114,13 @@ where
                     size.min(constraints.max_height),
                 )
             }
+            Widget::CheckBox { style, .. } => {
+                let size = style.size / self.scale;
+                Size::new(
+                    size.min(constraints.max_width),
+                    size.min(constraints.max_height),
+                )
+            }
             Widget::ListBox { style, .. } => list_box::measure(style, constraints),
             Widget::TextList {
                 items,
@@ -1201,6 +1284,224 @@ fn add_radio_button(
         ));
         regions.push(region);
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_check_box(
+    elements: &mut Vec<Element>,
+    regions: &mut Vec<Region>,
+    rect: Rect,
+    drawn: (f32, f32),
+    clip: Option<Rect>,
+    name: &str,
+    style: &CheckBoxStyle,
+    scale: f32,
+) {
+    // `style.size` / `radius` 是物理像素；这里换成点，边框固定 1 物理像素。
+    let size = (style.size / scale).max(6.0 / scale);
+    let radius = (style.radius / scale).clamp(0.0, size * 0.5);
+    let border = (1.0 / scale).min(size * 0.5);
+    let (x, y) = (rect.x, rect.y);
+
+    let outer = squircle_path(x, y, size, size, radius);
+    elements.push(Element::Path {
+        commands: outer,
+        color: style.fore_color,
+    });
+
+    // 内圈用区域底色盖出边框；填充与内圈同形，选中时整块变成 fore_color。
+    let inner = squircle_path(
+        x + border,
+        y + border,
+        size - border * 2.0,
+        size - border * 2.0,
+        (radius - border).max(0.0),
+    );
+    elements.push(Element::Path {
+        commands: inner.clone(),
+        color: style.back_color,
+    });
+
+    if style.value {
+        elements.push(Element::Path {
+            commands: inner,
+            color: style.fore_color,
+        });
+        elements.push(Element::Path {
+            commands: check_mark_path(x, y, size, CHECK_MARK_THICKNESS / scale),
+            color: style.check_color,
+        });
+    }
+
+    let shape = shift_shape(
+        HitShape::RoundRect {
+            x,
+            y,
+            width: size,
+            height: size,
+            radius,
+        },
+        drawn,
+    );
+    if let Some(shape) = clip_shape(shape, clip) {
+        let mut region = Region::new(name, shape, false);
+        region.handlers.push((
+            "check_box_value".to_owned(),
+            if style.value { "true" } else { "false" }.to_owned(),
+        ));
+        regions.push(region);
+    }
+}
+
+/// 连续曲率的圆角矩形：四角是超椭圆象限，在切点处曲率为 0，与直边平滑相接。
+fn squircle_path(x: f32, y: f32, width: f32, height: f32, radius: f32) -> Vec<PathCommand> {
+    let radius = radius.clamp(0.0, width.min(height) * 0.5);
+    let mut commands = Vec::with_capacity(SQUIRCLE_SEGMENTS * 4 + 6);
+    if radius <= 0.0 {
+        commands.push(PathCommand::MoveTo(x, y));
+        commands.push(PathCommand::LineTo(x + width, y));
+        commands.push(PathCommand::LineTo(x + width, y + height));
+        commands.push(PathCommand::LineTo(x, y + height));
+        commands.push(PathCommand::Close);
+        return commands;
+    }
+
+    let half_pi = std::f32::consts::FRAC_PI_2;
+    commands.push(PathCommand::MoveTo(x + radius, y));
+    commands.push(PathCommand::LineTo(x + width - radius, y));
+    push_squircle_corner(
+        &mut commands,
+        (x + width - radius, y + radius),
+        1.0,
+        -1.0,
+        radius,
+        0.0,
+        half_pi,
+    );
+    commands.push(PathCommand::LineTo(x + width, y + height - radius));
+    push_squircle_corner(
+        &mut commands,
+        (x + width - radius, y + height - radius),
+        1.0,
+        1.0,
+        radius,
+        half_pi,
+        0.0,
+    );
+    commands.push(PathCommand::LineTo(x + radius, y + height));
+    push_squircle_corner(
+        &mut commands,
+        (x + radius, y + height - radius),
+        -1.0,
+        1.0,
+        radius,
+        0.0,
+        half_pi,
+    );
+    commands.push(PathCommand::LineTo(x, y + radius));
+    push_squircle_corner(
+        &mut commands,
+        (x + radius, y + radius),
+        -1.0,
+        -1.0,
+        radius,
+        half_pi,
+        0.0,
+    );
+    commands.push(PathCommand::Close);
+    commands
+}
+
+/// 追加一个角的超椭圆象限；`(sx, sy)` 是从圆心指向角点的方向。
+#[allow(clippy::too_many_arguments)]
+fn push_squircle_corner(
+    commands: &mut Vec<PathCommand>,
+    center: (f32, f32),
+    sx: f32,
+    sy: f32,
+    radius: f32,
+    from: f32,
+    to: f32,
+) {
+    for step in 1..=SQUIRCLE_SEGMENTS {
+        let t = from + (to - from) * step as f32 / SQUIRCLE_SEGMENTS as f32;
+        let u = t.sin().max(0.0).powf(2.0 / SQUIRCLE_EXPONENT);
+        let v = t.cos().max(0.0).powf(2.0 / SQUIRCLE_EXPONENT);
+        commands.push(PathCommand::LineTo(
+            center.0 + sx * radius * u,
+            center.1 + sy * radius * v,
+        ));
+    }
+}
+
+/// 对勾：两段互相垂直、端点相接的折线，后一段略长；按给定线宽描成一条闭合路径。
+fn check_mark_path(x: f32, y: f32, size: f32, thickness: f32) -> Vec<PathCommand> {
+    let points = [
+        (x + size * 0.28, y + size * 0.44),
+        (x + size * 0.46, y + size * 0.62),
+        (x + size * 0.72, y + size * 0.36),
+    ];
+    stroke_polyline(&points, thickness)
+}
+
+/// 一条两段折线的描边轮廓（斜接，带平头端点）。
+fn stroke_polyline(points: &[(f32, f32)], thickness: f32) -> Vec<PathCommand> {
+    let (p0, p1, p2) = (points[0], points[1], points[2]);
+    let half = (thickness * 0.5).max(0.0);
+    let d01 = unit_vector(p0, p1);
+    let d12 = unit_vector(p1, p2);
+    let n01 = (-d01.1, d01.0);
+    let n12 = (-d12.1, d12.0);
+    let offset = |p: (f32, f32), n: (f32, f32), sign: f32| {
+        (p.0 + n.0 * half * sign, p.1 + n.1 * half * sign)
+    };
+
+    let start_plus = offset(p0, n01, 1.0);
+    let start_minus = offset(p0, n01, -1.0);
+    let joint_plus = offset(p1, n01, 1.0);
+    let joint_minus = offset(p1, n01, -1.0);
+    let end_plus = offset(p2, n12, 1.0);
+    let end_minus = offset(p2, n12, -1.0);
+    let next_plus = offset(p1, n12, 1.0);
+    let next_minus = offset(p1, n12, -1.0);
+
+    let miter_plus = line_intersection(start_plus, d01, next_plus, d12).unwrap_or(joint_plus);
+    let miter_minus = line_intersection(start_minus, d01, next_minus, d12).unwrap_or(joint_minus);
+
+    vec![
+        PathCommand::MoveTo(start_plus.0, start_plus.1),
+        PathCommand::LineTo(miter_plus.0, miter_plus.1),
+        PathCommand::LineTo(end_plus.0, end_plus.1),
+        PathCommand::LineTo(end_minus.0, end_minus.1),
+        PathCommand::LineTo(miter_minus.0, miter_minus.1),
+        PathCommand::LineTo(start_minus.0, start_minus.1),
+        PathCommand::Close,
+    ]
+}
+
+fn unit_vector(from: (f32, f32), to: (f32, f32)) -> (f32, f32) {
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let length = (dx * dx + dy * dy).sqrt();
+    if length <= f32::EPSILON {
+        (1.0, 0.0)
+    } else {
+        (dx / length, dy / length)
+    }
+}
+
+/// 两条无限直线的交点；平行时返回 `None`。
+fn line_intersection(
+    a: (f32, f32),
+    da: (f32, f32),
+    b: (f32, f32),
+    db: (f32, f32),
+) -> Option<(f32, f32)> {
+    let denominator = da.0 * db.1 - da.1 * db.0;
+    if denominator.abs() <= f32::EPSILON {
+        return None;
+    }
+    let t = ((b.0 - a.0) * db.1 - (b.1 - a.1) * db.0) / denominator;
+    Some((a.0 + da.0 * t, a.1 + da.1 * t))
 }
 
 /// 把局部命中形状平移到文档坐标、按可见区域裁剪后写进 regions。
@@ -1652,6 +1953,92 @@ mod tests {
                 ..RadioButtonStyle::default()
             },
         );
+    }
+
+    #[test]
+    fn check_box_draws_fill_and_mark_only_when_selected() {
+        let mut view = View::new(80.0, 60.0);
+        view.set_dpi(96);
+        view.column(StackStyle::gap(8.0), |ui| {
+            ui.check_box("off", CheckBoxStyle::default());
+            ui.check_box(
+                "on",
+                CheckBoxStyle {
+                    value: true,
+                    ..CheckBoxStyle::default()
+                },
+            );
+        });
+        let document = view.build(measure);
+        let paths: Vec<&Element> = document
+            .elements
+            .iter()
+            .filter(|element| matches!(element, Element::Path { .. }))
+            .collect();
+        assert_eq!(paths.len(), 6, "未选中各 2 条路径，选中再加填充与对勾");
+        assert_eq!(document.regions.len(), 2);
+        assert_eq!(
+            document.regions[0].handlers,
+            [("check_box_value".to_owned(), "false".to_owned())]
+        );
+        assert_eq!(
+            document.regions[1].handlers,
+            [("check_box_value".to_owned(), "true".to_owned())]
+        );
+    }
+
+    #[test]
+    fn check_box_keeps_physical_size_and_border_at_higher_dpi() {
+        let mut view = View::new(80.0, 60.0);
+        view.set_dpi(144);
+        view.check_box("box", CheckBoxStyle::default());
+        let document = view.build(measure);
+
+        let mut paths = document
+            .elements
+            .iter()
+            .filter_map(|element| {
+                let Element::Path { commands, .. } = element else {
+                    return None;
+                };
+                let bounds = commands.iter().fold(
+                    (f32::MAX, f32::MAX, f32::MIN, f32::MIN),
+                    |(min_x, min_y, max_x, max_y), command| match command {
+                        PathCommand::MoveTo(x, y) | PathCommand::LineTo(x, y) => {
+                            (min_x.min(*x), min_y.min(*y), max_x.max(*x), max_y.max(*y))
+                        }
+                        PathCommand::QuadTo(_, _, x, y)
+                        | PathCommand::CubicTo(_, _, _, _, x, y) => {
+                            (min_x.min(*x), min_y.min(*y), max_x.max(*x), max_y.max(*y))
+                        }
+                        PathCommand::Close => (min_x, min_y, max_x, max_y),
+                    },
+                );
+                Some(bounds)
+            })
+            .collect::<Vec<_>>();
+        paths.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let [outer, inner] = paths.as_slice() else {
+            panic!("未选中应只有外框和内圈两条路径");
+        };
+        assert!(
+            (outer.2 - outer.0 - 12.0).abs() < 0.01,
+            "18 物理像素 = 12 点"
+        );
+        assert!(
+            (inner.0 - outer.0 - 2.0 / 3.0).abs() < 0.01,
+            "边框 1 物理像素"
+        );
+        assert!((outer.2 - inner.2 - 2.0 / 3.0).abs() < 0.01);
+        let Some(Region {
+            shape: HitShape::RoundRect { width, radius, .. },
+            ..
+        }) = document.regions.first()
+        else {
+            panic!("命中区域应是圆角矩形");
+        };
+        assert!((*width - 12.0).abs() < 0.01);
+        assert!((*radius - 2.0).abs() < 0.01, "3 物理像素 = 2 点");
     }
 
     /// 面板里的元素先画背景，再画子项。

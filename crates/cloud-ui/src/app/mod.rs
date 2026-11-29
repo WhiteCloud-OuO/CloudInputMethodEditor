@@ -203,6 +203,9 @@ pub enum AppEvent {
         value: bool,
     },
 
+    /// 复选框被点击；`value` 是点击后的新值（在原来状态上取反）。
+    CheckBoxChanged { name: String, value: bool },
+
     /// 左键双击某个区域；`name` 与 [`RegionClicked`](Self::RegionClicked) 相同
     /// （文本列表的可见行是 `名字#原下标`）。
     RegionDoubleClicked(String),
@@ -1730,6 +1733,22 @@ unsafe extern "system" fn wndproc(
                                 Some((name.clone(), group, value))
                             })
                     });
+                    // 复选框同样「按下即切换」：派 RegionClicked + CheckBoxChanged。
+                    let check_box = hit.as_ref().and_then(|name| {
+                        window
+                            .regions
+                            .iter()
+                            .rev()
+                            .find(|region| region.name == *name)
+                            .and_then(|region| {
+                                let value = region
+                                    .handlers
+                                    .iter()
+                                    .find(|(event, _)| event == "check_box_value")
+                                    .map(|(_, value)| value == "true")?;
+                                Some((name.clone(), value))
+                            })
+                    });
                     if let Some((name, group, value)) = radio {
                         window.push(hwnd, AppEvent::RegionClicked(name.clone()));
                         if !value {
@@ -1742,6 +1761,16 @@ unsafe extern "system" fn wndproc(
                                 },
                             );
                         }
+                        window.pressed_region = None;
+                    } else if let Some((name, value)) = check_box {
+                        window.push(hwnd, AppEvent::RegionClicked(name.clone()));
+                        window.push(
+                            hwnd,
+                            AppEvent::CheckBoxChanged {
+                                name,
+                                value: !value,
+                            },
+                        );
                         window.pressed_region = None;
                     } else {
                         window.pressed_region = hit;
