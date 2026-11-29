@@ -348,11 +348,13 @@ fn layout_flex(
             })
             .fold(0.0, f32::max);
         // 不换行时整条 flex 线占满容器的交叉轴：子项的 `Align::Center` / `End` / `Stretch`
-        // 要相对容器对齐，而不是相对「最宽的那个兄弟」。容器交叉轴由内容撑开时两者相等。
-        let line_cross_size = if wrap {
+        // 要相对容器对齐，而不是相对「最宽的那个兄弟」。容器交叉轴由内容撑开（无界）时退回
+        // 本行最大项，避免把 `f32::INFINITY` 当成待分配尺寸。
+        let container_cross = cross_size(content, direction);
+        let line_cross_size = if wrap || !container_cross.is_finite() {
             line_cross_size
         } else {
-            line_cross_size.max(cross_size(content, direction))
+            line_cross_size.max(container_cross)
         };
         let free = if main.is_finite() {
             (main - line_main_size).max(0.0)
