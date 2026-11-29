@@ -1149,7 +1149,8 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   `radio_button` / `check_box` 的直径 / 边长 / 圆角 / 边框都按**物理像素**写死在样式里，`View::set_dpi`
   换算成点（边框 1 px、单选框填充差 6 px）。复选框的连续曲率圆角不用 `Element::Rect`（圆弧），
   而是把每个角的超椭圆象限采样成 `Element::Path`；对勾也是一条两段折线的描边路径，保证斜接处没有缺口，
-  线宽 `check_thickness` 缺省 1 px。选中时整块只画一次 `fore_color`：先铺 `back_color` 再用同形路径盖
+  线宽 `check_thickness` 缺省 1 px；两段长度是 `0.20 × size` / `0.425 × size`（18px 时约 3.6px / 7.65px）。
+  选中时整块只画一次 `fore_color`：先铺 `back_color` 再用同形路径盖
   fill，会让两条抗锯齿边在交界处混出一圈暗缝，看起来填充没有铺满。
   `CheckBoxStyle::radius`（缺省 8px）是视觉圆角：超椭圆角区按 `1.84 × radius` 铺开（最多到边长一半），
   使 45° 切角与同半径圆弧一致，否则 n=4 的超椭圆在小角区里比圆弧“鼓”得多，看起来是方块。

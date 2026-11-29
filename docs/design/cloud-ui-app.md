@@ -119,8 +119,8 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
   `1.84 × radius`（最多到边长的一半，再大就退化成整块超椭圆），这样小半径的角也能看出圆润，
   而不是被直边吃掉；
 - `value == true` 时整块只画一次 `fore_color`（边框与填充同色，合并成一块，避免内圈和填充两条
-  抗锯齿边在交界处留下暗缝），并画一个由两条互相垂直、端点相接的直线构成的对勾（后一段略长），
-  线宽由 `check_thickness` 控制；`value == false` 时只保留边框；
+  抗锯齿边在交界处留下暗缝），并画一个由两条互相垂直、端点相接的直线构成的对勾：短段约
+  `0.20 × size`、长段约 `0.425 × size`，线宽由 `check_thickness` 控制；`value == false` 时只保留边框；
 - 鼠标**按下**就派 `AppEvent::RegionClicked(name)` 和 `AppEvent::CheckBoxChanged { name, value }`，
   `value` 是取反后的新值；
 - 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`。

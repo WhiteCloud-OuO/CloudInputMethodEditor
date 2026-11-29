@@ -1444,14 +1444,30 @@ fn push_squircle_corner(
     }
 }
 
-/// 对勾：两段互相垂直、端点相接的折线，后一段略长；按给定线宽描成一条闭合路径。
+/// 对勾两段中心线的长度（相对边框边长）。
+///
+/// 短段约 `0.20 × size`、长段约 `0.425 × size`，长度差约 `0.225 × size`；
+/// 18px 时约为 3.6px 与 7.65px，比原来的 4.58px / 6.62px 多出约 2px 的差值。
+const CHECK_SHORT: f32 = 0.20;
+const CHECK_LONG: f32 = 0.425;
+
+/// 对勾中心线的三个点：短段起点、拐点、长段终点；两段互相垂直，按外接框居中。
+fn check_mark_points(x: f32, y: f32, size: f32) -> [(f32, f32); 3] {
+    let unit = std::f32::consts::FRAC_1_SQRT_2;
+    let short = size * CHECK_SHORT;
+    let long = size * CHECK_LONG;
+    let joint_x = x + size * 0.5 - (long - short) * 0.5 * unit;
+    let joint_y = y + size * 0.5 + long * 0.5 * unit;
+    [
+        (joint_x - short * unit, joint_y - short * unit),
+        (joint_x, joint_y),
+        (joint_x + long * unit, joint_y - long * unit),
+    ]
+}
+
+/// 对勾：两段互相垂直、端点相接的折线；按给定线宽描成一条闭合路径。
 fn check_mark_path(x: f32, y: f32, size: f32, thickness: f32) -> Vec<PathCommand> {
-    let points = [
-        (x + size * 0.28, y + size * 0.44),
-        (x + size * 0.46, y + size * 0.62),
-        (x + size * 0.72, y + size * 0.36),
-    ];
-    stroke_polyline(&points, thickness)
+    stroke_polyline(&check_mark_points(x, y, size), thickness)
 }
 
 /// 一条两段折线的描边轮廓（斜接，带平头端点）。
@@ -2025,6 +2041,27 @@ mod tests {
         assert_eq!(
             document.regions[1].handlers,
             [("check_box_value".to_owned(), "true".to_owned())]
+        );
+    }
+
+    #[test]
+    fn check_box_mark_grows_the_length_difference_by_two_pixels() {
+        let points = check_mark_points(0.0, 0.0, 18.0);
+        let length =
+            |a: (f32, f32), b: (f32, f32)| ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+        let short = length(points[0], points[1]);
+        let long = length(points[1], points[2]);
+        assert!((short - 3.6).abs() < 0.01, "短段 18px 时应约 3.6px");
+        assert!((long - 7.65).abs() < 0.01, "长段 18px 时应约 7.65px");
+        assert!(
+            (long - short - 4.05).abs() < 0.01,
+            "两段长度差约 4.05px，比原来多 2px"
+        );
+        let first = (points[1].0 - points[0].0, points[1].1 - points[0].1);
+        let second = (points[2].0 - points[1].0, points[2].1 - points[1].1);
+        assert!(
+            (first.0 * second.0 + first.1 * second.1).abs() < 0.01,
+            "两段仍然互相垂直"
         );
     }
 
