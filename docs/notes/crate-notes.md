@@ -1156,6 +1156,8 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   两条抗锯齿边会在交界处混出一圈暗缝，看起来填充没有铺满。
   `CheckBoxStyle::radius`（缺省 8px）是视觉圆角：超椭圆角区按 `1.84 × radius` 铺开（最多到边长一半），
   使 45° 切角与同半径圆弧一致，否则 n=4 的超椭圆在小角区里比圆弧“鼓”得多，看起来是方块。
+  绘制前按 `drawn + local` 把位置和边长吸附到设备像素：布局给出半个像素时，1px 边框会被抗锯齿
+  摊到两列，加上 8px 圆角把整条边变成超椭圆曲线，看起来会像左/右边弯掉（demo 里第二个复选框踩过）。
   布局核心有一个配套修正：带 `padding` 的容器在固有尺寸阶段要给子节点减去内边距
   （`intrinsic_size` 的 `content_width` / `content_height`），否则 `Auto` 宽的子节点会按整页宽测量、溢出右边界。
   `apps/cloud-ui-demo` 已改用这条路径，不再手写 `Element`。

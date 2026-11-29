@@ -1324,11 +1324,15 @@ fn add_check_box(
     scale: f32,
 ) {
     // `style.size` / `radius` 是物理像素；这里换成点，边框固定 1 物理像素。
-    let size = (style.size / scale).max(6.0 / scale);
+    //
+    // 1px 边框必须落在设备像素上：布局给出半个像素的 x 时，边框会被抗锯齿摊到两列，
+    // 加上圆角本来就是连续曲线，看起来会像左/右边弯掉。先吸附到设备像素网格再生成路径。
+    let size = snap_length((style.size / scale).max(6.0 / scale), scale);
     let radius = (style.radius / scale).clamp(0.0, size * 0.5);
     let border = (1.0 / scale).min(size * 0.5);
     let progress = progress.clamp(0.0, 1.0);
-    let (x, y) = (rect.x, rect.y);
+    let x = snap_local(rect.x, drawn.0, scale);
+    let y = snap_local(rect.y, drawn.1, scale);
 
     let outer = squircle_path(x, y, size, size, radius);
     elements.push(Element::Path {
@@ -1394,6 +1398,16 @@ fn add_check_box(
         ));
         regions.push(region);
     }
+}
+
+/// 把局部坐标吸附到设备像素网格；`drawn + local` 才是元素在文档里的绝对位置。
+fn snap_local(local: f32, drawn: f32, scale: f32) -> f32 {
+    ((drawn + local) * scale).round() / scale - drawn
+}
+
+/// 把长度吸附到整数设备像素。
+fn snap_length(length: f32, scale: f32) -> f32 {
+    (length * scale).round().max(1.0) / scale
 }
 
 /// 按进度淡化颜色（保留原 alpha）。
@@ -2184,6 +2198,66 @@ mod tests {
         assert!(
             (first.0 * second.0 + first.1 * second.1).abs() < 0.01,
             "两段仍然互相垂直"
+        );
+    }
+
+    #[test]
+    fn check_box_snaps_geometry_to_device_pixels() {
+        let mut elements = Vec::new();
+        let mut regions = Vec::new();
+        add_check_box(
+            &mut elements,
+            &mut regions,
+            Rect::new(10.4, 20.6, 18.0, 18.0),
+            (0.0, 0.0),
+            None,
+            "box",
+            &CheckBoxStyle::default(),
+            0.0,
+            1.0,
+        );
+        let Element::Path { commands, .. } = &elements[0] else {
+            panic!("第一条应是外框路径");
+        };
+        let (min_x, min_y) = commands.iter().fold(
+            (f32::MAX, f32::MAX),
+            |(min_x, min_y), command| match command {
+                PathCommand::MoveTo(x, y) | PathCommand::LineTo(x, y) => {
+                    (min_x.min(*x), min_y.min(*y))
+                }
+                _ => (min_x, min_y),
+            },
+        );
+        assert!((min_x - 10.0).abs() < 0.01, "x 应吸附到 10：{min_x}");
+        assert!((min_y - 21.0).abs() < 0.01, "y 应吸附到 21：{min_y}");
+
+        // 嵌在面板里时按 `drawn + local` 的绝对位置吸附。
+        let mut elements = Vec::new();
+        add_check_box(
+            &mut elements,
+            &mut regions,
+            Rect::new(10.4, 20.6, 18.0, 18.0),
+            (5.25, 7.75),
+            None,
+            "nested",
+            &CheckBoxStyle::default(),
+            0.0,
+            1.0,
+        );
+        let Element::Path { commands, .. } = &elements[0] else {
+            panic!("第一条应是外框路径");
+        };
+        let min_x = commands
+            .iter()
+            .filter_map(|command| match command {
+                PathCommand::MoveTo(x, _) | PathCommand::LineTo(x, _) => Some(*x),
+                _ => None,
+            })
+            .fold(f32::MAX, f32::min);
+        assert!(
+            (5.25 + min_x - 16.0).abs() < 0.01,
+            "绝对 x 应吸附到 16：{}",
+            5.25 + min_x
         );
     }
 
