@@ -81,6 +81,7 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
   - **子页面容器**：`list_box`（`NodeKind::ListBox`，已实现）；`SubpageContainer` 预留给通用子页面，后续实现。
 - 布局分组：`column` / `row` 用 `Stem`，只负责结构与布局，不算上面两类容器；
 - 控件：`label`、`button`、`radio_button`、`check_box`、`switch`、`numeric_slide_rail`、`drop_down_button`、`spacer`、`text_edit`、`text_box`、`text_list`，外加整窗 `background`；
+- 复合控件：下拉式列表 `drop_down_list` = `drop_down_button` + 独立列表窗口，见对应章节；
 - 布局：`cloud_ui_core` 的 measure-arrange，文字尺寸由 `Painter::measure_text` 提供；
 - 输出：`View::build(measure)` 生成 `Document`，按钮 / 列表行同时写入 `Document.regions`；
 - 事件：`Context::measure_text` 给 view 用，`AppEvent::RegionClicked(name)` 让应用知道
@@ -199,12 +200,83 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 - 编辑文本变化走 `AppEvent::TextChanged { name: "name/edit", text }`，应用把新文本写回 `text`；
 - 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`。
 
-原型阶段只切换箭头；demo 的文本列表放在一个**无标题栏、只有列表、列表不画边框**的辅助窗口里，
-打开时按 `Context::region_screen_rect(name)` 锚定到对应下拉按钮下方，与按钮间隔 8 **物理像素**，
-点一行把文本写回 `text`；
-`expanded` 从 true 变 false 时销毁这个辅助窗口。主窗口收到 `AppEvent::Moved` 时重新计算锚点，
-辅助窗口设 `movable: false`，用户不能拖动它。列表行跟随鼠标高亮，辅助窗口通过共享的浅色标记
-跟着 demo 主题切换（主窗口换主题时 invalidate 辅助窗口）。
+原型阶段只切换箭头；下拉式列表的完整复合实现见下一节。
+
+## drop_down_list（下拉式列表，复合控件）
+
+下拉式列表不是 `View` 里的单个 widget，而是由 **`drop_down_button` + 一个独立列表窗口** 组成的
+复合控件。参考实现是 `apps/cloud-ui-demo/src/main.rs` 的 `Demo::open_list_window` /
+`Demo::position_list_window` / `Demo::close_list_window` 和 `ListPopup`。
+
+### 组成
+
+- **按钮**：`View::drop_down_button(name, style)`；应用自己保存 `text` 和 `expanded`。
+- **列表窗口**：一个 `run_native` 独立子窗口，用 `Context::open_window` 创建；内容只有文本列表，
+  没有标题栏、没有列表边框，带圆角 / 阴影，`top_most: true`、`movable: false`。
+  注意它不是 `AuxiliaryWindowTemplate` 资产，而是 demo 级独立窗口。
+- **选择通道**：`Rc<RefCell<Option<String>>>`（UI 线程共享）。列表窗口点行写入，
+  主窗口在 `update` 里取走并写回下拉按钮的 `text`。
+- **生命周期**：`Option<WindowId>` 保存当前列表窗口，`Rc<Cell<bool>>` 防止重复打开；
+  列表窗口的 `Drop` 复位打开标记。
+
+### 打开流程
+
+1. 应用收到 `AppEvent::DropDownButtonChanged { name, expanded: true }`；
+2. 用 `Context::region_screen_rect(name)` 取按钮**上一帧**的屏幕矩形（内容坐标 → 屏幕物理像素）。
+   这个方法必须在 `update` 里调用；`Context` 里带着区域快照，`view` 里拿不到；
+3. 调 `ctx.open_window` 建列表窗口：
+
+   ```rust
+   WindowOptions {
+       decorations: Decorations::None,
+       top_most: true,
+       movable: false,
+       shadow: true,
+       corner_radius: 8.0,
+       size: (按钮宽度点, 列表高度点),
+       ..WindowOptions::default()
+   }
+   ```
+
+4. 保存返回的 `WindowId`，用 `SetWindowPos` 把列表窗口的**客户区左上角**放到按钮左下角下方：
+   - `x = 按钮屏幕 left - ctx.shadow_margin()`
+   - `y = 按钮屏幕 bottom + 8 - ctx.shadow_margin()`
+
+   阴影留白必须从外框坐标里减掉，否则分层窗口的可见内容会比按钮低一截。间隔 8 是**物理像素**，
+   `region_screen_rect` 返回的也是物理像素，不需要再乘 DPI。
+5. 列表窗口的 `view` 只放文本列表：
+   - 列表名（region 前缀）和行名规则是 `列表名#原下标`；
+   - `TextListStyle::show_border = false`，和窗口圆角背景融为一体；
+   - 列表窗口自己记 `MouseMoved` / `MouseLeft`，每帧 `view.pointer(x, y)`，行用 `hover` 颜色高亮；
+   - 点击行时把文本写进共享选择通道，然后 `InvalidateRect(owner_hwnd)` 唤醒主窗口，
+     再 `ctx.close()` 关掉自己。
+
+### 收起、移动与主题
+
+- **收起**：收到 `DropDownButtonChanged { expanded: false }` 时调用保存的 `WindowId::close()`，
+  清掉 `WindowId` / 打开标记；列表窗口的 `Drop` 也会复位打开标记。
+- **跟随主窗口移动**：主窗口 `WM_MOVE` 会派 `AppEvent::Moved`；应用收到后重新用
+  `region_screen_rect` + 8px 间隔 `SetWindowPos` 列表窗口。
+- **禁止拖动**：列表窗口 `movable: false`。窗口壳的 `WM_NCHITTEST` 不返回 `HTCAPTION`，
+  并吞掉 `WM_SYSCOMMAND` 的 `SC_MOVE` / `SC_SIZE`，用户不能移动它。
+- **主题**：共享一个 `Rc<Cell<bool>>` 浅色标记；主窗口换主题时更新标记并
+  `InvalidateRect` 列表窗口，列表窗口按标记选 `Theme::light()` / `dark()`，背景 / 文字 / 悬停色一起变。
+- **窗口移动 / 尺寸变化**：移动监听 `AppEvent::Moved`；如果按钮所在布局会随窗口尺寸变化，
+  还需要在尺寸变化后重排辅助窗口（demo 当前只处理移动）。
+
+### 和 windowless edit 的关系
+
+- `editable == true` 时按钮里的 `TextEdit` 名字是 `name/edit`；`TextChanged` 把新文本写回 `text`；
+- 列表选中的文本也写回同一个 `text`，所以标签模式和编辑模式看到的内容一致；
+- 按钮的命中区域已经把 edit 宿主区域剪掉，点编辑文字不会展开列表。
+
+### 复用时要注意
+
+- 这是 demo 级复合实现，框架没有单独的 `drop_down_list` widget；复用时照上面的流程补列表窗口和共享状态。
+- 列表窗口是独立的 `run_native` 窗口；如果要并入 IME 的辅助窗口资产体系，需要改用
+  `AuxiliaryWindowTemplate` 那一套生命周期 / 模态 / 焦点管理。
+- 列表窗口是 `top_most`，主窗口是分层窗口；普通主窗口不一定需要 `top_most`。
+- `WindowOptions::movable` 是这一轮新增的，缺省 `true`；列表窗口显式设 `false`。
 
 ## 主题
 

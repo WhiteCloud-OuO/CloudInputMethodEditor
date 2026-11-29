@@ -1198,6 +1198,8 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   用户拖不动这个列表窗口。`ListPopup` 记自己的 `pointer` 并传给 `View::pointer`，文本列表行因此有悬停高亮；
   主窗口的 `light` 通过共享 `Rc<Cell<bool>>` 传进列表窗口，主窗口切换主题时 `InvalidateRect` 它，
   `ListPopup::view` 按当前标记重建 `Theme::light()` / `dark()`。
+  复合控件「下拉式列表」（按钮 + 列表窗口）的完整原理和复用步骤见
+  `docs/design/cloud-ui-app.md` 的 `drop_down_list` 一节；这里只记实现落点。
   布局核心有一个配套修正：带 `padding` 的容器在固有尺寸阶段要给子节点减去内边距
   （`intrinsic_size` 的 `content_width` / `content_height`），否则 `Auto` 宽的子节点会按整页宽测量、溢出右边界。
   `apps/cloud-ui-demo` 已改用这条路径，不再手写 `Element`。
