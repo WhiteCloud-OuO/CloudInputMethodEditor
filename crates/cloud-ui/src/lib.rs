@@ -76,6 +76,6 @@ pub use view::{
     ButtonStyle, CLOSE_ACTION, CheckBoxStyle, DropDownButtonStyle, IconButtonStyle, LabelStyle,
     ListBoxState, ListBoxStyle, ListItem, MAXIMIZE_ACTION, MINIMIZE_ACTION, NumericSlideRailStyle,
     PanelStyle, RadioButtonStyle, ScrollablePageMetrics, ScrollablePageState, ScrollablePageStyle,
-    StackStyle, SwitchStyle, TextEditStyle, TextListState, Theme, TitleBarIcons, TitleBarStyle,
-    View,
+    StackStyle, SwitchStyle, TextBlockStyle, TextEditStyle, TextListState, Theme, TitleBarIcons,
+    TitleBarStyle, View,
 };

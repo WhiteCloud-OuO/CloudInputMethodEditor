@@ -80,6 +80,41 @@ impl LabelStyle {
     }
 }
 
+/// 文本块样式：多行、单一颜色、行距可调；`auto_text_wrapping` 为真时按控件宽度折行。
+#[derive(Debug, Clone)]
+pub struct TextBlockStyle {
+    pub size: f32,
+    pub slot: FontSlot,
+    pub color: Color,
+    /// 行与行之间额外留多少（点，可为负）。
+    pub line_spacing: f32,
+    /// 按控件可用宽度自动换行；`false` 时只按文本里的 `\n` 分行。
+    pub auto_text_wrapping: bool,
+}
+
+impl Default for TextBlockStyle {
+    fn default() -> Self {
+        Self {
+            size: 14.0,
+            slot: FontSlot::Candidate,
+            color: Color::rgb(236, 236, 242),
+            line_spacing: 2.0,
+            auto_text_wrapping: false,
+        }
+    }
+}
+
+impl TextBlockStyle {
+    /// 次要说明用：小一号、灰一点。
+    pub fn muted() -> Self {
+        Self {
+            size: 13.0,
+            color: Color::rgb(150, 150, 162),
+            ..Self::default()
+        }
+    }
+}
+
 /// 按钮样式。
 #[derive(Debug, Clone)]
 pub struct ButtonStyle {
@@ -578,6 +613,10 @@ enum Widget {
         text: String,
         style: LabelStyle,
     },
+    TextBlock {
+        text: String,
+        style: TextBlockStyle,
+    },
     Button {
         name: String,
         text: String,
@@ -833,6 +872,23 @@ impl View {
         self.push(
             node,
             Widget::Label {
+                text: text.into(),
+                style,
+            },
+        )
+    }
+
+    /// 多行文本块；`style.auto_text_wrapping` 为真时按控件宽度自动折行。
+    ///
+    /// 自动换行需要确定的宽度：先在 `View` 里调 `set_width` / `set_width_percent` /
+    /// `set_align_self(Align::Stretch)`，否则按父容器可用宽度折行。
+    pub fn text_block(&mut self, text: impl Into<String>, style: TextBlockStyle) -> NodeId {
+        let mut node = Node::new(NodeKind::Control);
+        node.width = SizeSpec::Auto;
+        node.height = SizeSpec::Auto;
+        self.push(
+            node,
+            Widget::TextBlock {
                 text: text.into(),
                 style,
             },
@@ -1128,6 +1184,7 @@ impl View {
         let result = {
             let mut adapter = MeasureAdapter {
                 widgets: &self.widgets,
+                tree: &self.tree,
                 measure: &mut measure,
                 scale: self.scale,
             };
@@ -1290,6 +1347,9 @@ impl View {
             }
             Some(Widget::Panel { style }) => add_panel(target.elements, local, style),
             Some(Widget::Label { text, style }) => add_label(target.elements, local, text, style),
+            Some(Widget::TextBlock { text, style }) => {
+                add_text_block(target.elements, local, text, style)
+            }
             Some(Widget::Button { name, text, style }) => add_button(
                 target.elements,
                 regions,
@@ -1549,6 +1609,7 @@ fn push_scroll_targets(
 
 struct MeasureAdapter<'a, F> {
     widgets: &'a HashMap<NodeId, Widget>,
+    tree: &'a PageTree,
     measure: &'a mut F,
     scale: f32,
 }
@@ -1568,6 +1629,29 @@ where
                     width.min(constraints.max_width),
                     height.min(constraints.max_height),
                 )
+            }
+            Widget::TextBlock { text, style } => {
+                if !style.auto_text_wrapping {
+                    let (width, height) = (self.measure)(text, style.slot, style.size);
+                    return Size::new(
+                        width.min(constraints.max_width),
+                        height.min(constraints.max_height),
+                    );
+                }
+                let wrap_width = match self.tree.nodes[node].width {
+                    SizeSpec::Fixed(width) => width,
+                    SizeSpec::Percent(ratio) => constraints.max_width * ratio,
+                    SizeSpec::Auto => constraints.max_width,
+                }
+                .min(constraints.max_width)
+                .max(1.0);
+                let (_, line_height) = (self.measure)("国", style.slot, style.size);
+                let mut measure_line = |line: &str| (self.measure)(line, style.slot, style.size).0;
+                let lines = cloudime_render::wrap_text(text, wrap_width, &mut measure_line);
+                let spacing = style.line_spacing.max(-line_height + 1.0);
+                let height = lines.len() as f32 * line_height
+                    + lines.len().saturating_sub(1) as f32 * spacing;
+                Size::new(wrap_width, height.min(constraints.max_height))
             }
             Widget::Button { text, style, .. } => {
                 let (width, height) = (self.measure)(text, style.slot, style.size);
@@ -1658,6 +1742,20 @@ fn add_label(elements: &mut Vec<Element>, rect: Rect, text: &str, style: &LabelS
         color: style.color,
         italic: false,
     });
+}
+
+fn add_text_block(elements: &mut Vec<Element>, rect: Rect, text: &str, style: &TextBlockStyle) {
+    elements.push(Element::TextBlock(cloudime_render::TextBlock {
+        x: rect.x,
+        y: rect.y,
+        size: style.size,
+        slot: style.slot,
+        line_spacing: style.line_spacing,
+        color: style.color,
+        text: text.to_owned(),
+        width: rect.width,
+        auto_text_wrapping: style.auto_text_wrapping,
+    }));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2760,6 +2858,65 @@ mod tests {
             })
             .expect("面板应画出一个矩形");
         assert!((width - 400.0).abs() < 0.01, "width={width}");
+    }
+
+    #[test]
+    fn text_block_wraps_and_grows_the_line_count() {
+        let mut view = View::new(100.0, 200.0);
+        view.column(StackStyle::gap(0.0), |ui| {
+            let block = ui.text_block(
+                "中文自动换行",
+                TextBlockStyle {
+                    auto_text_wrapping: true,
+                    size: 14.0,
+                    ..TextBlockStyle::default()
+                },
+            );
+            ui.set_width(block, 30.0);
+            ui.label("tail", LabelStyle::default());
+        });
+
+        let document = view.build(measure);
+        let line_height = measure("国", FontSlot::Candidate, 14.0).1;
+        let expected = 2.0 * line_height + 2.0;
+        let tail = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::Text { y, text, .. } if text == "tail" => Some(*y),
+                _ => None,
+            })
+            .expect("应有 tail 文字");
+        assert!(
+            (tail - expected).abs() < 0.01,
+            "tail.y={tail} expected={expected}"
+        );
+    }
+
+    #[test]
+    fn text_block_keeps_manual_lines_without_auto_wrapping() {
+        let mut view = View::new(100.0, 200.0);
+        view.column(StackStyle::gap(0.0), |ui| {
+            let block = ui.text_block("a\nb", TextBlockStyle::default());
+            ui.set_width(block, 10.0);
+            ui.label("tail", LabelStyle::default());
+        });
+
+        let document = view.build(measure);
+        let height = measure("a\nb", FontSlot::Candidate, 14.0).1;
+        let tail = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::Text { y, text, .. } if text == "tail" => Some(*y),
+                _ => None,
+            })
+            .expect("应有 tail 文字");
+        // 不自动换行时宽度不影响高度；按 measure 的整段高度算。
+        assert!(
+            (tail - height).abs() < 0.01,
+            "tail.y={tail} expected={height}"
+        );
     }
 
     #[test]
