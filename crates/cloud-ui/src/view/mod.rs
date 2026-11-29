@@ -1878,7 +1878,8 @@ fn add_numeric_slide_rail(
     let slider_color = if style.enabled {
         style.slider_color
     } else {
-        disabled_color(style.slider_color)
+        // 滑轨的圆形滑块禁用时只去色，不降不透明度。
+        desaturated_color(style.slider_color)
     };
 
     // 底层：极细的胶囊滑槽，垂直居中。
@@ -1937,13 +1938,24 @@ fn snap_length(length: f32, scale: f32) -> f32 {
     (length * scale).round().max(1.0) / scale
 }
 
+/// 按亮度转成灰阶值。
+fn luminance_gray(color: Color) -> u8 {
+    (0.299 * color.r as f32 + 0.587 * color.g as f32 + 0.114 * color.b as f32)
+        .round()
+        .clamp(0.0, 255.0) as u8
+}
+
 /// 禁用态颜色：按亮度转成灰阶，并把不透明度压到一半。
 fn disabled_color(color: Color) -> Color {
-    let gray = (0.299 * color.r as f32 + 0.587 * color.g as f32 + 0.114 * color.b as f32)
-        .round()
-        .clamp(0.0, 255.0) as u8;
+    let gray = luminance_gray(color);
     let alpha = (color.a as f32 * 0.5).round().clamp(0.0, 255.0) as u8;
     Color::rgba(gray, gray, gray, alpha)
+}
+
+/// 禁用态去色：只转灰阶，保留原不透明度。
+fn desaturated_color(color: Color) -> Color {
+    let gray = luminance_gray(color);
+    Color::rgba(gray, gray, gray, color.a)
 }
 
 /// 按进度淡化颜色（保留原 alpha）。
@@ -3121,11 +3133,27 @@ mod tests {
             })
             .collect();
         assert!(!colors.is_empty());
+        let mut opaque = 0;
         for color in colors {
             assert_eq!(color.r, color.g, "禁用态应无彩色分量：{color:?}");
             assert_eq!(color.g, color.b, "禁用态应无彩色分量：{color:?}");
-            assert!(color.a < 255, "禁用态应降低不透明度：{color:?}");
+            if color.a == 255 {
+                opaque += 1;
+            } else {
+                assert!(color.a < 255, "禁用态应降低不透明度：{color:?}");
+            }
         }
+        assert_eq!(opaque, 1, "只有数值滑轨的圆形滑块保留不透明度");
+        let rail_thumb = document
+            .elements
+            .iter()
+            .rev()
+            .find_map(|element| match element {
+                Element::Circle { color, .. } => Some(*color),
+                _ => None,
+            })
+            .expect("应有数值滑轨滑块");
+        assert_eq!(rail_thumb.a, 255);
         assert_eq!(document.regions.len(), 4);
         for region in &document.regions {
             assert!(

@@ -1181,8 +1181,9 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   塞一段 `"left,right,center,minimum,maximum"` 的绝对 x 几何与整数范围。`cloud_ui::app` 命中
   `slide_rail_track` 后 `SetCapture` 开始 `SlideDrag`，`WM_MOUSEMOVE` 用 `x - grab` 换算比例再映射回
   整数并派 `SlideRailChanged`，松开时补最后一帧。滑槽本身不设 region，点它不会动。
-  数值滑轨也带 `enabled`：false 时滑槽 / 滑块颜色走 `disabled_color`，thumb region 额外带
-  `("disabled", "")`，命中后由窗口壳吞掉，不会进入 `SlideDrag`。
+  数值滑轨也带 `enabled`：false 时滑槽走 `disabled_color`（灰阶 + alpha × 0.5），圆形滑块只走
+  `desaturated_color`（灰阶、保留原 alpha），thumb region 额外带 `("disabled", "")`，
+  命中后由窗口壳吞掉，不会进入 `SlideDrag`。
   布局核心有一个配套修正：带 `padding` 的容器在固有尺寸阶段要给子节点减去内边距
   （`intrinsic_size` 的 `content_width` / `content_height`），否则 `Auto` 宽的子节点会按整页宽测量、溢出右边界。
   `apps/cloud-ui-demo` 已改用这条路径，不再手写 `Element`。
