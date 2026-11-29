@@ -19,8 +19,8 @@ use std::thread::LocalKey;
 use std::time::{Duration, Instant};
 
 use cloud_ui_core::{
-    Align, Axis, Constraints, Edges, Justify, LayoutResult, LayoutSpec, Measure, Node, NodeId,
-    NodeKind, PageTree, Rect, Size, SizeSpec, layout,
+    Align, Axis, Constraints, Edges, GridTrack, Justify, LayoutResult, LayoutSpec, Measure, Node,
+    NodeId, NodeKind, PageTree, Rect, Size, SizeSpec, layout,
 };
 use cloudime_render::{
     Color, Document, Element, FontSlot, HitShape, ListBox, PathCommand, Region, ScrollAxis,
@@ -613,6 +613,33 @@ impl Default for PanelStyle {
     }
 }
 
+/// 网格容器样式：列 / 行轨道、间距与内边距。
+///
+/// 子项用 `set_grid_column` / `set_grid_row` / `set_column_span` / `set_row_span` 指定位置；
+/// 不指定时按行优先自动流。`gap` 同时给行、列间距，`row_gap` / `column_gap` 可单独覆盖。
+#[derive(Debug, Clone)]
+pub struct GridStyle {
+    pub columns: Vec<GridTrack>,
+    pub rows: Vec<GridTrack>,
+    pub gap: f32,
+    pub row_gap: Option<f32>,
+    pub column_gap: Option<f32>,
+    pub padding: Edges,
+}
+
+impl Default for GridStyle {
+    fn default() -> Self {
+        Self {
+            columns: Vec::new(),
+            rows: Vec::new(),
+            gap: 0.0,
+            row_gap: None,
+            column_gap: None,
+            padding: Edges::default(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 enum Widget {
     Label {
@@ -810,6 +837,34 @@ impl View {
                 gap: style.gap,
             },
             style.padding,
+            Widget::Container,
+            add,
+        )
+    }
+
+    /// 网格容器：子项按列 / 行轨道摆放，未指定位置时行优先自动流。
+    ///
+    /// 轨道尺寸用点（`Fixed` / `Percent` / `Auto` / `Fraction`）；`Fraction` 需要容器宽度确定，
+    /// 通常配 `set_width_percent(1.0)`。
+    pub fn grid(&mut self, style: GridStyle, add: impl FnOnce(&mut Self)) -> NodeId {
+        let GridStyle {
+            columns,
+            rows,
+            gap,
+            row_gap,
+            column_gap,
+            padding,
+        } = style;
+        self.container(
+            NodeKind::Stem,
+            LayoutSpec::Grid {
+                columns,
+                rows,
+                gap,
+                row_gap,
+                column_gap,
+            },
+            padding,
             Widget::Container,
             add,
         )
@@ -1162,6 +1217,30 @@ impl View {
     /// 覆盖父容器的交叉轴对齐方式（`Align::Start` / `Center` / `End` / `Stretch`）。
     pub fn set_align_self(&mut self, id: NodeId, align: Align) -> &mut Self {
         self.node_mut(id).align_self = Some(align);
+        self
+    }
+
+    /// 放在网格的第几列（0 起）；不设置时按自动流。
+    pub fn set_grid_column(&mut self, id: NodeId, column: usize) -> &mut Self {
+        self.node_mut(id).grid_column = Some(column);
+        self
+    }
+
+    /// 放在网格的第几行（0 起）；不设置时按自动流。
+    pub fn set_grid_row(&mut self, id: NodeId, row: usize) -> &mut Self {
+        self.node_mut(id).grid_row = Some(row);
+        self
+    }
+
+    /// 横向跨几列；至少 1。
+    pub fn set_column_span(&mut self, id: NodeId, span: usize) -> &mut Self {
+        self.node_mut(id).column_span = span.max(1);
+        self
+    }
+
+    /// 纵向跨几行；至少 1。
+    pub fn set_row_span(&mut self, id: NodeId, span: usize) -> &mut Self {
+        self.node_mut(id).row_span = span.max(1);
         self
     }
 
@@ -2888,6 +2967,58 @@ mod tests {
             })
             .expect("面板应画出一个矩形");
         assert!((width - 400.0).abs() < 0.01, "width={width}");
+    }
+
+    #[test]
+    fn grid_places_cells_in_columns_with_gaps() {
+        let mut view = View::new(200.0, 100.0);
+        let grid = view.grid(
+            GridStyle {
+                columns: vec![GridTrack::Fixed(50.0), GridTrack::Fraction(1.0)],
+                rows: vec![GridTrack::Auto],
+                column_gap: Some(10.0),
+                ..GridStyle::default()
+            },
+            |ui| {
+                ui.label("a", LabelStyle::default());
+                ui.label("b", LabelStyle::default());
+            },
+        );
+        view.set_width(grid, 200.0);
+
+        let document = view.build(measure);
+        assert!((text_x(&document, "a") - 0.0).abs() < 0.01);
+        assert!((text_x(&document, "b") - 60.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn grid_column_span_pushes_auto_flow_to_the_next_row() {
+        let mut view = View::new(100.0, 100.0);
+        let grid = view.grid(
+            GridStyle {
+                columns: vec![GridTrack::Fixed(50.0), GridTrack::Fixed(50.0)],
+                rows: vec![GridTrack::Auto, GridTrack::Auto],
+                ..GridStyle::default()
+            },
+            |ui| {
+                let wide = ui.label("wide", LabelStyle::default());
+                ui.set_column_span(wide, 2);
+                ui.label("next", LabelStyle::default());
+            },
+        );
+        view.set_width(grid, 100.0);
+
+        let document = view.build(measure);
+        let (next_x, next_y) = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::Text { x, y, text, .. } if text == "next" => Some((*x, *y)),
+                _ => None,
+            })
+            .expect("应有 next 文字");
+        assert!((next_x - 0.0).abs() < 0.01, "next.x={next_x}");
+        assert!(next_y > 0.0, "next.y={next_y}");
     }
 
     #[test]
