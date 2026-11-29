@@ -455,7 +455,7 @@ fn layout_flex(
                 measure,
             );
             cursor_main += main_size(target, direction) + main_margin(margin, direction) + gap;
-            used_main = used_main.max(cursor_main);
+            used_main = used_main.max(cursor_main - gap);
         }
         cursor_cross += line_cross_size;
         used_cross = cursor_cross;
