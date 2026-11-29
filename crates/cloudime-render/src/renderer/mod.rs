@@ -2658,6 +2658,8 @@ mod tests {
                             text: "第一行\n第二行".to_owned(),
                             width: 0.0,
                             auto_text_wrapping: false,
+                            max_lines: 0,
+                            ellipsis: true,
                         }),
                         Element::StaticShape(StaticShape::Rect {
                             x: 70.0,

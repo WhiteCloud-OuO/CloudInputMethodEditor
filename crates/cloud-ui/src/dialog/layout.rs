@@ -75,6 +75,8 @@ pub(super) fn body(
         text: lines.join("\n"),
         width: 0.0,
         auto_text_wrapping: false,
+        max_lines: 0,
+        ellipsis: true,
     });
     (element, height)
 }

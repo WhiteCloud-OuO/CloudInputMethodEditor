@@ -68,7 +68,7 @@ impl Label {
 /// **文本块**：多行文本，行距可调，整块一个颜色（设置页的 TextBlock 那种）。
 ///
 /// `auto_text_wrapping` 为真时按 `width` 自动折行（点）；`width <= 0` 或不有限时不折行，
-/// 只按显式 `\n` 分行。
+/// 只按显式 `\n` 分行。`max_lines > 0` 时只保留前几行，`ellipsis` 控制截断后是否补「…」。
 #[derive(Debug, Clone)]
 pub struct TextBlock {
     pub x: f32,
@@ -83,6 +83,10 @@ pub struct TextBlock {
     pub width: f32,
     /// 是否按 [`Self::width`] 自动换行。
     pub auto_text_wrapping: bool,
+    /// 最多显示几行；`0` 表示不限。
+    pub max_lines: usize,
+    /// 超过 [`Self::max_lines`] 时，最后一行是否补「…」。
+    pub ellipsis: bool,
 }
 
 impl TextBlock {
@@ -105,16 +109,38 @@ impl TextBlock {
         let line_height = FontSpec::with_size(self.size).line_height;
         let spacing = self.line_spacing.max(-line_height + 1.0);
         let step = (line_height + spacing) * scale;
-        let lines: Vec<String> =
+        let lines: Vec<String> = {
             if self.auto_text_wrapping && self.width.is_finite() && self.width > 0.0 {
                 let mut measure = |text: &str| render.measure(text, &style).width;
-                wrap_text(&self.text, self.width * scale, &mut measure)
+                wrap_text_limited(
+                    &self.text,
+                    self.width * scale,
+                    self.max_lines,
+                    self.ellipsis,
+                    &mut measure,
+                )
             } else {
-                self.text
+                let mut lines: Vec<String> = self
+                    .text
                     .split('\n')
                     .map(|line| line.trim_end_matches('\r').to_owned())
-                    .collect()
-            };
+                    .collect();
+                if self.max_lines > 0 && lines.len() > self.max_lines {
+                    lines.truncate(self.max_lines);
+                    if self.ellipsis
+                        && let Some(last) = lines.last_mut()
+                    {
+                        if self.width.is_finite() && self.width > 0.0 {
+                            let mut measure = |text: &str| render.measure(text, &style).width;
+                            *last = append_ellipsis(last, self.width * scale, &mut measure);
+                        } else {
+                            last.push('…');
+                        }
+                    }
+                }
+                lines
+            }
+        };
         for line in lines {
             render.text(line.trim_end_matches('\r'), &style, x, y);
             y += step;
@@ -127,11 +153,48 @@ impl TextBlock {
 /// 中文 / 全角字符逐字可断，ASCII 单词整体搬走；显式 `\n` 强制分行。
 /// `max_width` 非正或非有限时等同于只按 `\n` 分行。
 pub fn wrap_text(text: &str, max_width: f32, measure: &mut impl FnMut(&str) -> f32) -> Vec<String> {
+    wrap_text_limited(text, max_width, 0, false, measure)
+}
+
+/// 同 [`wrap_text`]，但最多保留 `max_lines` 行；超出时 `ellipsis` 为真则在最后一行补「…」。
+///
+/// `max_lines == 0` 表示不限行。
+pub fn wrap_text_limited(
+    text: &str,
+    max_width: f32,
+    max_lines: usize,
+    ellipsis: bool,
+    measure: &mut impl FnMut(&str) -> f32,
+) -> Vec<String> {
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
         wrap_paragraph(paragraph, max_width, measure, &mut lines);
     }
+    if max_lines > 0 && lines.len() > max_lines {
+        lines.truncate(max_lines);
+        if ellipsis && let Some(last) = lines.last_mut() {
+            *last = append_ellipsis(last, max_width, measure);
+        }
+    }
     lines
+}
+
+/// 把 `line` 截到 `max_width` 内并补「…」；整行放不下时按字符退，退到头只剩「…」。
+fn append_ellipsis(line: &str, max_width: f32, measure: &mut impl FnMut(&str) -> f32) -> String {
+    const SUFFIX: &str = "…";
+    let mut text = line.to_owned();
+    if !max_width.is_finite() || max_width <= 0.0 {
+        text.push_str(SUFFIX);
+        return text;
+    }
+    loop {
+        let mut candidate = text.clone();
+        candidate.push_str(SUFFIX);
+        if text.is_empty() || measure(&candidate) <= max_width {
+            return candidate;
+        }
+        text.pop();
+    }
 }
 
 fn wrap_paragraph(
@@ -1847,5 +1910,25 @@ mod tests {
     fn a_non_positive_width_keeps_manual_lines() {
         let wrapped = wrap_text("abc def", 0.0, &mut |text| measure_chars(text));
         assert_eq!(wrapped, ["abc def"]);
+    }
+
+    #[test]
+    fn max_lines_truncates_and_adds_the_ellipsis() {
+        let lines = wrap_text_limited("abcdefghij", 50.0, 1, true, &mut |text| measure_chars(text));
+        assert_eq!(lines, ["abcd…"]);
+    }
+
+    #[test]
+    fn max_lines_can_drop_the_ellipsis() {
+        let lines = wrap_text_limited("abcdefghij", 50.0, 1, false, &mut |text| {
+            measure_chars(text)
+        });
+        assert_eq!(lines, ["abcde"]);
+    }
+
+    #[test]
+    fn max_lines_zero_keeps_every_line() {
+        let lines = wrap_text_limited("abcdefghij", 50.0, 0, true, &mut |text| measure_chars(text));
+        assert_eq!(lines, ["abcde", "fghij"]);
     }
 }

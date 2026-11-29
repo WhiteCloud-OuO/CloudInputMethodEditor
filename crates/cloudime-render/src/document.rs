@@ -1850,6 +1850,8 @@ mod tests {
                     text: "旧块".to_owned(),
                     width: 0.0,
                     auto_text_wrapping: false,
+                    max_lines: 0,
+                    ellipsis: true,
                 }),
             ],
             regions: Vec::new(),
