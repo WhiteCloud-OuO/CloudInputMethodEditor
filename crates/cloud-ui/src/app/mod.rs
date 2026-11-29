@@ -214,6 +214,9 @@ pub enum AppEvent {
     /// 数值滑轨的滑块被拖动；`value` 是夹在 `minimum..=maximum` 之间的新值。
     SlideRailChanged { name: String, value: i64 },
 
+    /// 下拉式按钮的非编辑区域被按下；`expanded` 是切换后的状态。
+    DropDownButtonChanged { name: String, expanded: bool },
+
     /// 左键双击某个区域；`name` 与 [`RegionClicked`](Self::RegionClicked) 相同
     /// （文本列表的可见行是 `名字#原下标`）。
     RegionDoubleClicked(String),
@@ -1825,8 +1828,23 @@ unsafe extern "system" fn wndproc(
                         let _ = unsafe { SetCapture(hwnd) };
                         window.redraw(hwnd);
                     } else {
-                        // 单选按钮 / 复选框 / 开关都按「按下即切换」：在 down 就派各自的
+                        // 单选按钮 / 复选框 / 开关 / 下拉按钮都按「按下即切换」：在 down 就派各自的
                         // Changed 事件，不再等 up；普通按钮仍按「按下 + 松开」才触发。
+                        let drop_down = hit.as_ref().and_then(|name| {
+                            window
+                                .regions
+                                .iter()
+                                .rev()
+                                .find(|region| region.name == *name)
+                                .and_then(|region| {
+                                    let expanded = region
+                                        .handlers
+                                        .iter()
+                                        .find(|(event, _)| event == "drop_down_toggle")
+                                        .map(|(_, value)| value == "true")?;
+                                    Some((name.clone(), expanded))
+                                })
+                        });
                         let radio = hit.as_ref().and_then(|name| {
                             window
                                 .regions
@@ -1877,7 +1895,17 @@ unsafe extern "system" fn wndproc(
                                     Some((name.clone(), value))
                                 })
                         });
-                        if let Some((name, group, value)) = radio {
+                        if let Some((name, expanded)) = drop_down {
+                            window.push(hwnd, AppEvent::RegionClicked(name.clone()));
+                            window.push(
+                                hwnd,
+                                AppEvent::DropDownButtonChanged {
+                                    name,
+                                    expanded: !expanded,
+                                },
+                            );
+                            window.pressed_region = None;
+                        } else if let Some((name, group, value)) = radio {
                             window.push(hwnd, AppEvent::RegionClicked(name.clone()));
                             if !value {
                                 window.push(

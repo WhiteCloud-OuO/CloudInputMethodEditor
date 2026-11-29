@@ -314,6 +314,69 @@ impl Default for NumericSlideRailStyle {
     }
 }
 
+/// 下拉式按钮的左右文字内边距（物理像素）。
+const DROP_DOWN_TEXT_PADDING: f32 = 12.0;
+
+/// 下拉式按钮箭头距右边缘的留白（物理像素）。
+const DROP_DOWN_CHEVRON_RIGHT_PADDING: f32 = 12.0;
+
+/// 下拉式按钮箭头单条直线的长度（物理像素）。
+const DROP_DOWN_CHEVRON_LENGTH: f32 = 6.0;
+
+/// 下拉式按钮箭头与文字之间的留白（物理像素）。
+const DROP_DOWN_CHEVRON_GAP: f32 = 8.0;
+
+/// 下拉式按钮样式：圆角矩形 + 标签 / windowless edit + 右侧箭头。
+#[derive(Debug, Clone)]
+pub struct DropDownButtonStyle {
+    /// 文本内容；label 与 windowless edit 共用。
+    pub text: String,
+
+    /// `true` 显示 windowless edit，`false` 显示标签。
+    pub editable: bool,
+
+    /// 箭头方向：`true` 为向上（／＼），`false` 为向下（＼／）。
+    pub expanded: bool,
+
+    /// 控件宽度（物理像素），缺省 220。
+    pub width: f32,
+
+    /// 控件高度（物理像素），缺省 32。
+    pub height: f32,
+
+    /// 圆角半径（物理像素），缺省 8。
+    pub radius: f32,
+
+    /// 圆角矩形底色。
+    pub background: Color,
+
+    /// 文本颜色。
+    pub text_color: Color,
+
+    /// 箭头颜色。
+    pub chevron_color: Color,
+
+    /// 字号（点）。
+    pub size: f32,
+}
+
+impl Default for DropDownButtonStyle {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
+            editable: false,
+            expanded: false,
+            width: 220.0,
+            height: 32.0,
+            radius: 8.0,
+            background: Color::rgb(40, 40, 50),
+            text_color: Color::rgb(236, 236, 242),
+            chevron_color: Color::rgb(150, 150, 162),
+            size: 14.0,
+        }
+    }
+}
+
 /// 连续曲率圆角的超椭圆指数：大于 2 时圆角在切点处曲率为 0，与直边平滑相接。
 const SQUIRCLE_EXPONENT: f32 = 4.0;
 
@@ -539,6 +602,10 @@ enum Widget {
     NumericSlideRail {
         name: String,
         style: NumericSlideRailStyle,
+    },
+    DropDownButton {
+        name: String,
+        style: DropDownButtonStyle,
     },
     Panel {
         style: PanelStyle,
@@ -941,6 +1008,24 @@ impl View {
         )
     }
 
+    /// 一个下拉式按钮；点击窗口less edit 之外的区域切换展开状态。
+    pub fn drop_down_button(
+        &mut self,
+        name: impl Into<String>,
+        style: DropDownButtonStyle,
+    ) -> NodeId {
+        let mut node = Node::new(NodeKind::Control);
+        node.width = SizeSpec::Fixed(style.width / self.scale);
+        node.height = SizeSpec::Fixed(style.height / self.scale);
+        self.push(
+            node,
+            Widget::DropDownButton {
+                name: name.into(),
+                style,
+            },
+        )
+    }
+
     /// 固定尺寸的空位。
     pub fn spacer(&mut self, width: f32, height: f32) -> NodeId {
         let mut node = Node::new(NodeKind::Control);
@@ -1199,6 +1284,17 @@ impl View {
                 style,
                 self.scale,
             ),
+            Some(Widget::DropDownButton { name, style }) => add_drop_down_button(
+                target.elements,
+                regions,
+                local,
+                drawn,
+                clip,
+                name,
+                style,
+                measure,
+                self.scale,
+            ),
             Some(Widget::ListBox {
                 name,
                 items,
@@ -1427,6 +1523,10 @@ where
             Widget::NumericSlideRail { style, .. } => Size::new(
                 (style.width / self.scale).min(constraints.max_width),
                 (SLIDE_RAIL_THUMB_SIZE / self.scale).min(constraints.max_height),
+            ),
+            Widget::DropDownButton { style, .. } => Size::new(
+                (style.width / self.scale).min(constraints.max_width),
+                (style.height / self.scale).min(constraints.max_height),
             ),
             Widget::ListBox { style, .. } => list_box::measure(style, constraints),
             Widget::TextList {
@@ -1931,6 +2031,137 @@ fn add_numeric_slide_rail(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn add_drop_down_button<F>(
+    elements: &mut Vec<Element>,
+    regions: &mut Vec<Region>,
+    rect: Rect,
+    drawn: (f32, f32),
+    clip: Option<Rect>,
+    name: &str,
+    style: &DropDownButtonStyle,
+    measure: &mut F,
+    scale: f32,
+) where
+    F: FnMut(&str, FontSlot, f32) -> (f32, f32),
+{
+    let width = snap_length((style.width / scale).max(2.0 / scale), scale);
+    let height = snap_length((style.height / scale).max(2.0 / scale), scale);
+    let x = snap_local(rect.x, drawn.0, scale);
+    let y = snap_local(rect.y, drawn.1, scale);
+    let radius = (style.radius / scale).clamp(0.0, height * 0.5);
+    let pad = DROP_DOWN_TEXT_PADDING / scale;
+    let chevron_right = x + width - DROP_DOWN_CHEVRON_RIGHT_PADDING / scale;
+    let chevron_half = (DROP_DOWN_CHEVRON_LENGTH / scale) / std::f32::consts::SQRT_2;
+    let chevron_cx = chevron_right - chevron_half;
+    let chevron_cy = y + height * 0.5;
+    let text_right = chevron_cx - chevron_half - DROP_DOWN_CHEVRON_GAP / scale;
+
+    // 圆角矩形底色。
+    elements.push(Element::Rect {
+        x,
+        y,
+        width,
+        height,
+        radius,
+        color: style.background,
+    });
+
+    // windowless edit 或标签，二选一。
+    let edit_left = x + pad;
+    let edit_height = height;
+    let edit_style = TextEditStyle {
+        height: edit_height,
+        radius: 0.0,
+        fill: Some(style.background),
+        border: None,
+        border_width: 0.0,
+        text_color: Some(style.text_color),
+        selection_background: None,
+        selection_color: None,
+        caret_color: None,
+        size: style.size,
+        font: FontSlot::Candidate,
+        read_only: false,
+        auto_line_wrap: false,
+    };
+    let mut edit_area = None;
+    if style.editable {
+        // TextEdit 的文本区是元素内部左右各留 height/2 的矩形。
+        let text_left = edit_left + edit_height * 0.5;
+        let text_width = (text_right - text_left).max(0.0);
+        let element_width = (text_width + edit_height).max(edit_height);
+        let edit_name = format!("{name}/edit");
+        text_edit::build(
+            elements,
+            Rect::new(edit_left, y, element_width, edit_height),
+            &edit_name,
+            &style.text,
+            &edit_style,
+        );
+        edit_area = Some(cloudime_render::HitRect::new(
+            text_left,
+            y,
+            text_width,
+            edit_height,
+        ));
+    } else {
+        let (_, text_height) = measure(&style.text, FontSlot::Candidate, style.size);
+        elements.push(Element::Text {
+            x: edit_left + edit_height * 0.5,
+            y: y + (edit_height - text_height).max(0.0) * 0.5,
+            text: style.text.clone(),
+            size: style.size,
+            slot: FontSlot::Candidate,
+            color: style.text_color,
+            italic: false,
+        });
+    }
+
+    // 右侧两条等长、互相垂直、端点相接的直线；展开时朝上，收起时朝下。
+    let apex_y = if style.expanded {
+        chevron_cy - chevron_half * 0.5
+    } else {
+        chevron_cy + chevron_half * 0.5
+    };
+    let end_y = if style.expanded {
+        chevron_cy + chevron_half * 0.5
+    } else {
+        chevron_cy - chevron_half * 0.5
+    };
+    let thickness = 1.0 / scale;
+    for sign in [-1.0, 1.0] {
+        elements.push(Element::Line {
+            from: (chevron_cx, apex_y),
+            to: (chevron_cx + sign * chevron_half, end_y),
+            thickness,
+            color: style.chevron_color,
+        });
+    }
+
+    let shape = shift_shape(
+        HitShape::RoundRect {
+            x,
+            y,
+            width,
+            height,
+            radius,
+        },
+        drawn,
+    );
+    if let Some(shape) = clip_shape(shape, clip) {
+        let mut region = Region::new(name, shape, false);
+        if let Some(area) = edit_area {
+            region.pruned.push(shift_shape(HitShape::Rect(area), drawn));
+        }
+        region.handlers.push((
+            "drop_down_toggle".to_owned(),
+            if style.expanded { "true" } else { "false" }.to_owned(),
+        ));
+        regions.push(region);
+    }
+}
+
 /// 把局部坐标吸附到设备像素网格；`drawn + local` 才是元素在文档里的绝对位置。
 fn snap_local(local: f32, drawn: f32, scale: f32) -> f32 {
     ((drawn + local) * scale).round() / scale - drawn
@@ -2264,6 +2495,9 @@ fn intersect_rect(outer: Option<Rect>, inner: Rect) -> Option<Rect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 测试里常用的线段几何：(起点, 终点, 线宽)。
+    type LineGeometry = ((f32, f32), (f32, f32), f32);
 
     fn measure(text: &str, _slot: FontSlot, size: f32) -> (f32, f32) {
         (text.chars().count() as f32 * size * 0.6, size * 1.25)
@@ -3369,6 +3603,152 @@ mod tests {
             panic!("滑轨命中区应是圆形滑块");
         };
         assert!((*radius - 6.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn drop_down_button_draws_label_or_edit_and_chevron() {
+        let mut view = View::new(320.0, 100.0);
+        view.set_dpi(96);
+        view.column(StackStyle::gap(10.0), |ui| {
+            let mut style = DropDownButtonStyle {
+                text: "标签".to_owned(),
+                editable: false,
+                expanded: false,
+                width: 220.0,
+                height: 32.0,
+                ..DropDownButtonStyle::default()
+            };
+            ui.drop_down_button("dropdown-label", style.clone());
+            style.text = "编辑".to_owned();
+            style.editable = true;
+            style.expanded = true;
+            ui.drop_down_button("dropdown-edit", style);
+        });
+        let document = view.build(measure);
+
+        let rects: Vec<&Element> = document
+            .elements
+            .iter()
+            .filter(|element| matches!(element, Element::Rect { .. }))
+            .collect();
+        assert_eq!(rects.len(), 2, "两个圆角矩形底色");
+        let labels: Vec<&str> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                Element::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(labels, ["标签"]);
+        let edits: Vec<(&str, &str)> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                Element::TextEdit(edit) => Some((edit.text.as_str(), edit.region_name.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(edits, [("编辑", "dropdown-edit/edit")]);
+
+        let lines: Vec<LineGeometry> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                Element::Line {
+                    from,
+                    to,
+                    thickness,
+                    ..
+                } => Some((*from, *to, *thickness)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines.len(), 4, "两个按钮各两条直线");
+        for pair in lines.chunks(2) {
+            let (from1, to1, thickness1) = pair[0];
+            let (from2, to2, thickness2) = pair[1];
+            assert_eq!(from1, from2, "两条直线端点相接");
+            let length = |from: (f32, f32), to: (f32, f32)| {
+                ((to.0 - from.0).powi(2) + (to.1 - from.1).powi(2)).sqrt()
+            };
+            let length1 = length(from1, to1);
+            let length2 = length(from2, to2);
+            assert!((length1 - length2).abs() < 0.01, "两条直线等长");
+            assert!((thickness1 - 1.0).abs() < 0.01);
+            assert!((thickness2 - 1.0).abs() < 0.01);
+            let dot = (to1.0 - from1.0) * (to2.0 - from2.0) + (to1.1 - from1.1) * (to2.1 - from2.1);
+            assert!(dot.abs() < 0.01, "两条直线互相垂直");
+        }
+        let first = lines[0];
+        let second = lines[2];
+        assert!((first.0).1 > (first.1).1, "expanded=false 时箭头朝下");
+        assert!((second.0).1 < (second.1).1, "expanded=true 时箭头朝上");
+
+        assert_eq!(document.regions.len(), 2);
+        assert!(document.regions[0].pruned.is_empty(), "标签模式不裁剪");
+        assert_eq!(
+            document.regions[1].pruned.len(),
+            1,
+            "编辑模式裁掉 edit 区域"
+        );
+        assert_eq!(
+            document.regions[0].handlers,
+            [("drop_down_toggle".to_owned(), "false".to_owned())]
+        );
+        assert_eq!(
+            document.regions[1].handlers,
+            [("drop_down_toggle".to_owned(), "true".to_owned())]
+        );
+    }
+
+    #[test]
+    fn drop_down_button_keeps_physical_sizes_at_higher_dpi() {
+        let mut view = View::new(320.0, 100.0);
+        view.set_dpi(144);
+        view.drop_down_button(
+            "dropdown",
+            DropDownButtonStyle {
+                text: "x".to_owned(),
+                width: 220.0,
+                height: 32.0,
+                ..DropDownButtonStyle::default()
+            },
+        );
+        let document = view.build(measure);
+        let rect = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::Rect { width, height, .. } => Some((*width, *height)),
+                _ => None,
+            })
+            .expect("应有圆角矩形");
+        assert!((rect.0 * 1.5 - 220.0).abs() < 0.01);
+        assert!((rect.1 * 1.5 - 32.0).abs() < 0.01);
+        let lines: Vec<LineGeometry> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                Element::Line {
+                    from,
+                    to,
+                    thickness,
+                    ..
+                } => Some((*from, *to, *thickness)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines.len(), 2);
+        let (from, to, thickness) = lines[0];
+        let length = ((to.0 - from.0).powi(2) + (to.1 - from.1).powi(2)).sqrt();
+        assert!((thickness * 1.5 - 1.0).abs() < 0.01, "线宽仍为 1 物理像素");
+        assert!((length * 1.5 - 6.0).abs() < 0.01, "箭头线长 6 物理像素");
+        let HitShape::RoundRect { width, height, .. } = &document.regions[0].shape else {
+            panic!("下拉按钮命中区应是圆角矩形");
+        };
+        assert!((*width * 1.5 - 220.0).abs() < 0.01);
+        assert!((*height * 1.5 - 32.0).abs() < 0.01);
     }
 
     #[test]

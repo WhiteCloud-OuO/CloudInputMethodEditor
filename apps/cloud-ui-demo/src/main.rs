@@ -69,6 +69,12 @@ struct Demo {
     switch_event: Option<String>,
     /// 数值滑轨当前值。
     slide_value: i64,
+    /// 下拉按钮的文本（标签和 windowless edit 共用）。
+    dropdown_text: String,
+    /// 标签模式下拉按钮的展开状态。
+    dropdown_expanded: bool,
+    /// 编辑模式下拉按钮的展开状态。
+    dropdown_expanded_edit: bool,
 }
 
 impl Demo {
@@ -79,6 +85,7 @@ impl Demo {
             check_b: true,
             switch_b: true,
             slide_value: 50,
+            dropdown_text: "下拉式按钮".to_owned(),
             ..Self::default()
         }
     }
@@ -138,7 +145,11 @@ impl Application for Demo {
                     self.switch_event = Some(format!("{name} → {value}"));
                 }
                 AppEvent::SlideRailChanged { value, .. } => self.slide_value = *value,
-
+                AppEvent::DropDownButtonChanged { name, expanded } => match name.as_str() {
+                    "dropdown-label" => self.dropdown_expanded = *expanded,
+                    "dropdown-edit" => self.dropdown_expanded_edit = *expanded,
+                    _ => {}
+                },
                 AppEvent::RegionClicked(name) if name == "text_wrap" => {
                     self.h_scroll_text = !self.h_scroll_text
                 }
@@ -228,6 +239,9 @@ impl Application for Demo {
                 }
                 AppEvent::TextChanged { name, text } if name == "notes" => {
                     self.notes = text.clone();
+                }
+                AppEvent::TextChanged { name, text } if name == "dropdown-edit/edit" => {
+                    self.dropdown_text = text.clone();
                 }
                 AppEvent::Text(text) => self.typed.push_str(text),
                 AppEvent::Key { vk, pressed: true } | AppEvent::TextKey { vk, .. }
@@ -450,6 +464,21 @@ impl Application for Demo {
                 style.enabled = false;
                 row.numeric_slide_rail("disabled-slide-rail", style);
                 row.label("60 / 100", theme.muted());
+            });
+            ui.row(StackStyle::gap(12.0), |row| {
+                row.label("下拉按钮：", theme.muted());
+                let mut style = theme.drop_down_button();
+                style.text = self.dropdown_text.clone();
+                style.editable = false;
+                style.expanded = self.dropdown_expanded;
+                style.width = 180.0;
+                row.drop_down_button("dropdown-label", style);
+                let mut style = theme.drop_down_button();
+                style.text = self.dropdown_text.clone();
+                style.editable = true;
+                style.expanded = self.dropdown_expanded_edit;
+                style.width = 180.0;
+                row.drop_down_button("dropdown-edit", style);
             });
             ui.spacer(0.0, 6.0);
             let mut notes_style = theme.text_box(80.0);

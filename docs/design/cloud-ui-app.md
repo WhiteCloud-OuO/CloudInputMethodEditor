@@ -78,7 +78,7 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
     `scrollable_page` 额外带固定视口、裁剪与滚动条；
   - **子页面容器**：`list_box`（`NodeKind::ListBox`，已实现）；`SubpageContainer` 预留给通用子页面，后续实现。
 - 布局分组：`column` / `row` 用 `Stem`，只负责结构与布局，不算上面两类容器；
-- 控件：`label`、`button`、`radio_button`、`check_box`、`switch`、`numeric_slide_rail`、`spacer`、`text_edit`、`text_box`、`text_list`，外加整窗 `background`；
+- 控件：`label`、`button`、`radio_button`、`check_box`、`switch`、`numeric_slide_rail`、`drop_down_button`、`spacer`、`text_edit`、`text_box`、`text_list`，外加整窗 `background`；
 - 布局：`cloud_ui_core` 的 measure-arrange，文字尺寸由 `Painter::measure_text` 提供；
 - 输出：`View::build(measure)` 生成 `Document`，按钮 / 列表行同时写入 `Document.regions`；
 - 事件：`Context::measure_text` 给 view 用，`AppEvent::RegionClicked(name)` 让应用知道
@@ -177,6 +177,27 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
   `AppEvent::SlideRailChanged { name, value }`；拖动期间鼠标捕获在窗口上，移出控件也能继续；
 - 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`。
 
+## drop_down_button（下拉式按钮）
+
+`View::drop_down_button(name, DropDownButtonStyle)` 是叶子控件（`NodeKind::Control`，
+尺寸为 `width × height`）：
+
+- 属性：`text`（文本）、`editable`（显示 windowless edit 还是标签）、`expanded`（箭头方向）、
+  `width`（缺省 220 **物理像素**）、`height`（缺省 32 **物理像素**）、`radius`（缺省 8 **物理像素**）、
+  `background` / `text_color` / `chevron_color`、`size`（字号，点）；
+- 结构：一个圆角矩形底色；中间的标签或 windowless edit；右侧两条**等长、互相垂直、端点相接**的
+  1 **物理像素**直线；
+- `editable == true` 时生成 `Element::TextEdit`（名字 `name/edit`，由 RichEdit 宿主承载），
+  隐藏标签；`editable == false` 时生成 `Element::Text` 标签，不生成 edit 宿主。两者文本都来自 `text`；
+- 箭头：`expanded == true` 时朝上（／＼），`false` 时朝下（＼／）；
+- 命中区域是整块圆角矩形，但 `editable == true` 时把 windowless edit 的宿主区域从区域里**剪除**；
+  点编辑区不会切换展开，点其它区域（背景 / 箭头 / 文字边距）会在按下时派 `RegionClicked` +
+  `AppEvent::DropDownButtonChanged { name, expanded }`；
+- 编辑文本变化走 `AppEvent::TextChanged { name: "name/edit", text }`，应用把新文本写回 `text`；
+- 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`。
+
+原型阶段只切换箭头，不弹出列表。
+
 ## 主题
 
 `view::Theme` 是一套独立应用的颜色 / 字号 / 圆角，不读 IME 的 `ThemeFile`：
@@ -185,7 +206,7 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 - 尺寸：`radius` / `font_size` / `title_size` / `muted_size` / `button_height` / `row_height`；
 - `Theme::dark()` / `Theme::light()` 两套缺省值，`Default` 是深色；
 - 派生样式：`title()` / `label()` / `muted()` / `button()` / `radio_button()` / `check_box()` / `switch()` /
-  `numeric_slide_rail()` / `panel()` / `list_box(height)` /
+  `numeric_slide_rail()` / `drop_down_button()` / `panel()` / `list_box(height)` /
   `text_list()` / `text_edit()` / `text_box(height)` / `scrollable_page(height)`。
   换主题 = 换一本 `Theme` 再重建一帧，控件样式跟着走。
 

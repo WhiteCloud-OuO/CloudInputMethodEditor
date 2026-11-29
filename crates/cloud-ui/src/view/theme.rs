@@ -6,8 +6,9 @@
 use cloudime_render::{Color, FontSlot};
 
 use super::{
-    ButtonStyle, CheckBoxStyle, IconButtonStyle, LabelStyle, ListBoxStyle, NumericSlideRailStyle,
-    PanelStyle, RadioButtonStyle, ScrollablePageStyle, SwitchStyle, TextEditStyle, TitleBarStyle,
+    ButtonStyle, CheckBoxStyle, DropDownButtonStyle, IconButtonStyle, LabelStyle, ListBoxStyle,
+    NumericSlideRailStyle, PanelStyle, RadioButtonStyle, ScrollablePageStyle, SwitchStyle,
+    TextEditStyle, TitleBarStyle,
 };
 
 /// 独立应用的颜色与尺寸。
@@ -185,6 +186,22 @@ impl Theme {
             width: 120.0,
             sliding_slot_color: self.border,
             slider_color: self.accent,
+        }
+    }
+
+    /// 下拉式按钮（text / editable / expanded 由调用方填）。
+    pub fn drop_down_button(&self) -> DropDownButtonStyle {
+        DropDownButtonStyle {
+            text: String::new(),
+            editable: false,
+            expanded: false,
+            width: 220.0,
+            height: 32.0,
+            radius: self.radius.min(8.0),
+            background: self.surface_alt,
+            text_color: self.text,
+            chevron_color: self.muted,
+            size: self.font_size,
         }
     }
 
