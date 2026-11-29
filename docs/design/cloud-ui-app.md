@@ -198,8 +198,9 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 - 编辑文本变化走 `AppEvent::TextChanged { name: "name/edit", text }`，应用把新文本写回 `text`；
 - 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`。
 
-原型阶段只切换箭头；demo 的文本列表放在一个**无标题栏、只有列表**的辅助窗口里，打开时按
-`Context::region_screen_rect(name)` 锚定到对应下拉按钮下方，点一行把文本写回 `text`。
+原型阶段只切换箭头；demo 的文本列表放在一个**无标题栏、只有列表、列表不画边框**的辅助窗口里，
+打开时按 `Context::region_screen_rect(name)` 锚定到对应下拉按钮下方，点一行把文本写回 `text`；
+`expanded` 从 true 变 false 时销毁这个辅助窗口。
 
 ## 主题
 

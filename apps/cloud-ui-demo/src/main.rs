@@ -10,7 +10,7 @@ use cloud_ui::{
     AppEvent, Application, CLOSE_ACTION, Context, Decorations, ListBoxState, ListItem,
     MAXIMIZE_ACTION, MINIMIZE_ACTION, MessageDialog, ScrollablePageState, StackStyle,
     TextInputDialog, TextListDialog, TextListState, Theme, TrayEvent, TrayMenuItem, TrayOptions,
-    View, WindowMask, WindowOptions, run_native,
+    View, WindowId, WindowMask, WindowOptions, run_native,
 };
 use cloudime_render::Document;
 use windows::Win32::Foundation::HWND;
@@ -84,6 +84,8 @@ struct Demo {
     list_selection: Rc<RefCell<Option<String>>>,
     /// 文本列表辅助窗口是否已经打开。
     list_open: Rc<Cell<bool>>,
+    /// 当前文本列表辅助窗口；收起下拉按钮时关掉它。
+    list_window: Option<WindowId>,
 }
 
 impl Demo {
@@ -108,7 +110,7 @@ impl Demo {
     }
 
     /// 打开文本列表辅助窗口；同一时间只开一个，位置锚定在下拉按钮下方。
-    fn open_list_window(&self, ctx: &Context, name: &str) {
+    fn open_list_window(&mut self, ctx: &Context, name: &str) {
         if self.list_open.get() {
             return;
         }
@@ -141,6 +143,7 @@ impl Demo {
             self.list_open.set(false);
             return;
         };
+        self.list_window = Some(id);
         // 让辅助窗口的客户区左上角落在下拉按钮的左下角；无边框窗口外面还有一圈阴影留白。
         let hwnd = HWND(id.raw() as _);
         let margin = ctx.shadow_margin();
@@ -155,6 +158,14 @@ impl Demo {
                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
             );
         }
+    }
+
+    /// 收起下拉按钮时关掉文本列表辅助窗口。
+    fn close_list_window(&mut self) {
+        if let Some(id) = self.list_window.take() {
+            id.close();
+        }
+        self.list_open.set(false);
     }
 }
 
@@ -212,6 +223,8 @@ impl Application for Demo {
                     }
                     if *expanded {
                         self.open_list_window(ctx, name);
+                    } else {
+                        self.close_list_window();
                     }
                 }
                 AppEvent::RegionClicked(name) if name == "notes_wrap" => {
@@ -310,6 +323,7 @@ impl Application for Demo {
             }
         }
         if let Some(text) = self.list_selection.borrow_mut().take() {
+            self.list_window = None;
             self.dropdown_text = text;
             self.dropdown_expanded = false;
             self.dropdown_expanded_edit = false;
@@ -632,6 +646,7 @@ impl Application for ListPopup {
             style.auto_height = false;
             style.height = Some((height - 8.0).max(120.0));
             style.width = Some((width - 8.0).max(120.0));
+            style.show_border = false;
             ui.text_list("popup", &items, "", false, style, self.state.clone());
         });
         view.build(|text, slot, size| ctx.measure_text(text, slot, size))
