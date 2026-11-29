@@ -270,6 +270,9 @@ const SLIDE_RAIL_TRACK_HEIGHT: f32 = 6.0;
 /// 数值滑轨的滑块直径（物理像素）。
 const SLIDE_RAIL_THUMB_SIZE: f32 = 18.0;
 
+/// 禁用态数值滑轨的圆形滑块颜色（0xff888888）。
+const DISABLED_SLIDE_RAIL_THUMB: Color = Color::rgb(0x88, 0x88, 0x88);
+
 /// 数值滑轨样式：底层胶囊滑槽 + 顶层圆形滑块。
 ///
 /// 宽度、滑槽高度、滑块尺寸都按**物理像素**解释，`View::set_dpi` 负责换算成点。
@@ -1878,8 +1881,8 @@ fn add_numeric_slide_rail(
     let slider_color = if style.enabled {
         style.slider_color
     } else {
-        // 滑轨的圆形滑块禁用时只去色，不降不透明度。
-        desaturated_color(style.slider_color)
+        // 滑轨的圆形滑块禁用时固定为 0xff888888（不透明中灰）。
+        DISABLED_SLIDE_RAIL_THUMB
     };
 
     // 底层：极细的胶囊滑槽，垂直居中。
@@ -1950,12 +1953,6 @@ fn disabled_color(color: Color) -> Color {
     let gray = luminance_gray(color);
     let alpha = (color.a as f32 * 0.5).round().clamp(0.0, 255.0) as u8;
     Color::rgba(gray, gray, gray, alpha)
-}
-
-/// 禁用态去色：只转灰阶，保留原不透明度。
-fn desaturated_color(color: Color) -> Color {
-    let gray = luminance_gray(color);
-    Color::rgba(gray, gray, gray, color.a)
 }
 
 /// 按进度淡化颜色（保留原 alpha）。
@@ -3153,6 +3150,7 @@ mod tests {
                 _ => None,
             })
             .expect("应有数值滑轨滑块");
+        assert_eq!(rail_thumb, DISABLED_SLIDE_RAIL_THUMB);
         assert_eq!(rail_thumb.a, 255);
         assert_eq!(document.regions.len(), 4);
         for region in &document.regions {

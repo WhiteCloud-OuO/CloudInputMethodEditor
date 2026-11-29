@@ -134,7 +134,7 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 - 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`；绘制前会吸附到设备像素网格。
 
 `enabled == false` 时单选按钮 / 复选框 / 开关整体转成灰阶（按亮度去色）并压到一半不透明度；
-数值滑轨的滑槽也这样处理，但**圆形滑块只去色、不降不透明度**。
+数值滑轨的滑槽也这样处理，但**圆形滑块固定为 `0xff888888`（不透明中灰）**。
 命中区域带一个 `disabled` 处理器，窗口壳命中后直接吞掉这次点击，不派任何 `RegionClicked` /
 `*Changed` / `SlideRailChanged` 事件。
 
