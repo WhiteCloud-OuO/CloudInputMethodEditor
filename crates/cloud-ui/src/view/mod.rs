@@ -195,14 +195,20 @@ pub struct SwitchStyle {
     /// 当前是否打开；`true` 时轨道填充可见、滑块在右侧。
     pub value: bool,
 
-    /// 边框与轨道填充色。
-    pub fore_color: Color,
+    /// 胶囊边框颜色。
+    pub border_color: Color,
 
-    /// 未打开时胶囊内部的底色。
+    /// 背景颜色：关闭时胶囊内部的空白处颜色。
     pub back_color: Color,
 
-    /// 圆形滑块颜色。
-    pub thumb_color: Color,
+    /// 填充颜色：打开时胶囊内部的颜色；缺省与 `border_color` 一致。
+    pub fill_color: Color,
+
+    /// 打开时圆形滑块的颜色；缺省与 `back_color` 一致。
+    pub on_slider_color: Color,
+
+    /// 关闭时圆形滑块的颜色；缺省与 `border_color` 一致。
+    pub off_slider_color: Color,
 
     /// 轨道宽度（物理像素），缺省 45。
     pub width: f32,
@@ -211,16 +217,25 @@ pub struct SwitchStyle {
     pub height: f32,
 }
 
-impl Default for SwitchStyle {
-    fn default() -> Self {
+impl SwitchStyle {
+    /// 用边框色和背景色造一份样式，填充 / 两种滑块色按缺省规则跟随。
+    pub fn new(border_color: Color, back_color: Color) -> Self {
         Self {
             value: false,
-            fore_color: Color::rgb(48, 108, 220),
-            back_color: Color::rgb(32, 32, 40),
-            thumb_color: Color::rgb(255, 255, 255),
+            border_color,
+            back_color,
+            fill_color: border_color,
+            on_slider_color: back_color,
+            off_slider_color: border_color,
             width: 45.0,
             height: 18.0,
         }
+    }
+}
+
+impl Default for SwitchStyle {
+    fn default() -> Self {
+        Self::new(Color::rgb(48, 108, 220), Color::rgb(32, 32, 40))
     }
 }
 
@@ -1493,22 +1508,38 @@ fn add_switch(
     let border = (1.0 / scale).min(height / 2.0);
     let thumb_radius = ((height - SWITCH_THUMB_GAP / scale) / 2.0).max(0.0);
 
-    // 外圈胶囊是边框色；未打开时用 back_color 抠出内部，打开时整块就是 fore_color 填充。
+    // 外圈胶囊是边框色；内部按状态铺 back_color（关）或 fill_color（开）。
     elements.push(Element::Rect {
         x,
         y,
         width,
         height,
         radius,
-        color: style.fore_color,
+        color: style.border_color,
     });
-    if !style.value {
-        let inner_radius = ((height - border * 2.0) / 2.0).max(0.0);
+    let inner_x = x + border;
+    let inner_y = y + border;
+    let inner_width = (width - border * 2.0).max(0.0);
+    let inner_height = (height - border * 2.0).max(0.0);
+    let inner_radius = ((height - border * 2.0) / 2.0).max(0.0);
+    if style.value {
+        // 填充色与边框色相同时不再叠内圈，避免抗锯齿边在交界处留下暗缝。
+        if style.fill_color != style.border_color {
+            elements.push(Element::Rect {
+                x: inner_x,
+                y: inner_y,
+                width: inner_width,
+                height: inner_height,
+                radius: inner_radius,
+                color: style.fill_color,
+            });
+        }
+    } else {
         elements.push(Element::Rect {
-            x: x + border,
-            y: y + border,
-            width: (width - border * 2.0).max(0.0),
-            height: (height - border * 2.0).max(0.0),
+            x: inner_x,
+            y: inner_y,
+            width: inner_width,
+            height: inner_height,
             radius: inner_radius,
             color: style.back_color,
         });
@@ -1520,11 +1551,16 @@ fn add_switch(
     } else {
         x + radius
     };
+    let slider_color = if style.value {
+        style.on_slider_color
+    } else {
+        style.off_slider_color
+    };
     elements.push(Element::Circle {
         cx: thumb_cx,
         cy: y + height / 2.0,
         radius: thumb_radius,
-        color: style.thumb_color,
+        color: slider_color,
     });
 
     let shape = shift_shape(
@@ -2408,9 +2444,11 @@ mod tests {
         let mut view = View::new(120.0, 80.0);
         view.set_dpi(96);
         let style = SwitchStyle {
-            fore_color: Color::rgb(1, 2, 3),
+            border_color: Color::rgb(1, 2, 3),
             back_color: Color::rgb(4, 5, 6),
-            thumb_color: Color::rgb(7, 8, 9),
+            fill_color: Color::rgb(10, 11, 12),
+            on_slider_color: Color::rgb(13, 14, 15),
+            off_slider_color: Color::rgb(16, 17, 18),
             ..SwitchStyle::default()
         };
         view.column(StackStyle::gap(8.0), |ui| {
@@ -2440,7 +2478,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(rects.len(), 3, "关闭：外框 + 内圈；打开：外框");
+        assert_eq!(rects.len(), 4, "关闭：外框 + 背景；打开：外框 + 填充");
         let (x, y, width, height, radius, color) = rects[0];
         assert!((x - 0.0).abs() < 0.01 && (y - 0.0).abs() < 0.01);
         assert!((width - 45.0).abs() < 0.01 && (height - 18.0).abs() < 0.01);
@@ -2453,6 +2491,11 @@ mod tests {
         assert_eq!(color, Color::rgb(4, 5, 6));
         assert!((rects[2].1 - 26.0).abs() < 0.01);
         assert_eq!(rects[2].5, Color::rgb(1, 2, 3));
+        let (x, y, width, height, radius, color) = rects[3];
+        assert!((x - 1.0).abs() < 0.01 && (y - 27.0).abs() < 0.01);
+        assert!((width - 43.0).abs() < 0.01 && (height - 16.0).abs() < 0.01);
+        assert!((radius - 8.0).abs() < 0.01);
+        assert_eq!(color, Color::rgb(10, 11, 12));
 
         let circles: Vec<(f32, f32, f32, Color)> = document
             .elements
@@ -2471,10 +2514,11 @@ mod tests {
         let (cx, cy, radius, color) = circles[0];
         assert!((cx - 9.0).abs() < 0.01, "关闭时滑块在左：{cx}");
         assert!((cy - 9.0).abs() < 0.01 && (radius - 6.0).abs() < 0.01);
-        assert_eq!(color, Color::rgb(7, 8, 9));
-        let (cx, cy, _, _) = circles[1];
+        assert_eq!(color, Color::rgb(16, 17, 18));
+        let (cx, cy, _, color) = circles[1];
         assert!((cx - 36.0).abs() < 0.01, "打开时滑块在右：{cx}");
         assert!((cy - 35.0).abs() < 0.01);
+        assert_eq!(color, Color::rgb(13, 14, 15));
 
         assert_eq!(document.regions.len(), 2);
         let HitShape::RoundRect {
@@ -2497,6 +2541,14 @@ mod tests {
             document.regions[1].handlers,
             [("switch_value".to_owned(), "true".to_owned())]
         );
+    }
+
+    #[test]
+    fn switch_colors_follow_border_and_back_by_default() {
+        let style = SwitchStyle::new(Color::rgb(1, 2, 3), Color::rgb(4, 5, 6));
+        assert_eq!(style.fill_color, Color::rgb(1, 2, 3));
+        assert_eq!(style.on_slider_color, Color::rgb(4, 5, 6));
+        assert_eq!(style.off_slider_color, Color::rgb(1, 2, 3));
     }
 
     #[test]

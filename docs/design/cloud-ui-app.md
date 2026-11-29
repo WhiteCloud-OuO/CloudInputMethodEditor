@@ -135,13 +135,15 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 
 `View::switch(name, SwitchStyle)` 是叶子控件（`NodeKind::Control`，尺寸固定为 `width × height`）：
 
-- 属性：`value`（是否打开）、`fore_color`（边框和轨道填充色）、`back_color`（关闭时胶囊内部底色）、
-  `thumb_color`（圆形滑块颜色）、`width`（轨道宽度，缺省 45 **物理像素**）、
-  `height`（轨道高度，缺省 18 **物理像素**）；
-- 形状：胶囊轨道（圆角半径 = 高度 / 2）用 `fore_color` 画边框；关闭时内圈用 `back_color` 抠出
-  1 **物理像素**边框，打开时整块是 `fore_color` 填充；
-- 圆形滑块直径 = 高度 - 6 **物理像素**，居中在胶囊的圆头里；`value == true` 时在右端，
-  `value == false` 时在左端；
+- 属性：`value`（是否打开）、`border_color`（胶囊边框）、`back_color`（关闭时胶囊内部的空白颜色）、
+  `fill_color`（打开时胶囊内部的填充色，缺省 = `border_color`）、
+  `on_slider_color`（打开时滑块色，缺省 = `back_color`）、
+  `off_slider_color`（关闭时滑块色，缺省 = `border_color`）、
+  `width`（轨道宽度，缺省 45 **物理像素**）、`height`（轨道高度，缺省 18 **物理像素**）；
+- 形状：胶囊轨道（圆角半径 = 高度 / 2）用 `border_color` 画边框；关闭时内圈铺 `back_color`，
+  打开时内圈铺 `fill_color`；`fill_color` 与 `border_color` 相同时不再叠内圈，避免交界处出现暗缝；
+- 圆形滑块直径 = 高度 - 6 **物理像素**，居中在胶囊的圆头里；`value == true` 时在右端、用
+  `on_slider_color`，`value == false` 时在左端、用 `off_slider_color`；
 - 鼠标单击（按下 + 松开在同一区域）派 `AppEvent::RegionClicked(name)` 和
   `AppEvent::SwitchChanged { name, value }`，`value` 是取反后的新值；
 - 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`；绘制前吸附到设备像素网格。

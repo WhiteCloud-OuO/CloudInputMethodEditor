@@ -170,14 +170,7 @@ impl Theme {
 
     /// 开关（value 由调用方填）。
     pub fn switch(&self) -> SwitchStyle {
-        SwitchStyle {
-            value: false,
-            fore_color: self.accent,
-            back_color: self.surface_alt,
-            thumb_color: self.accent_text,
-            width: 45.0,
-            height: 18.0,
-        }
+        SwitchStyle::new(self.accent, self.surface_alt)
     }
 
     /// 面板。
