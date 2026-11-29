@@ -211,6 +211,9 @@ pub enum AppEvent {
     /// 开关被按下；`value` 是切换后的新值（在原来状态上取反）。
     SwitchChanged { name: String, value: bool },
 
+    /// 数值滑轨的滑块被拖动；`value` 是 0–1 的新值。
+    SlideRailChanged { name: String, value: f32 },
+
     /// 左键双击某个区域；`name` 与 [`RegionClicked`](Self::RegionClicked) 相同
     /// （文本列表的可见行是 `名字#原下标`）。
     RegionDoubleClicked(String),
@@ -632,6 +635,7 @@ fn create_window(
         last_pointer: None,
         scroll_targets: Vec::new(),
         scroll_drag: None,
+        slide_drag: None,
     }));
     window.borrow_mut().sync_mask(hwnd);
     Ok((hwnd, window))
@@ -667,6 +671,25 @@ struct AppWindow {
     scroll_targets: Vec<ShellScrollTarget>,
     /// 正在拖的滚动条：命中项（几何按下时快照）与抓住位置。
     scroll_drag: Option<ScrollDrag>,
+    /// 正在拖的数值滑轨。
+    slide_drag: Option<SlideDrag>,
+}
+
+/// 正在拖的数值滑轨：名字、滑块中心可移动的绝对 x 范围、按下时抓住的偏移。
+struct SlideDrag {
+    name: String,
+    left: f32,
+    right: f32,
+    grab: f32,
+}
+
+/// 把滑块中心 x 换成 0–1 的值。
+fn slide_rail_value(center_x: f32, left: f32, right: f32) -> f32 {
+    if right <= left {
+        0.0
+    } else {
+        ((center_x - left) / (right - left)).clamp(0.0, 1.0)
+    }
 }
 
 /// 窗口壳里的一条可拖 / 可滚滚动条。
@@ -1663,6 +1686,13 @@ unsafe extern "system" fn wndproc(
                     window.redraw(hwnd);
                     return;
                 }
+                if let Some(drag) = &window.slide_drag {
+                    let name = drag.name.clone();
+                    let value = slide_rail_value(x - drag.grab, drag.left, drag.right);
+                    window.push(hwnd, AppEvent::SlideRailChanged { name, value });
+                    window.redraw(hwnd);
+                    return;
+                }
                 window.push(hwnd, AppEvent::MouseMoved { x, y });
             });
             LRESULT(0)
@@ -1708,6 +1738,22 @@ unsafe extern "system" fn wndproc(
                     window.redraw(hwnd);
                     return;
                 }
+                if message == WM_LBUTTONUP
+                    && let Some(drag) = window.slide_drag.take()
+                {
+                    // 松开时补最后一帧，保证停在最终指针位置。
+                    let value = slide_rail_value(x - drag.grab, drag.left, drag.right);
+                    window.push(
+                        hwnd,
+                        AppEvent::SlideRailChanged {
+                            name: drag.name,
+                            value,
+                        },
+                    );
+                    release_capture = true;
+                    window.redraw(hwnd);
+                    return;
+                }
 
                 let hit_region = window
                     .regions
@@ -1723,93 +1769,126 @@ unsafe extern "system" fn wndproc(
                     // 也不把点击透传给下层区域。
                     window.pressed_region = None;
                 } else if message == WM_LBUTTONDOWN {
-                    // 单选按钮 / 复选框 / 开关都按「按下即切换」：在 down 就派各自的
-                    // Changed 事件，不再等 up；普通按钮仍按「按下 + 松开」才触发。
-                    let radio = hit.as_ref().and_then(|name| {
+                    // 数值滑轨只有滑块有区域：按在滑块上就进入拖动，不派 RegionClicked。
+                    let slide = hit.as_ref().and_then(|name| {
                         window
                             .regions
                             .iter()
                             .rev()
                             .find(|region| region.name == *name)
                             .and_then(|region| {
-                                let group = region
+                                let text = region
                                     .handlers
                                     .iter()
-                                    .find(|(event, _)| event == "radio_changed")
-                                    .map(|(_, group)| group.clone())?;
-                                let value = region
-                                    .handlers
-                                    .iter()
-                                    .find(|(event, _)| event == "radio_value")
-                                    .map(|(_, value)| value == "true")?;
-                                Some((name.clone(), group, value))
+                                    .find(|(event, _)| event == "slide_rail_track")
+                                    .map(|(_, value)| value.clone())?;
+                                let mut parts =
+                                    text.split(',').filter_map(|part| part.parse::<f32>().ok());
+                                let left = parts.next()?;
+                                let right = parts.next()?;
+                                let center = parts.next()?;
+                                Some((name.clone(), left, right, x - center))
                             })
                     });
-                    let check_box = hit.as_ref().and_then(|name| {
-                        window
-                            .regions
-                            .iter()
-                            .rev()
-                            .find(|region| region.name == *name)
-                            .and_then(|region| {
-                                let value = region
-                                    .handlers
-                                    .iter()
-                                    .find(|(event, _)| event == "check_box_value")
-                                    .map(|(_, value)| value == "true")?;
-                                Some((name.clone(), value))
-                            })
-                    });
-                    let switch = hit.as_ref().and_then(|name| {
-                        window
-                            .regions
-                            .iter()
-                            .rev()
-                            .find(|region| region.name == *name)
-                            .and_then(|region| {
-                                let value = region
-                                    .handlers
-                                    .iter()
-                                    .find(|(event, _)| event == "switch_value")
-                                    .map(|(_, value)| value == "true")?;
-                                Some((name.clone(), value))
-                            })
-                    });
-                    if let Some((name, group, value)) = radio {
-                        window.push(hwnd, AppEvent::RegionClicked(name.clone()));
-                        if !value {
+                    if let Some((name, left, right, grab)) = slide {
+                        window.slide_drag = Some(SlideDrag {
+                            name,
+                            left,
+                            right,
+                            grab,
+                        });
+                        window.pressed_region = None;
+                        let _ = unsafe { SetCapture(hwnd) };
+                        window.redraw(hwnd);
+                    } else {
+                        // 单选按钮 / 复选框 / 开关都按「按下即切换」：在 down 就派各自的
+                        // Changed 事件，不再等 up；普通按钮仍按「按下 + 松开」才触发。
+                        let radio = hit.as_ref().and_then(|name| {
+                            window
+                                .regions
+                                .iter()
+                                .rev()
+                                .find(|region| region.name == *name)
+                                .and_then(|region| {
+                                    let group = region
+                                        .handlers
+                                        .iter()
+                                        .find(|(event, _)| event == "radio_changed")
+                                        .map(|(_, group)| group.clone())?;
+                                    let value = region
+                                        .handlers
+                                        .iter()
+                                        .find(|(event, _)| event == "radio_value")
+                                        .map(|(_, value)| value == "true")?;
+                                    Some((name.clone(), group, value))
+                                })
+                        });
+                        let check_box = hit.as_ref().and_then(|name| {
+                            window
+                                .regions
+                                .iter()
+                                .rev()
+                                .find(|region| region.name == *name)
+                                .and_then(|region| {
+                                    let value = region
+                                        .handlers
+                                        .iter()
+                                        .find(|(event, _)| event == "check_box_value")
+                                        .map(|(_, value)| value == "true")?;
+                                    Some((name.clone(), value))
+                                })
+                        });
+                        let switch = hit.as_ref().and_then(|name| {
+                            window
+                                .regions
+                                .iter()
+                                .rev()
+                                .find(|region| region.name == *name)
+                                .and_then(|region| {
+                                    let value = region
+                                        .handlers
+                                        .iter()
+                                        .find(|(event, _)| event == "switch_value")
+                                        .map(|(_, value)| value == "true")?;
+                                    Some((name.clone(), value))
+                                })
+                        });
+                        if let Some((name, group, value)) = radio {
+                            window.push(hwnd, AppEvent::RegionClicked(name.clone()));
+                            if !value {
+                                window.push(
+                                    hwnd,
+                                    AppEvent::RadioButtonChanged {
+                                        name,
+                                        group,
+                                        value: true,
+                                    },
+                                );
+                            }
+                            window.pressed_region = None;
+                        } else if let Some((name, value)) = check_box {
+                            window.push(hwnd, AppEvent::RegionClicked(name.clone()));
                             window.push(
                                 hwnd,
-                                AppEvent::RadioButtonChanged {
+                                AppEvent::CheckBoxChanged {
                                     name,
-                                    group,
-                                    value: true,
+                                    value: !value,
                                 },
                             );
+                            window.pressed_region = None;
+                        } else if let Some((name, value)) = switch {
+                            window.push(hwnd, AppEvent::RegionClicked(name.clone()));
+                            window.push(
+                                hwnd,
+                                AppEvent::SwitchChanged {
+                                    name,
+                                    value: !value,
+                                },
+                            );
+                            window.pressed_region = None;
+                        } else {
+                            window.pressed_region = hit;
                         }
-                        window.pressed_region = None;
-                    } else if let Some((name, value)) = check_box {
-                        window.push(hwnd, AppEvent::RegionClicked(name.clone()));
-                        window.push(
-                            hwnd,
-                            AppEvent::CheckBoxChanged {
-                                name,
-                                value: !value,
-                            },
-                        );
-                        window.pressed_region = None;
-                    } else if let Some((name, value)) = switch {
-                        window.push(hwnd, AppEvent::RegionClicked(name.clone()));
-                        window.push(
-                            hwnd,
-                            AppEvent::SwitchChanged {
-                                name,
-                                value: !value,
-                            },
-                        );
-                        window.pressed_region = None;
-                    } else {
-                        window.pressed_region = hit;
                     }
                 } else if message == WM_LBUTTONDBLCLK {
                     if let Some(name) = hit.as_ref() {
@@ -1840,7 +1919,9 @@ unsafe extern "system" fn wndproc(
         WM_CAPTURECHANGED => {
             // 捕获被系统或别的窗口拿走时，拖拽不会再收到松开消息，直接结束。
             with_window(hwnd, |window| {
-                if window.scroll_drag.take().is_some() {
+                let scroll = window.scroll_drag.take().is_some();
+                let slide = window.slide_drag.take().is_some();
+                if scroll || slide {
                     window.redraw(hwnd);
                 }
             });

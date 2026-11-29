@@ -264,6 +264,42 @@ impl Default for SwitchStyle {
 /// 开关滑块直径比轨道高度小的物理像素数。
 const SWITCH_THUMB_GAP: f32 = 6.0;
 
+/// 数值滑轨的轨道高度（物理像素）。
+const SLIDE_RAIL_TRACK_HEIGHT: f32 = 6.0;
+
+/// 数值滑轨的滑块直径（物理像素）。
+const SLIDE_RAIL_THUMB_SIZE: f32 = 18.0;
+
+/// 数值滑轨样式：底层胶囊轨道 + 顶层圆形滑块。
+///
+/// 宽度、轨道高度、滑块尺寸都按**物理像素**解释，`View::set_dpi` 负责换算成点。
+/// 原型阶段 `value` 固定是 0–1。
+#[derive(Debug, Clone)]
+pub struct NumericSlideRailStyle {
+    /// 当前值，0–1。
+    pub value: f32,
+
+    /// 轨道宽度（物理像素），缺省 120。
+    pub width: f32,
+
+    /// 轨道颜色。
+    pub track_color: Color,
+
+    /// 滑块颜色。
+    pub thumb_color: Color,
+}
+
+impl Default for NumericSlideRailStyle {
+    fn default() -> Self {
+        Self {
+            value: 0.0,
+            width: 120.0,
+            track_color: Color::rgb(58, 58, 70),
+            thumb_color: Color::rgb(48, 108, 220),
+        }
+    }
+}
+
 /// 连续曲率圆角的超椭圆指数：大于 2 时圆角在切点处曲率为 0，与直边平滑相接。
 const SQUIRCLE_EXPONENT: f32 = 4.0;
 
@@ -485,6 +521,10 @@ enum Widget {
         style: SwitchStyle,
         progress: f32,
         position: f32,
+    },
+    NumericSlideRail {
+        name: String,
+        style: NumericSlideRailStyle,
     },
     Panel {
         style: PanelStyle,
@@ -868,6 +908,25 @@ impl View {
         )
     }
 
+    /// 一个数值滑轨；只有圆形滑块写命中区域，拖动时派
+    /// [`AppEvent::SlideRailChanged`](crate::AppEvent::SlideRailChanged)。
+    pub fn numeric_slide_rail(
+        &mut self,
+        name: impl Into<String>,
+        style: NumericSlideRailStyle,
+    ) -> NodeId {
+        let mut node = Node::new(NodeKind::Control);
+        node.width = SizeSpec::Fixed(style.width / self.scale);
+        node.height = SizeSpec::Fixed(SLIDE_RAIL_THUMB_SIZE / self.scale);
+        self.push(
+            node,
+            Widget::NumericSlideRail {
+                name: name.into(),
+                style,
+            },
+        )
+    }
+
     /// 固定尺寸的空位。
     pub fn spacer(&mut self, width: f32, height: f32) -> NodeId {
         let mut node = Node::new(NodeKind::Control);
@@ -1116,6 +1175,16 @@ impl View {
                 *position,
                 self.scale,
             ),
+            Some(Widget::NumericSlideRail { name, style }) => add_numeric_slide_rail(
+                target.elements,
+                regions,
+                local,
+                drawn,
+                clip,
+                name,
+                style,
+                self.scale,
+            ),
             Some(Widget::ListBox {
                 name,
                 items,
@@ -1340,6 +1409,10 @@ where
             Widget::Switch { style, .. } => Size::new(
                 (style.width / self.scale).min(constraints.max_width),
                 (style.height / self.scale).min(constraints.max_height),
+            ),
+            Widget::NumericSlideRail { style, .. } => Size::new(
+                (style.width / self.scale).min(constraints.max_width),
+                (SLIDE_RAIL_THUMB_SIZE / self.scale).min(constraints.max_height),
             ),
             Widget::ListBox { style, .. } => list_box::measure(style, constraints),
             Widget::TextList {
@@ -1753,6 +1826,70 @@ fn add_switch(
         if !style.enabled {
             region.handlers.push(("disabled".to_owned(), String::new()));
         }
+        regions.push(region);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_numeric_slide_rail(
+    elements: &mut Vec<Element>,
+    regions: &mut Vec<Region>,
+    rect: Rect,
+    drawn: (f32, f32),
+    clip: Option<Rect>,
+    name: &str,
+    style: &NumericSlideRailStyle,
+    scale: f32,
+) {
+    let width = snap_length((style.width / scale).max(2.0 / scale), scale);
+    let x = snap_local(rect.x, drawn.0, scale);
+    let y = snap_local(rect.y, drawn.1, scale);
+    let thumb_radius = (SLIDE_RAIL_THUMB_SIZE / scale) / 2.0;
+    let track_height = (SLIDE_RAIL_TRACK_HEIGHT / scale).min(thumb_radius * 2.0);
+    let center_y = y + thumb_radius;
+    let track_y = center_y - track_height / 2.0;
+    let left = x + thumb_radius;
+    let right = (x + width - thumb_radius).max(left);
+    let value = style.value.clamp(0.0, 1.0);
+    let center_x = left + (right - left) * value;
+
+    // 底层：极细的胶囊轨道，垂直居中。
+    elements.push(Element::Rect {
+        x,
+        y: track_y,
+        width,
+        height: track_height,
+        radius: track_height / 2.0,
+        color: style.track_color,
+    });
+    // 顶层：圆形滑块。
+    elements.push(Element::Circle {
+        cx: center_x,
+        cy: center_y,
+        radius: thumb_radius,
+        color: style.thumb_color,
+    });
+
+    // 只有滑块有命中区域；拖动时窗口壳按这里登记的绝对 x 范围换算 0–1 的值。
+    let shape = shift_shape(
+        HitShape::Circle {
+            cx: center_x,
+            cy: center_y,
+            radius: thumb_radius,
+        },
+        drawn,
+    );
+    if let Some(shape) = clip_shape(shape, clip) {
+        let mut region = Region::new(name, shape, false);
+        region.handlers.push((
+            "slide_rail_track".to_owned(),
+            format!(
+                "{},{},{}",
+                drawn.0 + left,
+                drawn.0 + right,
+                drawn.0 + center_x
+            ),
+        ));
         regions.push(region);
     }
 }
@@ -3011,6 +3148,122 @@ mod tests {
         };
         assert!((*width - 30.0).abs() < 0.01);
         assert!((*height - 12.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn numeric_slide_rail_draws_track_and_moves_thumb() {
+        let mut view = View::new(200.0, 80.0);
+        view.set_dpi(96);
+        view.column(StackStyle::gap(8.0), |ui| {
+            for (index, value) in [0.0, 0.5, 1.0].iter().enumerate() {
+                ui.numeric_slide_rail(
+                    format!("rail-{index}"),
+                    NumericSlideRailStyle {
+                        value: *value,
+                        width: 120.0,
+                        track_color: Color::rgb(1, 2, 3),
+                        thumb_color: Color::rgb(4, 5, 6),
+                    },
+                );
+            }
+        });
+        let document = view.build(measure);
+
+        let rects: Vec<(f32, f32, f32, f32, f32, Color)> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                Element::Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                    radius,
+                    color,
+                } => Some((*x, *y, *width, *height, *radius, *color)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rects.len(), 3);
+        assert_eq!(rects[0], (0.0, 6.0, 120.0, 6.0, 3.0, Color::rgb(1, 2, 3)));
+
+        let circles: Vec<(f32, f32, f32, Color)> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                Element::Circle {
+                    cx,
+                    cy,
+                    radius,
+                    color,
+                } => Some((*cx, *cy, *radius, *color)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(circles.len(), 3);
+        let xs: Vec<f32> = circles.iter().map(|circle| circle.0).collect();
+        assert_eq!(xs, [9.0, 60.0, 111.0]);
+        let ys: Vec<f32> = circles.iter().map(|circle| circle.1).collect();
+        assert_eq!(ys, [9.0, 35.0, 61.0]);
+        assert!(circles.iter().all(|circle| (circle.2 - 9.0).abs() < 0.01));
+        assert!(circles.iter().all(|circle| circle.3 == Color::rgb(4, 5, 6)));
+
+        assert_eq!(document.regions.len(), 3, "只有滑块写命中区域");
+        let HitShape::Circle { cx, cy, radius } = &document.regions[0].shape else {
+            panic!("滑轨命中区应是圆形滑块");
+        };
+        assert!((*cx - 9.0).abs() < 0.01);
+        assert!((*cy - 9.0).abs() < 0.01);
+        assert!((*radius - 9.0).abs() < 0.01);
+        let track = document.regions[0]
+            .handlers
+            .iter()
+            .find(|(event, _)| event == "slide_rail_track")
+            .expect("应带 slide_rail_track")
+            .1
+            .clone();
+        let parts: Vec<f32> = track
+            .split(',')
+            .map(|part| part.parse::<f32>().expect("轨道范围应是数字"))
+            .collect();
+        assert_eq!(parts, [9.0, 111.0, 9.0]);
+    }
+
+    #[test]
+    fn numeric_slide_rail_keeps_physical_sizes_at_higher_dpi() {
+        let mut view = View::new(200.0, 60.0);
+        view.set_dpi(144);
+        view.numeric_slide_rail("rail", NumericSlideRailStyle::default());
+        let document = view.build(measure);
+        let rects: Vec<(f32, f32, f32, f32, f32)> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                Element::Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                    radius,
+                    ..
+                } => Some((*x, *y, *width, *height, *radius)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rects[0], (0.0, 4.0, 80.0, 4.0, 2.0));
+        let circles: Vec<(f32, f32, f32)> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                Element::Circle { cx, cy, radius, .. } => Some((*cx, *cy, *radius)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(circles[0], (6.0, 6.0, 6.0));
+        let HitShape::Circle { radius, .. } = &document.regions[0].shape else {
+            panic!("滑轨命中区应是圆形滑块");
+        };
+        assert!((*radius - 6.0).abs() < 0.01);
     }
 
     #[test]

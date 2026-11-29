@@ -67,6 +67,8 @@ struct Demo {
     switch_b: bool,
     /// 最近一次开关状态改变。
     switch_event: Option<String>,
+    /// 数值滑轨当前值（0–1）。
+    slide_value: f32,
 }
 
 impl Demo {
@@ -76,6 +78,7 @@ impl Demo {
             notes: "第一行：普通内容\n第二行：这是一段特别特别长的文本，用来验证多行编辑框底部的水平滚动条；拖动或滚轮都能滚动。\n第三行\n第四行\n第五行\n第六行\n第七行\n第八行\n第九行：结尾。".to_owned(),
             check_b: true,
             switch_b: true,
+            slide_value: 0.5,
             ..Self::default()
         }
     }
@@ -134,6 +137,7 @@ impl Application for Demo {
                     }
                     self.switch_event = Some(format!("{name} → {value}"));
                 }
+                AppEvent::SlideRailChanged { value, .. } => self.slide_value = *value,
                 AppEvent::RegionClicked(name) if name == "text_wrap" => {
                     self.h_scroll_text = !self.h_scroll_text
                 }
@@ -424,6 +428,14 @@ impl Application for Demo {
                 style.enabled = false;
                 row.switch("disabled-switch", style);
                 row.label("开关", theme.label());
+            });
+            ui.row(StackStyle::gap(12.0), |row| {
+                row.label("数值滑轨：", theme.muted());
+                let mut style = theme.numeric_slide_rail();
+                style.width = 160.0;
+                style.value = self.slide_value;
+                row.numeric_slide_rail("slide-rail", style);
+                row.label(format!("{:.2}", self.slide_value), theme.label());
             });
             ui.spacer(0.0, 6.0);
             let mut notes_style = theme.text_box(80.0);

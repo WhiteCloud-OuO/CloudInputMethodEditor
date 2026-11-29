@@ -1097,7 +1097,8 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   `WM_MOUSEMOVE` 对同一坐标去重，避免贴图与重绘互相触发形成持续重绘。
   窗口隐藏 / 最小化时 `hide_owned` 把蒙版和顶层编辑框宿主一起藏掉。只盖客户区，系统标题栏不在内。
 - **无 Lua 的 view 层**（2026-10-28）：`view` 模块的 `View` 用 `column` / `row` / `panel` /
-  `scrollable_page` / `title_bar` / `label` / `button` / `radio_button` / `check_box` / `switch` / `icon_button` /
+  `scrollable_page` / `title_bar` / `label` / `button` / `radio_button` / `check_box` / `switch` /
+  `numeric_slide_rail` / `icon_button` /
   `spacer` / `flex_spacer` / `background` / `list_box` / `text_edit` / `text_box` 搭页面，
   `build` 走 `cloud-ui-core` 的 measure-arrange（文字宽度由 `Painter::measure_text` 提供）再生成 `Document`；
   按钮同时写 `Document.regions`，`AppEvent::RegionClicked(name)` 把左键点击交回应用。
@@ -1144,7 +1145,8 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   `window_icon_rects` 的单测覆盖 12/15/18/24/30px 图标盒，保证同 DPI 下三个字形线宽一致。
   `text_edit` / `text_box` 分别生成 `Element::TextEdit` / `TextBox`，文字由 `text_edit` 模块的 RichEdit 宿主承载。
   `view::Theme` 是独立应用的一套颜色 / 字号 / 圆角，派生出 label / button / radio_button / check_box / switch /
-  panel / list_box / text_edit / text_box / scroll / title_bar 样式；`Theme::dark()` / `light()` 是两套缺省值，
+  numeric_slide_rail / panel / list_box / text_edit / text_box / scroll / title_bar 样式；
+  `Theme::dark()` / `light()` 是两套缺省值，
   和 IME 的 `ThemeFile` 互不影响。
   `radio_button` / `check_box` 的直径 / 边长 / 圆角 / 边框都按**物理像素**写死在样式里，`View::set_dpi`
   换算成点（边框 1 px、单选框填充差 6 px）。复选框的连续曲率圆角不用 `Element::Rect`（圆弧），
@@ -1174,6 +1176,10 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   `RadioButtonStyle` / `CheckBoxStyle` / `SwitchStyle` 都有 `enabled`（缺省 true）：false 时所有颜色走
   `disabled_color`（按亮度转灰、alpha × 0.5），region 额外带 `("disabled", "")`；`app` 命中到带这个
   处理器的区域时清掉 `pressed_region` 并直接吞掉点击，不派 `RegionClicked` / `*Changed`，也不会透传给下层。
+  数值滑轨 `numeric_slide_rail` 用 `Element::Rect`（6px 高胶囊）画滑槽、`Element::Circle`（18px）画滑块；
+  只有滑块写 region，并在 handler 里塞一段 `"left,right,center"` 的绝对 x 几何。`cloud_ui::app` 命中
+  `slide_rail_track` 后 `SetCapture` 开始 `SlideDrag`，`WM_MOUSEMOVE` 用 `x - grab` 换算 0–1 并派
+  `SlideRailChanged`，松开时补最后一帧。滑槽本身不设 region，点它不会动。
   布局核心有一个配套修正：带 `padding` 的容器在固有尺寸阶段要给子节点减去内边距
   （`intrinsic_size` 的 `content_width` / `content_height`），否则 `Auto` 宽的子节点会按整页宽测量、溢出右边界。
   `apps/cloud-ui-demo` 已改用这条路径，不再手写 `Element`。

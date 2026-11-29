@@ -6,8 +6,8 @@
 use cloudime_render::{Color, FontSlot};
 
 use super::{
-    ButtonStyle, CheckBoxStyle, IconButtonStyle, LabelStyle, ListBoxStyle, PanelStyle,
-    RadioButtonStyle, ScrollablePageStyle, SwitchStyle, TextEditStyle, TitleBarStyle,
+    ButtonStyle, CheckBoxStyle, IconButtonStyle, LabelStyle, ListBoxStyle, NumericSlideRailStyle,
+    PanelStyle, RadioButtonStyle, ScrollablePageStyle, SwitchStyle, TextEditStyle, TitleBarStyle,
 };
 
 /// 独立应用的颜色与尺寸。
@@ -173,6 +173,16 @@ impl Theme {
     /// 开关（value 由调用方填）。
     pub fn switch(&self) -> SwitchStyle {
         SwitchStyle::new(self.accent, self.surface_alt)
+    }
+
+    /// 数值滑轨（value 由调用方填）。
+    pub fn numeric_slide_rail(&self) -> NumericSlideRailStyle {
+        NumericSlideRailStyle {
+            value: 0.0,
+            width: 120.0,
+            track_color: self.border,
+            thumb_color: self.accent,
+        }
     }
 
     /// 面板。

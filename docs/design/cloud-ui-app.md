@@ -78,7 +78,7 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
     `scrollable_page` 额外带固定视口、裁剪与滚动条；
   - **子页面容器**：`list_box`（`NodeKind::ListBox`，已实现）；`SubpageContainer` 预留给通用子页面，后续实现。
 - 布局分组：`column` / `row` 用 `Stem`，只负责结构与布局，不算上面两类容器；
-- 控件：`label`、`button`、`radio_button`、`check_box`、`switch`、`spacer`、`text_edit`、`text_box`、`text_list`，外加整窗 `background`；
+- 控件：`label`、`button`、`radio_button`、`check_box`、`switch`、`numeric_slide_rail`、`spacer`、`text_edit`、`text_box`、`text_list`，外加整窗 `background`；
 - 布局：`cloud_ui_core` 的 measure-arrange，文字尺寸由 `Painter::measure_text` 提供；
 - 输出：`View::build(measure)` 生成 `Document`，按钮 / 列表行同时写入 `Document.regions`；
 - 事件：`Context::measure_text` 给 view 用，`AppEvent::RegionClicked(name)` 让应用知道
@@ -160,6 +160,20 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
   `AppEvent::SwitchChanged { name, value }`，`value` 是取反后的新值；
 - 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`；绘制前吸附到设备像素网格。
 
+## numeric_slide_rail（数值滑轨）
+
+`View::numeric_slide_rail(name, NumericSlideRailStyle)` 是叶子控件（`NodeKind::Control`，
+尺寸为 `width × 18`）：
+
+- 属性：`value`（当前值，原型阶段固定 0–1）、`width`（轨道宽度，缺省 120 **物理像素**）、
+  `track_color`（滑槽颜色）、`thumb_color`（滑块颜色）；
+- 底层滑槽：胶囊矩形，高度固定 6 **物理像素**、圆角 3，垂直居中；
+- 顶层滑块：圆形，直径 18 **物理像素**，圆心在 `[9, width - 9]` 之间按 `value` 线性移动；
+- **只有滑块写命中区域**（圆形）；滑槽不响应鼠标；
+- 在滑块上按下并拖动时，窗口壳按鼠标 x 换算出 0–1 的新值，派
+  `AppEvent::SlideRailChanged { name, value }`；拖动期间鼠标捕获在窗口上，移出控件也能继续；
+- 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`。
+
 ## 主题
 
 `view::Theme` 是一套独立应用的颜色 / 字号 / 圆角，不读 IME 的 `ThemeFile`：
@@ -167,7 +181,8 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 - 颜色：`background` / `surface` / `surface_alt` / `border` / `text` / `muted` / `accent` / `accent_text`；
 - 尺寸：`radius` / `font_size` / `title_size` / `muted_size` / `button_height` / `row_height`；
 - `Theme::dark()` / `Theme::light()` 两套缺省值，`Default` 是深色；
-- 派生样式：`title()` / `label()` / `muted()` / `button()` / `radio_button()` / `check_box()` / `switch()` / `panel()` / `list_box(height)` /
+- 派生样式：`title()` / `label()` / `muted()` / `button()` / `radio_button()` / `check_box()` / `switch()` /
+  `numeric_slide_rail()` / `panel()` / `list_box(height)` /
   `text_list()` / `text_edit()` / `text_box(height)` / `scrollable_page(height)`。
   换主题 = 换一本 `Theme` 再重建一帧，控件样式跟着走。
 
