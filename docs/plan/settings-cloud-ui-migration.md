@@ -111,7 +111,7 @@ Cloud UI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\C
 - 🟡 方案专属面板动态插入：`View` 每次重建，按当前方案只添加对应面板即可（现有页也是这个做法）；但面板卡片（`scheme_card`：边框 + 圆角 + 内边距）要自己用 `panel` 拼，`PanelStyle` 没有边框。
 - 🟡 勾选列表（模糊音 / 符号映射 / 成对补全 / 双键表）：`check_box` 行 + 固定高度滚动容器；`scroll_list` 的「列表内滚动、页面滚动不受影响」需要在 cloud-ui 里补一个固定高度的可滚动控件容器（`scrollable_page` 是页面级、宽度 100%）。
 - 🔴 左侧 140 点标签列 + 右侧控件：`View` 没有给任意节点设置宽度的 API（只有控件样式里的固定宽），要补 `View` 的尺寸 / 伸缩 API。
-- 🟡 长说明文字：用 `text_block` + `auto_text_wrapping`（已具备）；`max_lines` / 省略号暂未做。
+- ✅ 长说明文字：`text_block` + `auto_text_wrapping`，`max_lines` / `ellipsis` 控制行数与省略号。
 
 ### 4.2 候选（candidates）
 
@@ -190,10 +190,11 @@ Cloud UI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\C
    底层 `cloud-ui-core` 的 `Node` 已支持，只需暴露。
 
 2. **`View::text_block` 与 `auto_text_wrapping`**
-   `TextBlockStyle { size, slot, color, line_spacing, auto_text_wrapping }` + `View::text_block(text, style)`；
-   自动换行按控件宽度折行（中文逐字、ASCII 按词，显式 `\n` 优先），宽度来自 `set_width` /
-   `set_width_percent` / 父容器；无宽度时按父容器可用宽度折行。测量与绘制共用渲染器的 `wrap_text`。
-   现状：已完成（`View::text_block` + 渲染器 `TextBlock.width/auto_text_wrapping`）。
+   `TextBlockStyle { size, slot, color, line_spacing, auto_text_wrapping, max_lines, ellipsis }` +
+   `View::text_block(text, style)`；自动换行按控件宽度折行（中文逐字、ASCII 按词，显式 `\n` 优先），
+   宽度来自 `set_width` / `set_width_percent` / 父容器；`max_lines > 0` 只保留前几行，`ellipsis`
+   在截断时补「…」。测量与绘制共用渲染器的 `wrap_text_limited`。
+   现状：已完成（`View::text_block` + 渲染器 `TextBlock.width/auto_text_wrapping/max_lines/ellipsis`）。
 
 3. **表格**
    `View::table(style, rows)` 或 `View::grid(columns, gap, add)` + `View::cell(column, span)`；

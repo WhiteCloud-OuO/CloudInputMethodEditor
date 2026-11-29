@@ -4872,6 +4872,10 @@ fn parse_text_block(table: &mlua::Table) -> mlua::Result<Element> {
         auto_text_wrapping: table
             .get::<Option<bool>>("auto_text_wrapping")?
             .unwrap_or(false),
+        max_lines: number(table, "max_lines", 0.0)?
+            .round()
+            .clamp(0.0, 10_000.0) as usize,
+        ellipsis: table.get::<Option<bool>>("ellipsis")?.unwrap_or(true),
     }))
 }
 

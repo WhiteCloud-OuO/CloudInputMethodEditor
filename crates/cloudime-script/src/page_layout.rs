@@ -13,7 +13,7 @@ use cloud_ui_core::{
     Align, Axis, Constraints, Edges, GridTrack, Insets, Justify, LayoutSpec, Measure, Node, NodeId,
     NodeKind, PageTree, Position, Size, SizeSpec, layout,
 };
-use cloudime_render::{ControlName, InstanceInfo, TextListStyle, visible_items, wrap_text};
+use cloudime_render::{ControlName, InstanceInfo, TextListStyle, visible_items, wrap_text_limited};
 use mlua::{Lua, Table, Value as LuaValue};
 use serde_json::{Map, Number, Value};
 
@@ -2846,20 +2846,32 @@ impl Measure for PayloadMeasure<'_> {
             .and_then(Value::as_str)
             .and_then(MeasureFont::from_name)
             .unwrap_or(MeasureFont::Candidate);
-        if object
+        let auto_wrap = object
             .get("auto_text_wrapping")
             .and_then(Value::as_bool)
-            .unwrap_or(false)
-            && !text.is_empty()
-        {
-            let wrap_width = object
-                .get("w")
-                .and_then(Value::as_f64)
-                .map(|width| width as f32)
-                .filter(|width| width.is_finite() && *width > 0.0)
-                .unwrap_or(constraints.max_width)
-                .min(constraints.max_width);
-            if wrap_width.is_finite() && wrap_width > 0.0 {
+            .unwrap_or(false);
+        let max_lines = object
+            .get("max_lines")
+            .and_then(Value::as_f64)
+            .map(|lines| lines.round().clamp(0.0, 10_000.0) as usize)
+            .unwrap_or(0);
+        let ellipsis = object
+            .get("ellipsis")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        if (auto_wrap || max_lines > 0) && !text.is_empty() {
+            let wrap_width = if auto_wrap {
+                object
+                    .get("w")
+                    .and_then(Value::as_f64)
+                    .map(|width| width as f32)
+                    .filter(|width| width.is_finite() && *width > 0.0)
+                    .unwrap_or(constraints.max_width)
+                    .min(constraints.max_width)
+            } else {
+                f32::INFINITY
+            };
+            if !auto_wrap || (wrap_width.is_finite() && wrap_width > 0.0) {
                 let measure_hook = self.measure;
                 let (_, line_height) = measure_hook
                     .and_then(|measure| measure("国", size, 0.0, font))
@@ -2870,11 +2882,23 @@ impl Measure for PayloadMeasure<'_> {
                         .map(|(width, _)| width)
                         .unwrap_or_else(|| line.chars().count() as f32 * size * 0.6)
                 };
-                let lines = wrap_text(&text, wrap_width, &mut measure_line);
+                let lines =
+                    wrap_text_limited(&text, wrap_width, max_lines, ellipsis, &mut measure_line);
                 let spacing = line_spacing.max(-line_height + 1.0);
                 let height = lines.len() as f32 * line_height
                     + lines.len().saturating_sub(1) as f32 * spacing;
-                return Size::new(wrap_width, height.min(constraints.max_height));
+                let width = if auto_wrap && wrap_width.is_finite() {
+                    wrap_width
+                } else {
+                    lines
+                        .iter()
+                        .map(|line| measure_line(line))
+                        .fold(0.0_f32, f32::max)
+                };
+                return Size::new(
+                    width.min(constraints.max_width),
+                    height.min(constraints.max_height),
+                );
             }
         }
         if !text.is_empty() {
@@ -3546,6 +3570,40 @@ mod tests {
         let height = layout.table.get::<f64>("height").unwrap();
         // 50 宽、每字 10 → 每行 5 个；两行 + 默认 2 的行距。
         assert!((height - 42.0).abs() < 0.01, "height={height}");
+    }
+
+    #[test]
+    fn text_block_max_lines_limits_the_measured_height() {
+        let value = json!({
+            "version": 2,
+            "page": {
+                "w": 100,
+                "children": [{
+                    "type": "text_block", "name": "note", "w": 50,
+                    "text": "abcdefghij", "size": 14,
+                    "auto_text_wrapping": true, "max_lines": 1
+                }]
+            }
+        });
+        let hook: crate::runtime::LayoutMeasureHook = std::rc::Rc::new(
+            |text: &str, _size: f32, _spacing: f32, _font: super::MeasureFont| {
+                Some((text.chars().count() as f32 * 10.0, 20.0))
+            },
+        );
+        let lua = Lua::new();
+        let page = PageLayout::build(
+            &value,
+            &std::env::temp_dir(),
+            (None, None),
+            &json!({}),
+            &HashMap::new(),
+            Some(&hook),
+        )
+        .unwrap();
+        let layout = page.render(&lua).unwrap();
+        let height = layout.table.get::<f64>("height").unwrap();
+        // 只留一行，高度 = 单行行高。
+        assert!((height - 20.0).abs() < 0.01, "height={height}");
     }
 
     #[test]
