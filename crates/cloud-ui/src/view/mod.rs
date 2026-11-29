@@ -90,6 +90,10 @@ pub struct TextBlockStyle {
     pub line_spacing: f32,
     /// 按控件可用宽度自动换行；`false` 时只按文本里的 `\n` 分行。
     pub auto_text_wrapping: bool,
+    /// 最多显示几行；`0` 表示不限。
+    pub max_lines: usize,
+    /// 超过 `max_lines` 时最后一行是否补「…」。
+    pub ellipsis: bool,
 }
 
 impl Default for TextBlockStyle {
@@ -100,6 +104,8 @@ impl Default for TextBlockStyle {
             color: Color::rgb(236, 236, 242),
             line_spacing: 2.0,
             auto_text_wrapping: false,
+            max_lines: 0,
+            ellipsis: true,
         }
     }
 }
@@ -1631,27 +1637,49 @@ where
                 )
             }
             Widget::TextBlock { text, style } => {
-                if !style.auto_text_wrapping {
+                if !style.auto_text_wrapping && style.max_lines == 0 {
                     let (width, height) = (self.measure)(text, style.slot, style.size);
                     return Size::new(
                         width.min(constraints.max_width),
                         height.min(constraints.max_height),
                     );
                 }
-                let wrap_width = match self.tree.nodes[node].width {
-                    SizeSpec::Fixed(width) => width,
-                    SizeSpec::Percent(ratio) => constraints.max_width * ratio,
-                    SizeSpec::Auto => constraints.max_width,
-                }
-                .min(constraints.max_width)
-                .max(1.0);
+                let wrap_width = if style.auto_text_wrapping {
+                    match self.tree.nodes[node].width {
+                        SizeSpec::Fixed(width) => width,
+                        SizeSpec::Percent(ratio) => constraints.max_width * ratio,
+                        SizeSpec::Auto => constraints.max_width,
+                    }
+                    .min(constraints.max_width)
+                } else {
+                    f32::INFINITY
+                };
                 let (_, line_height) = (self.measure)("国", style.slot, style.size);
                 let mut measure_line = |line: &str| (self.measure)(line, style.slot, style.size).0;
-                let lines = cloudime_render::wrap_text(text, wrap_width, &mut measure_line);
+                let lines = cloudime_render::wrap_text_limited(
+                    text,
+                    wrap_width,
+                    style.max_lines,
+                    style.ellipsis,
+                    &mut measure_line,
+                );
                 let spacing = style.line_spacing.max(-line_height + 1.0);
                 let height = lines.len() as f32 * line_height
                     + lines.len().saturating_sub(1) as f32 * spacing;
-                Size::new(wrap_width, height.min(constraints.max_height))
+                let width = if style.auto_text_wrapping && wrap_width.is_finite() {
+                    wrap_width
+                } else {
+                    let mut measure_line =
+                        |line: &str| (self.measure)(line, style.slot, style.size).0;
+                    lines
+                        .iter()
+                        .map(|line| measure_line(line))
+                        .fold(0.0_f32, f32::max)
+                };
+                Size::new(
+                    width.min(constraints.max_width),
+                    height.min(constraints.max_height),
+                )
             }
             Widget::Button { text, style, .. } => {
                 let (width, height) = (self.measure)(text, style.slot, style.size);
@@ -1755,6 +1783,8 @@ fn add_text_block(elements: &mut Vec<Element>, rect: Rect, text: &str, style: &T
         text: text.to_owned(),
         width: rect.width,
         auto_text_wrapping: style.auto_text_wrapping,
+        max_lines: style.max_lines,
+        ellipsis: style.ellipsis,
     }));
 }
 
@@ -2891,6 +2921,36 @@ mod tests {
             (tail - expected).abs() < 0.01,
             "tail.y={tail} expected={expected}"
         );
+    }
+
+    #[test]
+    fn text_block_max_lines_clamps_the_height() {
+        let mut view = View::new(100.0, 200.0);
+        view.column(StackStyle::gap(0.0), |ui| {
+            let block = ui.text_block(
+                "中文自动换行",
+                TextBlockStyle {
+                    auto_text_wrapping: true,
+                    max_lines: 1,
+                    size: 14.0,
+                    ..TextBlockStyle::default()
+                },
+            );
+            ui.set_width(block, 30.0);
+            ui.label("tail", LabelStyle::default());
+        });
+
+        let document = view.build(measure);
+        let line_height = measure("国", FontSlot::Candidate, 14.0).1;
+        let tail = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::Text { y, text, .. } if text == "tail" => Some(*y),
+                _ => None,
+            })
+            .expect("应有 tail 文字");
+        assert!((tail - line_height).abs() < 0.01, "tail.y={tail}");
     }
 
     #[test]
