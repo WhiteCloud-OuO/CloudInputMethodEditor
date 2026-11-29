@@ -20,6 +20,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const LIST_ROWS: usize = 5;
+/// 下拉列表辅助窗口与按钮之间的垂直间隔（物理像素）。
+const LIST_POPUP_GAP: i32 = 8;
 const LIST_HEIGHT: f32 = 170.0;
 const LOG_ROWS: usize = 12;
 const LOG_HEIGHT: f32 = 110.0;
@@ -169,7 +171,7 @@ impl Demo {
                 HWND(id.raw() as _),
                 None,
                 left - margin,
-                top + height - margin,
+                top + height + LIST_POPUP_GAP - margin,
                 0,
                 0,
                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,

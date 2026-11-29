@@ -200,7 +200,8 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 - 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`。
 
 原型阶段只切换箭头；demo 的文本列表放在一个**无标题栏、只有列表、列表不画边框**的辅助窗口里，
-打开时按 `Context::region_screen_rect(name)` 锚定到对应下拉按钮下方，点一行把文本写回 `text`；
+打开时按 `Context::region_screen_rect(name)` 锚定到对应下拉按钮下方，与按钮间隔 8 **物理像素**，
+点一行把文本写回 `text`；
 `expanded` 从 true 变 false 时销毁这个辅助窗口。主窗口收到 `AppEvent::Moved` 时重新计算锚点，
 辅助窗口设 `movable: false`，用户不能拖动它。列表行跟随鼠标高亮，辅助窗口通过共享的浅色标记
 跟着 demo 主题切换（主窗口换主题时 invalidate 辅助窗口）。

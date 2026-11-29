@@ -1191,7 +1191,7 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   标签文本超宽时用 `ellipsize` 按字符截断补 `…`；windowless edit 保留完整文本。
   `Context::region_screen_rect(name)` / `shadow_margin()` 把上一帧区域换算成屏幕矩形（`Context` 里存了一份
   区域快照，避免 `update` 期间再借用 `AppWindow`）。demo 的文本列表辅助窗口只有列表、无标题栏、
-  列表 `show_border = false`，打开时锚定到下拉按钮下方；`DropDownButtonChanged` 收到 false 时用
+  列表 `show_border = false`，打开时锚定到下拉按钮下方并留 8 物理像素间隔；`DropDownButtonChanged` 收到 false 时用
   保存的 `WindowId::close()` 销毁它；点行后通过共享选择 + `InvalidateRect` 回填。
   `WM_MOVE` 现在派 `AppEvent::Moved`，demo 收到后重新按 `region_screen_rect` 摆放辅助窗口；
   `WindowOptions::movable = false` 让 `WM_NCHITTEST` 不走 HTCAPTION，并吞掉 `SC_MOVE` / `SC_SIZE`，
