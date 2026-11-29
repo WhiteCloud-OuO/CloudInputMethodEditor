@@ -262,7 +262,7 @@ const SQUIRCLE_SEGMENTS: usize = 12;
 const FILL_ANIMATION: Duration = Duration::from_millis(80);
 
 /// 开关填充 / 滑块动画的时长。
-const SWITCH_ANIMATION: Duration = Duration::from_millis(150);
+const SWITCH_ANIMATION: Duration = Duration::from_millis(120);
 
 /// 一个填充动画：`from` → `to`，0 = 空、1 = 满。
 struct FillAnimation {
@@ -2750,7 +2750,7 @@ mod tests {
             },
         );
         let done = view.build(measure);
-        assert!(!done.animating, "150ms 后动画结束");
+        assert!(!done.animating, "120ms 后动画结束");
         let (cx, _, color) = circle(&done);
         assert!((cx - 36.0).abs() < 0.01, "结束时滑块在右边：{cx}");
         assert_eq!(color, Color::rgb(13, 14, 15));
@@ -2780,7 +2780,7 @@ mod tests {
         view.set_dpi(96);
         view.switch("sw-anim", style);
         let empty = view.build(measure);
-        assert!(!empty.animating, "收缩也应在 150ms 内结束");
+        assert!(!empty.animating, "收缩也应在 120ms 内结束");
         let (cx, _, color) = circle(&empty);
         assert!((cx - 9.0).abs() < 0.01);
         assert_eq!(color, Color::rgb(16, 17, 18));

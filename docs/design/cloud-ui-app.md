@@ -145,7 +145,7 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 - 圆形滑块直径 = 高度 - 6 **物理像素**，居中在胶囊的圆头里；`value == true` 时在右端、用
   `on_slider_color`，`value == false` 时在左端、用 `off_slider_color`；
 - `SwitchStyle::sync_colors()` 重新同步颜色：填充 = 边框，打开滑块 = 背景，关闭滑块 = 边框；
-- `value` 变化时填充不透明度在 **150ms** 内 0 ↔ 255；圆形滑块在左右圆头之间用 ease-out 平移
+- `value` 变化时填充不透明度在 **120ms** 内 0 ↔ 255；圆形滑块在左右圆头之间用 ease-out 平移
   （初速最快、末速为 0），同时滑块颜色按进度在 `off_slider_color` / `on_slider_color` 之间混合。
   `Document.animating` 为 true 时壳每 16ms 重绘一帧，动画结束自动停；
 - 鼠标单击（按下 + 松开在同一区域）派 `AppEvent::RegionClicked(name)` 和
