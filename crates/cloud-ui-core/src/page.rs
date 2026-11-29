@@ -110,7 +110,12 @@ pub enum LayoutSpec {
     Grid {
         columns: Vec<GridTrack>,
         rows: Vec<GridTrack>,
+        /// 行、列间距的缺省值；单独给了 `row_gap` / `column_gap` 时以它们为准。
         gap: f32,
+        /// 行间距；`None` 用 `gap`。
+        row_gap: Option<f32>,
+        /// 列间距；`None` 用 `gap`。
+        column_gap: Option<f32>,
     },
     Responsive {
         gap: f32,

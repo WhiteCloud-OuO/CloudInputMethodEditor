@@ -215,8 +215,24 @@ fn layout_children(
         } => layout_flex(
             tree, &flow, origin, content, *direction, *wrap, *justify, *align, *gap, rects, measure,
         ),
-        LayoutSpec::Grid { columns, rows, gap } => layout_grid(
-            tree, &flow, origin, content, columns, rows, *gap, rects, measure,
+        LayoutSpec::Grid {
+            columns,
+            rows,
+            gap,
+            row_gap,
+            column_gap,
+        } => layout_grid(
+            tree,
+            &flow,
+            origin,
+            content,
+            columns,
+            rows,
+            *gap,
+            *row_gap,
+            *column_gap,
+            rects,
+            measure,
         ),
         LayoutSpec::Responsive {
             gap,
@@ -460,6 +476,8 @@ fn layout_grid(
     columns: &[GridTrack],
     rows: &[GridTrack],
     gap: f32,
+    row_gap: Option<f32>,
+    column_gap: Option<f32>,
     rects: &mut [Option<Rect>],
     measure: &mut impl Measure,
 ) -> Size {
@@ -467,90 +485,265 @@ fn layout_grid(
         return Size::ZERO;
     }
     let constraints = constraints_for(content);
-    let mut items: Vec<(NodeId, Size, usize, usize)> = Vec::new();
-    let mut next_row = 0;
-    let mut next_column = 0;
-    for child in children {
+    let column_gap = column_gap.unwrap_or(gap).max(0.0);
+    let row_gap = row_gap.unwrap_or(gap).max(0.0);
+    let base_columns = columns.len().max(1);
+
+    let measured: Vec<(NodeId, Size)> = children
+        .iter()
+        .map(|child| (*child, measure_node(tree, *child, constraints, measure)))
+        .collect();
+
+    // 显式列决定自动流每行放几个；没有显式列时按 1 列。
+    let mut flow_columns = base_columns;
+    for (child, _) in &measured {
         let node = &tree.nodes[*child];
-        let size = measure_node(tree, *child, constraints, measure);
-        let column = node.grid_column.unwrap_or(next_column);
-        let row = node.grid_row.unwrap_or(next_row);
-        if node.grid_column.is_none() {
-            next_column += 1;
-            if next_column >= columns.len().max(1) {
-                next_column = 0;
-                next_row += 1;
+        if let Some(column) = node.grid_column {
+            flow_columns = flow_columns.max(column + node.column_span.max(1));
+        }
+    }
+
+    let mut occupied: Vec<Vec<bool>> = Vec::new();
+    let mut placements: Vec<(NodeId, Size, usize, usize, usize, usize)> = Vec::new();
+    let mut cursor = (0usize, 0usize);
+    for (child, size) in measured {
+        let node = &tree.nodes[child];
+        let column_span = node.column_span.max(1).min(flow_columns);
+        let row_span = node.row_span.max(1);
+        let (column, row) = match (node.grid_column, node.grid_row) {
+            (Some(column), Some(row)) => (column, row),
+            (Some(column), None) => (
+                column,
+                first_free_row(&occupied, column, column_span, row_span),
+            ),
+            (None, Some(row)) => (
+                first_free_column(&occupied, row, column_span, row_span, flow_columns),
+                row,
+            ),
+            (None, None) => {
+                let (row, column) =
+                    next_free_cell(&occupied, cursor, column_span, row_span, flow_columns);
+                (column, row)
+            }
+        };
+        ensure_cells(&mut occupied, row + row_span, flow_columns);
+        fill_cells(&mut occupied, row, column, row_span, column_span);
+        if node.grid_column.is_none() && node.grid_row.is_none() {
+            cursor = (row, column + column_span);
+            if cursor.1 >= flow_columns {
+                cursor = (row + 1, 0);
             }
         }
-        items.push((*child, size, column, row));
+        placements.push((child, size, column, row, column_span, row_span));
     }
+
     let column_count = columns.len().max(
-        items
+        placements
             .iter()
-            .map(|(_, _, column, _)| column + 1)
+            .map(|(_, _, column, _, span, _)| column + span)
             .max()
             .unwrap_or(1),
     );
     let row_count = rows.len().max(
-        items
+        placements
             .iter()
-            .map(|(_, _, _, row)| row + 1)
+            .map(|(_, _, _, row, _, span)| row + span)
             .max()
             .unwrap_or(1),
     );
-    let widths = resolve_tracks(
+
+    let mut widths = resolve_tracks(
         columns,
         column_count,
         content.width,
         |index| {
-            items
+            placements
                 .iter()
-                .filter(|(_, _, column, _)| *column == index)
-                .map(|(_, size, _, _)| size.width)
+                .filter(|(_, _, column, _, span, _)| *span == 1 && *column == index)
+                .map(|(_, size, _, _, _, _)| size.width)
                 .fold(0.0, f32::max)
         },
-        gap,
+        column_gap,
     );
-    let heights = resolve_tracks(
+    let mut heights = resolve_tracks(
         rows,
         row_count,
         content.height,
         |index| {
-            items
+            placements
                 .iter()
-                .filter(|(_, _, _, row)| *row == index)
-                .map(|(_, size, _, _)| size.height)
+                .filter(|(_, _, _, row, _, span)| *span == 1 && *row == index)
+                .map(|(_, size, _, _, _, _)| size.height)
                 .fold(0.0, f32::max)
         },
-        gap,
+        row_gap,
     );
-    let mut x = origin.x;
-    for width in &widths {
-        x += width + gap;
+
+    // 跨行 / 跨列内容放不下时，把差额平摊到它覆盖的轨道上。
+    for (_, size, column, row, column_span, row_span) in &placements {
+        if *column_span > 1 {
+            grow_span(&mut widths, *column, *column_span, size.width, column_gap);
+        }
+        if *row_span > 1 {
+            grow_span(&mut heights, *row, *row_span, size.height, row_gap);
+        }
     }
-    let used_width = (x - origin.x - gap).max(0.0);
-    for (child, _, column, row) in items {
-        let x = origin.x
-            + widths[..column.min(widths.len())].iter().sum::<f32>()
-            + gap * column.min(widths.len()) as f32;
-        let y = origin.y
-            + heights[..row.min(heights.len())].iter().sum::<f32>()
-            + gap * row.min(heights.len()) as f32;
+
+    let column_offsets = track_offsets(&widths, column_gap);
+    let row_offsets = track_offsets(&heights, row_gap);
+    for (child, _, column, row, column_span, row_span) in placements {
+        let column = column.min(widths.len().saturating_sub(1));
+        let row = row.min(heights.len().saturating_sub(1));
+        let end_column = (column + column_span).min(widths.len());
+        let end_row = (row + row_span).min(heights.len());
+        let width = widths[column..end_column].iter().sum::<f32>()
+            + column_gap * end_column.saturating_sub(column).saturating_sub(1) as f32;
+        let height = heights[row..end_row].iter().sum::<f32>()
+            + row_gap * end_row.saturating_sub(row).saturating_sub(1) as f32;
         place_node(
             tree,
             child,
-            Point::new(x, y),
-            constraints_for(Size::new(
-                widths.get(column).copied().unwrap_or(0.0),
-                heights.get(row).copied().unwrap_or(0.0),
-            )),
+            Point::new(
+                origin.x + column_offsets[column],
+                origin.y + row_offsets[row],
+            ),
+            constraints_for(Size::new(width, height)),
             None,
             rects,
             measure,
         );
     }
-    let used_height = heights.iter().sum::<f32>() + gap * heights.len().saturating_sub(1) as f32;
+
+    let used_width =
+        widths.iter().sum::<f32>() + column_gap * widths.len().saturating_sub(1) as f32;
+    let used_height =
+        heights.iter().sum::<f32>() + row_gap * heights.len().saturating_sub(1) as f32;
     Size::new(used_width, used_height)
+}
+
+fn cell_free(
+    occupied: &[Vec<bool>],
+    row: usize,
+    column: usize,
+    row_span: usize,
+    column_span: usize,
+) -> bool {
+    for line in occupied.iter().skip(row).take(row_span) {
+        for cell in line.iter().skip(column).take(column_span) {
+            if *cell {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn ensure_cells(occupied: &mut Vec<Vec<bool>>, rows: usize, columns: usize) {
+    if occupied.len() < rows {
+        occupied.resize(rows, vec![false; columns]);
+    }
+    for line in occupied.iter_mut() {
+        if line.len() < columns {
+            line.resize(columns, false);
+        }
+    }
+}
+
+fn fill_cells(
+    occupied: &mut [Vec<bool>],
+    row: usize,
+    column: usize,
+    row_span: usize,
+    column_span: usize,
+) {
+    for line in occupied.iter_mut().skip(row).take(row_span) {
+        for cell in line.iter_mut().skip(column).take(column_span) {
+            *cell = true;
+        }
+    }
+}
+
+fn first_free_row(
+    occupied: &[Vec<bool>],
+    column: usize,
+    column_span: usize,
+    row_span: usize,
+) -> usize {
+    let mut row = 0;
+    while !cell_free(occupied, row, column, row_span, column_span) {
+        row += 1;
+    }
+    row
+}
+
+fn first_free_column(
+    occupied: &[Vec<bool>],
+    row: usize,
+    column_span: usize,
+    row_span: usize,
+    columns: usize,
+) -> usize {
+    let span = column_span.max(1).min(columns.max(1));
+    let last = columns.saturating_sub(span);
+    for column in 0..=last {
+        if cell_free(occupied, row, column, row_span, span) {
+            return column;
+        }
+    }
+    0
+}
+
+fn next_free_cell(
+    occupied: &[Vec<bool>],
+    start: (usize, usize),
+    column_span: usize,
+    row_span: usize,
+    columns: usize,
+) -> (usize, usize) {
+    let columns = columns.max(1);
+    let span = column_span.max(1).min(columns);
+    let mut row = start.0;
+    let mut column = start.1.min(columns.saturating_sub(span));
+    loop {
+        if column + span > columns {
+            row += 1;
+            column = 0;
+            continue;
+        }
+        if cell_free(occupied, row, column, row_span, span) {
+            return (row, column);
+        }
+        column += 1;
+    }
+}
+
+fn grow_span(tracks: &mut [f32], start: usize, span: usize, required: f32, gap: f32) {
+    let end = (start + span).min(tracks.len());
+    if end <= start {
+        return;
+    }
+    let available = tracks[start..end].iter().sum::<f32>() + gap * (end - start - 1) as f32;
+    let deficit = required - available;
+    if deficit <= 0.0 {
+        return;
+    }
+    let share = deficit / (end - start) as f32;
+    for track in &mut tracks[start..end] {
+        *track += share;
+    }
+}
+
+fn track_offsets(tracks: &[f32], gap: f32) -> Vec<f32> {
+    let mut offsets = Vec::with_capacity(tracks.len());
+    let mut cursor = 0.0_f32;
+    for (index, size) in tracks.iter().enumerate() {
+        if index > 0 {
+            cursor += gap;
+        }
+        offsets.push(cursor);
+        cursor += size;
+    }
+    offsets
 }
 
 fn layout_responsive(
@@ -910,6 +1103,8 @@ mod tests {
             columns: vec![GridTrack::Fixed(30.0), GridTrack::Fixed(40.0)],
             rows: vec![GridTrack::Auto],
             gap: 5.0,
+            row_gap: None,
+            column_gap: None,
         };
         tree.nodes[0].width = SizeSpec::Fixed(100.0);
         tree.nodes[0].height = SizeSpec::Fixed(50.0);
@@ -923,6 +1118,88 @@ mod tests {
         );
         assert_eq!(rect(&result, first), Rect::new(0.0, 0.0, 10.0, 10.0));
         assert_eq!(rect(&result, second), Rect::new(35.0, 0.0, 20.0, 20.0));
+    }
+
+    #[test]
+    fn grid_span_grows_the_covered_tracks() {
+        let mut tree = PageTree::new(Node::new(NodeKind::Page));
+        tree.nodes[0].layout = LayoutSpec::Grid {
+            columns: vec![GridTrack::Fixed(20.0), GridTrack::Fixed(30.0)],
+            rows: vec![GridTrack::Auto],
+            gap: 0.0,
+            row_gap: None,
+            column_gap: Some(5.0),
+        };
+        tree.nodes[0].width = SizeSpec::Fixed(100.0);
+        tree.nodes[0].height = SizeSpec::Fixed(50.0);
+        let wide = tree.push(fixed(100.0, 10.0));
+        tree.nodes[wide].column_span = 2;
+        let next = tree.push(fixed(20.0, 10.0));
+        tree.nodes[0].children = vec![wide, next];
+        let result = layout(
+            &tree,
+            Constraints::tight(Size::new(100.0, 50.0)),
+            &mut NoopMeasure,
+        );
+        // 20 + 30 + 5 = 55 < 100，差额平摊到两列；跨列项拿到整行 100。
+        assert_eq!(rect(&result, wide), Rect::new(0.0, 0.0, 100.0, 10.0));
+        assert_eq!(rect(&result, next), Rect::new(0.0, 10.0, 20.0, 10.0));
+    }
+
+    #[test]
+    fn grid_auto_flow_skips_occupied_cells() {
+        let mut tree = PageTree::new(Node::new(NodeKind::Page));
+        tree.nodes[0].layout = LayoutSpec::Grid {
+            columns: vec![GridTrack::Fixed(20.0), GridTrack::Fixed(20.0)],
+            rows: vec![GridTrack::Auto, GridTrack::Auto],
+            gap: 0.0,
+            row_gap: None,
+            column_gap: None,
+        };
+        tree.nodes[0].width = SizeSpec::Fixed(50.0);
+        tree.nodes[0].height = SizeSpec::Fixed(50.0);
+        let explicit = tree.push(fixed(20.0, 10.0));
+        tree.nodes[explicit].grid_column = Some(1);
+        tree.nodes[explicit].grid_row = Some(0);
+        let auto_first = tree.push(fixed(20.0, 10.0));
+        let auto_second = tree.push(fixed(20.0, 10.0));
+        let auto_third = tree.push(fixed(20.0, 10.0));
+        tree.nodes[0].children = vec![explicit, auto_first, auto_second, auto_third];
+        let result = layout(
+            &tree,
+            Constraints::tight(Size::new(50.0, 50.0)),
+            &mut NoopMeasure,
+        );
+        assert_eq!(rect(&result, explicit), Rect::new(20.0, 0.0, 20.0, 10.0));
+        assert_eq!(rect(&result, auto_first), Rect::new(0.0, 0.0, 20.0, 10.0));
+        assert_eq!(rect(&result, auto_second), Rect::new(0.0, 10.0, 20.0, 10.0));
+        assert_eq!(rect(&result, auto_third), Rect::new(20.0, 10.0, 20.0, 10.0));
+    }
+
+    #[test]
+    fn grid_row_span_grows_the_covered_rows() {
+        let mut tree = PageTree::new(Node::new(NodeKind::Page));
+        tree.nodes[0].layout = LayoutSpec::Grid {
+            columns: vec![GridTrack::Fixed(20.0)],
+            rows: vec![GridTrack::Auto, GridTrack::Auto],
+            gap: 0.0,
+            row_gap: Some(2.0),
+            column_gap: None,
+        };
+        tree.nodes[0].width = SizeSpec::Fixed(20.0);
+        tree.nodes[0].height = SizeSpec::Fixed(60.0);
+        let tall = tree.push(fixed(20.0, 30.0));
+        tree.nodes[tall].row_span = 2;
+        let next = tree.push(fixed(20.0, 10.0));
+        tree.nodes[0].children = vec![tall, next];
+        let result = layout(
+            &tree,
+            Constraints::tight(Size::new(20.0, 60.0)),
+            &mut NoopMeasure,
+        );
+        // 两行各 14 + 行距 2 = 30；下一项落到第三行。
+        assert_eq!(rect(&result, tall), Rect::new(0.0, 0.0, 20.0, 30.0));
+        assert_eq!(rect(&result, next), Rect::new(0.0, 32.0, 20.0, 10.0));
     }
 
     #[test]
