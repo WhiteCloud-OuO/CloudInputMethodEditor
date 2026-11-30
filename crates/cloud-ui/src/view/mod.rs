@@ -1999,7 +1999,7 @@ fn push_scroll_targets(
             thumb: (area.0 + hx, area.1 + hy, hw, hh),
             max: list.max_scroll_px(),
             step,
-            smooth: false,
+            smooth: true,
             handle,
         });
     }
@@ -5141,6 +5141,7 @@ mod tests {
         );
         assert!(vertical.contains(vertical.track.0, vertical.track.1));
         assert_eq!(vertical.name, "recent");
+        assert!(vertical.smooth, "列表 / 文本列表滚轮应走平滑动画");
 
         // 句柄是共享的：写进去的偏移下一帧能被视图层读到。
         vertical.handle.set(25.0);

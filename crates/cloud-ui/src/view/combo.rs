@@ -533,15 +533,11 @@ impl ComboBox {
         point.x >= rect.left && point.x < rect.right && point.y >= rect.top && point.y < rect.bottom
     }
 
+    /// 主窗口替列表收滚轮时转给列表窗口，由它自己的滚动条做平滑动画。
     fn scroll_list(&self, delta: f32) {
-        scroll_by(
-            &self.shared.borrow(),
-            &self.style.list,
-            self.list_height,
-            &self.scroll,
-            delta,
-        );
-        self.refresh();
+        if let Some(window) = self.window {
+            window.scroll_by(delta * 3.0);
+        }
     }
 
     fn open(&mut self, ctx: &Context) {

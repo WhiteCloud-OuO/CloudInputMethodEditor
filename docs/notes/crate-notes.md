@@ -1135,7 +1135,8 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   超出视口由渲染器的面板图层裁掉；滚动条轨道 / 滑块作为面板 children 追加在内容之后。
   滚轮一格按最大滚动范围的 10% 移动（`WHEEL_STEP_RATIO`），不按可见行 / 控件数；
   移动由窗口壳做 140 ms ease-out 平滑动画（`SCROLL_ANIMATION` 与 16ms 动画计时器），
-  列表盒 / 编辑框仍即时滚。启用滚动条时内容右侧预留 `scrollbar_width`，不重叠。
+  `list_box` / `text_list` 按行 stride、多行 `text_box` 按 `page/4` 也走同一套动画；拖动仍然即时。
+  启用滚动条时内容右侧预留 `scrollbar_width`，不重叠。
   `build` 记录 `ScrollablePageMetrics { rect, content_height, viewport_height }`，
   `scrollable_page_metrics(name)` 取；
   区域命中框按 `drawn + local` 平移、按面板矩形裁剪，滚出视口的按钮 / 行不可点。
@@ -1203,6 +1204,8 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   区域快照，避免 `update` 期间再借用 `AppWindow`）。demo 的文本列表辅助窗口只有列表、无标题栏、
   列表 `show_border = false`，打开时锚定到下拉按钮下方并留 8 物理像素间隔；`DropDownButtonChanged` 收到 false 时用
   保存的 `WindowId::close()` 销毁它；点行后通过共享选择 + `InvalidateRect` 回填。
+  主窗口替列表收滚轮时调用 `WindowId::scroll_by(delta * 3.0)`，由列表窗口自己的滚动条做 140 ms
+  平滑动画；辅助窗口没有输入焦点，不能依赖它自己的 `WM_MOUSEWHEEL`。
   `WM_MOVE` 现在派 `AppEvent::Moved`，demo 收到后重新按 `region_screen_rect` 摆放辅助窗口；
   `WindowOptions::movable = false` 让 `WM_NCHITTEST` 不走 HTCAPTION，并吞掉 `SC_MOVE` / `SC_SIZE`，
   用户拖不动这个列表窗口。`ListPopup` 记自己的 `pointer` 并传给 `View::pointer`，文本列表行因此有悬停高亮；

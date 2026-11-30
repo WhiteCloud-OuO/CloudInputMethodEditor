@@ -83,10 +83,13 @@ pub use tray::{TrayEvent, TrayMenuItem, TrayOptions};
 /// 托盘图标的回调消息。
 const WM_TRAY_ICON: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x50;
 
+/// 让辅助窗口把滚轮转给自己滚动条的消息（`lparam` 是 `f32` 的位模式）。
+const WM_SCROLL_BY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x51;
+
 /// `Document.animating` 时每 16ms 触发一次的动画定时器。
 const ANIMATION_TIMER_ID: usize = 1;
 
-/// 可滚动页面滚轮动画时长；每帧由 `ANIMATION_TIMER_ID` 推进。
+/// 滚轮平滑动画时长；每帧由 `ANIMATION_TIMER_ID` 推进。
 const SCROLL_ANIMATION: Duration = Duration::from_millis(140);
 
 thread_local! {
@@ -486,6 +489,20 @@ impl WindowId {
         }
     }
 
+    /// 按 `delta` 格平滑滚自己的竖向滚动条；辅助窗口（如 ComboBox 列表）把滚轮转回来用。
+    pub fn scroll_by(self, delta: f32) {
+        if self.is_open() {
+            unsafe {
+                let _ = PostMessageW(
+                    Some(self.hwnd()),
+                    WM_SCROLL_BY,
+                    WPARAM(0),
+                    LPARAM(delta.to_bits() as isize),
+                );
+            }
+        }
+    }
+
     /// 窗口是否还开着。
     pub fn is_open(self) -> bool {
         WINDOWS.with(|windows| windows.borrow().contains_key(&self.0))
@@ -746,7 +763,7 @@ struct AppWindow {
     last_pointer: Option<(f32, f32)>,
     /// 当前帧的滚动条（绝对文档坐标）；窗口壳按它命中拖拽 / 滚轮。
     scroll_targets: Vec<ShellScrollTarget>,
-    /// 可滚动页面的滚轮平滑动画；同一时间只保留一条。
+    /// 滚轮平滑动画（可滚动页面 / 列表 / 多行编辑框）；同一时间只保留一条。
     scroll_animation: Option<ScrollAnimation>,
     /// 正在拖的滚动条：命中项（几何按下时快照）与抓住位置。
     scroll_drag: Option<ScrollDrag>,
@@ -801,7 +818,7 @@ struct EditScrollOwner {
     min: f32,
 }
 
-/// `scrollable_page` 的滚轮平滑动画；按 ease-out 从 `from` 追到 `to`。
+/// 滚轮平滑动画；按 ease-out 从 `from` 追到 `to`。
 struct ScrollAnimation {
     target: ShellScrollTarget,
     from: f32,
@@ -1049,7 +1066,7 @@ impl AppWindow {
             .cloned()
     }
 
-    /// 开始 / 延长可滚动页面的滚轮动画；同一目标连续滚轮会把终点继续外推。
+    /// 开始 / 延长滚轮动画；同一目标连续滚轮会把终点继续外推。
     fn start_scroll_animation(&mut self, target: ShellScrollTarget, delta: f32) {
         let current = target.target.handle.get();
         let base = self
@@ -1506,6 +1523,20 @@ impl AppWindow {
             });
         }
         self.edits = next;
+        // 动画指向的编辑框宿主已不在这一帧：直接停掉，别再往旧宿主写滚动位置。
+        let stale = self
+            .scroll_animation
+            .as_ref()
+            .and_then(|animation| animation.target.edit.as_ref())
+            .is_some_and(|owner| {
+                !self
+                    .edits
+                    .iter()
+                    .any(|edit| edit.host.hwnd() == owner.host.hwnd())
+            });
+        if stale {
+            self.scroll_animation = None;
+        }
         // 不在这一帧里的旧宿主先寄存，等 `paint` 的借用结束再析构（析构会碰 TSF / 焦点）。
         self.retired.append(&mut old);
     }
@@ -1533,7 +1564,7 @@ impl AppWindow {
                     thumb: (spec.x + tx, spec.y + ty, tw, th),
                     max: (scroll.max - scroll.min) as f32,
                     step: (scroll.page.max(16) / 4).max(8) as f32,
-                    smooth: false,
+                    smooth: axis == ScrollAxis::Vertical,
                     handle: ScrollHandle::new(scroll.value.saturating_sub(scroll.min) as f32),
                 },
                 edit: Some(EditScrollOwner {
@@ -1544,7 +1575,7 @@ impl AppWindow {
         }
     }
 
-    /// 滚轮落在多行编辑框上：宿主把 delta 转给窗口，这里滚竖向文本。
+    /// 滚轮落在多行编辑框上：宿主把 delta 转给窗口，这里平滑滚竖向文本。
     fn text_wheel(&mut self, hwnd: HWND, host_hwnd: HWND, delta: i32) {
         let Some(index) = self
             .edits
@@ -1553,26 +1584,34 @@ impl AppWindow {
         else {
             return;
         };
-        let (host, mut scroll) = {
+        let (name, host, scroll) = {
             let edit = &self.edits[index];
-            (edit.host.clone(), edit.v_scroll)
+            (edit.name.clone(), edit.host.clone(), edit.v_scroll)
         };
         if !scroll.visible || scroll.max <= scroll.min {
             return;
         }
-        let step = (scroll.page.max(16) / 4).max(8);
-        let value = if delta > 0 {
-            scroll.value.saturating_sub(step).max(scroll.min)
-        } else {
-            scroll.value.saturating_add(step).min(scroll.max)
+        let step = (scroll.page.max(16) / 4).max(8) as f32;
+        let max = (scroll.max - scroll.min) as f32;
+        let current = scroll.value.saturating_sub(scroll.min) as f32;
+        let target = ShellScrollTarget {
+            target: ScrollTarget {
+                name,
+                axis: ScrollAxis::Vertical,
+                area: (0.0, 0.0, 0.0, 0.0),
+                track: (0.0, 0.0, 0.0, 0.0),
+                thumb: (0.0, 0.0, 0.0, 0.0),
+                max,
+                step,
+                smooth: true,
+                handle: ScrollHandle::new(current),
+            },
+            edit: Some(EditScrollOwner {
+                host,
+                min: scroll.min as f32,
+            }),
         };
-        if value == scroll.value {
-            return;
-        }
-        scroll.value = value;
-        self.edits[index].v_scroll = scroll;
-        let (horizontal, _) = host.scroll_info();
-        host.set_scroll(horizontal.pos, value.min(i32::MAX as u64) as i32);
+        self.start_scroll_animation(target, delta as f32 / 120.0);
         self.redraw(hwnd);
     }
 
@@ -2153,6 +2192,28 @@ unsafe extern "system" fn wndproc(
                     window.push(hwnd, AppEvent::MouseWheel { delta })
                 });
             }
+            LRESULT(0)
+        }
+        WM_SCROLL_BY => {
+            // 辅助窗口没有自己的输入焦点，滚轮由 owner 转发到这里再走本窗口的平滑动画。
+            let delta = f32::from_bits(lparam.0 as u32);
+            with_window(hwnd, |window| {
+                if let Some(target) = window
+                    .scroll_targets
+                    .iter()
+                    .rev()
+                    .find(|target| target.axis() == ScrollAxis::Vertical)
+                    .cloned()
+                {
+                    if target.smooth() {
+                        window.start_scroll_animation(target, delta);
+                    } else {
+                        window.scroll_animation = None;
+                        target.set_offset(target.wheel_offset(delta));
+                    }
+                    window.redraw(hwnd);
+                }
+            });
             LRESULT(0)
         }
         WM_KEYDOWN | WM_KEYUP => {

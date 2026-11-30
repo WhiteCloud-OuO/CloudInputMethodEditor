@@ -347,7 +347,9 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
   之后用 `View::scrollable_page_metrics(name)` 读取；
 - 拖动滚动条 / 滚轮是窗口壳内建的（只在竖向滚动条上响应滚轮），应用不用自己接鼠标；
   滚轮一格按**最大滚动范围的 10%**（`WHEEL_STEP_RATIO`）移动，按滚动条百分比而不是可见行 / 控件数；
-  移动由窗口壳做 140 ms ease-out 平滑动画（`SCROLL_ANIMATION` 与 16ms 动画计时器），连续滚轮会延长目标；
+  `list_box` / `text_list` 按行 stride、多行 `text_box` 按 `page/4`；
+  这些滚轮目标都走 140 ms ease-out 平滑动画（`SCROLL_ANIMATION` 与 16ms 动画计时器），连续滚轮会延长目标；
+  拖动滚动条仍然即时跟手；
 - 启用滚动条时内容区右侧预留 `scrollbar_width`（`content_padding`），内容不会被滚动条盖住；
 - 面板里的按钮 / 列表行区域会平移到文档坐标并按面板矩形裁剪，滚出视口的行不再可点；
 - `ScrollablePageStyle` 管视口高度、内边距、间隙、底板、圆角与滚动条颜色；
@@ -483,6 +485,7 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
   窗口过程按 HWND 找自己那块，不再假设线程上只有一个窗口；
 - 每块窗口有自己的 `Application`、`Painter`、`Document`、RichEdit 宿主、标题栏和窗口命令；
 - `open_window` 返回 `WindowId`，可用 `is_open` / `close` / `focus` / `is_maximized`；
+- `WindowId::scroll_by(delta)` 让辅助窗口按格平滑滚自己的竖向滚动条（owner 不能直接碰它的 `AppWindow`）；
   新窗口先登记，等调用它的那一帧 `WM_PAINT` 借用结束再统一 `ShowWindow`（`PENDING_SHOW`），
   避免同步焦点消息重入父窗口的 `RefCell`；
 - 新窗口按父窗口所在显示器的工作区居中，DPI 跟父窗口；不设 owner，任务栏各自一项；
