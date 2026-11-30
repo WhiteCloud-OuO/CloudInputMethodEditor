@@ -186,8 +186,9 @@ Cloud UI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\C
 
 ### P0：没有它页面根本搭不出来
 
-> 状态：P0 1–5 的代码能力与单测均已到位；`apps/cloud-ui-demo` 的逐项入口尚未补齐，
-> 留作阶段 0 的验证项。
+> 状态：P0 1–5 的代码能力、单测与 demo 入口均已到位；CloudUI 的 demo 顶部「P0 控件」按钮
+> 会打开独立测试窗口，覆盖尺寸 API、text_block、表格、ComboBox、numeric_mode、CalendarBox
+> 与自绘面板。
 
 1. **`View` 尺寸 / 伸缩 API**
    `View::set_width(id, f32)` / `set_height` / `set_grow` / `set_align_self`，或 `NodeId` 上的链式方法。
@@ -258,7 +259,7 @@ Cloud UI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\C
 ### 阶段 0：CloudUI 原型（1~2 天）
 
 - 在 `apps/cloud-ui-demo` 里加一个「设置」示例页：窗口 + 左侧导航 + 页面滚动 + 标题 + 一组表单（标签列、段落、表格、下拉、数字框）。
-- P0 1–5 的能力已实现；demo 的逐项入口还没补齐，阶段 0 仍需把它补上并完整操作一遍。
+- P0 1–5 的能力、单测与 demo 入口已到位；CloudUI demo 里点「P0 控件」逐项操作。
 - 退出标准：demo 里能完整操作一遍、截图与现有设置页对照不别扭；`cargo fmt/clippy/test` 通过。
 
 ### 阶段 1：壳与表单零件（本仓库）
