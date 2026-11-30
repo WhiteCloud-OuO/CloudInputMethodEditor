@@ -1057,7 +1057,7 @@ impl AppWindow {
             .as_ref()
             .filter(|animation| animation.target.target.name == target.target.name)
             .map_or(current, |animation| animation.to);
-        let to = (base + delta * target.target.step).clamp(0.0, target.target.max);
+        let to = (base - delta * target.target.step).clamp(0.0, target.target.max);
         self.scroll_animation = Some(ScrollAnimation {
             target,
             from: current,
