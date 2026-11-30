@@ -292,7 +292,7 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 
 - 状态：`selected` / `expanded` / `enabled` / `placeholder`；每帧 `sync()` + `handle(ctx, event)`，
   `take_changed() -> Option<CalendarDate>` 返回一次新日期；
-- 面板画月份标题、上一月 / 下一月、星期行与固定 6 行日期；选中日强调色圆点，今天画小圆点，
+- 面板画月份标题、上一月 / 下一月、星期行与固定 6 行日期；选中日强调色圆点，今天画 2 物理像素圆环，
   悬停格子用 `surface_alt`；相邻月份的日期弱化显示，点它同样选中并收起；
 - 区域名是 `按钮名/prev`、`按钮名/next`、`按钮名/day/YYYY-MM-DD`；
 - `CalendarStyle` 提供格子边长、内边距、标题 / 星期行高度、字号、每周第一天与星期标签；

@@ -392,7 +392,7 @@ impl CalendarBox {
         self.refresh();
     }
 
-    /// 外部指定「今天」（测试或固定基准日）；只影响日历里的小圆点。
+    /// 外部指定「今天」（测试或固定基准日）；只影响日历里今天外围的圆环。
     pub fn set_today(&mut self, date: CalendarDate) {
         self.today = date;
         self.shared.borrow_mut().today = Some(date);
@@ -811,17 +811,34 @@ fn draw_calendar(panel: &mut SelfDrawingPanelContext<'_>, face: &CalendarFace) {
                 );
                 panel.text_centered(date.day.to_string(), rect, selected);
             } else {
-                if panel.contains(rect) {
+                let hovered = panel.contains(rect);
+                if hovered {
                     panel.rect(rect, (cell * 0.5 - 2.0).max(0.0), theme.surface_alt);
+                }
+                if date == face.today {
+                    // 今天：与选中日期同尺寸的圆环，边框 2 物理像素，不填充。
+                    let radius = (cell * 0.5 - 2.0).max(0.0);
+                    let stroke = 2.0 / panel.scale();
+                    let inner = (radius - stroke).max(0.0);
+                    let cx = rect.x + cell * 0.5;
+                    let cy = rect.y + cell * 0.5;
+                    panel.circle(cx, cy, radius, theme.accent);
+                    panel.circle(
+                        cx,
+                        cy,
+                        inner,
+                        if hovered {
+                            theme.surface_alt
+                        } else {
+                            theme.surface
+                        },
+                    );
                 }
                 panel.text_centered(
                     date.day.to_string(),
                     rect,
                     if in_month { text } else { muted },
                 );
-            }
-            if date == face.today && face.selected != Some(date) {
-                panel.circle(rect.x + cell * 0.5, rect.bottom() - 5.0, 1.6, theme.accent);
             }
             panel.region(format!("{}/day/{}", face.name, date.to_iso()), rect);
         }
@@ -969,6 +986,53 @@ mod tests {
         assert_eq!(calendar.selected(), Some(date));
         assert_eq!(calendar.take_changed(), Some(date));
         assert_eq!(calendar.take_changed(), None);
+    }
+
+    #[test]
+    fn today_draws_a_two_pixel_ring_around_the_day() {
+        let style = CalendarStyle::default();
+        let face = CalendarFace {
+            name: "date".to_owned(),
+            year: 2026,
+            month: 11,
+            selected: CalendarDate::new(2026, 11, 15),
+            today: CalendarDate::new(2026, 11, 30).unwrap(),
+            style: style.clone(),
+        };
+        let mut view = View::new(style.width(), style.height());
+        view.set_dpi(96);
+        view.self_drawing_panel(
+            "date",
+            SelfDrawingPanelStyle::filled(style.theme.surface, style.radius()),
+            move |panel| draw_calendar(panel, &face),
+        );
+        let document = view.build(measure);
+        let panel = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                cloudime_render::Element::SelfDrawingPanel(panel) => Some(panel),
+                _ => None,
+            })
+            .expect("panel");
+        let circles: Vec<(f32, f32, f32, Color)> = panel
+            .children
+            .iter()
+            .filter_map(|element| match element {
+                cloudime_render::Element::Circle {
+                    cx,
+                    cy,
+                    radius,
+                    color,
+                } => Some((*cx, *cy, *radius, *color)),
+                _ => None,
+            })
+            .collect();
+        // 11 月 30 日：第 6 行第 1 列；外圈强调色，内圈底板色，边框 2 物理像素。
+        assert!(circles.contains(&(26.0, 242.0, 14.0, style.theme.accent)));
+        assert!(circles.contains(&(26.0, 242.0, 12.0, style.theme.surface)));
+        // 选中的 11 月 15 日仍然是一块实心圆。
+        assert!(circles.contains(&(218.0, 146.0, 14.0, style.theme.accent)));
     }
 
     #[test]
