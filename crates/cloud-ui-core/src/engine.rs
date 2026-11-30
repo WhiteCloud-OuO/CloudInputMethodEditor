@@ -213,7 +213,18 @@ fn layout_children(
             align,
             gap,
         } => layout_flex(
-            tree, &flow, origin, content, *direction, *wrap, *justify, *align, *gap, rects, measure,
+            tree,
+            &flow,
+            origin,
+            content,
+            *direction,
+            *wrap,
+            *justify,
+            *align,
+            *gap,
+            cross_definite(node, *direction),
+            rects,
+            measure,
         ),
         LayoutSpec::Grid {
             columns,
@@ -295,6 +306,7 @@ fn layout_flex(
     justify: Justify,
     align: Align,
     gap: f32,
+    cross_definite: bool,
     rects: &mut [Option<Rect>],
     measure: &mut impl Measure,
 ) -> Size {
@@ -364,10 +376,10 @@ fn layout_flex(
             })
             .fold(0.0, f32::max);
         // 不换行时整条 flex 线占满容器的交叉轴：子项的 `Align::Center` / `End` / `Stretch`
-        // 要相对容器对齐，而不是相对「最宽的那个兄弟」。容器交叉轴由内容撑开（无界）时退回
-        // 本行最大项，避免把 `f32::INFINITY` 当成待分配尺寸。
+        // 要相对容器对齐，而不是相对「最宽的那个兄弟」。只有容器交叉轴**确定**时才这样做；
+        // Auto 的行高 / 列宽仍由内容撑开，否则 Row 里的 flex_spacer 会把整行拉到父容器高度。
         let container_cross = cross_size(content, direction);
-        let line_cross_size = if wrap || !container_cross.is_finite() {
+        let line_cross_size = if wrap || !cross_definite || !container_cross.is_finite() {
             line_cross_size
         } else {
             line_cross_size.max(container_cross)
@@ -935,6 +947,14 @@ fn cross_size(size: Size, direction: Axis) -> f32 {
     }
 }
 
+/// 容器的交叉轴尺寸是否由样式确定（Fixed / Percent）；Auto 仍由内容撑开。
+fn cross_definite(node: &Node, direction: Axis) -> bool {
+    match direction {
+        Axis::Row => !matches!(node.height, SizeSpec::Auto),
+        Axis::Column => !matches!(node.width, SizeSpec::Auto),
+    }
+}
+
 fn main_margin(margin: Edges, direction: Axis) -> f32 {
     match direction {
         Axis::Row => margin.horizontal(),
@@ -1069,6 +1089,43 @@ mod tests {
         // 两项 + 10 gap = 50，剩余 50，从 25 开始；交叉轴按容器高度 50 居中。
         assert_eq!(rect(&result, first), Rect::new(25.0, 20.0, 20.0, 10.0));
         assert_eq!(rect(&result, second), Rect::new(55.0, 15.0, 20.0, 20.0));
+    }
+
+    #[test]
+    fn a_row_with_auto_height_keeps_its_intrinsic_cross_size() {
+        let mut tree = PageTree::new(Node::new(NodeKind::Page));
+        tree.nodes[0].layout = LayoutSpec::Flex {
+            direction: Axis::Column,
+            wrap: false,
+            justify: Justify::Start,
+            align: Align::Start,
+            gap: 0.0,
+        };
+        tree.nodes[0].width = SizeSpec::Fixed(100.0);
+        tree.nodes[0].height = SizeSpec::Fixed(100.0);
+        let row = tree.push(Node::new(NodeKind::Stem));
+        tree.nodes[row].layout = LayoutSpec::Flex {
+            direction: Axis::Row,
+            wrap: false,
+            justify: Justify::Start,
+            align: Align::Center,
+            gap: 0.0,
+        };
+        let first = tree.push(fixed(20.0, 10.0));
+        let spacer = tree.push(fixed(0.0, 0.0));
+        tree.nodes[spacer].grow = 1.0;
+        let second = tree.push(fixed(20.0, 10.0));
+        tree.nodes[row].children = vec![first, spacer, second];
+        let after = tree.push(fixed(100.0, 10.0));
+        tree.nodes[0].children = vec![row, after];
+
+        let result = layout(
+            &tree,
+            Constraints::tight(Size::new(100.0, 100.0)),
+            &mut NoopMeasure,
+        );
+        assert_eq!(rect(&result, row), Rect::new(0.0, 0.0, 100.0, 10.0));
+        assert_eq!(rect(&result, after), Rect::new(0.0, 10.0, 100.0, 10.0));
     }
 
     #[test]

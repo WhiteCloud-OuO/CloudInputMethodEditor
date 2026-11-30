@@ -1145,6 +1145,8 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   按钮名是 `MINIMIZE_ACTION` / `MAXIMIZE_ACTION` / `CLOSE_ACTION`。
   `window_icon_rects` 的单测覆盖 12/15/18/24/30px 图标盒，保证同 DPI 下三个字形线宽一致。
   `text_edit` / `text_box` 分别生成 `Element::TextEdit` / `TextBox`，文字由 `text_edit` 模块的 RichEdit 宿主承载。
+  不换行 flex 只有在容器交叉轴为 `Fixed` / `Percent` 时才按容器交叉轴对齐；`Auto` 行高 / 列宽仍取内容，
+  否则 Row 里的 `flex_spacer` 会把整行撑到父容器高度。
   `TextEditStyle.numeric_mode`（只对单行）只允许数字、最左侧 `-` 与最多一个且左侧有数字的 `.`；
   宿主不建 TSF、用 `ImmAssociateContext(hwnd, NULL)` 关掉 IMM；键入在 `wndproc` 里 `TxSendMessage` 前过滤，
   粘贴 / `set_text` 先 `trim()` 再整段校验，非法保持原文本；删除产生的 `.2` / `-.2` 中间态允许提交时修正。
