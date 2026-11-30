@@ -118,9 +118,10 @@ Cloud UI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\C
 - ✅ 开关、单选、滑轨（`numeric_slide_rail` 整数、可禁用；右侧数值用 `label` 拼）。
 - 🟡 下拉（本地模型 / 序号样式 / 鼠标选词 / 拼音位置）。
 - 🔴 字体按钮（4 + 2）：按钮本身可用，点开要 `ChooseFontW`（comdlg32 封装，owner 用 `Context::hwnd`）；按钮上显示「字族 + 字号」的长文本需要省略。
-- 🔴 `NumberBox`：候选框最小宽度 / 展开后最大宽度，需要数字输入控件（`text_edit` + 校验，或新控件）。
+- 🟡 数字输入：`TextEditStyle.numeric_mode` 已有输入限制；候选框最小宽度 / 展开后最大宽度
+  按页接 `text_edit` + 提交 clamp。
 - 🔴 程序名单：输入框 + 添加 + 每行「名称 / 删除」+ 最多 5 行滚动；`list_box` 行内放不了按钮，需要表格 / 行内控件能力。
-- 🟡 条件禁用（只对全键拼音生效）：`switch` 有 `enabled`，`drop_down_button` 没有禁用态，要补。
+- ✅ 条件禁用：`switch` / `drop_down_button` 都有 `enabled`；`ComboBox` 禁用时也不产生命中区域。
 - 🟡 缺模型红字说明：`label` + 红颜色（`Theme` 目前没有 danger 色，可先用固定色）。
 
 ### 4.3 词库（dictionaries）
@@ -136,7 +137,7 @@ Cloud UI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\C
 - ✅ 多行 / 单行编辑框（RichEdit 宿主）、按钮、状态行。
 - ✅ 5 列表格：`View::table` + `TableRow::cell`（内容 / 候选 / 码 / 位置 / 操作），
   单元格可放按钮、文本块（自动换行 / 省略）。
-- 🔴 `NumberBox`（候选位置）。
+- 🟡 候选位置：`numeric_mode` 已有输入限制；1–9 的 clamp 在页面层接 NumberBox 封装。
 - 🟡 placeholder：`text_edit` 无 placeholder，空态提示要另加 `label` 或补样式字段。
 - 🟡 表单「编辑中」状态切换按钮（保存 / 取消）：按钮按状态重建即可。
 
@@ -185,10 +186,14 @@ Cloud UI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\C
 
 ### P0：没有它页面根本搭不出来
 
+> 状态：P0 1–5 的代码能力与单测均已到位；`apps/cloud-ui-demo` 的逐项入口尚未补齐，
+> 留作阶段 0 的验证项。
+
 1. **`View` 尺寸 / 伸缩 API**
    `View::set_width(id, f32)` / `set_height` / `set_grow` / `set_align_self`，或 `NodeId` 上的链式方法。
-   现状：只有控件样式里的固定宽，无法做 140 点标签列、表格列、导航栏宽度。
-   底层 `cloud-ui-core` 的 `Node` 已支持，只需暴露。
+   已完成：`set_width` / `set_width_percent` / `set_height` / `set_height_percent` / `set_min_width` /
+   `set_max_width` / `set_min_height` / `set_max_height` / `set_grow` / `set_shrink` / `set_align_self`
+   全部返回 `&mut View`；140 点标签列、表格列、导航栏宽度都可以直接搭。
 
 2. **`View::text_block` 与 `auto_text_wrapping`**
    `TextBlockStyle { size, slot, color, line_spacing, auto_text_wrapping, max_lines, ellipsis }` +
@@ -226,7 +231,9 @@ Cloud UI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\C
    与最多一个且左侧有数字的 `.`；不建 TSF / 输入法；键入在宿主 `wndproc` 里于 `TxSendMessage`
    前过滤；粘贴 / 程序赋值先 `trim()` 再整段校验，非法时保持原文本；删除产生的 `.2` / `-.2`
    等中间态允许，提交时由 `NumberBox` 修正。windowless RichEdit 收不到 `EN_MSGFILTER`，
-   过滤点只能是宿主窗口过程。剩余：`View::number_box` 的 minimum / maximum / step / 提交 clamp。
+   过滤点只能是宿主窗口过程。P0 采用这条路线，不单独做 `View::number_box`；min / max / step
+   与提交 clamp 由设置页的 NumberBox 封装在 `TextChanged` / `TextKey` 上完成。
+   占位提示仍未做，当前 3 个字段都自带值，不阻塞接线。
 
 ### P1：影响观感与体验
 
@@ -251,7 +258,7 @@ Cloud UI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\C
 ### 阶段 0：CloudUI 原型（1~2 天）
 
 - 在 `apps/cloud-ui-demo` 里加一个「设置」示例页：窗口 + 左侧导航 + 页面滚动 + 标题 + 一组表单（标签列、段落、表格、下拉、数字框）。
-- 只做 P0 的 1–4 项；每项配单测与 demo 入口。
+- P0 1–5 的能力已实现；demo 的逐项入口还没补齐，阶段 0 仍需把它补上并完整操作一遍。
 - 退出标准：demo 里能完整操作一遍、截图与现有设置页对照不别扭；`cargo fmt/clippy/test` 通过。
 
 ### 阶段 1：壳与表单零件（本仓库）
