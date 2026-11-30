@@ -1099,7 +1099,7 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   窗口隐藏 / 最小化时 `hide_owned` 把蒙版和顶层编辑框宿主一起藏掉。只盖客户区，系统标题栏不在内。
 - **无 Lua 的 view 层**（2026-10-28）：`view` 模块的 `View` 用 `column` / `row` / `panel` /
   `scrollable_page` / `title_bar` / `label` / `button` / `radio_button` / `check_box` / `switch` /
-  `numeric_slide_rail` / `drop_down_button` / `icon_button` /
+  `numeric_slide_rail` / `drop_down_button` / `icon_button` / `self_drawing_panel` /
   `spacer` / `flex_spacer` / `background` / `list_box` / `text_edit` / `text_box` 搭页面，
   `build` 走 `cloud-ui-core` 的 measure-arrange（文字宽度由 `Painter::measure_text` 提供）再生成 `Document`；
   按钮同时写 `Document.regions`，`AppEvent::RegionClicked(name)` 把左键点击交回应用。
@@ -1201,6 +1201,15 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   `ListPopup::view` 按当前标记重建 `Theme::light()` / `dark()`。
   复合控件「下拉式列表」（按钮 + 列表窗口）的完整原理和复用步骤见
   `docs/design/cloud-ui-app.md` 的 `drop_down_list` 一节；这里只记实现落点。
+- **自绘面板与日期选择**（2026-11-30）：`View::self_drawing_panel(name, SelfDrawingPanelStyle, |panel| …)` 把应用闭包包成
+  `Widget::SelfDrawingPanel`；每次 `build` 按面板实际尺寸调用闭包，`SelfDrawingPanelContext` 提供 `rect` / `line` / `circle` /
+  `text` / `text_centered` / `measure`，`region` 登记的局部命中区域在 `emit` 里平移到文档坐标并按裁剪区裁剪。
+  面板本身是 `Element::SelfDrawingPanel`（`clip = true`），底板由 `SelfDrawingPanelStyle` 画。
+  `view::CalendarBox` = `drop_down_button`（强制 `editable = false`）+ `no_activate` 辅助窗口；
+  窗口内容就是一块 `self_drawing_panel`，画月份标题、上一月 / 下一月、星期行与固定 6 行日期，区域名是
+  `名字/prev`、`名字/next`、`名字/day/YYYY-MM-DD`。日期运算在 `view::calendar` 内实现
+  （`CalendarDate` 的 civil / 星期 / 加月夹月末，`Weekday` 周一为 0）；`CalendarStyle` 只存尺寸、
+  字体槽与格式函数，颜色全部取自 `Theme`。日历窗口尺寸固定，`Resized` 只重新摆位，不做动态高度。
   布局核心有一个配套修正：带 `padding` 的容器在固有尺寸阶段要给子节点减去内边距
   （`intrinsic_size` 的 `content_width` / `content_height`），否则 `Auto` 宽的子节点会按整页宽测量、溢出右边界。
   `apps/cloud-ui-demo` 已改用这条路径，不再手写 `Element`。

@@ -73,9 +73,11 @@ pub use render_settings::RenderSettings;
 pub use script_window::{ScriptWindowEvents, ScriptWindows};
 #[cfg(windows)]
 pub use view::{
-    ButtonStyle, CLOSE_ACTION, CheckBoxStyle, ComboBox, ComboBoxStyle, DropDownButtonStyle,
-    GridStyle, IconButtonStyle, LabelStyle, ListBoxState, ListBoxStyle, ListItem, MAXIMIZE_ACTION,
-    MINIMIZE_ACTION, NumericSlideRailStyle, PanelStyle, RadioButtonStyle, ScrollablePageMetrics,
-    ScrollablePageState, ScrollablePageStyle, StackStyle, SwitchStyle, Table, TableRow, TableStyle,
-    TextBlockStyle, TextEditStyle, TextListState, Theme, TitleBarIcons, TitleBarStyle, View,
+    ButtonStyle, CLOSE_ACTION, CalendarBox, CalendarDate, CalendarStyle, CheckBoxStyle, ComboBox,
+    ComboBoxStyle, DropDownButtonStyle, GridStyle, IconButtonStyle, LabelStyle, ListBoxState,
+    ListBoxStyle, ListItem, MAXIMIZE_ACTION, MINIMIZE_ACTION, NumericSlideRailStyle, PanelStyle,
+    RadioButtonStyle, ScrollablePageMetrics, ScrollablePageState, ScrollablePageStyle,
+    SelfDrawingPanelContext, SelfDrawingPanelStyle, SelfDrawingPanelText, StackStyle, SwitchStyle,
+    Table, TableRow, TableStyle, TextBlockStyle, TextEditStyle, TextListState, Theme,
+    TitleBarIcons, TitleBarStyle, View, Weekday, format_date_iso, format_month_zh,
 };

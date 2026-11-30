@@ -27,17 +27,25 @@ use cloudime_render::{
     ScrollHandle, ScrollTarget, WindowGlyph,
 };
 
+mod calendar;
 mod combo;
 mod list_box;
 mod scrollable_page;
+mod self_drawing_panel;
 pub mod text_edit;
 mod text_list;
 mod theme;
 mod title_bar;
 
+pub use calendar::{
+    CalendarBox, CalendarDate, CalendarStyle, Weekday, format_date_iso, format_month_zh,
+};
 pub use combo::{ComboBox, ComboBoxStyle};
 pub use list_box::{ListBoxState, ListBoxStyle, ListItem};
 pub use scrollable_page::{ScrollablePageMetrics, ScrollablePageState, ScrollablePageStyle};
+pub use self_drawing_panel::{
+    SelfDrawingPanelContext, SelfDrawingPanelStyle, SelfDrawingPanelText,
+};
 pub use text_edit::TextEditStyle;
 pub use text_list::TextListState;
 pub use theme::Theme;
@@ -899,6 +907,11 @@ enum Widget {
     Panel {
         style: PanelStyle,
     },
+    SelfDrawingPanel {
+        name: String,
+        style: SelfDrawingPanelStyle,
+        draw: self_drawing_panel::SelfDrawingPanelDraw,
+    },
     ScrollablePage {
         name: String,
         style: ScrollablePageStyle,
@@ -1162,6 +1175,29 @@ impl View {
             style.padding,
             Widget::Panel { style },
             add,
+        )
+    }
+
+    /// 自绘面板：绘制闭包按面板的**实际尺寸**生成元素与命中区域（局部坐标）。
+    ///
+    /// 缺省填满父容器；需要固定尺寸时用 [`View::set_width`] / [`View::set_height`]。
+    /// 面板内部裁剪在自身矩形内，适合日历、预览图这类自由绘制但布局简单的控件。
+    pub fn self_drawing_panel(
+        &mut self,
+        name: impl Into<String>,
+        style: SelfDrawingPanelStyle,
+        draw: impl Fn(&mut SelfDrawingPanelContext<'_>) + 'static,
+    ) -> NodeId {
+        let mut node = Node::new(NodeKind::Control);
+        node.width = SizeSpec::Percent(1.0);
+        node.height = SizeSpec::Percent(1.0);
+        self.push(
+            node,
+            Widget::SelfDrawingPanel {
+                name: name.into(),
+                style,
+                draw: self_drawing_panel::SelfDrawingPanelDraw::new(draw),
+            },
         )
     }
 
@@ -1709,6 +1745,19 @@ impl View {
                 return;
             }
             Some(Widget::Panel { style }) => add_panel(target.elements, local, style),
+            Some(Widget::SelfDrawingPanel { name, style, draw }) => add_self_drawing_panel(
+                target.elements,
+                regions,
+                local,
+                drawn,
+                clip,
+                name,
+                style,
+                draw,
+                self.pointer,
+                self.scale,
+                measure,
+            ),
             Some(Widget::Label { text, style }) => add_label(target.elements, local, text, style),
             Some(Widget::TextBlock { text, style }) => {
                 add_text_block(target.elements, local, text, style)
@@ -2090,6 +2139,9 @@ where
             Widget::TitleBar { .. } | Widget::Panel { .. } | Widget::Container | Widget::Spacer => {
                 Size::ZERO
             }
+            Widget::SelfDrawingPanel { .. } => {
+                Size::new(constraints.max_width, constraints.max_height)
+            }
         }
     }
 }
@@ -2115,6 +2167,81 @@ fn add_panel(elements: &mut Vec<Element>, rect: Rect, style: &PanelStyle) {
         radius: style.radius,
         color: style.background,
     });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_self_drawing_panel<F>(
+    elements: &mut Vec<Element>,
+    regions: &mut Vec<Region>,
+    rect: Rect,
+    drawn: (f32, f32),
+    clip: Option<Rect>,
+    name: &str,
+    style: &SelfDrawingPanelStyle,
+    draw: &self_drawing_panel::SelfDrawingPanelDraw,
+    pointer: Option<(f32, f32)>,
+    scale: f32,
+    measure: &mut F,
+) where
+    F: FnMut(&str, FontSlot, f32) -> (f32, f32),
+{
+    let origin = (drawn.0 + rect.x, drawn.1 + rect.y);
+    let local_pointer = pointer.map(|(x, y)| (x - origin.0, y - origin.1));
+    let mut children = Vec::new();
+    let mut local_regions = Vec::new();
+    {
+        let mut panel = SelfDrawingPanelContext::new(
+            name,
+            rect.width,
+            rect.height,
+            local_pointer,
+            scale,
+            &mut children,
+            &mut local_regions,
+            measure,
+        );
+        draw.call(&mut panel);
+    }
+
+    let mut panel = cloudime_render::SelfDrawingPanel {
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+        clip: true,
+        draw: Vec::new(),
+        children,
+        regions: Vec::new(),
+    };
+    if let Some(color) = style.background {
+        panel.draw.push(Element::Rect {
+            x: 0.0,
+            y: 0.0,
+            width: rect.width,
+            height: rect.height,
+            radius: style.radius,
+            color,
+        });
+    }
+    elements.push(Element::SelfDrawingPanel(panel));
+
+    for mut region in local_regions {
+        region.shape = shift_shape(region.shape, origin);
+        region.combined = region
+            .combined
+            .into_iter()
+            .map(|shape| shift_shape(shape, origin))
+            .collect();
+        region.pruned = region
+            .pruned
+            .into_iter()
+            .map(|shape| shift_shape(shape, origin))
+            .collect();
+        if let Some(shape) = clip_shape(region.shape.clone(), clip) {
+            region.shape = shape;
+            regions.push(region);
+        }
+    }
 }
 
 fn add_label(elements: &mut Vec<Element>, rect: Rect, text: &str, style: &LabelStyle) {

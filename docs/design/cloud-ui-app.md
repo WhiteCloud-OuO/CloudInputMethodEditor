@@ -84,8 +84,9 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
     `scrollable_page` 额外带固定视口、裁剪与滚动条；
   - **子页面容器**：`list_box`（`NodeKind::ListBox`，已实现）；`SubpageContainer` 预留给通用子页面，后续实现。
 - 布局分组：`column` / `row` 用 `Stem`，只负责结构与布局，不算上面两类容器；
-- 控件：`label`、`button`、`radio_button`、`check_box`、`switch`、`numeric_slide_rail`、`drop_down_button`、`spacer`、`text_edit`、`text_box`、`text_list`，外加整窗 `background`；
-- 复合控件：下拉式列表 `drop_down_list` = `drop_down_button` + 独立列表窗口，见对应章节；
+- 控件：`label`、`text_block`、`button`、`radio_button`、`check_box`、`switch`、`numeric_slide_rail`、`drop_down_button`、`self_drawing_panel`（自绘面板）、`spacer`、`text_edit`、`text_box`、`text_list`，外加整窗 `background`；
+- 复合控件：下拉选择 `view::ComboBox` = `drop_down_button` + 独立列表窗口；日期选择
+  `view::CalendarBox` = `drop_down_button` + 自绘日历窗口；原理见对应章节；
 - 布局：`cloud_ui_core` 的 measure-arrange，文字尺寸由 `Painter::measure_text` 提供；
 - 输出：`View::build(measure)` 生成 `Document`，按钮 / 列表行同时写入 `Document.regions`；
 - 事件：`Context::measure_text` 给 view 用，`AppEvent::RegionClicked(name)` 让应用知道
@@ -209,7 +210,9 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 ## drop_down_list（下拉式列表，复合控件）
 
 下拉式列表不是 `View` 里的单个 widget，而是由 **`drop_down_button` + 一个独立列表窗口** 组成的
-复合控件。参考实现是 `apps/cloud-ui-demo/src/main.rs` 的 `Demo::open_list_window` /
+复合控件。`view::ComboBox` 已按这个模式实现（每帧 `sync(ctx)` + `handle(ctx, event)`，
+`take_changed()` / `take_text_changed()` 取结果）；下面是底层流程，自建下拉式控件时仍适用。
+参考实现是 `apps/cloud-ui-demo/src/main.rs` 的 `Demo::open_list_window` /
 `Demo::position_list_window` / `Demo::close_list_window` 和 `ListPopup`。
 
 ### 组成
@@ -276,11 +279,32 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 
 ### 复用时要注意
 
-- 这是 demo 级复合实现，框架没有单独的 `drop_down_list` widget；复用时照上面的流程补列表窗口和共享状态。
+- `view::ComboBox` 已把这条模式收进框架（选择 / 过滤 / 自由文本）；需要纯列表时仍可按上面的流程自建。
 - 列表窗口是独立的 `run_native` 窗口；如果要并入 IME 的辅助窗口资产体系，需要改用
   `AuxiliaryWindowTemplate` 那一套生命周期 / 模态 / 焦点管理。
 - 列表窗口是 `top_most`，主窗口是分层窗口；普通主窗口不一定需要 `top_most`。
 - `WindowOptions::movable` 是这一轮新增的，缺省 `true`；列表窗口显式设 `false`。
+
+## calendar_box（日期选择，复合控件）
+
+`view::CalendarBox` 与下拉式列表同源：`drop_down_button`（强制 `editable = false`）+
+一个 `no_activate` 辅助窗口。窗口内容是一块 `View::self_drawing_panel` 自绘面板：
+
+- 状态：`selected` / `expanded` / `enabled` / `placeholder`；每帧 `sync()` + `handle(ctx, event)`，
+  `take_changed() -> Option<CalendarDate>` 返回一次新日期；
+- 面板画月份标题、上一月 / 下一月、星期行与固定 6 行日期；选中日强调色圆点，今天画小圆点，
+  悬停格子用 `surface_alt`；相邻月份的日期弱化显示，点它同样选中并收起；
+- 区域名是 `按钮名/prev`、`按钮名/next`、`按钮名/day/YYYY-MM-DD`；
+- `CalendarStyle` 提供格子边长、内边距、标题 / 星期行高度、字号、每周第一天与星期标签；
+  颜色取自 `Theme`，`date_format` / `month_format` 可换文字格式；
+- 日历窗口尺寸固定，`Resized` 只重新摆位；`set_enabled(false)` 时按钮变灰且不产生命中区域。
+
+## self_drawing_panel（自绘面板）
+
+`View::self_drawing_panel(name, SelfDrawingPanelStyle, |panel| …)` 在每次 `build` 时按面板实际尺寸调用闭包，
+`panel.rect` / `line` / `circle` / `text` / `text_centered` 直接生成元素，`panel.region`
+登记局部命中区域，`View` 展开时平移到文档坐标并裁剪。面板内部裁剪，缺省填满父容器；
+需要固定尺寸时用 `set_width` / `set_height`。日历面板就是用它画的。
 
 ## 主题
 

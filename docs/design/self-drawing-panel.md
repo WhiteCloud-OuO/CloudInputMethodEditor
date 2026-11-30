@@ -171,6 +171,9 @@ SelfDrawingPanel {
   - 高亮滑动会复用页面树路径的 draw 缓存，只改高亮矩形再走 `render_document`；
     位图本身仍整块重画；
   - 键位映射等资产仍按现有辅助窗口处理。
+- `cloud-ui` 的 `View` 层入口是 `View::self_drawing_panel(name, SelfDrawingPanelStyle, |panel| …)`：
+  闭包按面板实际尺寸生成元素与局部 `regions`，`View` 展开时平移到文档坐标；`CalendarBox`
+  的日历窗口就是用它画的。
 
 ## 7. 实现顺序
 

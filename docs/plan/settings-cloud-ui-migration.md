@@ -214,6 +214,13 @@ Cloud UI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\C
    重新定位；鼠标在列表内滚轮时主窗口把滚轮转给列表（一格 3 行）。
    仍需按页接：外部改 `items` / `selected` 与 `take_changed` 写配置。
 
+   同类复合控件 **日期选择（calendar）** 也已完成：`view::CalendarBox` = `drop_down_button`
+   （强制 `editable = false`）+ `no_activate` 辅助窗口，窗口内容是一块 `View::self_drawing_panel` 自绘面板
+   （月份标题、上一月 / 下一月、星期行、固定 6 行日期）。`selected` / `expanded` / `enabled` /
+   `placeholder`；每帧 `sync()` + `handle(ctx, event)`，`take_changed()` 返回一次新日期；
+   `CalendarStyle` 提供格子边长、内边距、行高、字号、每周第一天与星期标签，颜色取自 `Theme`。
+   点相邻月份日期 / Esc / 点回主窗口 / 失焦都会收起；禁用时不产生命中区域。
+
 5. **数字输入**
    `View::number_box`：最小值 / 最大值 / 步长 / 非法输入回退；或至少给 `text_edit` 加数值校验与 placeholder。
 
