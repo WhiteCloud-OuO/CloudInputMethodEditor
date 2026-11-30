@@ -227,6 +227,8 @@ Cloud UI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\C
    `placeholder`；每帧 `sync()` + `handle(ctx, event)`，`take_changed()` 返回一次新日期；
    `CalendarStyle` 提供格子边长、内边距、行高、字号、每周第一天与星期标签，颜色取自 `Theme`。
    点相邻月份日期 / Esc / 点回主窗口 / 失焦都会收起；禁用时不产生命中区域。
+   多个下拉式辅助窗口同一时间只保留一个，打开前先 `close()` 其他窗口；`Focused(false)` 先看
+   `GetForegroundWindow()`，前台仍是 owner 或辅助窗口时不收起。
 
 5. **数字输入**
    已完成宿主层能力：`TextEditStyle.numeric_mode`（只对单行 `text_edit`）只接受数字、最左侧 `-`

@@ -1207,6 +1207,11 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   `ListPopup::view` 按当前标记重建 `Theme::light()` / `dark()`。
   复合控件「下拉式列表」（按钮 + 列表窗口）的完整原理和复用步骤见
   `docs/design/cloud-ui-app.md` 的 `drop_down_list` 一节；这里只记实现落点。
+- **辅助弹窗焦点与定位**（2026-11-30）：`ComboBox` / `CalendarBox` 的 `Focused(false)` 只在
+  `GetForegroundWindow()` 既不是 owner、也不是辅助窗口时收起，避免 `no_activate` 窗口刚显示就被伪失焦关掉。
+  同一宿主有多个下拉式辅助窗口时，应用在打开一个前先 `close()` 另一个。辅助窗口位置用**辅助窗口自己的**
+  阴影留白（`WindowId::shadow_margin()`）和主窗口按钮的屏幕矩形计算：Combo 左对齐、宽度等于按钮；
+  Calendar 右对齐、宽度取 `CalendarStyle::width()`；下方放不下翻到上方，间隔 8 物理像素。
 - **自绘面板与日期选择**（2026-11-30）：`View::self_drawing_panel(name, SelfDrawingPanelStyle, |panel| …)` 把应用闭包包成
   `Widget::SelfDrawingPanel`；每次 `build` 按面板实际尺寸调用闭包，`SelfDrawingPanelContext` 提供 `rect` / `line` / `circle` /
   `text` / `text_centered` / `measure`，`region` 登记的局部命中区域在 `emit` 里平移到文档坐标并按裁剪区裁剪。

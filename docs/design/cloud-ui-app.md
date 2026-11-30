@@ -272,6 +272,9 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
   `InvalidateRect` 列表窗口，列表窗口按标记选 `Theme::light()` / `dark()`，背景 / 文字 / 悬停色一起变。
 - **窗口移动 / 尺寸变化**：移动监听 `AppEvent::Moved`；如果按钮所在布局会随窗口尺寸变化，
   还需要在尺寸变化后重排辅助窗口（demo 当前只处理移动）。
+- **焦点 / 互斥**：主窗口 `Focused(false)` 时先看 `GetForegroundWindow()`；前台仍是主窗口或列表窗口
+  就不收起，只有焦点真正离开这一组窗口才收起。同一宿主有多个下拉式辅助窗口时，打开一个前先
+  `close()` 另一个，避免两个顶层弹出窗互抢焦点 / z-order。
 
 ### 和 windowless edit 的关系
 
@@ -293,7 +296,9 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 一个 `no_activate` 辅助窗口。窗口内容是一块 `View::self_drawing_panel` 自绘面板：
 
 - 状态：`selected` / `expanded` / `enabled` / `placeholder`；每帧 `sync()` + `handle(ctx, event)`，
-  `take_changed() -> Option<CalendarDate>` 返回一次新日期；
+  `take_changed() -> Option<CalendarDate>` 返回一次新日期；`close()` 收起日历；
+- 焦点：`Focused(false)` 时前台仍是主窗口或日历窗口就不收起；与 ComboBox 同处一个宿主时，
+  打开一个前先 `close()` 另一个；
 - 面板画月份标题、上一月 / 下一月、星期行与固定 6 行日期；选中日强调色圆点，今天画 2 物理像素圆环，
   悬停格子用 `surface_alt`；相邻月份的日期弱化显示，点它同样选中并收起；
 - 区域名是 `按钮名/prev`、`按钮名/next`、`按钮名/day/YYYY-MM-DD`；
