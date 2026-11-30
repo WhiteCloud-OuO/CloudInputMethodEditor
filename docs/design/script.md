@@ -515,7 +515,7 @@ win:set_content{
 | `static_image` | `x` / `y` / `w` / `h`（可省）+ `image`（`cloudime.image.load` 句柄）或 `path`（PNG / BMP / JPG） |
 | `panel` | `x` / `y` / `w` / `h` / `radius`（缺省 6）/ `color`（边缘，缺省 `#FFE0E0E0`）/ `border_width`（缺省 1 点，100% 缩放下 1 像素）/ `fill`（可选）/ `children`（相对坐标） |
 | `flat_svg_button` | `x` / `y`；`w` / `h` 可省（缺省 SVG 画板）；`svg` / `svg_path`；`shape` + `radius`；`name`；`normal` / `hovered` / `pressed = { background, svg }`；`events = { 动作名 = "处理器名" }` |
-| `text_edit` | `x` / `y` / `w` / `h`；`radius`（缺省 h/2）；`read_only` / `passkey` / `deselect_on_blur`（缺省 true）；`back_color` / `edge_color`（缺省 `#FFC8C8C8`）/ `edge_width`（缺省 1 物理像素且不缩放；显式数值按点缩放）；`text_color` / `cursor_color` / `sel_back_color` / `sel_text_color` / `fill_color`；`svg` / `svg_path` + `svg_align`；`font_name` / `font_size` / `font_flag`；`text` / `font` / `name` / `events`；旧名 `fill` / `color` / `border_width` / `caret_color` / `selection_background` / `selection_color` / `svg_color` / `size` 仍兼容 |
+| `text_edit` | `x` / `y` / `w` / `h`；`radius`（缺省 h/2）；`read_only` / `numeric_mode` / `passkey` / `deselect_on_blur`（缺省 true）；`back_color` / `edge_color`（缺省 `#FFC8C8C8`）/ `edge_width`（缺省 1 物理像素且不缩放；显式数值按点缩放）；`text_color` / `cursor_color` / `sel_back_color` / `sel_text_color` / `fill_color`；`svg` / `svg_path` + `svg_align`；`font_name` / `font_size` / `font_flag`；`text` / `font` / `name` / `events`；旧名 `fill` / `color` / `border_width` / `caret_color` / `selection_background` / `selection_color` / `svg_color` / `size` 仍兼容 |
 | `text_box` | `x` / `y` / `w` / `h`；`radius`（缺省 6）；`read_only` / `deselect_on_blur`（缺省 true）；`back_color` / `edge_color`（缺省 `#FFC8C8C8`）/ `edge_width`（缺省 1 物理像素且不缩放；显式数值按点缩放）；`text_color` / `cursor_color` / `sel_back_color` / `sel_text_color`；`font_name` / `font_size` / `font_flag`；`auto_line_wrap`（缺省 true）/ `line_spacing`（u16，缺省 8）；`text` / `font` / `name` / `events`；没有 `passkey` / SVG 属性，旧名兼容同 `text_edit` |
 | `hscroll_bar` | `x` / `y`；`w` / `h` 缺省都是 8；`value` / `min_value` / `max_value`（u64，缺省 0 / 0 / 100）/ `step`（u64，缺省 1，不能为 0）；`background_color`（缺省 `#FFC8C8C8`）/ `thumb_color`（缺省 `#FF888888`）；`name` / `events`；背景与滑块都是胶囊纯填充 |
 | `vscroll_bar` | 同 `hscroll_bar`，`w` / `h` 缺省都是 8；`vhscroll_bar` / `vhsroll_bar` 是兼容拼写 |
@@ -622,7 +622,9 @@ win:set_content{
   初始 `text`、`set_text` 和输入都会更新缓存；读不到控件时 `get_text` 给 `nil`。
   `select_all` / `replace` / `clear` 分别排 `SelectAll` / `ReplaceText` / `ClearText` 请求；
   `replace` 替换全部出现，缓存同步做同样的字符串替换。
-  属性 `read_only` 走 RichEdit `EM_SETREADONLY`；`passkey` 让宿主显示 `*`（文本 API 仍读写原文）；
+  属性 `read_only` 走 RichEdit `EM_SETREADONLY`；`numeric_mode` 只对单行生效：只允许数字、
+  最左侧 `-` 与最多一个且左侧有数字的 `.`；不建 TSF / 输入法，粘贴 / `set_text` 先 trim 再整段校验，
+  非法时保持原文本；`passkey` 让宿主显示 `*`（文本 API 仍读写原文）；
   `back_color` / `edge_color` / `edge_width` 映射到背景填充与边框；`text_color` / `cursor_color` /
   `sel_back_color` / `sel_text_color` 进宿主；`fill_color` 是 SVG 染色；`font_name` / `font_size` /
   `font_flag` 控制 GDI 字体（1 加粗 / 2 斜体 / 4 下划线 / 8 删除线）。旧字段名仍兼容。

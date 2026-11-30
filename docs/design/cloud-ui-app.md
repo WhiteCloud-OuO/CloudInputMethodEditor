@@ -403,6 +403,10 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
   `sync_text_edits` 把两条滚动条登记到窗口壳：拖拽直接写 RichEdit 的滚动位置，
   滚轮（文本区由宿主转 `WM_TEXT_WHEEL`，滚动条带上由主窗口收）只滚竖向；
 - `TextEditStyle.auto_line_wrap` 缺省 `true`；多行框设为 `false` 时不换行，内容超宽出现底部水平滚动条；
+- `TextEditStyle.numeric_mode = true`（只对单行）只允许数字、最左侧 `-` 与最多一个且左侧有数字的 `.`；
+  不建 TSF / 输入法，键入在宿主 `wndproc` 里于 `TxSendMessage` 前过滤；粘贴 / 赋值先 `trim()` 再整段校验，
+  非法时保持原文本；删除产生的 `.2` / `-.2` 等中间态允许，由 NumberBox 提交时修正。
+  windowless RichEdit 收不到 `EN_MSGFILTER`，所以过滤点只能是宿主窗口过程；
 - 滚动容器里的编辑框按 placement 的 `clip` 收窄宿主矩形，完全滚出视口就隐藏；
 - `AppEvent::TextChanged { name, text }` 把新文本交给应用（文本仍以应用状态为准），
   `TextFocusChanged` / `TextKey` 分别报焦点与按键；

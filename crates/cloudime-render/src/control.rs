@@ -1625,6 +1625,8 @@ pub struct TextEdit {
     pub text_color: Option<Color>,
     /// 只读。
     pub read_only: bool,
+    /// 只允许数字、最左侧负号与最多一个小数点；只对单行编辑框生效。
+    pub numeric_mode: bool,
     /// 失焦时取消文本选区，缺省 `true`。
     pub deselect_on_blur: bool,
     /// 密码输入：文字按 `*` 显示，真实文本仍由 API 读写。

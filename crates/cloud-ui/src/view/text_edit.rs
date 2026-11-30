@@ -39,6 +39,11 @@ pub struct TextEditStyle {
     pub font: FontSlot,
     pub read_only: bool,
 
+    /// 只允许数字、最左侧负号与最多一个小数点；只对单行 `text_edit` 生效。
+    ///
+    /// 打开后不建 TSF / 输入法上下文；粘贴与程序赋值会先 trim，整段不合法时保持原文本。
+    pub numeric_mode: bool,
+
     /// 自动换行；多行编辑框设为 `false` 时内容超宽会出现底部水平滚动条。
     pub auto_line_wrap: bool,
 }
@@ -58,6 +63,7 @@ impl Default for TextEditStyle {
             size: 14.0,
             font: FontSlot::Candidate,
             read_only: false,
+            numeric_mode: false,
             auto_line_wrap: true,
         }
     }
@@ -109,6 +115,7 @@ pub fn build(
         caret_color: style.caret_color,
         text_color: style.text_color,
         read_only: style.read_only,
+        numeric_mode: style.numeric_mode,
         deselect_on_blur: true,
         passkey: false,
         font_name: None,
@@ -200,5 +207,31 @@ impl super::View {
                 style,
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numeric_mode_reaches_the_text_edit_element() {
+        let mut view = crate::view::View::new(200.0, 40.0);
+        let style = TextEditStyle {
+            numeric_mode: true,
+            ..TextEditStyle::default()
+        };
+        view.text_edit("number", "12", style);
+        let document =
+            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
+        let edit = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                cloudime_render::Element::TextEdit(edit) => Some(edit),
+                _ => None,
+            })
+            .expect("text edit");
+        assert!(edit.numeric_mode);
     }
 }

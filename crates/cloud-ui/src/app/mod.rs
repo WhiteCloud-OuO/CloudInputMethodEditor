@@ -852,6 +852,8 @@ struct EditHost {
     name: String,
     host: Rc<TextHostWindow>,
     colors: EditColors,
+    /// 数字输入模式；变化时重建宿主以重新决定是否建 TSF。
+    numeric_mode: bool,
     /// 最近一次排版后的滚动范围（多行编辑框滚轮 / 宿主让位用）。
     h_scroll: TextBoxScroll,
     v_scroll: TextBoxScroll,
@@ -882,6 +884,7 @@ struct EditSpec {
     caret_color: Option<Color>,
     font_flag: u8,
     read_only: bool,
+    numeric_mode: bool,
     deselect_on_blur: bool,
     passkey: bool,
     multiline: bool,
@@ -916,6 +919,7 @@ fn edit_specs(document: &Document) -> Vec<EditSpec> {
             caret_color: edit.caret_color,
             font_flag: edit.font_flag,
             read_only: edit.read_only,
+            numeric_mode: edit.numeric_mode,
             deselect_on_blur: edit.deselect_on_blur,
             passkey: edit.passkey,
             multiline: false,
@@ -948,6 +952,7 @@ fn edit_specs(document: &Document) -> Vec<EditSpec> {
             caret_color: edit.caret_color,
             font_flag: edit.font_flag,
             read_only: edit.read_only,
+            numeric_mode: false,
             deselect_on_blur: edit.deselect_on_blur,
             passkey: false,
             multiline: true,
@@ -1291,10 +1296,11 @@ impl AppWindow {
         let mut next = Vec::new();
         for spec in specs {
             let (family, size, colors) = self.edit_settings(&spec);
-            let (host, created, previous) = match old
-                .iter()
-                .position(|item| item.name == spec.name && item.colors == colors)
-            {
+            let (host, created, previous) = match old.iter().position(|item| {
+                item.name == spec.name
+                    && item.colors == colors
+                    && item.numeric_mode == spec.numeric_mode
+            }) {
                 Some(index) => {
                     let item = old.swap_remove(index);
                     (item.host, false, (item.h_scroll, item.v_scroll))
@@ -1308,8 +1314,15 @@ impl AppWindow {
                     None => continue,
                 },
             };
-            if !same_text(&host.text_string(), &spec.text) {
-                host.set_text(&spec.text);
+            let desired = if spec.numeric_mode {
+                crate::text_edit::numeric::normalize(&spec.text)
+            } else {
+                Some(spec.text.clone())
+            };
+            if let Some(desired) = desired
+                && !same_text(&host.text_string(), &desired)
+            {
+                host.set_text(&desired);
             }
             if created
                 && spec.multiline
@@ -1332,6 +1345,7 @@ impl AppWindow {
                     name: spec.name.clone(),
                     host,
                     colors,
+                    numeric_mode: spec.numeric_mode,
                     h_scroll: TextBoxScroll::default(),
                     v_scroll: TextBoxScroll::default(),
                 });
@@ -1354,6 +1368,7 @@ impl AppWindow {
                         name: spec.name.clone(),
                         host,
                         colors,
+                        numeric_mode: spec.numeric_mode,
                         h_scroll: TextBoxScroll::default(),
                         v_scroll: TextBoxScroll::default(),
                     });
@@ -1375,6 +1390,7 @@ impl AppWindow {
                         name: spec.name.clone(),
                         host,
                         colors,
+                        numeric_mode: spec.numeric_mode,
                         h_scroll: TextBoxScroll::default(),
                         v_scroll: TextBoxScroll::default(),
                     });
@@ -1422,6 +1438,7 @@ impl AppWindow {
                 name: spec.name.clone(),
                 host,
                 colors,
+                numeric_mode: spec.numeric_mode,
                 h_scroll,
                 v_scroll,
             });
@@ -1548,9 +1565,14 @@ impl AppWindow {
         colors: EditColors,
         dpi: u32,
     ) -> Option<Rc<TextHostWindow>> {
+        let initial = if spec.numeric_mode {
+            crate::text_edit::numeric::normalize(&spec.text).unwrap_or_default()
+        } else {
+            spec.text.clone()
+        };
         TextHostWindow::create(
             owner,
-            &spec.text,
+            &initial,
             family.as_deref(),
             size,
             COLORREF(colors.background),
@@ -1562,6 +1584,7 @@ impl AppWindow {
             spec.read_only,
             spec.deselect_on_blur,
             spec.passkey,
+            spec.numeric_mode,
             spec.multiline,
             false,
             spec.auto_line_wrap,

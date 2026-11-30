@@ -1145,6 +1145,10 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   按钮名是 `MINIMIZE_ACTION` / `MAXIMIZE_ACTION` / `CLOSE_ACTION`。
   `window_icon_rects` 的单测覆盖 12/15/18/24/30px 图标盒，保证同 DPI 下三个字形线宽一致。
   `text_edit` / `text_box` 分别生成 `Element::TextEdit` / `TextBox`，文字由 `text_edit` 模块的 RichEdit 宿主承载。
+  `TextEditStyle.numeric_mode`（只对单行）只允许数字、最左侧 `-` 与最多一个且左侧有数字的 `.`；
+  宿主不建 TSF、用 `ImmAssociateContext(hwnd, NULL)` 关掉 IMM；键入在 `wndproc` 里 `TxSendMessage` 前过滤，
+  粘贴 / `set_text` 先 `trim()` 再整段校验，非法保持原文本；删除产生的 `.2` / `-.2` 中间态允许提交时修正。
+  windowless RichEdit 收不到 `EN_MSGFILTER`，过滤点只能是宿主窗口过程。
   `view::Theme` 是独立应用的一套颜色 / 字号 / 圆角，派生出 label / button / radio_button / check_box / switch /
   numeric_slide_rail / drop_down_button / panel / list_box / text_edit / text_box / scroll / title_bar 样式；
   `Theme::dark()` / `light()` 是两套缺省值，

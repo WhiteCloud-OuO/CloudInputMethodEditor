@@ -19,7 +19,7 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 use windows::Win32::Foundation::{
-    COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, RECTL, SIZE, WPARAM,
+    COLORREF, HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT, RECTL, SIZE, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT,
@@ -29,7 +29,10 @@ use windows::Win32::Graphics::Gdi::{
     SetBkMode, SetTextColor, TEXTMETRICW, TRANSPARENT, TextOutW, UpdateWindow,
 };
 use windows::Win32::System::Com::DVASPECT_CONTENT;
+use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::UI::Controls::RichEdit::{
     CFE_BOLD, CFE_ITALIC, CFE_STRIKEOUT, CFE_UNDERLINE, CFM_BOLD, CFM_CHARSET, CFM_COLOR, CFM_FACE,
     CFM_ITALIC, CFM_SIZE, CFM_STRIKEOUT, CFM_UNDERLINE, CHARFORMATW, EM_SETCHARFORMAT,
@@ -39,13 +42,13 @@ use windows::Win32::UI::Controls::RichEdit::{
 };
 use windows::Win32::UI::Controls::{
     EM_CHARFROMPOS, EM_GETLINECOUNT, EM_GETSEL, EM_LINEFROMCHAR, EM_LINEINDEX, EM_LINELENGTH,
-    EM_SETREADONLY, EM_SETSEL,
+    EM_REPLACESEL, EM_SCROLLCARET, EM_SETREADONLY, EM_SETSEL,
 };
 
-use windows::Win32::UI::Input::Ime::{HIMC, ImmGetContext, ImmReleaseContext};
+use windows::Win32::UI::Input::Ime::{HIMC, ImmAssociateContext, ImmGetContext, ImmReleaseContext};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetDoubleClickTime, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL,
-    VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    VK_INSERT, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_V,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateCaret, CreateWindowExW, DefWindowProcW, DestroyWindow, EN_CHANGE,
@@ -58,14 +61,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_IME_CONTROL, WM_IME_ENDCOMPOSITION, WM_IME_KEYDOWN, WM_IME_KEYUP, WM_IME_NOTIFY,
     WM_IME_REQUEST, WM_IME_SELECT, WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_INPUTLANGCHANGE,
     WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SETFOCUS, WM_SETFONT,
-    WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_HSCROLL, WS_POPUP, WS_VSCROLL,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_PASTE, WM_SETCURSOR, WM_SETFOCUS,
+    WM_SETFONT, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW,
+    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_HSCROLL, WS_POPUP, WS_VSCROLL,
 };
 use windows::core::{
     BOOL, Error, GUID, HSTRING, IUnknown_Vtbl, Interface, PCWSTR, Result, implement, w,
 };
 
+pub(crate) mod numeric;
 mod text_store;
 mod tsf;
 
@@ -170,6 +174,8 @@ pub(crate) struct TextHostWindow {
     multiline: bool,
     /// 密码输入：只影响显示，真实文本仍交给 API。
     passkey: bool,
+    /// 数字输入模式：不建 TSF / 输入法，键入与粘贴按数字规则过滤。
+    numeric_mode: bool,
     /// 失焦时取消文本选区。
     deselect_on_blur: bool,
     /// 最近一次左键点击的时间、客户区坐标和连续次数（用于三击选行）。
@@ -197,6 +203,7 @@ impl TextHostWindow {
         read_only: bool,
         deselect_on_blur: bool,
         passkey: bool,
+        numeric_mode: bool,
         multiline: bool,
         transparent_background: bool,
         auto_wrap: bool,
@@ -238,6 +245,12 @@ impl TextHostWindow {
             // 色键：宿主仍正常绘制文字 / 选区，但空白像素显示下面的列表行。
             unsafe {
                 let _ = SetLayeredWindowAttributes(hwnd, background, 0, LWA_COLORKEY);
+            }
+        }
+        if numeric_mode {
+            // 数字框不允许输入法参与：既不建 TSF 上下文，也把 IMM 上下文摘掉。
+            unsafe {
+                let _ = ImmAssociateContext(hwnd, HIMC::default());
             }
         }
         let font = create_font(family, size, dpi, font_flag);
@@ -301,11 +314,15 @@ impl TextHostWindow {
             return Err(Error::from(hr));
         }
         let services: ITextServices = unsafe { ITextServices::from_raw(services_ptr) };
-        let tsf = match tsf::TsfContext::create(hwnd, services.clone(), line_height) {
-            Ok(context) => Some(context),
-            Err(error) => {
-                tracing::warn!(%error, "text_edit：建 TSF 上下文失败，退化为普通 RichEdit 输入");
-                None
+        let tsf = if numeric_mode {
+            None
+        } else {
+            match tsf::TsfContext::create(hwnd, services.clone(), line_height) {
+                Ok(context) => Some(context),
+                Err(error) => {
+                    tracing::warn!(%error, "text_edit：建 TSF 上下文失败，退化为普通 RichEdit 输入");
+                    None
+                }
             }
         };
         let window = Rc::new(Self {
@@ -337,6 +354,7 @@ impl TextHostWindow {
             blocked: Cell::new(false),
             multiline,
             passkey,
+            numeric_mode,
             deselect_on_blur,
             last_click: Cell::new(None),
             suppress_mouse_up: Cell::new(false),
@@ -348,8 +366,12 @@ impl TextHostWindow {
         });
         unsafe {
             let mut result = LRESULT(0);
-            let text_string = text.to_string();
-            let text = HSTRING::from(text_string.as_str());
+            let initial = if numeric_mode {
+                numeric::normalize(text).unwrap_or_default()
+            } else {
+                text.to_owned()
+            };
+            let text = HSTRING::from(initial.as_str());
             if let Err(error) = window.services.TxSetText(&text) {
                 tracing::warn!(id = owner.0 as isize, %error, "text_edit：TxSetText 失败");
             }
@@ -580,6 +602,11 @@ impl TextHostWindow {
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(self.hwnd);
             let _ = SetFocus(Some(self.hwnd));
+        }
+        if self.numeric_mode {
+            unsafe {
+                let _ = ImmAssociateContext(self.hwnd, HIMC::default());
+            }
         }
         if let Some(tsf) = &self.tsf {
             tsf.focus();
@@ -894,11 +921,89 @@ impl TextHostWindow {
         }
     }
 
+    /// 数字模式下，键入一个字符后整段文本是否仍合法。
+    fn numeric_insert_allowed(&self, code: u32) -> bool {
+        let Some(ch) = char::from_u32(code) else {
+            return false;
+        };
+        let text = self.text();
+        let (start, end) = self.selection(text.len());
+        numeric::insert_allowed(&text, start, end, ch)
+    }
+
+    /// 数字模式下拦截 Ctrl+V / Shift+Insert：合法才插入，非法整段丢弃。
+    fn numeric_paste_key(&self, vk: u32) -> bool {
+        if !self.numeric_mode {
+            return false;
+        }
+        let modifiers = modifier_bits();
+        let ctrl = modifiers & 2 != 0;
+        let shift = modifiers & 1 != 0;
+        let paste = (vk == VK_V.0 as u32 && ctrl) || (vk == VK_INSERT.0 as u32 && shift);
+        if !paste {
+            return false;
+        }
+        self.paste_numeric();
+        true
+    }
+
+    /// 读剪贴板，trim 后按完整结果校验；不合法时保持原文本。
+    fn paste_numeric(&self) {
+        let Some(text) = clipboard_text(self.hwnd) else {
+            return;
+        };
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let current = self.text();
+        let (start, end) = self.selection(current.len());
+        if !numeric::replace_allowed(&current, start, end, &units) {
+            return;
+        }
+        self.replace_selection(text);
+    }
+
+    /// 用 `text` 替换当前选区（不走 RichEdit 自己的粘贴）。
+    fn replace_selection(&self, text: &str) {
+        self.drag_anchor.set(None);
+        let mut units: Vec<u16> = text.encode_utf16().collect();
+        units.push(0);
+        let mut result = LRESULT(0);
+        unsafe {
+            let _ = self.services.TxSendMessage(
+                EM_REPLACESEL,
+                WPARAM(1),
+                LPARAM(units.as_ptr() as isize),
+                &mut result,
+            );
+            let _ = self
+                .services
+                .TxSendMessage(EM_SCROLLCARET, WPARAM(0), LPARAM(0), &mut result);
+        }
+        self.notify_text_changed();
+        self.notify_selection();
+        self.caret_visible.set(true);
+        self.poke_caret();
+        unsafe {
+            let _ = InvalidateRect(Some(self.hwnd), None, false);
+        }
+    }
+
     /// 脚本 `set_text`：整份替换，光标放到末尾。
     pub(crate) fn set_text(&self, text: &str) {
+        let text = if self.numeric_mode {
+            let Some(text) = numeric::normalize(text) else {
+                return;
+            };
+            text
+        } else {
+            text.to_owned()
+        };
         self.drag_anchor.set(None);
         let mut result = LRESULT(0);
-        let value = HSTRING::from(text);
+        let value = HSTRING::from(text.as_str());
         unsafe {
             let _ = self.services.TxSetText(&value);
             let length = text.encode_utf16().count();
@@ -1908,6 +2013,51 @@ fn system_color(index: SYS_COLOR_INDEX) -> COLORREF {
     unsafe { COLORREF(windows::Win32::Graphics::Gdi::GetSysColor(index)) }
 }
 
+/// 输入法消息；数字模式下整类吞掉，不让 RichEdit 建组合。
+fn is_ime_message(msg: u32) -> bool {
+    matches!(
+        msg,
+        WM_IME_STARTCOMPOSITION
+            | WM_IME_COMPOSITION
+            | WM_IME_COMPOSITIONFULL
+            | WM_IME_ENDCOMPOSITION
+            | WM_IME_SETCONTEXT
+            | WM_IME_NOTIFY
+            | WM_IME_CONTROL
+            | WM_IME_SELECT
+            | WM_IME_REQUEST
+            | WM_IME_KEYDOWN
+            | WM_IME_KEYUP
+            | WM_IME_CHAR
+    )
+}
+
+/// 读剪贴板里的 Unicode 文本；被占用 / 没有文本时返回 `None`。
+fn clipboard_text(owner: HWND) -> Option<String> {
+    const MAX_CHARS: usize = 1_048_576;
+    unsafe {
+        OpenClipboard(Some(owner)).ok()?;
+        let text = GetClipboardData(CF_UNICODETEXT.0 as u32)
+            .ok()
+            .and_then(|handle| {
+                let hglobal = HGLOBAL(handle.0);
+                let pointer = GlobalLock(hglobal) as *const u16;
+                if pointer.is_null() {
+                    return None;
+                }
+                let mut length = 0;
+                while length < MAX_CHARS && *pointer.add(length) != 0 {
+                    length += 1;
+                }
+                let text = String::from_utf16_lossy(std::slice::from_raw_parts(pointer, length));
+                let _ = GlobalUnlock(hglobal);
+                Some(text)
+            });
+        let _ = CloseClipboard();
+        text
+    }
+}
+
 /// 当前修饰键位：1 shift / 2 ctrl / 4 alt / 8 win。
 fn modifier_bits() -> u8 {
     let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 };
@@ -1927,6 +2077,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             _ => {}
         }
     }
+    // 数字模式不参与输入法：宿主没有 TSF，这里再把任何 IME 消息挡掉。
+    if is_ime_message(msg) && with_host(hwnd, |host| host.numeric_mode).unwrap_or(false) {
+        return LRESULT(0);
+    }
+    // 数字模式的粘贴不走 RichEdit 自己的 Ctrl+V，而是读剪贴板、trim、整段校验后插入。
+    if msg == WM_PASTE && with_host(hwnd, |host| host.numeric_mode).unwrap_or(false) {
+        with_host(hwnd, |host| host.paste_numeric());
+        return LRESULT(0);
+    }
     // 自定义消息转发给 RichEdit；文字和选区由宿主用 GDI 自绘。
     if msg == WM_PAINT {
         with_host(hwnd, |host| host.paint());
@@ -1940,12 +2099,25 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 host.notify_key_pressed(wparam.0 as u32, modifier)
             });
         }
+        if matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN)
+            && with_host(hwnd, |host| host.numeric_paste_key(wparam.0 as u32)).unwrap_or(false)
+        {
+            return LRESULT(0);
+        }
         let eaten = with_host(hwnd, |host| host.tsf_key(msg, wparam, lparam)).unwrap_or(false);
         if eaten {
             return LRESULT(0);
         }
     }
     if msg == WM_CHAR && with_host(hwnd, |host| host.eaten.get()).unwrap_or(false) {
+        return LRESULT(0);
+    }
+    if msg == WM_CHAR
+        && with_host(hwnd, |host| {
+            host.numeric_mode && !host.numeric_insert_allowed(wparam.0 as u32)
+        })
+        .unwrap_or(false)
+    {
         return LRESULT(0);
     }
     if msg == WM_TIMER {

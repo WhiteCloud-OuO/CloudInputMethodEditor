@@ -222,7 +222,11 @@ Cloud UI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\C
    点相邻月份日期 / Esc / 点回主窗口 / 失焦都会收起；禁用时不产生命中区域。
 
 5. **数字输入**
-   `View::number_box`：最小值 / 最大值 / 步长 / 非法输入回退；或至少给 `text_edit` 加数值校验与 placeholder。
+   已完成宿主层能力：`TextEditStyle.numeric_mode`（只对单行 `text_edit`）只接受数字、最左侧 `-`
+   与最多一个且左侧有数字的 `.`；不建 TSF / 输入法；键入在宿主 `wndproc` 里于 `TxSendMessage`
+   前过滤；粘贴 / 程序赋值先 `trim()` 再整段校验，非法时保持原文本；删除产生的 `.2` / `-.2`
+   等中间态允许，提交时由 `NumberBox` 修正。windowless RichEdit 收不到 `EN_MSGFILTER`，
+   过滤点只能是宿主窗口过程。剩余：`View::number_box` 的 minimum / maximum / step / 提交 clamp。
 
 ### P1：影响观感与体验
 

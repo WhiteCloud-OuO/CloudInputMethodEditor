@@ -4641,6 +4641,7 @@ fn parse_text_edit(table: &mlua::Table) -> mlua::Result<Element> {
         caret_color: color(table, "cursor_color", false)?.or(color(table, "caret_color", false)?),
         text_color: color(table, "text_color", false)?,
         read_only: table.get::<Option<bool>>("read_only")?.unwrap_or(false),
+        numeric_mode: table.get::<Option<bool>>("numeric_mode")?.unwrap_or(false),
         deselect_on_blur: table
             .get::<Option<bool>>("deselect_on_blur")?
             .unwrap_or(true),
