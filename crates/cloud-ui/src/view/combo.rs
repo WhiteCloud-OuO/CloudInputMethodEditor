@@ -33,7 +33,8 @@ use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetWindowRect, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+    GetCursorPos, GetForegroundWindow, GetWindowRect, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    SetWindowPos,
 };
 
 use cloud_ui_core::NodeId;
@@ -251,6 +252,11 @@ impl ComboBox {
         self.expanded
     }
 
+    /// 收起列表；不改变 `enabled` / 选中项 / 已提交文字。
+    pub fn close(&mut self) {
+        self.close_window();
+    }
+
     pub fn style(&self) -> &ComboBoxStyle {
         &self.style
     }
@@ -335,7 +341,9 @@ impl ComboBox {
                 self.commit_text();
                 self.close_window()
             }
-            AppEvent::Focused(false) if self.window.is_some() => {
+            AppEvent::Focused(false)
+                if self.window.is_some() && !self.foreground_is_owner_or_popup(ctx) =>
+            {
                 self.commit_text();
                 self.close_window()
             }
@@ -484,6 +492,16 @@ impl ComboBox {
         };
         self.button_rect = Some(rect);
         self.place(ctx, false);
+    }
+
+    fn foreground_is_owner_or_popup(&self, ctx: &Context) -> bool {
+        let Some(window) = self.window else {
+            return false;
+        };
+        let owner = ctx.hwnd();
+        let popup = HWND(window.raw() as *mut _);
+        let foreground = unsafe { GetForegroundWindow() };
+        foreground == owner || foreground == popup
     }
 
     fn cursor_in_button(&self, ctx: &Context) -> bool {
