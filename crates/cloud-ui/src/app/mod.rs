@@ -228,7 +228,7 @@ pub enum AppEvent {
     /// （文本列表的可见行是 `名字#原下标`）。
     RegionDoubleClicked(String),
 
-    /// 滚轮；`delta` 以 120 为一格。
+    /// 滚轮；`delta` 的 `1.0` = 一格（原始 120 增量已在窗口壳里归一）。
     MouseWheel { delta: f32 },
 
     /// 键按下 / 松开；`vk` 是 Win32 虚拟键码。

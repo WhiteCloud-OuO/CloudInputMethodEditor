@@ -325,7 +325,7 @@ struct Shared {
     selected: Option<CalendarDate>,
     today: Option<CalendarDate>,
     pending: Option<CalendarDate>,
-    /// 主窗口转发过来的滚轮增量（120 = 一格），由辅助窗口消费。
+    /// 主窗口转发过来的滚轮增量（窗口壳已归一：1.0 = 一格），由辅助窗口消费。
     wheel: f32,
 }
 
@@ -695,12 +695,13 @@ struct CalendarPopup {
 
 impl CalendarPopup {
     fn apply_wheel(&mut self, delta: f32) {
+        // 窗口壳已经把原始 120 归一成“一格 = 1.0”，这里按格累计。
         self.wheel_accum += delta;
-        let steps = (self.wheel_accum / 120.0).trunc() as i32;
+        let steps = self.wheel_accum.trunc() as i32;
         if steps == 0 {
             return;
         }
-        self.wheel_accum -= steps as f32 * 120.0;
+        self.wheel_accum -= steps as f32;
         // 滚轮向上 = 上一月，向下 = 下一月。
         let (year, month) = shift_month(self.year, self.month, -steps);
         self.year = year;
@@ -1130,13 +1131,13 @@ mod tests {
             pointer: None,
             wheel_accum: 0.0,
         };
-        popup.apply_wheel(120.0);
+        popup.apply_wheel(1.0);
         assert_eq!((popup.year, popup.month), (2026, 10));
-        popup.apply_wheel(-120.0);
+        popup.apply_wheel(-1.0);
         assert_eq!((popup.year, popup.month), (2026, 11));
-        popup.apply_wheel(60.0);
+        popup.apply_wheel(0.5);
         assert_eq!((popup.year, popup.month), (2026, 11));
-        popup.apply_wheel(60.0);
+        popup.apply_wheel(0.5);
         assert_eq!((popup.year, popup.month), (2026, 10));
     }
 
