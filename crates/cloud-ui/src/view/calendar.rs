@@ -325,6 +325,8 @@ struct Shared {
     selected: Option<CalendarDate>,
     today: Option<CalendarDate>,
     pending: Option<CalendarDate>,
+    /// 主窗口转发过来的滚轮增量（120 = 一格），由辅助窗口消费。
+    wheel: f32,
 }
 
 /// 一个可复用的日期选择框。
@@ -460,6 +462,10 @@ impl CalendarBox {
             }
             AppEvent::Moved => self.on_moved(ctx),
             AppEvent::Resized { .. } if self.window.is_some() => self.on_moved(ctx),
+            AppEvent::MouseWheel { delta } if self.window.is_some() && self.cursor_in_popup() => {
+                self.shared.borrow_mut().wheel += *delta;
+                self.refresh();
+            }
             AppEvent::Key { vk, pressed: true }
                 if self.window.is_some() && *vk == VK_ESCAPE.0 as u32 =>
             {
@@ -548,6 +554,21 @@ impl CalendarBox {
             && point.y < rect.1 + rect.3
     }
 
+    fn cursor_in_popup(&self) -> bool {
+        let Some(window) = self.window else {
+            return false;
+        };
+        let mut rect = RECT::default();
+        if unsafe { GetWindowRect(HWND(window.raw() as *mut _), &mut rect) }.is_err() {
+            return false;
+        }
+        let mut point = POINT::default();
+        if unsafe { GetCursorPos(&mut point) }.is_err() {
+            return false;
+        }
+        point.x >= rect.left && point.x < rect.right && point.y >= rect.top && point.y < rect.bottom
+    }
+
     fn open(&mut self, ctx: &Context) {
         if self.window.is_some() || !self.enabled {
             return;
@@ -561,6 +582,7 @@ impl CalendarBox {
             shared.selected = self.selected;
             shared.today = Some(self.today);
             shared.pending = None;
+            shared.wheel = 0.0;
         }
         let popup = CalendarPopup {
             name: self.name.clone(),
@@ -570,6 +592,7 @@ impl CalendarBox {
             year: anchor.year,
             month: anchor.month,
             pointer: None,
+            wheel_accum: 0.0,
         };
         let options = WindowOptions {
             title: self.name.clone(),
@@ -667,9 +690,23 @@ struct CalendarPopup {
     year: i32,
     month: u32,
     pointer: Option<(f32, f32)>,
+    wheel_accum: f32,
 }
 
 impl CalendarPopup {
+    fn apply_wheel(&mut self, delta: f32) {
+        self.wheel_accum += delta;
+        let steps = (self.wheel_accum / 120.0).trunc() as i32;
+        if steps == 0 {
+            return;
+        }
+        self.wheel_accum -= steps as f32 * 120.0;
+        // 滚轮向上 = 上一月，向下 = 下一月。
+        let (year, month) = shift_month(self.year, self.month, -steps);
+        self.year = year;
+        self.month = month;
+    }
+
     fn close(&self, ctx: &Context) {
         unsafe {
             let _ = InvalidateRect(Some(self.owner), None, false);
@@ -707,10 +744,16 @@ impl CalendarPopup {
 
 impl Application for CalendarPopup {
     fn update(&mut self, ctx: &mut Context) {
+        let wheel = {
+            let mut shared = self.shared.borrow_mut();
+            std::mem::take(&mut shared.wheel)
+        };
+        self.apply_wheel(wheel);
         for event in ctx.events() {
             match event {
                 AppEvent::RegionClicked(action) => self.apply_action(ctx, action),
                 AppEvent::Key { vk, pressed: true } if *vk == VK_ESCAPE.0 as u32 => self.close(ctx),
+                AppEvent::MouseWheel { delta } => self.apply_wheel(*delta),
                 AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
                 AppEvent::MouseLeft => self.pointer = None,
                 _ => {}
@@ -764,8 +807,18 @@ fn draw_calendar(panel: &mut SelfDrawingPanelContext<'_>, face: &CalendarFace) {
         header.height,
     );
 
-    draw_arrow(panel, prev, false, theme.muted);
-    draw_arrow(panel, next, true, theme.muted);
+    let hover_radius = (cell * 0.5 - 2.0).max(0.0);
+    for (rect, right) in [(prev, false), (next, true)] {
+        if panel.contains(rect) {
+            panel.circle(
+                rect.x + cell * 0.5,
+                rect.y + rect.height * 0.5,
+                hover_radius,
+                theme.surface_alt,
+            );
+        }
+        draw_arrow(panel, rect, right, theme.muted);
+    }
     panel.text_centered(
         (style.month_format)(face.year, face.month),
         title,
@@ -1063,6 +1116,66 @@ mod tests {
         assert!(circles.contains(&(26.0, 242.0, 12.0, style.theme.surface)));
         // 选中的 11 月 15 日仍然是一块实心圆。
         assert!(circles.contains(&(218.0, 146.0, 14.0, style.theme.accent)));
+    }
+
+    #[test]
+    fn wheel_steps_move_one_month_per_notch() {
+        let mut popup = CalendarPopup {
+            name: "date".to_owned(),
+            owner: HWND(std::ptr::null_mut()),
+            shared: Rc::new(RefCell::new(Shared::default())),
+            style: CalendarStyle::default(),
+            year: 2026,
+            month: 11,
+            pointer: None,
+            wheel_accum: 0.0,
+        };
+        popup.apply_wheel(120.0);
+        assert_eq!((popup.year, popup.month), (2026, 10));
+        popup.apply_wheel(-120.0);
+        assert_eq!((popup.year, popup.month), (2026, 11));
+        popup.apply_wheel(60.0);
+        assert_eq!((popup.year, popup.month), (2026, 11));
+        popup.apply_wheel(60.0);
+        assert_eq!((popup.year, popup.month), (2026, 10));
+    }
+
+    #[test]
+    fn hovering_a_month_arrow_draws_the_selection_sized_circle() {
+        let style = CalendarStyle::default();
+        let face = CalendarFace {
+            name: "date".to_owned(),
+            year: 2026,
+            month: 11,
+            selected: CalendarDate::new(2026, 11, 15),
+            today: CalendarDate::new(2026, 11, 30).unwrap(),
+            style: style.clone(),
+        };
+        let mut view = View::new(style.width(), style.height());
+        view.set_dpi(96);
+        view.pointer(26.0, 27.0);
+        view.self_drawing_panel(
+            "date",
+            SelfDrawingPanelStyle::filled(style.theme.surface, style.radius()),
+            move |panel| draw_calendar(panel, &face),
+        );
+        let document = view.build(measure);
+        let panel = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                cloudime_render::Element::SelfDrawingPanel(panel) => Some(panel),
+                _ => None,
+            })
+            .expect("panel");
+        assert!(panel.children.iter().any(|element| matches!(
+            element,
+            cloudime_render::Element::Circle { cx, cy, radius, color }
+                if (*cx - 26.0).abs() < 0.01
+                    && (*cy - 27.0).abs() < 0.01
+                    && (*radius - 14.0).abs() < 0.01
+                    && *color == style.theme.surface_alt
+        )));
     }
 
     #[test]
