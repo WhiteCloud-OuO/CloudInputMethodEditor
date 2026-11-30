@@ -343,6 +343,7 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 - `View::build` 会记录 `ScrollablePageMetrics { rect, content_height, viewport_height }`，
   之后用 `View::scrollable_page_metrics(name)` 读取；
 - 拖动滚动条 / 滚轮是窗口壳内建的（只在竖向滚动条上响应滚轮），应用不用自己接鼠标；
+  滚轮一格按**最大滚动范围的 10%**（`WHEEL_STEP_RATIO`）移动，按滚动条百分比而不是可见行 / 控件数；
 - 面板里的按钮 / 列表行区域会平移到文档坐标并按面板矩形裁剪，滚出视口的行不再可点；
 - `ScrollablePageStyle` 管视口高度、内边距、间隙、底板、圆角与滚动条颜色；
   `Theme::scrollable_page(h)` 给一套缺省值。

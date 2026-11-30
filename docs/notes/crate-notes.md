@@ -1133,6 +1133,7 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   `scrollable_page`（可滚动页面）是通用控件容器，生成 `Element::SelfDrawingPanel`（`clip = true`）：
   子控件按 `(panel 原点 + offset)` 换算坐标，
   超出视口由渲染器的面板图层裁掉；滚动条轨道 / 滑块作为面板 children 追加在内容之后。
+  滚轮一格按最大滚动范围的 10% 移动（`WHEEL_STEP_RATIO`），不按可见行 / 控件数。
   `build` 记录 `ScrollablePageMetrics { rect, content_height, viewport_height }`，
   `scrollable_page_metrics(name)` 取；
   区域命中框按 `drawn + local` 平移、按面板矩形裁剪，滚出视口的按钮 / 行不可点。

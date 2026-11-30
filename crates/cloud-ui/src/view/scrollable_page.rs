@@ -10,6 +10,9 @@
 use cloud_ui_core::{Edges, Rect};
 use cloudime_render::{Color, Element, ScrollHandle, SelfDrawingPanel};
 
+/// 滚轮一格对应最大滚动范围的比例（10%）：按滚动条百分比滚，而不是按可见行 / 控件滚。
+pub(super) const WHEEL_STEP_RATIO: f32 = 0.1;
+
 /// 可滚动页面的外观参数（点）。
 #[derive(Debug, Clone, Copy)]
 pub struct ScrollablePageStyle {

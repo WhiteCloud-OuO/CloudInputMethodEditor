@@ -1736,7 +1736,7 @@ impl View {
                         track: origin_add(origin, rects.track),
                         thumb: origin_add(origin, rects.thumb),
                         max: metrics.max_scroll(),
-                        step: (metrics.viewport_height * 0.25).max(20.0),
+                        step: (metrics.max_scroll() * scrollable_page::WHEEL_STEP_RATIO).max(1.0),
                         handle: state.offset.clone(),
                     });
                 }
@@ -5329,6 +5329,11 @@ mod tests {
         assert_eq!(metrics.viewport_height, 50.0);
         assert!(metrics.content_height > metrics.viewport_height);
         assert!(metrics.max_scroll() > 0.0);
+        assert!(
+            (target.step - (metrics.max_scroll() * 0.1).max(1.0)).abs() < 0.01,
+            "滚轮按滚动条百分比，而不是可见高度：step={}",
+            target.step
+        );
     }
 
     #[test]
