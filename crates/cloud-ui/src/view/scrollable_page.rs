@@ -19,7 +19,10 @@ pub struct ScrollablePageStyle {
     /// 视口高度。
     pub height: f32,
 
-    /// 内容四周的留白。
+    /// 客户区与控件边界之间的间隙；缺省与列表盒的 `content_gap` 一致。
+    pub client_gap: f32,
+
+    /// 客户区内、内容四周的留白。
     pub padding: Edges,
 
     /// 子控件之间的空隙（加在列布局上）。
@@ -48,6 +51,7 @@ impl Default for ScrollablePageStyle {
     fn default() -> Self {
         Self {
             height: 200.0,
+            client_gap: super::list_box::DEFAULT_CONTENT_GAP,
             padding: Edges::default(),
             gap: 8.0,
             background: None,
@@ -93,13 +97,13 @@ pub struct ScrollablePageState {
 /// 一次布局后的可滚范围。
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ScrollablePageMetrics {
-    /// 视口在文档里的矩形（点）；应用用它判断滚轮 / 点击落在哪个滚动容器上。
+    /// 客户区（视口）在文档里的矩形（点）；应用用它判断滚轮 / 点击落在哪个滚动容器上。
     pub rect: Rect,
 
-    /// 内容总高度（点）。
+    /// 客户区里的内容总高度（点）。
     pub content_height: f32,
 
-    /// 视口高度（点）。
+    /// 客户区高度（点）。
     pub viewport_height: f32,
 }
 
@@ -115,13 +119,49 @@ impl ScrollablePageMetrics {
     }
 }
 
-/// 可滚动页面内容区的内边距；启用滚动条时在右侧预留滚动条宽度，避免内容被滚动条盖住。
+/// 可滚动页面内容区的内边距：客户区间隙 + 应用 padding；启用滚动条时在右侧预留滚动条宽度。
 pub(super) fn content_padding(style: &ScrollablePageStyle) -> Edges {
+    let gap = style.client_gap.max(0.0);
     let mut padding = style.padding;
+    padding.top += gap;
+    padding.right += gap;
+    padding.bottom += gap;
+    padding.left += gap;
     if style.scrollbar {
         padding.right += style.scrollbar_width.max(1.0);
     }
     padding
+}
+
+/// 客户区（页面局部坐标）：页面矩形向内缩进 `client_gap`，右侧再让出滚动条宽度。
+pub(super) fn client_rect(style: &ScrollablePageStyle, width: f32, height: f32) -> Rect {
+    let gap = style.client_gap.max(0.0);
+    let right = gap
+        + if style.scrollbar {
+            style.scrollbar_width.max(1.0)
+        } else {
+            0.0
+        };
+    Rect::new(
+        gap,
+        gap,
+        (width - gap - right).max(0.0),
+        (height - gap * 2.0).max(0.0),
+    )
+}
+
+/// 客户区裁剪面板：只裁子控件，本身不画背景（页面背景由外层面板画）。
+pub(super) fn client_panel(rect: Rect) -> SelfDrawingPanel {
+    SelfDrawingPanel {
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+        clip: true,
+        draw: Vec::new(),
+        children: Vec::new(),
+        regions: Vec::new(),
+    }
 }
 
 /// 建一块空的裁剪面板（背景）；子控件由 `View` 往里填。
@@ -229,12 +269,28 @@ mod tests {
             scrollbar_width: 6.0,
             ..ScrollablePageStyle::default()
         };
-        assert_eq!(content_padding(&style).right, 10.0);
+        assert_eq!(content_padding(&style).right, 14.0);
 
         let style = ScrollablePageStyle {
             scrollbar: false,
             ..style
         };
-        assert_eq!(content_padding(&style).right, 4.0);
+        assert_eq!(content_padding(&style).right, 8.0);
+    }
+
+    #[test]
+    fn client_area_leaves_the_default_gap_and_the_scrollbar() {
+        let style = ScrollablePageStyle::with_height(100.0);
+        let client = client_rect(&style, 200.0, 100.0);
+        assert_eq!(client.x, 4.0);
+        assert_eq!(client.y, 4.0);
+        assert_eq!(client.width, 200.0 - 4.0 - 4.0 - 6.0);
+        assert_eq!(client.height, 100.0 - 8.0);
+
+        let hidden = ScrollablePageStyle {
+            scrollbar: false,
+            ..style
+        };
+        assert_eq!(client_rect(&hidden, 200.0, 100.0).width, 192.0);
     }
 }

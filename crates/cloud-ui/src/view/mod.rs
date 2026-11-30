@@ -1679,20 +1679,21 @@ impl View {
 
         match self.widgets.get(&id) {
             Some(Widget::ScrollablePage { name, style, state }) => {
-                let content_top = rect.y + style.padding.top;
+                let client = scrollable_page::client_rect(style, rect.width, rect.height);
+                let content_top = rect.y + client.y + style.padding.top;
                 let mut content_bottom = content_top;
                 for child in &self.tree.nodes[id].children {
                     content_bottom = content_bottom.max(self.subtree_bottom(*child, result));
                 }
-                let viewport = (rect.height - style.padding.vertical()).max(0.0);
+                let viewport = client.height;
                 let content_height =
                     (content_bottom - content_top + style.padding.bottom).max(viewport);
                 let metrics = ScrollablePageMetrics {
                     rect: Rect::new(
-                        drawn.0 + local.x,
-                        drawn.1 + local.y,
-                        rect.width,
-                        rect.height,
+                        drawn.0 + local.x + client.x,
+                        drawn.1 + local.y + client.y,
+                        client.width,
+                        client.height,
                     ),
                     content_height,
                     viewport_height: viewport,
@@ -1700,13 +1701,20 @@ impl View {
                 let offset = metrics.clamp(state.offset.get());
                 state.offset.set(offset);
                 let mut panel = scrollable_page::panel(style, local);
-                let panel_clip = intersect_rect(clip, rect);
+                let client_clip = Rect::new(
+                    rect.x + client.x,
+                    rect.y + client.y,
+                    client.width,
+                    client.height,
+                );
+                let client_clip = intersect_rect(clip, client_clip);
+                let mut client_panel = scrollable_page::client_panel(client);
                 {
                     let mut child_target = Target {
-                        elements: &mut panel.children,
-                        origin: (rect.x, rect.y + offset),
-                        drawn: (drawn.0 + local.x, drawn.1 + local.y),
-                        clip: panel_clip,
+                        elements: &mut client_panel.children,
+                        origin: (rect.x + client.x, rect.y + client.y + offset),
+                        drawn: (drawn.0 + local.x + client.x, drawn.1 + local.y + client.y),
+                        clip: client_clip,
                     };
                     for child in &self.tree.nodes[id].children {
                         self.emit(
@@ -1720,6 +1728,7 @@ impl View {
                         );
                     }
                 }
+                panel.children.push(Element::SelfDrawingPanel(client_panel));
                 scrollable_page::push_scrollbar(&mut panel, style, metrics, offset);
                 if let Some(rects) = scrollable_page::scrollbar_rects(
                     style,
@@ -5317,7 +5326,16 @@ mod tests {
         else {
             panic!("应生成裁剪面板");
         };
-        let Element::Text { y, .. } = &panel.children[0] else {
+        let Some(Element::SelfDrawingPanel(client)) = panel
+            .children
+            .iter()
+            .find(|element| matches!(element, Element::SelfDrawingPanel(panel) if panel.clip))
+        else {
+            panic!("应生成客户区面板");
+        };
+        assert_eq!((client.x, client.y), (4.0, 4.0));
+        assert_eq!(client.height, 42.0);
+        let Element::Text { y, .. } = &client.children[0] else {
             panic!("第一个子元素应是文字");
         };
         assert!((*y + 20.0).abs() < 0.01, "滚动偏移应作用到子元素");
@@ -5331,7 +5349,8 @@ mod tests {
         assert!(target.max > 0.0);
         assert!(target.contains(target.track.0, target.track.1));
         let metrics = view.scrollable_page_metrics("log").expect("应记录滚动范围");
-        assert_eq!(metrics.viewport_height, 50.0);
+        assert_eq!(metrics.viewport_height, 42.0);
+        assert_eq!(metrics.rect, Rect::new(4.0, 4.0, 186.0, 42.0));
         assert!(metrics.content_height > metrics.viewport_height);
         assert!(metrics.max_scroll() > 0.0);
         assert!(
@@ -5365,7 +5384,7 @@ mod tests {
         let HitShape::RoundRect { y, .. } = region.shape else {
             panic!("按钮区域应是圆角矩形");
         };
-        assert!((y - 48.0).abs() < 0.01, "区域应按滚动偏移上移：y={y}");
+        assert!((y - 52.0).abs() < 0.01, "区域应按滚动偏移上移：y={y}");
     }
 
     #[test]

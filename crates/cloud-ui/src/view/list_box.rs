@@ -48,6 +48,9 @@ impl ListItem {
     }
 }
 
+/// 内容区与边框之间的缺省间隙；`scrollable_page` 的客户区间隙也用它。
+pub(super) const DEFAULT_CONTENT_GAP: f32 = 4.0;
+
 /// 列表盒的绘制参数（点）。
 #[derive(Debug, Clone, Copy)]
 pub struct ListBoxStyle {
@@ -98,7 +101,7 @@ impl Default for ListBoxStyle {
             background: Color::rgb(30, 30, 38),
             border: Color::rgb(58, 58, 70),
             border_width: 1.0,
-            content_gap: 4.0,
+            content_gap: DEFAULT_CONTENT_GAP,
             padding_x: 10.0,
             row_radius: 6.0,
             size: 14.0,

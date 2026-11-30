@@ -1131,15 +1131,17 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
 - `sync_text_edits` 比较文本时要把 `\r\n` 与 `\n` 归一化（`same_text`）：RichEdit 内部用 `\r\n`，
   直接比较会每帧 `set_text`，把滚动位置和插入点重置掉。
   `scrollable_page`（可滚动页面）是通用控件容器，生成 `Element::SelfDrawingPanel`（`clip = true`）：
-  子控件按 `(panel 原点 + offset)` 换算坐标，
-  超出视口由渲染器的面板图层裁掉；滚动条轨道 / 滑块作为面板 children 追加在内容之后。
+  外层面板画整页背景；子内容放进**客户区面板**，客户区从控件矩形四边内缩 `client_gap`
+  （缺省 4，与列表盒 `content_gap` 共用 `list_box::DEFAULT_CONTENT_GAP`），右侧再让出滚动条宽度，
+  子控件按 `(客户区原点 + offset)` 换算坐标，滚动时也只裁在客户区里，不会画进间隙。
+  滚动条轨道 / 滑块作为外层面板 children 追加在客户区之后。
   滚轮一格按最大滚动范围的 10% 移动（`WHEEL_STEP_RATIO`），不按可见行 / 控件数；
   移动由窗口壳做 140 ms ease-out 平滑动画（`SCROLL_ANIMATION` 与 16ms 动画计时器），
   `list_box` / `text_list` 按行 stride、多行 `text_box` 按 `page/4` 也走同一套动画；拖动仍然即时。
   启用滚动条时内容右侧预留 `scrollbar_width`，不重叠。
-  `build` 记录 `ScrollablePageMetrics { rect, content_height, viewport_height }`，
+  `build` 记录 `ScrollablePageMetrics { rect, content_height, viewport_height }`（`rect` 是客户区矩形），
   `scrollable_page_metrics(name)` 取；
-  区域命中框按 `drawn + local` 平移、按面板矩形裁剪，滚出视口的按钮 / 行不可点。
+  区域命中框按 `drawn + local` 平移、按客户区裁剪，滚出视口的按钮 / 行不可点。
   `title_bar` 是一行普通控件：标题 + 三个图标按钮；默认最小化 / 最大化 / 还原生成
   `Element::WindowIcon`（`WindowGlyph`），renderer 按 `round(1.2 × scale)` 取设备像素线宽、
   把图标盒和所有矩形取整后绘制，三个字形同一线宽，不经过 SVG 缩放；关闭走 `Element::Svg`

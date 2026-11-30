@@ -344,7 +344,10 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 - `ScrollablePageState { offset }` 是共享滚动句柄（`ScrollHandle`），应用建一次、每帧 `clone()`
   传入；`View` 按内容高度夹紧后回写；
 - `View::build` 会记录 `ScrollablePageMetrics { rect, content_height, viewport_height }`，
-  之后用 `View::scrollable_page_metrics(name)` 读取；
+  之后用 `View::scrollable_page_metrics(name)` 读取；`rect` / `viewport_height` 现在是客户区的矩形与高度；
+- 子内容放在**客户区**（Client Area）里：客户区从控件矩形四边内缩 `client_gap`
+  （缺省 4，与列表盒的 `content_gap` 一致），右侧再让出滚动条宽度；子内容裁剪在客户区，
+  滚动时也不会画到客户区与控件边界之间的间隙里；
 - 拖动滚动条 / 滚轮是窗口壳内建的（只在竖向滚动条上响应滚轮），应用不用自己接鼠标；
   滚轮一格按**最大滚动范围的 10%**（`WHEEL_STEP_RATIO`）移动，按滚动条百分比而不是可见行 / 控件数；
   `list_box` / `text_list` 按行 stride、多行 `text_box` 按 `page/4`；
