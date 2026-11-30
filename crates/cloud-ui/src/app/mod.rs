@@ -463,6 +463,16 @@ impl WindowId {
         self.0
     }
 
+    /// 窗口自身的阴影留白（物理像素）；窗口已关闭时为 `None`。
+    pub fn shadow_margin(self) -> Option<i32> {
+        WINDOWS.with(|windows| {
+            windows
+                .borrow()
+                .get(&self.0)
+                .map(|window| window.borrow().shadow_margin)
+        })
+    }
+
     /// 让这块窗口重画一帧；`WM_PAINT` 会重新跑 `Application::update` / `view`。
     pub fn request_redraw(self) {
         if self.is_open() {

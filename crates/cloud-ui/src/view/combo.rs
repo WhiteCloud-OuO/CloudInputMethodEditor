@@ -568,6 +568,7 @@ impl ComboBox {
         let options = WindowOptions {
             title: self.name.clone(),
             size: (width, height),
+            min_size: None,
             decorations: Decorations::None,
             top_most: true,
             no_activate: true,
@@ -583,9 +584,12 @@ impl ComboBox {
         self.window = Some(window);
         self.expanded = true;
         self.geometry_dirty = false;
-        self.margin = ctx.shadow_margin();
+        // 用辅助窗口自己的阴影留白，而不是 owner 的：owner 可能是系统边框主窗口。
+        self.margin = window
+            .shadow_margin()
+            .unwrap_or_else(|| ctx.shadow_margin());
         self.button_rect = Some(rect);
-        self.place(ctx, false);
+        self.place(ctx, true);
     }
 
     fn resize(&mut self, ctx: &Context) {

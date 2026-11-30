@@ -26,11 +26,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+    GetCursorPos, GetWindowRect, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
 };
 
 use cloud_ui_core::{NodeId, Rect};
@@ -569,7 +569,10 @@ impl CalendarBox {
         };
         self.window = Some(window);
         self.expanded = true;
-        self.margin = ctx.shadow_margin();
+        // 用辅助窗口自己的阴影留白，而不是 owner 的：owner 可能是系统边框主窗口。
+        self.margin = window
+            .shadow_margin()
+            .unwrap_or_else(|| ctx.shadow_margin());
         self.button_rect = Some(rect);
         self.place(ctx);
     }
@@ -587,9 +590,15 @@ impl CalendarBox {
             x: rect.0,
             y: rect.1,
         });
-        let content_width = (self.style.width() * scale).round() as i32;
-        let content_height = (self.style.height() * scale).round() as i32;
-        let window_height = content_height + margin * 2;
+        let hwnd = HWND(window.raw() as *mut _);
+        let mut actual = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut actual) }.is_err() {
+            return;
+        }
+        let window_width = actual.right - actual.left;
+        let window_height = actual.bottom - actual.top;
+        let content_width = (window_width - margin * 2).max(1);
+        let content_height = (window_height - margin * 2).max(1);
         let gap = (8.0 * scale).round() as i32;
 
         let below = rect.1 + rect.3 + gap - margin;
@@ -601,10 +610,9 @@ impl CalendarBox {
         } else {
             (work.bottom - window_height).max(work.top)
         };
-        // 内容区右侧 = 按钮右侧；窗口外框再减掉阴影留白。
+        // 内容区右侧 = 按钮右侧；窗口外框再减掉窗口自己的阴影留白。
         let x = rect.0 + rect.2 - content_width - margin;
 
-        let hwnd = HWND(window.raw() as *mut _);
         unsafe {
             let _ = SetWindowPos(
                 hwnd,
