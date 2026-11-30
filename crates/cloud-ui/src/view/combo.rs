@@ -6,28 +6,32 @@
 //! // 状态
 //! combo: cloud_ui::ComboBox,
 //!
-//! // update：每帧先 sync（吸收列表窗口的选择），再把主窗口事件交给它
-//! self.combo.sync();
+//! // update：每帧先 sync（吸收列表选择 / 应用尺寸变化），再把主窗口事件交给它
+//! self.combo.sync(ctx);
 //! for event in ctx.events() {
 //!     self.combo.handle(ctx, event);
 //! }
 //! if let Some(index) = self.combo.take_changed() {
 //!     // 用户选了新的一项
 //! }
+//! if let Some(text) = self.combo.take_text_changed() {
+//!     // 可编辑模式提交了新文字
+//! }
 //!
 //! // view
 //! self.combo.view(&mut view);
 //! ```
 //!
-//! 列表窗口是普通独立窗口（`Context::open_window`）且 `no_activate`：展开时不抢键盘焦点，
-//! 可编辑 combo 能一边输入一边过滤；点行 / Esc / 点回主窗口 / 主窗口失去焦点都会收起。
+//! 列表窗口是普通独立窗口（`Context::open_window`）且 `no_activate`：展开时不抢键盘焦点。
+//! 可编辑模式（`ComboBoxStyle.button.editable = true`）允许输入过滤，Enter / 点回主窗口 /
+//! 失焦时把当前输入提交为文字；Esc 取消本次输入。点行 / Esc / 点回主窗口 / 失焦都会收起。
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowRect, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
 };
@@ -43,7 +47,7 @@ use crate::view::{DropDownButtonStyle, TextListState, Theme, View};
 /// 下拉按钮与列表窗口的样式。
 #[derive(Debug, Clone)]
 pub struct ComboBoxStyle {
-    /// 按钮外观；`text` / `expanded` / `editable` 由 [`ComboBox`] 每次绘制时覆盖。
+    /// 按钮外观；`text` / `editable` / `enabled` / `expanded` 由 [`ComboBox`] 每次绘制时覆盖。
     /// `button.editable = true` 表示可输入过滤。
     pub button: DropDownButtonStyle,
     /// 列表里的文本样式；`width` / `height` / `auto_height` 由 [`ComboBox`] 覆盖。
@@ -82,7 +86,10 @@ pub struct ComboBox {
     name: String,
     items: Vec<String>,
     selected: Option<usize>,
+    /// 已提交的文字：不可编辑时是选中项（或空），可编辑时允许任意输入。
+    value: String,
     placeholder: String,
+    /// 可编辑模式当前的输入串，同时作为列表过滤串。
     query: String,
     expanded: bool,
     enabled: bool,
@@ -93,9 +100,11 @@ pub struct ComboBox {
     window: Option<WindowId>,
     shared: Rc<RefCell<Shared>>,
     changed: Option<usize>,
+    changed_text: Option<String>,
     button_rect: Option<(i32, i32, i32, i32)>,
     list_height: f32,
     margin: i32,
+    geometry_dirty: bool,
 }
 
 impl ComboBox {
@@ -109,6 +118,7 @@ impl ComboBox {
             name: name.into(),
             items,
             selected: None,
+            value: String::new(),
             placeholder: String::new(),
             query: String::new(),
             expanded: false,
@@ -119,17 +129,20 @@ impl ComboBox {
             window: None,
             shared,
             changed: None,
+            changed_text: None,
             button_rect: None,
             list_height: 0.0,
             margin: 0,
+            geometry_dirty: false,
         }
     }
 
-    /// 禁用后按钮变灰、不响应点击；已展开的列表会收起。
+    /// 禁用后按钮变灰、不产生命中区域（不会派 `DropDownButtonChanged`）；已展开的列表收起。
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
         if !enabled {
-            self.close();
+            self.cancel_edit();
+            self.close_window();
         }
     }
 
@@ -149,6 +162,11 @@ impl ComboBox {
         if self.selected.is_some_and(|index| index >= self.items.len()) {
             self.selected = None;
         }
+        if let Some(index) = self.selected {
+            self.value = self.items[index].clone();
+        } else if !self.editable() {
+            self.value.clear();
+        }
         {
             let mut shared = self.shared.borrow_mut();
             shared.selected = self.selected;
@@ -157,6 +175,9 @@ impl ComboBox {
             }
         }
         if !locked {
+            if self.expanded {
+                self.geometry_dirty = true;
+            }
             self.refresh();
         }
     }
@@ -166,6 +187,7 @@ impl ComboBox {
         self.lock_items = lock;
         if !lock && self.expanded {
             self.shared.borrow_mut().items = self.items.clone();
+            self.geometry_dirty = true;
             self.refresh();
         }
     }
@@ -182,9 +204,31 @@ impl ComboBox {
         self.selected
     }
 
-    /// 外部选中一项；可编辑模式会清掉过滤串，让按钮显示整项文字。
+    /// 外部选中一项；可编辑模式会清掉过滤串，按钮显示整项文字。
     pub fn set_selected(&mut self, index: Option<usize>) {
         self.selected = index.filter(|index| *index < self.items.len());
+        self.value = self
+            .selected
+            .map(|index| self.items[index].clone())
+            .unwrap_or_default();
+        self.query.clear();
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.selected = self.selected;
+            shared.query.clear();
+        }
+        self.refresh();
+    }
+
+    /// 已提交的文字（可编辑模式里没有选中项时就是用户输入）。
+    pub fn text(&self) -> &str {
+        &self.value
+    }
+
+    /// 外部写入文字；能在选项里找到完全相同的项就同时选中它。
+    pub fn set_text(&mut self, text: impl Into<String>) {
+        self.value = text.into();
+        self.selected = self.items.iter().position(|item| item == &self.value);
         self.query.clear();
         {
             let mut shared = self.shared.borrow_mut();
@@ -218,10 +262,15 @@ impl ComboBox {
     /// 把下拉按钮画进 `view`；名字就是 `ComboBox::new` 的 `name`。
     pub fn view(&self, view: &mut View) -> NodeId {
         let mut style = self.style.button.clone();
-        style.editable = self.style.button.editable && self.enabled;
+        style.editable = self.editable() && self.enabled;
+        style.enabled = self.enabled;
         style.expanded = self.expanded;
-        style.text = if style.editable && !self.query.is_empty() {
-            self.query.clone()
+        style.text = if style.editable {
+            if self.query.is_empty() {
+                self.value.clone()
+            } else {
+                self.query.clone()
+            }
         } else {
             self.selected_text().to_owned()
         };
@@ -233,14 +282,17 @@ impl ComboBox {
         view.drop_down_button(self.name.clone(), style)
     }
 
-    /// 每帧调用：吸收列表窗口已写回的选择、清理已关闭的列表。
-    pub fn sync(&mut self) {
+    /// 每帧调用：吸收列表窗口已写回的选择、清理已关闭的列表、应用尺寸变化。
+    pub fn sync(&mut self, ctx: &Context) {
         self.sync_pending();
+        if self.geometry_dirty && self.window.is_some() {
+            self.resize(ctx);
+        }
     }
 
-    /// 处理主窗口事件：展开 / 收起、输入过滤、跟随移动、点回主窗口收起。
+    /// 处理主窗口事件：展开 / 收起、输入过滤、提交、跟随移动 / 尺寸、滚轮转发。
     pub fn handle(&mut self, ctx: &Context, event: &AppEvent) {
-        self.sync();
+        self.sync(ctx);
         if !self.enabled {
             return;
         }
@@ -249,32 +301,44 @@ impl ComboBox {
                 if *expanded {
                     self.open(ctx);
                 } else {
-                    self.close();
+                    self.commit_text();
+                    self.close_window();
                 }
             }
             AppEvent::TextChanged { name, text } if self.editable_name(name) => {
                 self.on_text(ctx, text);
             }
-            AppEvent::TextKey { name, vk, .. }
-                if self.editable_name(name) && *vk == VK_ESCAPE.0 as u32 =>
-            {
-                self.close();
-            }
+            AppEvent::TextKey { name, vk, .. } if self.editable_name(name) => match *vk {
+                vk if vk == VK_ESCAPE.0 as u32 => self.cancel_edit_and_close(),
+                vk if vk == VK_RETURN.0 as u32 => {
+                    self.commit_text();
+                    self.close_window();
+                }
+                _ => {}
+            },
             AppEvent::Moved => self.on_moved(ctx),
+            AppEvent::Resized { .. } if self.window.is_some() => {
+                self.geometry_dirty = true;
+                self.resize(ctx);
+            }
             AppEvent::MouseWheel { delta } if self.window.is_some() && self.cursor_in_list() => {
                 self.scroll_list(*delta)
             }
             AppEvent::Key { vk, pressed: true }
                 if self.window.is_some() && *vk == VK_ESCAPE.0 as u32 =>
             {
-                self.close()
+                self.cancel_edit_and_close()
             }
             AppEvent::MouseButton { pressed: true, .. }
                 if self.window.is_some() && !self.cursor_in_button(ctx) =>
             {
-                self.close()
+                self.commit_text();
+                self.close_window()
             }
-            AppEvent::Focused(false) if self.window.is_some() => self.close(),
+            AppEvent::Focused(false) if self.window.is_some() => {
+                self.commit_text();
+                self.close_window()
+            }
             _ => {}
         }
     }
@@ -284,35 +348,75 @@ impl ComboBox {
         self.changed.take()
     }
 
+    /// 可编辑模式提交了新文字时返回它（只返回一次）。
+    pub fn take_text_changed(&mut self) -> Option<String> {
+        self.changed_text.take()
+    }
+
+    fn editable(&self) -> bool {
+        self.style.button.editable
+    }
+
     fn editable_name(&self, name: &str) -> bool {
-        self.style.button.editable && name == format!("{}/edit", self.name)
+        self.editable() && name == format!("{}/edit", self.name)
     }
 
     fn on_text(&mut self, ctx: &Context, text: &str) {
-        if text == self.query {
+        if !self.editable() || text == self.query {
             return;
         }
         self.query = text.to_owned();
-        self.selected = None;
         {
             let mut shared = self.shared.borrow_mut();
             shared.query = self.query.clone();
-            shared.selected = None;
+            shared.selected = self.selected;
         }
-        self.refresh();
-        if !self.expanded {
+        if self.expanded {
+            self.geometry_dirty = true;
+            self.refresh();
+            self.resize(ctx);
+        } else if !self.query.is_empty() {
             self.open(ctx);
         }
+    }
+
+    /// 把可编辑模式的输入提交成 `value`；能完全匹配某一项时同时选中它。
+    fn commit_text(&mut self) {
+        if !self.editable() || self.query.is_empty() {
+            return;
+        }
+        let text = self.query.clone();
+        let previous = self.value.clone();
+        self.value = text.clone();
+        self.selected = self.items.iter().position(|item| item == &text);
+        self.query.clear();
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.selected = self.selected;
+            shared.query.clear();
+        }
+        if previous != self.value {
+            self.changed_text = Some(text);
+        }
+    }
+
+    fn cancel_edit(&mut self) {
+        if !self.query.is_empty() {
+            self.query.clear();
+            self.shared.borrow_mut().query.clear();
+        }
+    }
+
+    fn cancel_edit_and_close(&mut self) {
+        self.cancel_edit();
+        self.close_window();
     }
 
     fn sync_pending(&mut self) {
         let had_pending = self.shared.borrow().pending.is_some();
         self.take_pending();
         if had_pending {
-            if let Some(window) = self.window.take() {
-                window.close();
-            }
-            self.expanded = false;
+            self.close_window();
             return;
         }
         if let Some(window) = self.window
@@ -320,6 +424,7 @@ impl ComboBox {
         {
             self.window = None;
             self.expanded = false;
+            self.geometry_dirty = false;
         }
     }
 
@@ -333,7 +438,6 @@ impl ComboBox {
         if pending.is_none() {
             return;
         }
-        // 展开期间锁住快照时，外部 items 可能已经变了：优先用原下标，其次按文字找新下标。
         let selected = pending.and_then(|index| {
             let text = text.as_ref()?;
             if self.items.get(index) == Some(text) {
@@ -342,20 +446,27 @@ impl ComboBox {
                 self.items.iter().position(|item| item == text)
             }
         });
+        let value = selected
+            .map(|index| self.items[index].clone())
+            .unwrap_or_default();
         self.selected = selected;
         self.changed = selected;
+        if self.value != value {
+            self.value = value;
+            self.changed_text = Some(self.value.clone());
+        }
         self.query.clear();
         let mut shared = self.shared.borrow_mut();
         shared.selected = selected;
         shared.query.clear();
     }
 
-    fn close(&mut self) {
-        self.take_pending();
+    fn close_window(&mut self) {
         if let Some(window) = self.window.take() {
             window.close();
         }
         self.expanded = false;
+        self.geometry_dirty = false;
     }
 
     fn refresh(&self) {
@@ -372,7 +483,7 @@ impl ComboBox {
             return;
         };
         self.button_rect = Some(rect);
-        self.place(ctx);
+        self.place(ctx, false);
     }
 
     fn cursor_in_button(&self, ctx: &Context) -> bool {
@@ -422,19 +533,14 @@ impl ComboBox {
         let Some(rect) = ctx.region_screen_rect(&self.name) else {
             return;
         };
-        let scale = ctx.dpi() as f32 / 96.0;
-        let width = rect.2 as f32 / scale;
-        let visible = visible_items(&self.items, &self.query, false);
-        let rows = visible.len().max(1);
-        let content = rows as f32 * self.style.list.row_height
-            + (rows.saturating_sub(1)) as f32 * self.style.list.gap
-            + self.style.list.content_gap * 2.0;
-        let height = content
-            .min(self.style.max_list_height)
-            .max(self.style.list.row_height + self.style.list.content_gap * 2.0);
+        let (_, height) = list_metrics(
+            &self.items,
+            &self.query,
+            &self.style.list,
+            self.style.max_list_height,
+        );
         self.list_height = height;
-        self.scroll_to_selected(height, &visible);
-        self.changed = None;
+        self.scroll_to_selected(height);
         {
             let mut shared = self.shared.borrow_mut();
             shared.items = self.items.clone();
@@ -443,6 +549,8 @@ impl ComboBox {
             shared.pending = None;
         }
 
+        let scale = ctx.dpi() as f32 / 96.0;
+        let width = rect.2 as f32 / scale;
         let mut list_style = self.style.list;
         list_style.width = Some(width);
         list_style.height = Some(height);
@@ -474,28 +582,63 @@ impl ComboBox {
         };
         self.window = Some(window);
         self.expanded = true;
+        self.geometry_dirty = false;
         self.margin = ctx.shadow_margin();
         self.button_rect = Some(rect);
-        self.place(ctx);
+        self.place(ctx, false);
     }
 
-    fn scroll_to_selected(&self, list_height: f32, visible: &[usize]) {
+    fn resize(&mut self, ctx: &Context) {
+        self.geometry_dirty = false;
+        let Some(window) = self.window else {
+            return;
+        };
+        if !window.is_open() {
+            return;
+        }
+        let Some(rect) = ctx.region_screen_rect(&self.name) else {
+            return;
+        };
+        self.button_rect = Some(rect);
+        let (_, height) = list_metrics(
+            &self.items,
+            &self.query,
+            &self.style.list,
+            self.style.max_list_height,
+        );
+        self.list_height = height;
+        self.scroll_to_selected(height);
+        self.clamp_scroll();
+        self.place(ctx, true);
+        self.refresh();
+    }
+
+    fn clamp_scroll(&self) {
+        scroll_by(
+            &self.shared.borrow(),
+            &self.style.list,
+            self.list_height,
+            &self.scroll,
+            0.0,
+        );
+    }
+
+    fn scroll_to_selected(&self, list_height: f32) {
         let Some(index) = self.selected else {
             return;
         };
+        let visible = visible_items(&self.items, &self.query, false);
         let Some(position) = visible.iter().position(|item| *item == index) else {
             return;
         };
         let row = self.style.list.row_height + self.style.list.gap;
-        let content = visible.len() as f32 * self.style.list.row_height
-            + visible.len().saturating_sub(1) as f32 * self.style.list.gap
-            + self.style.list.content_gap * 2.0;
-        let max = (content - list_height).max(0.0);
+        let max = list_max_scroll(&self.items, &self.query, &self.style.list, list_height);
         self.scroll.set((position as f32 * row).clamp(0.0, max));
     }
 
     /// 把列表窗口放到按钮下方；下方放不下就翻到上方，再不行夹进工作区。
-    fn place(&self, ctx: &Context) {
+    /// `resize = true` 时连同窗口尺寸一起设置（列表高度变了）。
+    fn place(&self, ctx: &Context, resize: bool) {
         let (Some(window), Some(rect)) = (self.window, self.button_rect) else {
             return;
         };
@@ -522,18 +665,39 @@ impl ComboBox {
         let x = (rect.0 - margin).clamp(work.left, (work.right - window_width).max(work.left));
 
         let hwnd = HWND(window.raw() as *mut _);
+        let (width, height, flags) = if resize {
+            (window_width, window_height, SWP_NOZORDER | SWP_NOACTIVATE)
+        } else {
+            (0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
+        };
         unsafe {
-            let _ = SetWindowPos(
-                hwnd,
-                None,
-                x,
-                y,
-                0,
-                0,
-                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-            );
+            let _ = SetWindowPos(hwnd, None, x, y, width, height, flags);
         }
     }
+}
+
+fn list_metrics(
+    items: &[String],
+    query: &str,
+    style: &TextListStyle,
+    max_height: f32,
+) -> (usize, f32) {
+    let rows = visible_items(items, query, false).len().max(1);
+    let content = rows as f32 * style.row_height
+        + rows.saturating_sub(1) as f32 * style.gap
+        + style.content_gap * 2.0;
+    let height = content
+        .min(max_height)
+        .max(style.row_height + style.content_gap * 2.0);
+    (rows, height)
+}
+
+fn list_max_scroll(items: &[String], query: &str, style: &TextListStyle, viewport: f32) -> f32 {
+    let rows = visible_items(items, query, false).len();
+    let content = rows as f32 * style.row_height
+        + rows.saturating_sub(1) as f32 * style.gap
+        + style.content_gap * 2.0;
+    (content - viewport).max(0.0)
 }
 
 /// 按滚轮格数（`delta`，120 = 1 格）滚动列表，一格 3 行。
@@ -544,11 +708,7 @@ fn scroll_by(
     scroll: &ScrollHandle,
     delta: f32,
 ) {
-    let rows = visible_items(&shared.items, &shared.query, false).len();
-    let content = rows as f32 * style.row_height
-        + rows.saturating_sub(1) as f32 * style.gap
-        + style.content_gap * 2.0;
-    let max = (content - viewport).max(0.0);
+    let max = list_max_scroll(&shared.items, &shared.query, style, viewport);
     let step = (style.row_height + style.gap).max(1.0) * 3.0;
     scroll.set((scroll.get() - delta * step).clamp(0.0, max));
 }
@@ -639,6 +799,12 @@ mod tests {
         (text.chars().count() as f32 * size * 0.6, size * 1.25)
     }
 
+    fn editable_combo() -> ComboBox {
+        let mut style = ComboBoxStyle::default();
+        style.button.editable = true;
+        ComboBox::new("combo", vec!["甲".to_owned(), "乙".to_owned()], style)
+    }
+
     #[test]
     fn selected_text_falls_back_to_the_placeholder() {
         let mut combo = ComboBox::new(
@@ -677,12 +843,13 @@ mod tests {
     }
 
     #[test]
-    fn a_disabled_combo_uses_the_muted_colors() {
+    fn a_disabled_combo_has_no_hit_region() {
         let mut combo = ComboBox::new("combo", vec!["甲".to_owned()], ComboBoxStyle::default());
         combo.set_enabled(false);
         let mut view = View::new(300.0, 80.0);
         combo.view(&mut view);
         let document = view.build(measure);
+        assert!(document.regions.is_empty());
         let theme = combo.style().theme;
         assert!(document.elements.iter().any(|element| matches!(
             element,
@@ -732,9 +899,44 @@ mod tests {
         combo.expanded = true;
         combo.set_items(vec!["乙".to_owned(), "丙".to_owned()]);
         combo.shared.borrow_mut().pending = Some(1);
-        combo.sync();
+        combo.sync_pending();
         assert_eq!(combo.selected(), Some(0));
         assert_eq!(combo.take_changed(), Some(0));
+        assert_eq!(combo.text(), "乙");
+    }
+
+    #[test]
+    fn committed_text_can_be_free_form_or_match_an_item() {
+        let mut combo = editable_combo();
+        combo.query = "app".to_owned();
+        combo.commit_text();
+        assert_eq!(combo.text(), "app");
+        assert_eq!(combo.selected(), None);
+        assert_eq!(combo.take_text_changed().as_deref(), Some("app"));
+
+        combo.query = "乙".to_owned();
+        combo.commit_text();
+        assert_eq!(combo.text(), "乙");
+        assert_eq!(combo.selected(), Some(1));
+        assert_eq!(combo.take_text_changed().as_deref(), Some("乙"));
+    }
+
+    #[test]
+    fn list_metrics_follow_the_filtered_rows() {
+        let items: Vec<String> = (0..10).map(|index| index.to_string()).collect();
+        let style = TextListStyle {
+            row_height: 20.0,
+            gap: 2.0,
+            content_gap: 4.0,
+            ..TextListStyle::default()
+        };
+        let (rows, height) = list_metrics(&items, "", &style, 100.0);
+        assert_eq!(rows, 10);
+        assert_eq!(height, 100.0);
+
+        let (rows, height) = list_metrics(&items[..2], "", &style, 100.0);
+        assert_eq!(rows, 2);
+        assert_eq!(height, 50.0);
     }
 
     #[test]
