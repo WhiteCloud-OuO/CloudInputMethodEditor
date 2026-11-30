@@ -115,6 +115,15 @@ impl ScrollablePageMetrics {
     }
 }
 
+/// 可滚动页面内容区的内边距；启用滚动条时在右侧预留滚动条宽度，避免内容被滚动条盖住。
+pub(super) fn content_padding(style: &ScrollablePageStyle) -> Edges {
+    let mut padding = style.padding;
+    if style.scrollbar {
+        padding.right += style.scrollbar_width.max(1.0);
+    }
+    padding
+}
+
 /// 建一块空的裁剪面板（背景）；子控件由 `View` 往里填。
 pub(super) fn panel(style: &ScrollablePageStyle, rect: Rect) -> SelfDrawingPanel {
     let mut draw = Vec::new();
@@ -204,4 +213,28 @@ pub(super) fn push_scrollbar(
         radius: width * 0.5,
         color: style.thumb,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enabled_scrollbar_reserves_right_padding() {
+        let style = ScrollablePageStyle {
+            padding: Edges {
+                right: 4.0,
+                ..Edges::default()
+            },
+            scrollbar_width: 6.0,
+            ..ScrollablePageStyle::default()
+        };
+        assert_eq!(content_padding(&style).right, 10.0);
+
+        let style = ScrollablePageStyle {
+            scrollbar: false,
+            ..style
+        };
+        assert_eq!(content_padding(&style).right, 4.0);
+    }
 }

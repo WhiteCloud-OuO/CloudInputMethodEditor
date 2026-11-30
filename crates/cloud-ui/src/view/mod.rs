@@ -1221,7 +1221,7 @@ impl View {
             align: Align::Start,
             gap: style.gap,
         };
-        node.padding = style.padding;
+        node.padding = scrollable_page::content_padding(&style);
         node.width = SizeSpec::Percent(1.0);
         node.height = SizeSpec::Fixed(style.height);
         let id = self.push(
