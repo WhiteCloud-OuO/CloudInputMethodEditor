@@ -378,6 +378,9 @@ pub struct DropDownButtonStyle {
     /// `true` 显示 windowless edit，`false` 显示标签。
     pub editable: bool,
 
+    /// 是否可点：`false` 时不产生命中区域，点击不会派 `DropDownButtonChanged`。
+    pub enabled: bool,
+
     /// 箭头方向：`true` 为向上（／＼），`false` 为向下（＼／）。
     pub expanded: bool,
 
@@ -408,6 +411,7 @@ impl Default for DropDownButtonStyle {
         Self {
             text: String::new(),
             editable: false,
+            enabled: true,
             expanded: false,
             width: 220.0,
             height: 32.0,
@@ -2705,7 +2709,9 @@ fn add_drop_down_button<F>(
         },
         drawn,
     );
-    if let Some(shape) = clip_shape(shape, clip) {
+    if style.enabled
+        && let Some(shape) = clip_shape(shape, clip)
+    {
         let mut region = Region::new(name, shape, false);
         if let Some(area) = edit_area {
             region.pruned.push(shift_shape(HitShape::Rect(area), drawn));

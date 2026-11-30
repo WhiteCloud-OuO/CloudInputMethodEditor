@@ -194,6 +194,7 @@ impl Theme {
         DropDownButtonStyle {
             text: String::new(),
             editable: false,
+            enabled: true,
             expanded: false,
             width: 220.0,
             height: 32.0,
