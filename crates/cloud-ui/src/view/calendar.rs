@@ -574,7 +574,9 @@ impl CalendarBox {
         self.place(ctx);
     }
 
-    /// 把日历窗口放到按钮下方；下方放不下就翻到上方，再不行夹进工作区。
+    /// 把日历窗口放到按钮正下方，右侧与按钮右侧对齐；宽度至少为
+    /// `CalendarStyle::width()`（当前 demo 的辅助窗口宽度）。下方放不下就翻到上方，
+    /// 再不行夹进工作区。
     fn place(&self, ctx: &Context) {
         let (Some(window), Some(rect)) = (self.window, self.button_rect) else {
             return;
@@ -587,9 +589,8 @@ impl CalendarBox {
         });
         let content_width = (self.style.width() * scale).round() as i32;
         let content_height = (self.style.height() * scale).round() as i32;
-        let window_width = content_width + margin * 2;
         let window_height = content_height + margin * 2;
-        let gap = (6.0 * scale).round() as i32;
+        let gap = (8.0 * scale).round() as i32;
 
         let below = rect.1 + rect.3 + gap - margin;
         let above = rect.1 - content_height - gap - margin;
@@ -600,7 +601,8 @@ impl CalendarBox {
         } else {
             (work.bottom - window_height).max(work.top)
         };
-        let x = (rect.0 - margin).clamp(work.left, (work.right - window_width).max(work.left));
+        // 内容区右侧 = 按钮右侧；窗口外框再减掉阴影留白。
+        let x = rect.0 + rect.2 - content_width - margin;
 
         let hwnd = HWND(window.raw() as *mut _);
         unsafe {

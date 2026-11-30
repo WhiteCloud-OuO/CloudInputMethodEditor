@@ -246,8 +246,10 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
    ```
 
 4. 保存返回的 `WindowId`，用 `SetWindowPos` 把列表窗口的**客户区左上角**放到按钮左下角下方：
-   - `x = 按钮屏幕 left - ctx.shadow_margin()`
-   - `y = 按钮屏幕 bottom + 8 - ctx.shadow_margin()`
+   - 列表窗口内容区宽度 = 按钮宽度；
+   - `x = 按钮屏幕 left - ctx.shadow_margin()`（内容区左侧与按钮左侧对齐）；
+   - 通常 `y = 按钮屏幕 bottom + 8 - ctx.shadow_margin()`；
+   - 若窗口底部超出工作区，改放到按钮正上方：`y = 按钮屏幕 top - 列表高度 - 8 - ctx.shadow_margin()`。
 
    阴影留白必须从外框坐标里减掉，否则分层窗口的可见内容会比按钮低一截。间隔 8 是**物理像素**，
    `region_screen_rect` 返回的也是物理像素，不需要再乘 DPI。
@@ -295,6 +297,9 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 - 面板画月份标题、上一月 / 下一月、星期行与固定 6 行日期；选中日强调色圆点，今天画 2 物理像素圆环，
   悬停格子用 `surface_alt`；相邻月份的日期弱化显示，点它同样选中并收起；
 - 区域名是 `按钮名/prev`、`按钮名/next`、`按钮名/day/YYYY-MM-DD`；
+- 位置：窗口内容区右侧与按钮右侧对齐，宽度取 `CalendarStyle::width()`（与 demo 的辅助窗口宽度一致，
+  作为最小宽度）；通常位于按钮正下方，间隔 **8 物理像素**；下方放不下时翻到按钮正上方，间隔同样
+  **8 物理像素**；
 - `CalendarStyle` 提供格子边长、内边距、标题 / 星期行高度、字号、每周第一天与星期标签；
   颜色取自 `Theme`，`date_format` / `month_format` 可换文字格式；
 - 日历窗口尺寸固定，`Resized` 只重新摆位；`set_enabled(false)` 时按钮变灰且不产生命中区域。

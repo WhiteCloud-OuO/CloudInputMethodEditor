@@ -636,8 +636,8 @@ impl ComboBox {
         self.scroll.set((position as f32 * row).clamp(0.0, max));
     }
 
-    /// 把列表窗口放到按钮下方；下方放不下就翻到上方，再不行夹进工作区。
-    /// `resize = true` 时连同窗口尺寸一起设置（列表高度变了）。
+    /// 把列表窗口放到按钮正下方，左侧与按钮左侧对齐、宽度与按钮一致；
+    /// 下方放不下就翻到上方，再不行夹进工作区。`resize = true` 时连同窗口尺寸一起设置。
     fn place(&self, ctx: &Context, resize: bool) {
         let (Some(window), Some(rect)) = (self.window, self.button_rect) else {
             return;
@@ -651,7 +651,7 @@ impl ComboBox {
         let content_height = (self.list_height * scale).round() as i32;
         let window_width = rect.2 + margin * 2;
         let window_height = content_height + margin * 2;
-        let gap = (6.0 * scale).round() as i32;
+        let gap = (8.0 * scale).round() as i32;
 
         let below = rect.1 + rect.3 + gap - margin;
         let above = rect.1 - content_height - gap - margin;
@@ -662,7 +662,8 @@ impl ComboBox {
         } else {
             (work.bottom - window_height).max(work.top)
         };
-        let x = (rect.0 - margin).clamp(work.left, (work.right - window_width).max(work.left));
+        // 内容区左侧 = 按钮左侧；窗口外框再减掉阴影留白。
+        let x = rect.0 - margin;
 
         let hwnd = HWND(window.raw() as *mut _);
         let (width, height, flags) = if resize {
