@@ -854,6 +854,9 @@ pub struct ScrollTarget {
     /// 滚轮一格滚多远（点）。
     pub step: f32,
 
+    /// 滚轮是否走平滑动画（`scrollable_page` 为 true；列表盒 / 编辑框保持即时）。
+    pub smooth: bool,
+
     /// 写回偏移的共享句柄。
     pub handle: ScrollHandle,
 }
@@ -1640,6 +1643,7 @@ mod tests {
             thumb: (84.0, 24.0, 8.0, 13.0),
             max: 340.0,
             step: 26.0,
+            smooth: false,
             handle: handle.clone(),
         };
 

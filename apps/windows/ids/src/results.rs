@@ -108,6 +108,7 @@ fn push_scroll_targets(
             thumb: (area.0 + hx, area.1 + hy, hw, hh),
             max: list.max_scroll_px(),
             step,
+            smooth: false,
             handle,
         });
     }
@@ -124,6 +125,7 @@ fn push_scroll_targets(
             thumb: (area.0 + hx, area.1 + hy, hw, hh),
             max: list.max_h_scroll_px(),
             step,
+            smooth: false,
             handle,
         });
     }

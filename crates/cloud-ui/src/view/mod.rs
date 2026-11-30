@@ -1737,6 +1737,7 @@ impl View {
                         thumb: origin_add(origin, rects.thumb),
                         max: metrics.max_scroll(),
                         step: (metrics.max_scroll() * scrollable_page::WHEEL_STEP_RATIO).max(1.0),
+                        smooth: true,
                         handle: state.offset.clone(),
                     });
                 }
@@ -1998,6 +1999,7 @@ fn push_scroll_targets(
             thumb: (area.0 + hx, area.1 + hy, hw, hh),
             max: list.max_scroll_px(),
             step,
+            smooth: false,
             handle,
         });
     }
@@ -2014,6 +2016,7 @@ fn push_scroll_targets(
             thumb: (area.0 + hx, area.1 + hy, hw, hh),
             max: list.max_h_scroll_px(),
             step,
+            smooth: false,
             handle,
         });
     }
@@ -5323,6 +5326,7 @@ mod tests {
             .find(|target| target.name == "log")
             .expect("应登记可滚动页面的滚动目标");
         assert_eq!(target.axis, ScrollAxis::Vertical);
+        assert!(target.smooth, "可滚动页面滚轮应走平滑动画");
         assert!(target.max > 0.0);
         assert!(target.contains(target.track.0, target.track.1));
         let metrics = view.scrollable_page_metrics("log").expect("应记录滚动范围");

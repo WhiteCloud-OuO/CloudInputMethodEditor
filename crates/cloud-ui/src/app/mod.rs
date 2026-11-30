@@ -26,6 +26,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use cloudime_render::{
     Color, Document, Element, FontSlot, HitShape, Pixmap, Region, ScrollAxis, ScrollHandle,
@@ -84,6 +85,9 @@ const WM_TRAY_ICON: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x50
 
 /// `Document.animating` 时每 16ms 触发一次的动画定时器。
 const ANIMATION_TIMER_ID: usize = 1;
+
+/// 可滚动页面滚轮动画时长；每帧由 `ANIMATION_TIMER_ID` 推进。
+const SCROLL_ANIMATION: Duration = Duration::from_millis(140);
 
 thread_local! {
     /// 同一个 UI 线程上所有应用窗口，按 HWND 找；窗口过程只碰自己那块。
@@ -704,6 +708,7 @@ fn create_window(
         corner_radius: options.corner_radius,
         last_pointer: None,
         scroll_targets: Vec::new(),
+        scroll_animation: None,
         scroll_drag: None,
         slide_drag: None,
     }));
@@ -741,6 +746,8 @@ struct AppWindow {
     last_pointer: Option<(f32, f32)>,
     /// 当前帧的滚动条（绝对文档坐标）；窗口壳按它命中拖拽 / 滚轮。
     scroll_targets: Vec<ShellScrollTarget>,
+    /// 可滚动页面的滚轮平滑动画；同一时间只保留一条。
+    scroll_animation: Option<ScrollAnimation>,
     /// 正在拖的滚动条：命中项（几何按下时快照）与抓住位置。
     scroll_drag: Option<ScrollDrag>,
     /// 正在拖的数值滑轨。
@@ -794,9 +801,21 @@ struct EditScrollOwner {
     min: f32,
 }
 
+/// `scrollable_page` 的滚轮平滑动画；按 ease-out 从 `from` 追到 `to`。
+struct ScrollAnimation {
+    target: ShellScrollTarget,
+    from: f32,
+    to: f32,
+    started: Instant,
+}
+
 impl ShellScrollTarget {
     fn from_document(target: ScrollTarget) -> Self {
         Self { target, edit: None }
+    }
+
+    fn smooth(&self) -> bool {
+        self.target.smooth
     }
 
     fn axis(&self) -> ScrollAxis {
@@ -1030,6 +1049,39 @@ impl AppWindow {
             .cloned()
     }
 
+    /// 开始 / 延长可滚动页面的滚轮动画；同一目标连续滚轮会把终点继续外推。
+    fn start_scroll_animation(&mut self, target: ShellScrollTarget, delta: f32) {
+        let current = target.target.handle.get();
+        let base = self
+            .scroll_animation
+            .as_ref()
+            .filter(|animation| animation.target.target.name == target.target.name)
+            .map_or(current, |animation| animation.to);
+        let to = (base + delta * target.target.step).clamp(0.0, target.target.max);
+        self.scroll_animation = Some(ScrollAnimation {
+            target,
+            from: current,
+            to,
+            started: Instant::now(),
+        });
+    }
+
+    /// 推进滚轮动画；下一帧由 16ms 动画计时器继续。
+    fn advance_scroll_animation(&mut self) {
+        let done = if let Some(animation) = self.scroll_animation.as_mut() {
+            let t = (animation.started.elapsed().as_secs_f32() / SCROLL_ANIMATION.as_secs_f32())
+                .min(1.0);
+            let value = animation.from + (animation.to - animation.from) * ease_out(t);
+            animation.target.set_offset(value);
+            t >= 1.0
+        } else {
+            false
+        };
+        if done {
+            self.scroll_animation = None;
+        }
+    }
+
     fn paint(&mut self, hwnd: HWND, hdc: HDC) {
         let mut rect = RECT::default();
         unsafe {
@@ -1121,7 +1173,7 @@ impl AppWindow {
         {
             blit(hdc, &rendered.rendered.pixmap, width, height);
         }
-        if document.animating {
+        if document.animating || self.scroll_animation.is_some() {
             unsafe {
                 let _ = SetTimer(Some(hwnd), ANIMATION_TIMER_ID, 16, None);
             }
@@ -1481,6 +1533,7 @@ impl AppWindow {
                     thumb: (spec.x + tx, spec.y + ty, tw, th),
                     max: (scroll.max - scroll.min) as f32,
                     step: (scroll.page.max(16) / 4).max(8) as f32,
+                    smooth: false,
                     handle: ScrollHandle::new(scroll.value.saturating_sub(scroll.min) as f32),
                 },
                 edit: Some(EditScrollOwner {
@@ -1692,7 +1745,10 @@ unsafe extern "system" fn wndproc(
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_TIMER if wparam.0 == ANIMATION_TIMER_ID => {
-            with_window(hwnd, |window| window.redraw(hwnd));
+            with_window(hwnd, |window| {
+                window.advance_scroll_animation();
+                window.redraw(hwnd);
+            });
             LRESULT(0)
         }
         WM_SIZE => {
@@ -1836,6 +1892,7 @@ unsafe extern "system" fn wndproc(
                 {
                     let grab = target.grab(x, y);
                     target.set_offset(target.offset_for(x, y, grab));
+                    window.scroll_animation = None;
                     window.pressed_region = None;
                     window.scroll_drag = Some(ScrollDrag { target, grab });
                     let _ = unsafe { SetCapture(hwnd) };
@@ -2081,7 +2138,12 @@ unsafe extern "system" fn wndproc(
             let mut consumed = false;
             with_window(hwnd, |window| {
                 if let Some(target) = window.scroll_target_for_wheel(x, y) {
-                    target.set_offset(target.wheel_offset(delta));
+                    if target.smooth() {
+                        window.start_scroll_animation(target, delta);
+                    } else {
+                        window.scroll_animation = None;
+                        target.set_offset(target.wheel_offset(delta));
+                    }
                     window.redraw(hwnd);
                     consumed = true;
                 }
@@ -2403,6 +2465,12 @@ fn mouse_point(hwnd: HWND, lparam: isize) -> (f32, f32) {
 }
 
 /// 滚轮的 `lparam` 是**屏幕坐标**：先转客户区，再按 DPI / 阴影边换算成内容坐标。
+/// 三次 ease-out：t=0 时速度最大，t=1 时速度为 0。
+fn ease_out(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
 fn wheel_point(hwnd: HWND, lparam: isize) -> (f32, f32) {
     let mut point = POINT {
         x: loword(lparam),

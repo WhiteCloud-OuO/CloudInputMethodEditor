@@ -497,6 +497,7 @@ impl Drawer {
                 thumb: (rect.x + rect.width - 10.0, thumb_y, 9.0, thumb_height),
                 max,
                 step: stride,
+                smooth: false,
                 handle: self.scroll.clone(),
             });
         }
