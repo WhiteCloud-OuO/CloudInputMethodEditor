@@ -209,7 +209,7 @@ Cloud UI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\C
    状态持有 `items` / `selected` / `expanded` / 过滤串；每帧 `sync()` + `handle(ctx, event)`，
    `take_changed()` 返回新下标；支持 `set_enabled`、`lock_items`（缺省 true，展开期间锁住列表快照；
    关掉后改 `items` 立刻刷新）、`button.editable = true` 输入过滤；列表窗口 `no_activate`，
-   展开时不抢焦点。
+   展开时不抢焦点；鼠标在列表内滚轮时主窗口把滚轮转给列表（一格 3 行）。
    仍需按页接：外部改 `items` / `selected` 与 `take_changed` 写配置。
 
 5. **数字输入**

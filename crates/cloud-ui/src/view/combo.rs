@@ -25,11 +25,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+    GetCursorPos, GetWindowRect, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
 };
 
 use cloud_ui_core::NodeId;
@@ -261,6 +261,9 @@ impl ComboBox {
                 self.close();
             }
             AppEvent::Moved => self.on_moved(ctx),
+            AppEvent::MouseWheel { delta } if self.window.is_some() && self.cursor_in_list() => {
+                self.scroll_list(*delta)
+            }
             AppEvent::Key { vk, pressed: true }
                 if self.window.is_some() && *vk == VK_ESCAPE.0 as u32 =>
             {
@@ -386,6 +389,32 @@ impl ComboBox {
             && point.y < rect.1 + rect.3
     }
 
+    fn cursor_in_list(&self) -> bool {
+        let Some(window) = self.window else {
+            return false;
+        };
+        let mut rect = RECT::default();
+        if unsafe { GetWindowRect(HWND(window.raw() as *mut _), &mut rect) }.is_err() {
+            return false;
+        }
+        let mut point = POINT::default();
+        if unsafe { GetCursorPos(&mut point) }.is_err() {
+            return false;
+        }
+        point.x >= rect.left && point.x < rect.right && point.y >= rect.top && point.y < rect.bottom
+    }
+
+    fn scroll_list(&self, delta: f32) {
+        scroll_by(
+            &self.shared.borrow(),
+            &self.style.list,
+            self.list_height,
+            &self.scroll,
+            delta,
+        );
+        self.refresh();
+    }
+
     fn open(&mut self, ctx: &Context) {
         if self.window.is_some() || self.items.is_empty() || !self.enabled {
             return;
@@ -507,6 +536,23 @@ impl ComboBox {
     }
 }
 
+/// 按滚轮格数（`delta`，120 = 1 格）滚动列表，一格 3 行。
+fn scroll_by(
+    shared: &Shared,
+    style: &TextListStyle,
+    viewport: f32,
+    scroll: &ScrollHandle,
+    delta: f32,
+) {
+    let rows = visible_items(&shared.items, &shared.query, false).len();
+    let content = rows as f32 * style.row_height
+        + rows.saturating_sub(1) as f32 * style.gap
+        + style.content_gap * 2.0;
+    let max = (content - viewport).max(0.0);
+    let step = (style.row_height + style.gap).max(1.0) * 3.0;
+    scroll.set((scroll.get() - delta * step).clamp(0.0, max));
+}
+
 /// 列表窗口里的应用。
 struct ComboList {
     name: String,
@@ -545,6 +591,10 @@ impl Application for ComboList {
                     }
                 }
                 AppEvent::Key { vk, pressed: true } if *vk == VK_ESCAPE.0 as u32 => self.close(ctx),
+                AppEvent::MouseWheel { delta } => {
+                    let shared = self.shared.borrow();
+                    scroll_by(&shared, &self.style, ctx.size().1, &self.scroll, *delta);
+                }
                 AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
                 AppEvent::MouseLeft => self.pointer = None,
                 _ => {}
@@ -685,5 +735,24 @@ mod tests {
         combo.sync();
         assert_eq!(combo.selected(), Some(0));
         assert_eq!(combo.take_changed(), Some(0));
+    }
+
+    #[test]
+    fn wheel_scrolls_three_rows_per_notch() {
+        let shared = Shared {
+            items: (0..10).map(|index| index.to_string()).collect(),
+            ..Shared::default()
+        };
+        let style = TextListStyle {
+            row_height: 20.0,
+            gap: 2.0,
+            content_gap: 4.0,
+            ..TextListStyle::default()
+        };
+        let scroll = ScrollHandle::new(0.0);
+        scroll_by(&shared, &style, 100.0, &scroll, -1.0);
+        assert_eq!(scroll.get(), 66.0);
+        scroll_by(&shared, &style, 100.0, &scroll, 1.0);
+        assert_eq!(scroll.get(), 0.0);
     }
 }
