@@ -1191,13 +1191,14 @@ fn place_in_with_side(
     if left >= work.left && left + content.0 <= work.right {
         return ((left, centered_y), Placement::Side);
     }
-    // 左右也放不下（窗口比屏幕还大）：放在垂直空间更大的一侧，尽量少盖。
-    let y = if below_room >= above_room {
-        clamp_y(below)
+    // 左右也放不下（窗口比屏幕还大）：选垂直空间更大的一侧，卡片贴着光标放，
+    // 另一头允许出屏（被屏幕裁掉），至少不压住正在输入的编辑框。
+    let (y, side) = if above_room >= below_room {
+        (above, Placement::Above)
     } else {
-        clamp_y(above)
+        (below, Placement::Below)
     };
-    ((clamp_x(anchor.left), y), Placement::Side)
+    ((clamp_x(anchor.left), y), side)
 }
 
 /// 分层窗口无需 `WM_PAINT`；滑动动画的重画在 `WM_TIMER` 里做。
@@ -1592,12 +1593,24 @@ mod tests {
         assert_eq!(place_in(work, anchor, (600, 700), 2), (1198, 60));
     }
 
-    /// 左右也放不下（窗口比工作区还宽）：放在垂直空间更大的一侧，并夹进工作区。
+    /// 左右也放不下（窗口比工作区还宽）：选垂直空间更大的一侧，并允许出屏。
     #[test]
     fn no_room_on_any_side_uses_the_larger_vertical_side() {
         let work = screen_area(0, 0, 300, 200);
         let anchor = caret_box(100, 100, 102, 120);
-        assert_eq!(place_in(work, anchor, (600, 400), 2), (0, 0));
+        // 上方空间更大：底边贴住光标上方，顶部出屏；x 仍夹在工作区内。
+        assert_eq!(place_in(work, anchor, (600, 400), 2), (0, -302));
+    }
+
+    /// 候选窗比"光标上方"还高、左右也放不下时，底边仍贴住光标上方，顶部出屏也不压编辑框。
+    #[test]
+    fn tall_candidate_keeps_the_caret_line_visible() {
+        let work = screen_area(0, 0, 1920, 1440);
+        let anchor = caret_box(10, 1200, 12, 1220);
+        let (x, y) = place_in(work, anchor, (1910, 1300), 2);
+        assert_eq!(x, 10);
+        assert_eq!(y + 1300, 1198, "底边在光标上方 2px");
+        assert!(y < work.top, "顶部出屏");
     }
 
     /// 右侧放不下时向左夹，但不越过工作区左边界；负坐标的显示器同样成立。
@@ -1626,13 +1639,13 @@ mod tests {
         );
     }
 
-    /// 窗口比工作区还宽 / 高时贴左上角，不把窗口甩到工作区外面。
+    /// 窗口比工作区还宽 / 高时，底边贴住光标上方，顶部出屏，不盖住编辑框。
     #[test]
-    fn oversized_content_pins_to_the_work_area_origin() {
+    fn oversized_content_keeps_the_caret_line_visible() {
         let work = screen_area(0, 0, 300, 200);
         assert_eq!(
             place_in(work, caret_box(100, 100, 102, 120), (600, 400), 2),
-            (0, 0)
+            (0, -302)
         );
     }
 
