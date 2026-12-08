@@ -69,7 +69,7 @@
 - [x] 英文直输段：组句中敲 `-` 后整段原样上屏（`no-way`），`-` 不再翻页
 - [x] emoji 候选（Core `emoji`，Unicode CLDR 中文 annotations，`assets/emoji/`）：紧跟对应词，右侧标注词
 - [x] 每页候选数、翻页键、外观、模式键从配置文件读取（`[general]` / `[shortcut]`），保存后自动热加载
-- [x] 应用图标与状态条图标（`assets/icon/logo.png` 随安装器与窗口；状态条齿轮、云朵由 `cloudime-render` 自绘）
+- [x] 应用图标与状态条图标（`assets/icon/logo.png` 随安装器与窗口；状态条齿轮、云朵由 `cloud-ui-render` 自绘）
 - [x] 悬浮状态条「中 / 英」（激活时显示，定时轮询 Caps Lock）
 - [x] 状态条菜单（模糊音勾选、设置、日志目录、版本都收进设置程序八页）
 - [x] 退格撤销学习：上屏后整个退格删掉再重打同一段拼音换选，上一次的学习退回去

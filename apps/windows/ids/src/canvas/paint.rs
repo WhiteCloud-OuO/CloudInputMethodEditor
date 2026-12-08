@@ -1,7 +1,7 @@
 //! 把切好的槽位画成圆角盒子：边框、部件字、结构角标、命中区域。
 
-use cloud_ui::{Rect, Theme};
-use cloudime_render::{Element, FontSlot, HitShape, Region};
+use cloud_ui_render::{Element, FontSlot, HitShape, Region};
+use cloudime_ui::{Rect, Theme};
 
 use crate::canvas::layout::{Placed, layout};
 use crate::composer::{Composer, Node};
@@ -162,6 +162,8 @@ fn paint_node(
                     size: 10.0,
                     // 结构符号用霞鹜文楷那一槽（没装时就是普通字体）。
                     slot: FontSlot::ItemNumber,
+                    family: None,
+                    ligatures: false,
                     color: theme.muted,
                     italic: false,
                 });
@@ -187,7 +189,7 @@ fn centered_text(
     rect: Rect,
     text: &str,
     size: f32,
-    color: cloudime_render::Color,
+    color: cloud_ui_render::Color,
     measure: &mut dyn FnMut(&str, FontSlot, f32) -> (f32, f32),
 ) {
     let slot = FontSlot::Candidate;
@@ -198,6 +200,8 @@ fn centered_text(
         text: text.to_owned(),
         size,
         slot,
+        family: None,
+        ligatures: false,
         color,
         italic: false,
     });

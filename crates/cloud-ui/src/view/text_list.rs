@@ -4,7 +4,7 @@
 //! （[`TextListState`]），这里只按状态画一帧，并给可见行写 `名字#原下标` 的命中区域。
 
 use cloud_ui_core::{Constraints, Rect, Size};
-use cloudime_render::{
+use cloud_ui_render::{
     Element, FontSlot, HitRect, HitShape, Region, ScrollHandle, TextListStyle, build_text_list,
     visible_items,
 };
@@ -41,8 +41,8 @@ where
 {
     let shown = visible_items(items, query, sort);
     let mut auto = || {
-        let width = cloudime_render::text_list_measured_width(style, items, &shown, measure);
-        cloudime_render::text_list_auto_height(style, shown.len(), constraints.max_width, width)
+        let width = cloud_ui_render::text_list_measured_width(style, items, &shown, measure);
+        cloud_ui_render::text_list_auto_height(style, shown.len(), constraints.max_width, width)
     };
     let height = match style.height {
         Some(height) if !style.auto_height => height,

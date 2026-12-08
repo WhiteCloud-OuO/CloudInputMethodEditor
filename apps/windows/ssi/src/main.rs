@@ -14,7 +14,7 @@ mod kana;
 mod theme;
 mod ui;
 
-use cloud_ui::{Decorations, RenderSettings, WindowOptions, run_native};
+use cloudime_ui::{Decorations, RenderSettings, WindowOptions, run_native};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = tracing_subscriber::fmt()

@@ -1,10 +1,14 @@
-# 自绘文本编辑器待办（edit-todo）
+# 自绘文本编辑器（edit-todo，历史）
 
-状态：**暂缓，暂不实现**。本文件记录可行性结论、目标架构和后续分阶段任务；等确实需要富文本 /
-自定义排版 / 跨平台文本核心时再启动。
+> 2026-12-08 更新：自绘文本编辑器已完成，`text_edit` / `text_box` 不再使用 Windowless RichEdit。
+> 当前实现见 `cloudime-ui` 的 `text_edit::SelfDrawnTextHost`、`dialog/text_editor.rs`、
+> `view/text_edit.rs` 与 `crates/cloud-ui-text`；本文以下内容是当时的可行性结论与分阶段计划，仅作历史记录。
 
-当前实现继续使用 Windowless RichEdit：`text_edit` 单行、`text_box` 多行，相关代码见
-`text_host.rs`、`text_store.rs`、`tsf.rs`。不要因为本文件存在就提前替换。
+状态：**已完成（2026-12-08）**。原计划在需要富文本 / 自定义排版 / 跨平台文本核心时启动，
+后来随 CloudUI 的 `cloud-ui-text::Editor` 一起落地。
+
+当前实现：`text_edit` 单行、`text_box` 多行都走 `text_edit::SelfDrawnTextHost`（`cloud_ui_text::Editor` +
+`cloud-ui-render` 的 `shape_text`）；旧的 `text_edit/mod.rs`（windowless RichEdit）、`text_store.rs`、`tsf.rs` 已删除。
 
 ## 目标
 
@@ -25,7 +29,7 @@
 
 技术上可行，但应作为独立项目推进，不建议直接改现有宿主：
 
-- `cloudime-render` 已依赖 `cosmic-text`，底层具备整形、字体回退、emoji、bidi、
+- `cloud-ui-render` 已依赖 `cosmic-text`，底层具备整形、字体回退、emoji、bidi、
   自动换行、`Buffer::hit` / `cursor_motion`；当前 `TextPainter` 只按单行使用。
 - `text_store.rs` 已经是 `ITextStoreACP` 适配层，后端从 RichEdit 换成自绘模型在接口上可行。
 - 主要风险集中在 TSF composition、UTF-16 ACP 映射、编辑语义和可访问性，不在字形绘制。
@@ -44,11 +48,11 @@ Server script_window（Windows）
   TextStoreBackend  ITextStoreACP → EditorState / TextBuffer
   TextHost 绘制     cosmic / Canvas → 宿主窗（opaque BitBlt 或 layered）
 
-cloudime-render
+cloud-ui-render
   复用 TextPainter / Canvas / Swash 缓存 / 字体库
 ```
 
-不要把编辑模型放进 `cloudime-render`：渲染只负责画，撤销、TSF、剪贴板属于编辑器核心。
+不要把编辑模型放进 `cloud-ui-render`：渲染只负责画，撤销、TSF、剪贴板属于编辑器核心。
 
 ## 分阶段待办
 
@@ -126,9 +130,9 @@ cloudime-render
 
 ## 参考
 
-- `crates/cloud-ui/src/text_edit/mod.rs`
-- `crates/cloud-ui/src/text_edit/text_store.rs`
-- `crates/cloud-ui/src/text_edit/tsf.rs`
-- `crates/cloudime-render/src/text/mod.rs`
+- `crates/cloudime-ui/src/text_edit/mod.rs`
+- `crates/cloudime-ui/src/text_edit/text_store.rs`
+- `crates/cloudime-ui/src/text_edit/tsf.rs`
+- `crates/cloud-ui-render/src/text/mod.rs`
 - `docs/design/text-box.md`
 - `docs/design/script.md`

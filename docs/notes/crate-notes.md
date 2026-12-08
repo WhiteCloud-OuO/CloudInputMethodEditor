@@ -727,7 +727,11 @@ Server 对低于 `PROTOCOL_VERSION` 的会话仍照常服务（老 DLL 忽略新
 `set_using_auxiliary_codes`（+ 纯文本的 `rewrite_auxiliary_flag`）给设置页那个「使用辅助码」开关用：
 只改 `[Auxiliary]` 节里的 `UsingAuxiliaryCodes` 一行，别的行（含注释、`\r\n`）原样不动。
 
-## crates/cloudime-render
+## crates/cloud-ui-render
+
+> 本节讲统一后的 `crates/cloud-ui-render`（从 CloudUI 同步）：候选窗 / 状态条 / 脚本窗口都走它。
+> 旧 `crates/cloudime-render` 已删除；`TextBox` / `TextEdit` 现在是文本控件的布局 / 命中 / 滚动条标记，
+> 不是 RichEdit 宿主。
 
 矩阵：`Frame::columns` 不为 0 时走 `renderer/matrix.rs`（展开「更多候选项」就是这条；竖排 5 列 / 横排 5 行都是它），
 每格一样宽——取收起时那条高亮条的宽度（`Frame::min_cell_width`），比它长的候选截尾加「…」；没给这个宽度时
@@ -794,7 +798,7 @@ cosmic-text 打了 `opsz` 光学字号补丁（qingjian-team/cosmic-text 分支 
 不扫系统字体、不要 svgz 与光栅图解码）解析光栅化，按 SVG 宽高比缩进 `BUTTON_SIZE` = 20 pt 的方按钮居中叠上去，解析失败返回 `RenderError::InvalidSvg`；
 `draw_svg` 收一个 `Option<Color>`，给了就按每个像素的 alpha 把整张图标染成这个颜色（工具栏 / 提示窗的图标色靠它，SVG 里写的是什么色都只取轮廓）；
 `render_status` 只画图标、不留文字格与分隔线，按钮之间与四周各留 `BUTTON_GAP` = 6 pt，返回各按钮右边界供点击命中；背景与阴影由壳按窗口传入（工具栏 / 状态切换提示各一套主题色）。
-`examples/preview.rs` 出 PNG 与真机截图并排比、`--measure` 量宽度。Windows 壳候选窗口与悬浮状态条都走这条渲染路径（`cloud_ui::painter`，`cloud_ui::layered` 贴位图），
+`examples/preview.rs` 出 PNG 与真机截图并排比、`--measure` 量宽度。Windows 壳候选窗口与悬浮状态条都走这条渲染路径（`cloudime_ui::painter`，`cloudime_ui::layered` 贴位图），
 字体库加载失败时都不绘制、不显示并记日志；`[general] font` 是候选窗字族名（空为系统字体，`fonts/directwrite.rs` 按字族名找字体文件只加载那几个，没装就回系统字体；
 设置页 `candidates.rs` 的字体框是边输入边提示的自动补全）。设计与验收见 `docs/design/rendering.md`。
 候选窗口（2026-10-22）已从直接位图绘制迁到自绘面板：`Renderer::render` 仍接收 `Frame`，但排版函数改为
@@ -804,7 +808,7 @@ cosmic-text 打了 `opsz` 光学字号补丁（qingjian-team/cosmic-text 分支 
 有少量抗锯齿差。新的 `CandidateView` + 页面树路径（`render_candidate_view`）已覆盖竖排 / 横排 / 矩阵：
 拼音行、每个候选行 / 格、底部信息都是 `PageTree` 节点，Document 直接从节点矩形生成；三种布局都和旧路径
 做了逐像素对照。Server 的候选窗口已切到 `CandidateView` / `render_candidate`，协议 `Frame` 只留在 IPC；
-旧 `cloudime_render::Frame` 渲染只给设置页预览和测试对照。`Rendered.regions` 同步生成 `candidate_<index>` 候选行区域（内容区点坐标），候选窗口的
+旧 `cloud_ui_render::Frame` 渲染只给设置页预览和测试对照。`Rendered.regions` 同步生成 `candidate_<index>` 候选行区域（内容区点坐标），候选窗口的
 `cell_at` 优先按区域找行、再回退到旧的 `highlight_rects`。`Renderer` 还缓存上一帧内容不变时的 draw 列表：
 高亮滑动只改 `SelfDrawingPanel.draw` 里的高亮矩形再走 `render_document`，不重新排版 / 录制；位图本身仍整块重画。
 候选行右侧的**来源角标**：`Row.badge`（Server `dispatch/candidates/mod.rs::badges_of` 按 `kind == Custom` 判「短」、
@@ -819,7 +823,7 @@ cosmic-text 打了 `opsz` 光学字号补丁（qingjian-team/cosmic-text 分支 
 
 **展开（Tab）的过渡**由壳做（`ui/candidates/mod.rs`）：渲染器提供一个纯位图工具 `clip_pixmap`（按左上角裁 / 补透明）。
 壳在 300 ms 里把「内容尺寸」从切换前插值到切换后（`transition_frame`），每帧把渲染结果裁到这一块再贴出去，整张的额外不透明度走
-`UpdateLayeredWindow` 的 `SourceConstantAlpha`（`cloud_ui::layered::present` 因此多一个 `alpha` 参数，从 170 淡入到 255）。
+`UpdateLayeredWindow` 的 `SourceConstantAlpha`（`cloudime_ui::layered::present` 因此多一个 `alpha` 参数，从 170 淡入到 255）。
 **位图不缩放**——内容是逐步露出来，字始终按最终字号栅格化，不会糊。触发条件是 `RenderData.columns` 由 0 变成非 0
 （Tab 展开；释义列表临时收起也走这条），起点取上一帧真正贴出去的尺寸（`last_content`）；定时器与高亮滑动共用
 （`SLIDE_TIMER_ID` / 16 ms），两个动画都走完才 `stop_animation`；起止各留一行 `info` 日志（含帧数），排查这类问题很有用。
@@ -846,7 +850,7 @@ cosmic-text 打了 `opsz` 光学字号补丁（qingjian-team/cosmic-text 分支 
 **缩放只有一个倍数**：渲染器只认「点 → 像素」一个 `scale`，主题里所有长度（字号、留白、间距、圆角、阴影）都乘它。
 所以壳的滚轮缩放不用改渲染器：候选窗把缩放的倍数折进传给 painter 的 DPI（`ui/candidates/mod.rs::effective_dpi` =
 显示器 DPI × `1.2^级数`），框、字、留白、阴影就一起变。级数存的是整数，上去再下来精确回 100%；`hide()` 里归零
-（窗口一关就回 100%，与「收起态宽度」一样属于这次弹窗的临时状态）。两处随之放宽：`cloud_ui::painter::scale` 不再拿 96 当下限
+（窗口一关就回 100%，与「收起态宽度」一样属于这次弹窗的临时状态）。两处随之放宽：`cloudime_ui::painter::scale` 不再拿 96 当下限
 （缩小时倍数小于 1），`preferred_size` 里的最小宽度改成按点算（`m.px(theme.min_width_pixels)`，原来是
 `min_width_pixels / scale`，缩放时会朝反方向跑）。
 
@@ -900,7 +904,7 @@ cosmic-text 打了 `opsz` 光学字号补丁（qingjian-team/cosmic-text 分支 
 自动尺寸通过 `LayoutMeasureHook` 调 Server 的 `SharedMeasurer`（与候选窗同一个渲染器），
 不再按字符数估算；`subpage.virtualize` 支持纵向 / 横向可见窗口、固定或 `auto` 逐项量高、`overscan`，
 滚动偏移由脚本 `win:set_scroll` 驱动；字符串 key 生成稳定的内部控件名前缀，`cloud-ui` 的
-`rebuild_text_edits` 按名字复用同名 RichEdit 宿主（keyed diff），数据没变时 `set_data` 直接跳过。
+`rebuild_text_edits` 按名字复用同名 文本宿主（keyed diff），数据没变时 `set_data` 直接跳过。
 `cloud-ui` 的窗口壳和 `cloudime-script` 的 JSON / Lua 绑定共用这里的页面树，避免 `cloud-ui` 与
 `cloudime-script` 互相依赖。
 子页面脚本由 JSON 的 `script` 字段声明，固定从**当前脚本文件夹**的 `shared/` 加载。`PageLayout` 把
@@ -917,7 +921,7 @@ v2 `list_box` 用 `NodeKind::ListBox` 包一个行模板；解析时按 `item_st
 `item_height` 是固定数字时，list_box 内部 subpage 自动带 `virtualize`，页树只挂可见行 + overscan；
 `cloud-ui` 滚到新的首行时发 `scroll_changed`，`Runtime` 自动用 `PageLayout::render_list_window`
 重排窗口并回 `Request::SetListWindow`，UI 原地替换该 `ListBox.rows`，保留滚动 / 选中 / 行内
-RichEdit 宿主。自动窗口按 **8 行一块** 对齐（`auto_list_scroll` 的 `WINDOW_STRIDE`），块内首行变化
+文本宿主。自动窗口按 **8 行一块** 对齐（`auto_list_scroll` 的 `WINDOW_STRIDE`），块内首行变化
 不重建窗口；`overscan` 取 8，窗口上下各多挂几行，滚轮上滚或拖动滚动条时 UI 提前到目标位置也不会
 出现顶部 / 底部空白。`item_height = "auto"` 用 `ListMetrics` 逐行高度缓存和估算值定位窗口，只测量
 进入可见窗口的行，总高度随测量修正。`PageLayout` 的布局 JSON 与数据用 `Arc<Value>` 共享，
@@ -931,7 +935,7 @@ RichEdit 宿主。自动窗口按 **8 行一块** 对齐（`auto_list_scroll` �
 滚动条轨道上下也按 `the_gap_between_border_and_content` 内缩，`track_rect` 的高度直接取
 `viewport_height()`，与列表内容的上下沿对齐。点击轨道空白（滑块上方或下方）都按点击位置在
 `track_height - thumb_height` 中的比例直接定位滚动偏移，不翻页（仍走 140 ms 动画）。
-绘制 / 命中 / RichEdit 宿主统一用 `paint_scroll()`：中间位置吸附到行首，贴底时保留贴底偏移；
+绘制 / 命中 / 文本宿主统一用 `paint_scroll()`：中间位置吸附到行首，贴底时保留贴底偏移；
 `row_visible()` 只保留完整落在内容区里的行。`auto_item_gap_averaging` 缺省 `true`：需要滚动时
 `row_view_top()` 把内容区剩余高度平均分给当前可见行之间的间隙，按统一间隙铺满内容区；关闭时
 按 `gap` 定位，剩余空隙留背景。单行比视口还高时无法完整显示，才退化为部分可见。渲染器、
@@ -941,7 +945,7 @@ RichEdit 宿主。自动窗口按 **8 行一块** 对齐（`auto_list_scroll` �
 小于窗口首行时误判成首行（会只挪到窗口边缘）。
 行内控件的路径行号是 `ListBox.rows` 的**向量下标**，`row_origin()` 却按**逻辑行号** `row.index`
 查；虚拟窗口从中间行开始时两者不同，`Document::text_edits()` / `text_boxes()` 必须用 `row.index`
-定位，否则整窗 RichEdit 宿主会消失或叠在同一行。
+定位，否则整窗 文本宿主会消失或叠在同一行。
 `get_item(index)` 会把目标行 pin 进 `ListMetrics`；下一次窗口重建时页树继续实例化该行，
 `SetListWindow` 一并带回，滚动时不会被丢掉，`SetContent`（数据更新）时 pin 随 metrics 清空。
 返回的句柄带 `instance`、`control_path`、`get_text` / `set_text` / `focus`，路径指向
@@ -949,20 +953,31 @@ RichEdit 宿主。自动窗口按 **8 行一块** 对齐（`auto_list_scroll` �
 窗口关闭时 `WindowAction::Closed` / `forget_window` 会清掉该窗口的 list_scroll handler、
 `LIST_SCROLL_LAST`、`LIST_BOX_STATES`、文本缓存和页面树，避免按窗口状态在工人线程累计。
 
-## crates/cloud-ui
+## crates/cloudime-ui（原 crates/cloudime-ui）
 
-Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）：`cloudime-render` 只负责把内容画成位图，
-这里管分层窗口、窗口模板、资产 / 焦点、脚本窗口与 RichEdit 宿主。依赖方向是
-`cloudime-render` / `cloud-ui-types` → `cloud-ui`；IME 专用的 `cloudime-platform` 只在 `ime` 特性下引入，
-`cloudime-script` 只在 `script` 特性下引入。`cloud-ui` 不反向依赖 Server。
-`cloud-ui` / `cloud-ui-core` / `cloud-ui-types` 在 `D:\Programming\RUST\CloudUI` 有独立副本：改这边的接口、行为或
-对应文档时，同一个任务里要同步过去（两边分别 fmt / clippy / test；渲染器在那边叫 `cloud-ui-render`）。
+> 2026-12-08 全量同步后：旧的 IME UI 栈改名为 `crates/cloudime-ui`（包名 `cloudime-ui`，Rust 路径 `cloudime_ui`），
+> Server / IDS / SSI 使用它。新 CloudUI（`AppLayout`、JSON 页面、新控件、自绘文本编辑）在 `crates/cloud-ui`，
+> 配套 `crates/cloud-ui-render` / `crates/cloud-ui-text`；旧 `crates/cloudime-render` 已删除，
+> `TextBox` / `TextEdit` 只是文本控件的布局 / 命中 / 滚动条标记，文本编辑已全部自绘。
+> 下面这段历史说明里的 `cloud_ui::` 现在对应 `cloudime_ui::`。
+
+Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）：`cloud-ui-render` 只负责把内容画成位图，
+这里管分层窗口、窗口模板、资产 / 焦点、脚本窗口与 文本宿主。依赖方向是
+`cloud-ui-render` / `cloud-ui-types` → `cloudime-ui`；IME 专用的 `cloudime-platform` 只在 `ime` 特性下引入，
+`cloudime-script` 只在 `script` 特性下引入。`cloudime-ui` 不反向依赖 Server。
+`cloudime-ui` / `cloud-ui-core` / `cloud-ui-types` 在 `D:\Programming\RUST\CloudUI` 有独立副本；改旧 IME UI 的接口、
+行为或对应文档时，同一个任务里要同步过去（两边分别 fmt / clippy / test）。
 
 `cloud-ui-types` 放独立 UI 也需要的数据类型：`LayoutMode`、`ItemNumberStyle`、
 `ThemeFile` / `ThemeColor` 与三个窗口主题；`cloudime-platform` 只 re-export 这些类型并继续负责主题目录扫描。
 
 - **共享渲染器**：`painter` 的 `Painter` / `SharedPainter` / `StatusKind` 与 `RenderSettings`（原先在
   `dispatch/candidates/sink.rs`，现在 Server 的 `dispatch` 只做再导出）。候选窗、状态条、脚本窗口共用同一份字体缓存。
+- **自绘文本编辑**：`view/text_edit.rs` 的 `TextGeometry` / `add_self_drawn` / `add_self_drawn_content` /
+  `push_scroll_target` 负责几何与绘制（后者只画文字层，给脚本窗口 / 独立窗口的宿主窗口用）；
+  `view/shaper.rs` 把 `Painter` 包装成 `TextShaper`；`text_tsf` 给 TSF 输入法提供 `ITextStoreACP` 文本存储，
+  `clipboard` / `text_menu` 提供剪贴板与右键菜单。内置 `TextInputDialog` 与脚本窗口已改用这一套
+  （`dialog/text_editor.rs`、`text_edit/self_drawn.rs`）。
 - **窗口模板**：`independent_window_template`（独立窗口壳 + 名下资产）、`auxiliary_window_template`（辅助窗口面板，
   含内置 dialog）、`mask`（共享蒙版窗口，原先在 `app/mask.rs`；`app` 与脚本窗口共用）、
   `layered`（预乘 RGBA → BGRA → `UpdateLayeredWindow`）、`monitor` / `window_class` / `window`（工作区、窗口类、模块句柄与鼠标穿透）。
@@ -972,10 +987,10 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   普通模态同时只允许一件（已有模态时再设另一件返回 `false`）；`Assets::modal` 是 `Vec<ModalEntry>` 栈，
   dialog（`AssetKind::Dialog`）由 `Assets::add` 自动压栈，并先把原栈顶 `set_modal(false)` 挂起，dialog 销毁时
   再 `set_modal(true)` 恢复；可嵌套。对 dialog 调 `set_modal(false)` 走 `std::process::abort()`（不是 panic）。
-  模态期间 `IndependentWindowTemplate::sync_input` 让所有者鼠标穿透、脚本窗口的 RichEdit 宿主
+  模态期间 `IndependentWindowTemplate::sync_input` 让所有者鼠标穿透、脚本窗口的文本宿主
   `set_input_blocked(true)`（`WM_NCHITTEST -> HTTRANSPARENT` + 放掉焦点），桥接 / `sync` 照旧。
   辅助窗口建出来就是宿主的 owned window（`AuxiliaryWindowTemplate::new` 的 owner 参数），所以总在所有者上面；
-  设模态与每次 `show` 再 `HWND_TOP`，脚本窗口在模态期间不再 `raise` RichEdit 宿主。模态随 `retire` /
+  设模态与每次 `show` 再 `HWND_TOP`，脚本窗口在模态期间不再 `raise` 文本宿主。模态随 `retire` /
   `retire_named` 自动取消（先取消再销毁），普通 `hide` 不取消；dialog 不允许 `hide`。
   **内置 dialog**：`AuxiliaryWindowTemplate::dialog(painter, owner, DialogOptions { mask })` 建 `AssetKind::Dialog`，
   创建即显示 / 置顶 / 模态；`DialogOptions::mask` 时第一次 `sync` 用 `Bridge::mask` 记下原蒙版、`Bridge::set_mask`
@@ -998,10 +1013,18 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   `icon` 取 `""` / `failure` / `success` / `query` / `warning`，四张 SVG 直接作为 `&str`
   常量内嵌在 `dialog/message.rs`；空串不画图，源色保留。
   **文本输入对话框**（`crate::dialog::TextInputDialog`）：`show(self) -> String`。
-  布局 / 背景 / 嵌套循环与消息对话框共用；内容区是 `TextBlock` + `TextEdit`/`TextBox`，按钮固定确定 / 取消。
-  编辑框实际由 `TextHostWindow` 承载，宿主位置取元素 `edit_rect()`（避开边框 / 圆角），背景 / 边框仍由元素画；
-  打开即 `select_all(true)` + `host.focus()`，直接输入替换缺省文本。
-  确定返回编辑框文本，取消返回 `default_text`（空则空串）；单行模式先把 `default_text` 的换行转成字面量 `\n`。
+  布局 / 背景 / 嵌套循环与消息对话框共用；内容区是 `TextBlock` + 自绘编辑框，按钮固定确定 / 取消。
+  编辑框改用自绘文本：`dialog/text_editor.rs` 的 `TextEditor` 持一个 `cloud-ui-text::Editor`，
+  键鼠 / 剪贴板 / 撤销 / 右键菜单 / 光标闪烁都在 `BlockingPanel` 的嵌套消息循环里先拦消息
+  （`BlockingPanel::set_filter` + `FilterAction`，消费掉的 `WM_KEYDOWN` / `WM_CHAR` / `WM_IME_*` 不再派发）；
+  绘制走 `view/text_edit.rs` 的 `add_self_drawn`（背景 / 边框 / 选区 / 字形簇 / 光标 / 滚动条全写成文档元素），
+  每次编辑后重建 `Document` 再 `show_centered`。对话框窗口在 `BlockingPanel::open` 里拿到键盘焦点。
+  IME：`text_tsf`（`ITextStoreACP` + `ITfThreadMgr`）给 TSF 输入法提供文本镜像与光标矩形；微软拼音走 IMM32
+  组合串（`WM_IME_COMPOSITION` + `ImmSetCompositionWindow`），数值 / 只读模式不建输入法。
+  字体测量 / 整形通过 `view/shaper.rs` 的 `TextShaper` / `PainterShaper` 转给 `Painter::measure_text_family` /
+  `Painter::shape_text`。
+  打开即全选缺省文本，直接输入替换；确定返回编辑框文本，取消返回 `default_text`（空则空串）；
+  单行模式先把 `default_text` 的换行转成字面量 `\n`。
   **文本列表选择对话框**（`crate::dialog::TextListDialog`）：`show(self) -> i32`。
   布局是标题 / 提示 `TextBlock` / `TextList` / 确定取消按钮；列表用 `build_text_list`，固定视口，
   每行写 `text_list_dialog.item.<原下标>` 命中区域，滚轮按行高滚动。每次显示都从未选中（-1）开始；
@@ -1012,8 +1035,8 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   `pump` 仍只返回 0–255 的按钮下标。辅助窗口模板没有 `WM_PAINT` 重绘路径，换文档后要由
   `DialogHandle::set_document` 再 `show_centered` 一次才会重新出图。
   **共用部分**：`dialog/layout.rs` 独占尺寸常数、折行、标题文字与按钮绘制；`dialog/blocking.rs` 的
-  `BlockingPanel` 独占「禁用所有者 → 屏蔽 RichEdit → `show_centered` → 嵌套 `GetMessageW` → `Drop` 恢复」。
-  所有者名下的 RichEdit 宿主列表来自 `current::CurrentWindow.edit_hosts`（独立窗口进入 `current` 时传入），
+  `BlockingPanel` 独占「禁用所有者 → 屏蔽文本宿主 → `show_centered` → 嵌套 `GetMessageW` → `Drop` 恢复」。
+  所有者名下的文本宿主列表来自 `current::CurrentWindow.edit_hosts`（独立窗口进入 `current` 时传入），
   不再回查 `AppWindow` —— 对话框是在 `Application::update` 里打开的，那时 `AppWindow` 正被可变借用，
   `try_borrow()` 会失败；关闭时逐个 `set_input_blocked(false)` 并恢复原焦点。
   新增对话框只写自己的内容区文档与「区域名 → 下标」映射，再按类的方式暴露属性。
@@ -1021,15 +1044,20 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   （按在区域上不拖），`WM_MOUSEMOVE` 超过 4 像素后同时 `SetWindowPos` 对话框和 `owner`，`WM_LBUTTONUP`
   结束拖拽并抑制这次点击；`SetCapture` / `WM_CAPTURECHANGED` 保证拖出窗口也连续。所有者保持 `EnableWindow(false)`。
   编辑框宿主 / 蒙版是独立顶层窗口，不会跟着父窗口走：`BlockingPanel` 通过
-  `set_owner_followers(current.edit_hosts, current.followers)` 交给模板，拖拽时按相同位移 `TextHostWindow::move_by`
-  / `SetWindowPos`；文本输入对话框自己的宿主用 `follow_edit_host` 追加。这条不能依赖 app 的 `WM_MOVE`：
+  `set_owner_followers(current.edit_hosts, current.followers)` 交给模板，拖拽时按相同位移 `move_by`
+  / `SetWindowPos`；文本输入对话框的编辑框已经画在对话框自己的文档里，不再需要额外宿主。
+  这条不能依赖 app 的 `WM_MOVE`：
   dialog 的嵌套消息循环跑在 `Application::update` 里，`AppWindow` 一直被可变借用，`with_window` 拿不到它。
   脚本所有者的缓存位置仍靠 `ScriptWindow::external_move`（`WM_MOVE`）重算，宿主 / 蒙版最终位置与模板搬的一致。
   **克隆 / 窃取**：`Asset::as_clonable` 缺省 `None`，资产要额外实现 `Clonable` 才允许；来源侧
   `Assets::clone_asset` / `steal_asset` 先调 `ensure_cloneable`，**模态资产直接 panic**（检查放在查
   `Clonable` 之前，没实现 `Clonable` 也绕不过去）。`steal_asset` 先克隆成功才 `retire_named` 原件。
-- **脚本窗口**：`script_window`（`ScriptWindows` / `ScriptWindow` / `ScriptAuxiliary`），编辑框宿主在 `text_edit`
-  （windowless RichEdit + TSF，面板 / 独立应用共用）。`ScriptWindows`、`ScriptWindowEvents` 是给 Server 的入口；请求 / 事件类型仍来自 `cloudime-script`。
+- **脚本窗口**：`script_window`（`ScriptWindows` / `ScriptWindow` / `ScriptAuxiliary`）。文本编辑统一走
+  `text_edit::SelfDrawnTextHost`（2026-12-08 起）：一块弹出的分层窗，内部 `cloud_ui_text::Editor`，
+  只画文字 / 选区 / 光标（`view::text_edit::add_self_drawn_content`），背景 / 边框 / 内部滚动条仍由
+  脚本窗口的文档元素画；`WM_TEXT_CHANGED` / `WM_TEXT_KEY` / `WM_TEXT_FOCUS` / `WM_TEXT_SCROLL` /
+  `WM_TEXT_WHEEL` / `WM_TEXT_TRIPLE_CLICK` 契约不变。`ScriptWindows`、`ScriptWindowEvents` 是给
+  Server 的入口；请求 / 事件类型仍来自 `cloudime-script`。
   Lua 侧 `win:set_modal(true/false)` 走 `WindowRequest::SetModal`，只有辅助窗口有效；dialog 上取消会 abort。
   `create_dialog{ owner, mask }` 走 `WindowRequest::CreateDialog`，UI 侧 `ScriptAuxiliary::new_dialog` 建
   `AuxiliaryWindowTemplate::dialog`，自动显示并压模态栈；`mask` 时脚本窗口用共享 `mask::MaskWindow` 开蒙版
@@ -1041,7 +1069,7 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   `UiCommand::MessageDialog` 回 `u8`、`UiCommand::TextInputDialog` 回 `String`，
   UI 线程 `ScriptWindows::message_dialog` / `text_input_dialog` 进入宿主 `current` 上下文后构造
   `MessageDialog` / `TextInputDialog` 实例并 `.show()`；脚本侧 `cloudime_script::DialogStyle` 到
-  `cloud_ui::DialogStyle` 在 `script_window` 里用 `From` 转一次。
+  `cloudime_ui::DialogStyle` 在 `script_window` 里用 `From` 转一次。
   这条依赖由 `script` 特性控制（缺省关）；Server 显式开 `script`（连带 `ime`），独立 exe 默认不拖进 LuaJIT。
   `ime` 特性才引入 `cloudime-platform` 的输入方案类型与辅助窗口模板；`app` / `painter` / `text_edit` 默认不依赖平台。
   `auxiliary_window_template` 现在**不再**依赖 `ime`（键位映射那部分单独 gated），消息对话框因此默认特性可用。
@@ -1058,10 +1086,10 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   那边的 `installer/` 是独立应用打包参考（`build.rs` 嵌 manifest + 图标，Inno Setup 按用户安装 / 卸载）。
   本仓库不再构建该示例，只保留输入法集成所需的 `cloud-ui` 代码副本。
   `View::text_edit` / `text_box` 生成的 `Element::TextEdit` / `TextBox` 由 `app` 的 `sync_text_edits`
-  配 RichEdit 宿主（`Document::text_edits()` + `text_boxes()` 统一处理）；多行宿主建好后要
+  配文本宿主（`Document::text_edits()` + `text_boxes()` 统一处理）；多行宿主建好后要
   `ensure_layout()`，再把 `scroll_info()` 回写成 `TextBox.h_scroll` / `v_scroll`，渲染器才画内部滚动条。
   `TextEditStyle.auto_line_wrap = false` 时多行框不换行、底部出横向条；`sync_text_edits` 把两条
-  滚动条登记给窗口壳（偏移经 `EditScrollOwner` 写回 RichEdit），文本区滚轮由宿主转 `WM_TEXT_WHEEL`、
+  滚动条登记给窗口壳（偏移经 `EditScrollOwner` 写回文本宿主），文本区滚轮由宿主转 `WM_TEXT_WHEEL`、
   主窗口只滚竖向。比较文本前先归一化 `\r\n` / `\n`（`same_text`），否则每帧 `set_text` 会重置滚动。
   `AppEvent::TextChanged` / `TextFocusChanged` / `TextKey` 把编辑状态交回应用，文本仍由应用保存。
   `Decorations::None` 改走分层窗口（`WS_POPUP | WS_EX_LAYERED` + `UpdateLayeredWindow`），
@@ -1089,10 +1117,10 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   **窗口蒙版**：`WindowMask { color }` 把 `Color::a` 当整体不透明度；`WindowOptions::mask` 是初始值，
   `Context::set_mask` 运行时开关。实现是一块 owner = 应用窗口的顶层分层窗
   （`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`），位置跟客户区
-  （无边框时扣阴影白边）；圆角用 `cloudime_render::rounded_rect_pixmap` 生成预乘 RGBA 位图，
+  （无边框时扣阴影白边）；圆角用 `cloud_ui_render::rounded_rect_pixmap` 生成预乘 RGBA 位图，
   经 `UpdateLayeredWindow` 逐像素贴上（最大化时按 0 圆角）。不用 `SetWindowRgn` 的硬区域，
   圆角 AA 边缘与窗口背景一致，不会漏出没被蒙版覆盖的像素；`WM_NCHITTEST -> HTTRANSPARENT`、
-  `WM_MOUSEACTIVATE -> MA_NOACTIVATE`，鼠标 / 键盘仍落到下面的控件。它在 RichEdit 宿主之上，
+  `WM_MOUSEACTIVATE -> MA_NOACTIVATE`，鼠标 / 键盘仍落到下面的控件。它在 文本宿主之上，
   `paint` 里 `sync_text_edits` 之后 `sync_mask` 再抬一次；**蒙版开启时** `sync_text_edits` 跳过
   `host.raise()`、`set_bounds` 用 `SWP_NOZORDER`，避免每帧 z-order 抖动让编辑框背景闪。
   `WM_MOUSEMOVE` 对同一坐标去重，避免贴图与重绘互相触发形成持续重绘。
@@ -1114,13 +1142,13 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   都是 `ScrollHandle`，应用建一次、每帧 `clone()` 传入。`View::build` 把列表盒 / 文本列表 /
   可滚动页面的滚动条登记到 `Document.scroll_targets`（几何用 `drawn + local` 的绝对坐标）；
   `sync_text_edits` 再把多行编辑框的两条滚动条按 `TextBoxScroll` 登记进来，几何来自
-  `EditSpec` 的绝对位置，偏移经 `EditScrollOwner` 写回 RichEdit 宿主。
-  `cloud_ui::app` 保存上一帧的 `scroll_targets`，`WM_LBUTTONDOWN` 命中轨道就 `SetCapture` 开始拖、
+  `EditSpec` 的绝对位置，偏移经 `EditScrollOwner` 写回文本宿主。
+  `cloudime_ui::app` 保存上一帧的 `scroll_targets`，`WM_LBUTTONDOWN` 命中轨道就 `SetCapture` 开始拖、
   `WM_MOUSEMOVE` 直接写偏移并重绘、`WM_LBUTTONUP` / `WM_CAPTURECHANGED` 结束；拖拽期间不向应用派
   `MouseButton` / `RegionClicked`。`WM_MOUSEWHEEL` 先换算屏幕坐标，**只命中竖向滚动条**并按 `step`
   滚、消费掉，应用收不到 `MouseWheel`；横向只能拖拽。夹紧后的偏移由 `build` 回写句柄。
   多行编辑框的文本区不在主窗口里：宿主收到滚轮后转 `WM_TEXT_WHEEL`，主窗口的 `text_wheel` 滚
-  RichEdit 的竖向位置；文本区外的滚动条由主窗口直接处理。
+  文本宿主的竖向位置；文本区外的滚动条由主窗口直接处理。
 - **行底色**（2026-11-17）：`ListBoxRow` 新增 `background` / `selected_background` /
   `hovered_background`（`RowBackground { color, radius }`）。渲染器按内容区**可视宽度**画圆角矩形，
   不随 `h_scroll_offset` 平移，所以横向滚动时左右圆角始终完整；行里的文字仍按偏移移动。
@@ -1128,8 +1156,8 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
 - **双击**（2026-11-17）：独立窗口的窗口类加 `CS_DBLCLKS`，`WM_LBUTTONDBLCLK` 命中区域时派
   `AppEvent::RegionDoubleClicked(name)`，随后照常派按下 / 松开（松开会再派一次 `RegionClicked`）。
   文本列表行名与单击一致，是 `名字#原下标`。脚本窗口本来就有 `double_clicked`。
-- `sync_text_edits` 比较文本时要把 `\r\n` 与 `\n` 归一化（`same_text`）：RichEdit 内部用 `\r\n`，
-  直接比较会每帧 `set_text`，把滚动位置和插入点重置掉。
+- `sync_text_edits` 比较文本时要把 `\r\n` 与 `\n` 归一化（`same_text`）：脚本传入的文本可能带
+  `\r\n`，直接比较会每帧 `set_text`，把滚动位置和插入点重置掉。
   `scrollable_page`（可滚动页面）是通用控件容器，生成 `Element::SelfDrawingPanel`（`clip = true`）：
   外层面板画整页背景；子内容放进**客户区面板**，客户区从控件矩形四边内缩 `client_gap`
   （缺省 4，与列表盒 `content_gap` 共用 `list_box::DEFAULT_CONTENT_GAP`），右侧再让出滚动条宽度，
@@ -1150,13 +1178,14 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   `tint` 留空；最小化 / 最大化 / 还原的 SVG 再加 `shape-rendering="crispEdges"`。
   按钮名是 `MINIMIZE_ACTION` / `MAXIMIZE_ACTION` / `CLOSE_ACTION`。
   `window_icon_rects` 的单测覆盖 12/15/18/24/30px 图标盒，保证同 DPI 下三个字形线宽一致。
-  `text_edit` / `text_box` 分别生成 `Element::TextEdit` / `TextBox`，文字由 `text_edit` 模块的 RichEdit 宿主承载。
+  `text_edit` / `text_box` 分别生成 `Element::TextEdit` / `TextBox`，元素只负责背景 / 边框 / 滚动条；
+  编辑状态由 `text_edit::SelfDrawnTextHost` 承载。
   不换行 flex 只有在容器交叉轴为 `Fixed` / `Percent` 时才按容器交叉轴对齐；`Auto` 行高 / 列宽仍取内容，
   否则 Row 里的 `flex_spacer` 会把整行撑到父容器高度。
   `TextEditStyle.numeric_mode`（只对单行）只允许数字、最左侧 `-` 与最多一个且左侧有数字的 `.`；
-  宿主不建 TSF、用 `ImmAssociateContext(hwnd, NULL)` 关掉 IMM；键入在 `wndproc` 里 `TxSendMessage` 前过滤，
+  宿主用 `Editor::text_type(NumericText)` 做整段校验，并 `ImmAssociateContext(hwnd, NULL)` / 不建 TSF；
   粘贴 / `set_text` 先 `trim()` 再整段校验，非法保持原文本；删除产生的 `.2` / `-.2` 中间态允许提交时修正。
-  windowless RichEdit 收不到 `EN_MSGFILTER`，过滤点只能是宿主窗口过程。
+  自绘宿主在自己的窗口过程里处理键鼠 / IME，不依赖 `EN_MSGFILTER`。
   `view::Theme` 是独立应用的一套颜色 / 字号 / 圆角，派生出 label / button / radio_button / check_box / switch /
   numeric_slide_rail / drop_down_button / panel / list_box / text_edit / text_box / scroll / title_bar 样式；
   `Theme::dark()` / `light()` 是两套缺省值，
@@ -1191,7 +1220,7 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   处理器的区域时清掉 `pressed_region` 并直接吞掉点击，不派 `RegionClicked` / `*Changed`，也不会透传给下层。
   数值滑轨 `numeric_slide_rail` 用 `Element::Rect`（6px 高胶囊）画滑槽、`Element::Circle`（18px）画滑块；
   `value` / `minimum` / `maximum` 是 `i64`，滑块位置按归一化比例算。只有滑块写 region，并在 handler 里
-  塞一段 `"left,right,center,minimum,maximum"` 的绝对 x 几何与整数范围。`cloud_ui::app` 命中
+  塞一段 `"left,right,center,minimum,maximum"` 的绝对 x 几何与整数范围。`cloudime_ui::app` 命中
   `slide_rail_track` 后 `SetCapture` 开始 `SlideDrag`，`WM_MOUSEMOVE` 用 `x - grab` 换算比例再映射回
   整数并派 `SlideRailChanged`，松开时补最后一帧。滑槽本身不设 region，点它不会动。
   数值滑轨也带 `enabled`：false 时滑槽走 `disabled_color`（灰阶 + alpha × 0.5），圆形滑块固定为
@@ -1236,10 +1265,10 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   布局核心有一个配套修正：带 `padding` 的容器在固有尺寸阶段要给子节点减去内边距
   （`intrinsic_size` 的 `content_width` / `content_height`），否则 `Auto` 宽的子节点会按整页宽测量、溢出右边界。
   `apps/cloud-ui-demo` 已改用这条路径，不再手写 `Element`。
-- **RichEdit 宿主与 topmost**：脚本主窗口和它名下的 `text_edit` 宿主窗都是 topmost（独立应用不置顶时宿主也不置顶）；点击主窗口后它可能浮到旧宿主上方，
+- **文本宿主与 topmost**：脚本主窗口和它名下的 `text_edit` 宿主窗都是 topmost（独立应用不置顶时宿主也不置顶）；点击主窗口后它可能浮到旧宿主上方，
   表现为编辑框背景还在、文字被盖住。`sync_text_edits` 每次都要把可见宿主重新
-  `SetWindowPos(HWND_TOPMOST, SWP_NOMOVE | SWP_NOSIZE)`；位置 / 显隐刚变化时再 `InvalidateRect` + `UpdateWindow`
-  同步画一帧，避免大跨度滚动后新宿主先露出空背景、下一轮消息才画出文字。
+  `SetWindowPos(HWND_TOPMOST, SWP_NOMOVE | SWP_NOSIZE)`；位置 / 显隐刚变化时直接重画一帧
+  （`refresh` → `paint` + `layered::present`），避免大跨度滚动后新宿主先露出空背景、下一轮消息才画出文字。
   列表行内宿主按当前 `ListBox.rows` 全窗口创建（不只完整可见行），用 `TextEditPlacement.visible` 控制显隐；
   主窗口贴图前先同步宿主，避免滚动动画帧里标签已到新位置、编辑框文字还停在上一帧。
   宿主注册表 `HOSTS` 只存 `Weak`（宿主由 `ScriptWindow` / `AppWindow` 的 `edits` 持有）：强引用会让
@@ -1301,8 +1330,8 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 `script_wants_text`（见 apps/windows server 一节的触发条件）。
 
 **脚本窗口**（`window.rs`，`cloudime.window.*`）：脚本能建独立窗口 / 辅助窗口（规则见 `docs/design/script.md`
-「脚本窗口」）。本 crate 只把 Lua 的参数读成**纯数据**：`WindowSpec` / `AuxiliarySpec` + `cloudime_render::Document`
-（元素表 —— 2026-10-17 起本 crate 依赖 `cloudime-render`；这些值都是 `Send` 的，能经命令通道交给 UI 线程），
+「脚本窗口」）。本 crate 只把 Lua 的参数读成**纯数据**：`WindowSpec` / `AuxiliarySpec` + `cloud_ui_render::Document`
+（元素表 —— 2026-10-17 起本 crate 依赖 `cloud-ui-render`；这些值都是 `Send` 的，能经命令通道交给 UI 线程），
 操作排进 `Runtime::window_requests`（`Request::Create` / `CreateAuxiliary` / `SetContent` / `Show` / `Hide` /
 `Close` / `Focus`），Server 每次派发后 `take_window_requests` 取走；`has_window_requests` 给「响应为空也要
 继续」的那两拍用。窗口句柄是普通表 + 闭包（`set_content` / `show` / `hide` / `close` / `focus`），`id` 由
@@ -1320,7 +1349,7 @@ v2 布局另存 `PageLayout`（页面树 + 路径索引 + 滚动偏移），`set
 `remove_region_at`（仅 v2）。
 `update_content` 只改静态 `label` / `text_block`；`set_button_background(name, color)` 改
 `flat_svg_button` 三个状态的背景色（主题色动态套用时用它）。`focus_text(name)` 把键盘焦点交给
-对应 RichEdit 宿主（面板打开后自动聚焦输入框）；`set_selection_background(name, color)` 改编辑框
+对应 文本宿主（面板打开后自动聚焦输入框）；`set_selection_background(name, color)` 改编辑框
 选区底色（跟随候选高亮背景）。`candidate.width()` / `height()`
 读 Server 刷进来的候选窗内容区尺寸（点），给脚本按候选窗位置摆独立窗口。
 `img` 元素走 `ImageCache`（`Runtime::image_cache`）：按「文件长度 + 修改时间」判新旧，命中就复用同一个
@@ -1489,7 +1518,7 @@ Server 装配直接退出，表现成「装完打不出候选、按键没反应�
 
 **量文字**（`cloudime.ui.measure` / `measure_tip`）：`ui/measure.rs` 里的 `SharedMeasurer` 自己建一个
 `Renderer`（**懒加载**，读系统字体一次几百毫秒）+ 一份与候选窗同源的 `Theme`（字族 / 字号从同一份
-`RenderSettings` 算），用 `Renderer::measure_font`（`cloudime-render` 新加的公开接口，走同一套整形 /
+`RenderSettings` 算），用 `Renderer::measure_font`（`cloud-ui-render` 新加的公开接口，走同一套整形 /
 回退链）量出**点**宽高。**不借候选窗那个渲染器**：`SharedPainter` 是 `Rc<RefCell<…>>` 只有 UI 线程能用，
 从工人线程去借要么卡输入要么抢锁。Server 在 `Router::new` 里把这个量尺装进脚本运行时
 （`Runtime::set_measure`），字体设置变了由 `apply_config` 刷新（量尺自己比对后重建）。
@@ -1713,7 +1742,7 @@ Chromium 把「物理键还按着时注入的同名键」当自动重复，宿�
 对应 `[candidate]`（本地模型下拉四档：关闭 / 基本（含章）/ 增强（知意）/ 混合（含章+知意），写 `local_model` 并同步旧布尔键、排布单选、个数滑轨（右侧跟一个当前值数字）、联想候选项目上限滑轨 0–4、四个「字体…」按钮弹系统字体对话框 `font_dialog.rs`、
 符号补充字体 / 日文补充字体两个按钮只取 `pick_family` 的字族名（落 `symbol_font` / `japanese_font`）、序号样式下拉、最小宽度、展示更多候选项（`ToggleSwitch`：**非全键拼音方案下置灰**，`is_enabled(false)` —— 它下面的「使用鼠标选词」下拉（`mode_combo` 返回的是 `ComboBox`，能直接接 `.is_enabled()`）与「展开后每个候选项的最大宽度」（`NumberBox`）跟着一起置灰；它的 U / I / V 三种模式也只在「全键拼音」下有效，写在说明里）、按程序隐藏的名单（下面每行一个 2 列 `Grid`——`Star` 列放程序名、「删除」按钮放第二列，外壳用 `controls::scroll_list` 卡 5 行，多了自己滚动））；「短语」页在 `pages/phrase.rs`（顶部「启用软件自带短语」开关；列表每行是一个 5 列 `Grid`——短语内容（`Star` 列，`Wrap` + `max_lines(3)` + 省略号）/ 候选内容 / 触发字母串 / 位置 / 编辑·删除两个按钮，列宽全部钉死（含操作列，否则表头那行没有按钮、`Star` 列会多占一截导致表头与数据行错位）；表单 + 列表读写安装目录 `Phrases\Phrase.db` 的 `user` 表）；
 「主题」页在 `pages/theme/`：`mod.rs` 是页面（`Slot` 是那 21 个颜色槽，`ALL` / `label()` / `get()` / `set()`，顺序与页面一致；高亮 / 普通候选序号各一项；「新建主题」按钮 + 名字 `TextBox` + 「确认保存」按钮、「选择主题」`ComboBox` + 「刷新主题」/「应用主题」两个按钮、21 行「名称 + 可点的 `#aarrggbb`」，末尾挂 `color_dialog::ColorDialog`）；
-`preview.rs` 是页顶那块预览，**走真渲染器**：按草稿 + 配置里的四项字体拼一份 `cloudime_render::Theme`（`min_width_pixels` 固定 200），拼一帧样例（拼音行、两条候选、角标「句」/「造」、页码、译文 Tip、在线那一行），用 `Renderer::render` 画候选窗、`render_status` 画悬浮工具栏（7 个图标）与状态切换提示（前 4 个），三份各自带主题阴影色的 `Shadow`；
+`preview.rs` 是页顶那块预览，**走真渲染器**：按草稿 + 配置里的四项字体拼一份 `cloud_ui_render::Theme`（`min_width_pixels` 固定 200），拼一帧样例（拼音行、两条候选、角标「句」/「造」、页码、译文 Tip、在线那一行），用 `Renderer::render` 画候选窗、`render_status` 画悬浮工具栏（7 个图标）与状态切换提示（前 4 个），三份各自带主题阴影色的 `Shadow`；
 图标用 `include_str!` 把 `server/src/ui/status/icons/*.svg` 编进来（那几个文件是 cargo 的编译依赖，改了会重编）；位图 `encode_png()` 后交给 `Image::source_data(EncodedImage)`、`Stretch::None` 1:1 贴出来——所以预览与真实窗口像素一致（真阴影 / 真尺寸 / 真图标并按主题色染色）。
 `theme/preview.rs` 里的 `apply_colors` 与 Server 的 `apply_theme_colors` 是同一份映射（两边依赖的东西不同，谁也不能反过来依赖谁，所以各留一份，**改键名 / 加颜色时两处一起改**）。
 「导入主题」挑 `.json` → 先 `ThemeFile::load` 验一遍 → `save` 进用户目录 → `refresh_theme_names()` + `select_theme()`（自动刷新列表，但不自动应用）；「导出当前主题」把草稿 `save` 到用户挑的位置。
@@ -1843,7 +1872,7 @@ Caps Lock 不在 Server 手上（DLL 根本没送键过来），状态条自己�
 「上一键之后有没有报过」，报过的宿主等那一拍到齐再画（空帧 / 组句结束仍立即收窗）；从不补报的宿主与老 DLL
 保留原来的立即重画，第一键等一拍之后每键自己画（见 `docs/notes/performance.md` 第九轮）。
 
-贴图（`cloud_ui::layered`）：`present` 用的 DIB 按 64 像素一档留容量、放 `thread_local` 里复用（预编辑行每键
+贴图（`cloudime_ui::layered`）：`present` 用的 DIB 按 64 像素一档留容量、放 `thread_local` 里复用（预编辑行每键
 多一个字母、窗口宽度几乎每键都变，`CreateDIBSection` 一次 2–5 ms），像素逐行换色写进容量行距（`swap_rb_rows`），
 `UpdateLayeredWindow` 只贴左上角这一帧的大小；窗口已经可见时不再每帧 `ShowWindow`（见第十轮）。
 
@@ -1859,7 +1888,7 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
 
 **两个模板**（都是从 `general_window` 那一个拆出来的；模板只给「某一类窗口」共用，本身不是窗口）：
 
-- **独立窗口模板**（`crates/cloud-ui/src/independent_window_template/`，`IndependentWindowTemplate`）：注册窗口类 + 建一块
+- **独立窗口模板**（`crates/cloudime-ui/src/independent_window_template/`，`IndependentWindowTemplate`）：注册窗口类 + 建一块
   **分层、不抢焦点**的弹出窗（`WS_EX_LAYERED | TOOLWINDOW | NOACTIVATE`，纯展示的再加 `TRANSPARENT`），
   置顶缺省关，建好后 `set_top_most(true)` 才进 topmost band（`SetWindowPos(HWND_TOPMOST)`，撤销用 `HWND_NOTOPMOST`）；
   并且**管名下的资产**（`Assets`）：宿主建好自己那块窗之后 `assets_mut().add(...)`，`Drop` 里**先** `assets.retire()`
@@ -1867,10 +1896,10 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
   各自只留窗口过程与业务状态。**焦点**（`focused()`）也在这层：焦点缺省在自己身上，被指定给名下的资产后
   窗口过程里接鼠标的地方要按它让位；模板实现 `DesignatedAssetToGetFocus`（`designate_focus(name)` /
   `return_focus_to_owner` / `focus`，指定时自己**失焦** `unfocusing`、收回时**聚焦** `focusing`，两边都落到
-  `sync_input()` 上：`cloud_ui::window::set_mouse_transparent` + 命中测试），所以**每块独立窗口都有**这个特性
+  `sync_input()` 上：`cloudime_ui::window::set_mouse_transparent` + 命中测试），所以**每块独立窗口都有**这个特性
   （见下「辅助窗口」那条）。
-- **辅助窗口模板**（`crates/cloud-ui/src/auxiliary_window_template/`，`AuxiliaryWindowTemplate`）：给资产用的那块**分层面板** ——
-  主题背景 + 圆角 + 阴影都出在一张预乘 RGBA 位图里，`cloud_ui::layered::present` 换成 BGRA 后
+- **辅助窗口模板**（`crates/cloudime-ui/src/auxiliary_window_template/`，`AuxiliaryWindowTemplate`）：给资产用的那块**分层面板** ——
+  主题背景 + 圆角 + 阴影都出在一张预乘 RGBA 位图里，`cloudime_ui::layered::present` 换成 BGRA 后
   `UpdateLayeredWindow` 一次贴上，窗口过程**不处理 `WM_PAINT`**。
   画什么由 `Content` 三选一：`Empty`（空面板）/ `KeyMap`（键位映射参考，`set_key_map`）/ `Document`
   （脚本内容，`set_document`，出图走 `Painter::render_document`，同时把每个元素的命中框（点）与
@@ -1890,20 +1919,20 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
 
 - **独立窗口**（`independent window`）：候选窗口（`apps/windows/server/src/ui/candidates/`）、悬浮工具栏
   （`apps/windows/server/src/ui/status/`）、状态切换提示（`apps/windows/server/src/ui/status_tip/`）、
-  脚本窗口（`crates/cloud-ui/src/script_window/`）—— 各有一块自己的分层窗与**自己的生命周期**；创建并显示后
-  **总是具备焦点**。焦点不在自己身上时整块让开：自己那块窗鼠标穿透（`cloud_ui::window::set_mouse_transparent` 动
+  脚本窗口（`crates/cloudime-ui/src/script_window/`）—— 各有一块自己的分层窗与**自己的生命周期**；创建并显示后
+  **总是具备焦点**。焦点不在自己身上时整块让开：自己那块窗鼠标穿透（`cloudime_ui::window::set_mouse_transparent` 动
   `WS_EX_TRANSPARENT` 一个位），候选窗口的窗口过程在 `WM_NCHITTEST` 里另按 `CandidateWindow::focused()`
   （= 模板的 `focused()`）回 `HTTRANSPARENT`（点不着、滚轮也不是它的），缺省照常 `HTCLIENT`。宿主收起资产走
   `template.hide_assets()`（先让资产表自动归还焦点，再把自己那块窗的鼠标开关回位）。
 - **辅助窗口**（`auxiliary window`）：挂在某块独立窗口上的辅助信息 / 提示窗口，是宿主的**资产**；
-  这一层在 `crates/cloud-ui/src/auxiliary/`（`Asset` 资产 trait、`Assets` 宿主名下的资产表、`Bridge` 桥、`Host` 宿主形状、
+  这一层在 `crates/cloudime-ui/src/auxiliary/`（`Asset` 资产 trait、`Assets` 宿主名下的资产表、`Bridge` 桥、`Host` 宿主形状、
   `Focus` 焦点在谁身上、`DesignatedAssetToGetFocus` 指定资产获取焦点的 trait）。
   宿主先建好自己那块窗再 `Assets::add`；`Drop` 里先 `Assets::retire` 再 `DestroyWindow` 自己
   （这段顺序由独立窗口模板保证）；显示 / 隐藏由宿主驱动（`Asset::sync` 里经 `Bridge` 向宿主要几何与开关）。
   `Assets::retire_named(name)` 是脚本 `close` 一件资产用的「放掉这一件」：不在焦点上就只删掉，
   焦点在它身上就归还给所有者、在后面的姊妹资产身上就把下标前移（`ScriptWindow::retire_asset` 之后补一次
   `focusing()` 让宿主的鼠标开关跟上）。
-- **脚本窗口**（`crates/cloud-ui/src/script_window/`）：Lua `cloudime.window.*` 建出来的两类窗口。`ScriptWindows` 是 UI 线程上的
+- **脚本窗口**（`crates/cloudime-ui/src/script_window/`）：Lua `cloudime.window.*` 建出来的两类窗口。`ScriptWindows` 是 UI 线程上的
   管理器（`windows` / `auxiliaries` 两张表 + 共用 `SharedPainter` + 一个 `Arc<dyn Fn(ScriptWindowEvent)>` 出口）；
   `ScriptWindow` 用独立窗口模板 + `Document`（`Painter::render_document` 出图）、`ScriptAuxiliary` 用辅助窗口
   模板并作为宿主资产（`AssetHandle` 包一层 `Rc`，管理器和资产表各持一份）。脚本的请求由 Server 在每次派发后
@@ -1930,8 +1959,8 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
   （`background = false` / `shadow = false`，关闭按钮的悬停换色也全在 Lua 里），
   对应的行为测试在 `crates/cloudime-script/tests/caret_window_script.rs`，`runtime.rs` 只留宿主 API。
 - **区域**（`region`，2026-10-17）：窗口内容里可以被鼠标**点击 / 拖拽**的范围，数据在
-  `cloudime_render::document::Region`（名字 / `HitShape` / `draggable` + 合并 / 剪除形状），命中在
-  `cloud_ui::region::hit`（后写的盖住先写的）。形状不限于矩形：`HitShape` 支持矩形 / 圆角 / 圆 / 线段 / 路径，
+  `cloud_ui_render::document::Region`（名字 / `HitShape` / `draggable` + 合并 / 剪除形状），命中在
+  `cloudime_ui::region::hit`（后写的盖住先写的）。形状不限于矩形：`HitShape` 支持矩形 / 圆角 / 圆 / 线段 / 路径，
   脚本 `regions` 里用 `shape = "rect" | "round_rect" | "circle" | "path"`（不写就按 `cx` / `commands` 猜）。
   `contains` 先看 `pruned`（差集）、再看原始形状与 `combined`（并集）—— 命中只做成员判断。
   **关系判断**（`contains_region` / `intersects`）另走 `i_overlay`：把形状转成多边形，依次
@@ -1961,7 +1990,7 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
   `apply_config`）时同步 `script_theme_name`。`get_theme()` 在加载期还没有钩子，给 `nil`。
   `create` 的 `shadow` 缺省 **true**（与候选窗同一套阴影），与 `background`（面板填充）互不影响：
   `background = false, shadow = true` 就是「脚本画底色、输入法画阴影」。
-- **静态控件**（2026-10-18）：`cloudime-render/src/control.rs` 用元素 traits（`ControlRender` =
+- **静态控件**（2026-10-18）：`cloud-ui-render/src/control.rs` 用元素 traits（`ControlRender` =
   `TextElement` + `SvgElement` + `ImageElement` + `LineElement` + `RectElement` + `PathElement`）
   组合出 `Label`（多段彩色）/ `TextBlock`（多行、行距）/ `StaticShape`（线 / 矩形 / 圆角矩形 / 圆 / 路径）/
   `StaticImage`（`Arc<Pixmap>`，文件或句柄）/ `Panel`（相对坐标子控件；缺省无填充，边缘
@@ -2006,124 +2035,39 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
   `default_button` 在 `ScriptWindow::set_content` 整页收集，超过一个非空绑定就全部失效；`Enter` /
   `Esc` 先于编辑框按键处理，命中后派 `clicked` 事件并在载荷里带虚拟键码；文本按钮的鼠标单击也派
   `clicked`，扁平 SVG 按钮仍用 `mouse_clicked`。
-- **单行编辑框**（`text_edit`，2026-10-18）：`control::TextEdit` 负责背景胶囊 / 边框（缺省颜色
-  `#FFC8C8C8`、1 物理像素且不随缩放；显式 `edge_width` 仍按点缩放）、可选 SVG（按背景高度缩放、`SvgAlign` 左右）和文本区几何
-  （无 SVG：`w-h` 居中；有 SVG：`w-h-svg宽度-4`；高度向内缩 1 点边框）。实际的编辑控件是
-  **windowless RichEdit**（`crates/cloud-ui/src/text_edit/mod.rs`）：每块 `text_edit` 建一个普通顶层宿主窗
-  （owner = 脚本窗 / 独立应用窗口；`WS_EX_TOOLWINDOW` 必有，`WS_EX_TOPMOST` 由 `create(.., top_most, ..)`
-  决定 —— 脚本窗传 `true`，独立应用跟随 `WindowOptions::top_most`），从 `Msftedit.dll` 取 `CreateTextServices`，
-  用 `IID_ITextServices` 做 `QueryInterface` 拿 `ITextServices`，再把自己的 `ITextHost` 实现接上去；
-  绘制由宿主窗 `WM_PAINT` 不调 `TxDraw`；键盘 / 鼠标 / IME 消息原样转给 `TxSendMessage`，文字和选区由宿主用 GDI 自绘。
-  `TxGetExtent` 必须返回 **HIMETRIC**（`像素 * 2540 / dpi`），返回像素会导致 RichEdit 布局成零宽、
-  文字完全看不见；`TxGetCharFormat` 的 `yHeight`（twips）和 `szFaceName` 也要填，否则默认字号为 0。
-  宿主窗的底色 / 文字色取 `Painter::text_edit_colors()`（候选窗主题），字体取 `Painter::text_font`
-  （`font` 槽位可换，`size` 缺省取主题字号）；`selection_background` / `selection_color` / `caret_color`
-  不写时取主题 `highlight` / `highlight_text` / 正文色，`svg_color` 继续由渲染器给 SVG 染色。
-  `sync_text_edits` 在显示 / 拖动 / DPI 重画时按内容区坐标
-  + scale 摆位；列表盒行内的编辑框额外带内容区裁剪矩形，每帧按当前滚动重新取 placement，
-  宿主只显示裁剪后的交集（完全出界就隐藏），避免 RichEdit 独立顶层窗跑到列表盒外或滚动时停在原处。
-  列表滚动时宿主必须在主窗口 `UpdateLayeredWindow` **之前**按新内容摆位和改文本（`render_and_present`
-  先 `rebuild_text_edits` + `sync_text_edits`，再贴主窗口）；反过来会出现标签已到新位置、编辑框文字
-  还停在上一帧。窗口按 8 行一块更新，块内只移动宿主位置，不换文本；换窗时名字匹配不到则按路径
-  槽位复用未聚焦的宿主，避免整窗销毁重建造成闪烁。
-  同一个宿主也被 `app` 的独立窗口复用：`AppWindow::sync_text_edits` 按 `Document::text_edits()`
-  摆放，宿主颜色 / 字体取元素字段（缺省回落 `Painter` 主题）；主题切换导致颜色变化时按
-  `EditColors` 重建宿主。宿主颜色不再固定 topmost，`raise()` 按 `top_most` 选 `HWND_TOPMOST` / `HWND_TOP`。
-  单行 / 多行编辑框的宿主都加 `WS_EX_LAYERED`，用它的背景色做 `LWA_COLORKEY` 色键，这样列表行背景
-  和控件自己的半透明 `fill` 能从宿主空白处透出来；文字和选区仍由 RichEdit 正常绘制。多行
-  `text_box` 的 `scrollbar` 仍由主画布绘制，不在 RichEdit 宿主里。
-  色键透明像素同时会鼠标穿透，所以主窗口在 `WM_SETCURSOR` 命中 `text_edit` / `text_box` 时，
-  只有屏幕点落在宿主窗矩形内才设 I 型指针；`text_box` 的滚动条 / 内边距保持箭头。
-  `WM_LBUTTONDOWN` 若落在透明空白处，用 `TextHostWindow::click_from_owner` 把点击补发给 RichEdit，
-  多行空白处点击也能像记事本一样移动插入点。宿主按系统双击间隔/矩形统计连续点击，三击时单行
-  `EM_SETSEL(0, length)` 全选；多行用 `EM_CHARFROMPOS` 找最近字符，再用 RichEdit 自己的
-  `EM_LINEFROMCHAR` / `EM_LINEINDEX` / `EM_LINELENGTH` 取该行范围，并向两侧展开相邻的软换行，
-  直到遇到硬换行，选中完整逻辑行（不能用 `WM_GETTEXT` 的文本下标，CRLF 计数差会按行累计，
-  表现为第二行少首字、第三行少两字），随后向 owner 发
-  `WM_TEXT_TRIPLE_CLICK`，脚本窗派 `WindowAction::TripleClicked`（`triple_clicked`，布局别名
-  `on_triple_clicked`）。
-  `focus_text_edit` 在点到胶囊边距时把焦点交给宿主。
-  `TextEdit` 仍是可交互元素（返回命中框），自动区域和按钮一样在解析时加进 `Document.regions`。
-  **嵌套 / 滚动 / 读写**（2026-10-18）：`Document::text_edits()` 递归累加面板偏移，因此
-  `panel.children` 里的 `text_edit` 也建宿主；`clip = true` 的裁剪面板会把面板矩形并进
-  placement 的 `clip`（`collect_text_edits` / `collect_text_boxes`），宿主只显示交集。
-  嵌套控件补同名区域，`focus_text_edit` 先按区域名找宿主。
-  单行文本超过编辑区时 `scroll_x` 跟随光标，绘制 / 选区 / 插入符共用它；鼠标坐标在转发给 RichEdit
-  前补上 `scroll_x`，所以点击位置和显示一致。单行插入符由宿主自绘并靠窗口计时器闪烁：`SetTimer`
-  必须传非零的 `CARET_TIMER_ID`；传 0 时返回值与 `WM_TIMER.wParam` 可能对不上，插入符会一直显示。
-  文本缓存 `TextCache` 存在运行时：`set_content` / `load_layout` 的初始 `text`、`set_text` 和
-  `EN_CHANGE` 都会更新。`win:get_text(name)` 直接读缓存；`win:set_text(name, text)` 排 `SetText` 请求。
-  宿主 `TxNotify(EN_CHANGE)` / 输入消息 `PostMessage` 自定义 `WM_TEXT_CHANGED` 给脚本窗，脚本窗读宿主文本后派
-  `text_changed` 事件（`event.control` / `event.text`），运行时在派发前刷新缓存，所以事件里再
-  `get_text` 能读到新值；同一文本的重复通知用 `last_text` 去重。
-  `select_all` / `replace` / `clear` 分别排 `SelectAll` / `ReplaceText` / `ClearText` 请求；
-  `replace` 替换全部出现，缓存同步替换。属性：`read_only` → `EM_SETREADONLY`，`passkey` → 宿主显示
-  `*` 并实现 `TxGetPasswordChar`，`deselect_on_blur`（缺省 true）→ 失焦 / 隐藏宿主时
-  用 `EM_SETSEL(end,end)` 收起选区并立即重绘，`back_color` / `edge_color` / `edge_width` → 背景 / 边框，
-  `text_color` / `cursor_color` / `sel_back_color` / `sel_text_color` → 宿主颜色，`fill_color` → SVG 染色，
-  `font_name` / `font_size` / `font_flag` → `CreateFontW`（1 加粗 / 2 斜体 / 4 下划线 / 8 删除线）；
-  旧的 `fill` / `color` / `border_width` / `caret_color` / `selection_background` / `selection_color` /
-  `svg_color` / `size` 仍兼容。辅助窗口的 `text_edit` 仍不建宿主（辅助窗口没有这套编辑宿主）。
-  编辑事件：宿主 `WM_KEYDOWN` / `WM_SYSKEYDOWN` 用 `modifier_bits()`（1 shift / 2 ctrl / 4 alt /
-  8 win）打包到自定义 `WM_TEXT_KEY`，`WM_SETFOCUS` / `WM_KILLFOCUS` 发 `WM_TEXT_FOCUS`；脚本窗
-  查宿主路径后派 `key_pressed` / `focused` / `unfocused`，事件带 `key` / `modifier`。布局事件名
-  `on_key_pressed` / `onKeyPressed` 等由 `WindowAction::from_name` 归一成 `key_pressed` 等。
-- **多行编辑框**（`text_box`，2026-10-18）：`control::TextBox` 是背景圆角矩形 + 文本区 +
-  内部滚动条；文本区由同一个 windowless RichEdit 宿主多行模式承载（`TXTBIT_MULTILINE`，
-  `auto_line_wrap` 再开 `TXTBIT_WORDWRAP`）。多行绘制走 RichEdit 的 `TxDraw`（单行仍是宿主 GDI
-  自绘），选区 / 插入符 / IME 组合交给 RichEdit；`TxGetSysColor` 返回自定义正文 / 高亮色。
-  `TxGetScrollBars` 返回 `WS_VSCROLL`（不换行时加 `WS_HSCROLL`），宿主 `TxSetScrollRange` 等仍不画
-  原生条；RichEdit 需要一次 `OnTxInPlaceActivate` 才会排版，`TextHostWindow::ensure_layout` 在
-  建好后做这件事，`TxGetHScroll` / `TxGetVScroll` 才有行数 / 范围。`line_spacing` 映射成
-  `PARAFORMAT2` 的 `PFM_LINESPACING`（精确行距，u16 点，缺省 8）。边框缺省颜色 `#FFC8C8C8`；
-  不写 `edge_width` / `border_width` 时按 1 物理像素画、不随缩放，显式宽度仍按点缩放。
-  `ScriptWindow` 在 `rebuild_text_edits` 里同时收集 `text_edits()` 和 `text_boxes()`；滚动范围写回
-  `Element::TextBox.h_scroll` / `v_scroll`，渲染器按可见性扣文本区并画 8 点厚、4 点间隙的滚动条。
-  `TextBox` 也读 `the_gap_between_border_and_content`（缺省 2）：文本区和滚动条轨道先让出
-  `border + content_gap`；垂直条顶部、底部都用这个边距，有水平条时垂直条底部再让出
-  `SCROLLBAR_THICKNESS + SCROLLBAR_GAP`。
-  注意 `TxGetHScroll` / `TxGetVScroll` 的 `max` 是内容总高度 / 总宽度，不是可滚到的最大位置；
-  `scroll_state` 统一减去 `page` 后才存进 `TextBoxScroll.max`，滑块比值和滑轨长度才按真正的
-  可滚范围计算，拖到底时最后一行正好贴住文本区底边。`page < max - min` 的旧可见性判断也改成
-  换算后的 `max > min`。
-  内部滚动条不进 `regions`：`begin_text_box_press` 按控件内坐标判滑块 / 轨道，拖动用
-  `EM_SETSCROLLPOS`，点轨道翻页，滚轮在宿主里按页高 1/4 滚动；`WM_TEXT_SCROLL` 通知脚本窗刷新滑块。
-  非拖拽改值（点轨道 / 滚轮，包括文本区内的滚轮）和独立滚动条一样用 140 ms ease-out 动画：
-  `text_scroll_anims` 按 `(路径, 轴向)` 存，定时器逐帧回写 RichEdit 并更新滑块；拖动开始会取消对应动画。
-  文本 API / `text_changed` / `key_pressed` / `focused` / `unfocused` 和 `deselect_on_blur`
-  与 `text_edit` 共用；不支持 `passkey` 和 SVG，内部滚动条不派 `value_changed`。嵌套宿主能建、能编辑，但嵌套控件的
-  内部滚动条命中目前只按顶层元素路径处理。
-  **闪烁修复**（2026-10-18）：`TxDraw` 改为先画到内存 DC 再 `BitBlt`；多行 `WM_MOUSEMOVE`
-  不再额外 `InvalidateRect`（RichEdit 自己会失效选区）；`TextHostWindow::set_bounds` / `show`
-  缓存上次边界和显隐，脚本窗口每帧重画时不再对所有宿主重复 `SetWindowPos` / `ShowWindow`。
-  宿主位置 / 显隐刚变化时仍要 `InvalidateRect` + `UpdateWindow` 同步补一帧；每次同步再把可见宿主
-  重新提到 topmost 顶部，避免主窗口浮上来盖住编辑框文字。
-- **TSF 桥**（`crates/cloud-ui/src/text_edit/text_store.rs` / `tsf.rs`，2026-10-18）：windowless RichEdit 自己只提供
-  IMM32 的 `ITextHost::TxImmGetContext`，不直接参与 TSF；要让 CloudIME 的中文输入作用到它，必须补
-  客户端文本存储。`text_store.rs` 实现 `ITextStoreACP`，把 `GetText` / `SetText` / 选区 / 插入 /
-  `GetTextExt` 桥到 RichEdit 的 `TxSendMessage(WM_GETTEXT / EM_GETSEL / EM_SETSEL / EM_REPLACESEL /
-  EM_POSFROMCHAR)`；`AdviseSink` 保存 `ITextStoreACPSink`，`RequestLock` 同步回调 `OnLockGranted`，
-  `SetText` / `InsertTextAtSelection` 后按 mask 发 `OnTextChange`。
-  `tsf.rs` 在 UI 线程按需建 `ITfThreadMgr`（STA，`CoInitializeEx` + `CoCreateInstance(CLSID_TF_ThreadMgr)`），
-  每个 `text_edit` 宿主窗一个 `ITfDocumentMgr` + `ITfContext`；`WM_SETFOCUS` 时 `SetFocus` 到对应文档，
-  失焦时清空。`WM_KEYDOWN` / `WM_KEYUP` 先经 `ITfKeystrokeMgr::TestKeyDown` / `KeyDown`，被输入法吃掉
-  就跳过 RichEdit，`WM_CHAR` 跟着吞；没被吃掉的键仍走 RichEdit。候选窗位置由 `GetTextExt` 返回的
-  RichEdit 光标屏幕矩形决定。CloudIME 的中文组合、候选窗和提交已在测试窗口验证；英文模式仍由
-  RichEdit 直接输入。另：宿主窗拿到焦点时必须先 `OnTxInPlaceActivate` + `OnTxUIActivate`，再用
-  **`wParam = NULL`** 发 `WM_SETFOCUS`；只转发 `WM_SETFOCUS` 时 RichEdit 认为没有 UI 激活，
-  插入符不出现、拖选也不会立即重画。失焦对应 `OnTxUIDeactivate` + `WM_KILLFOCUS`，隐藏 / 销毁时
-  再 `OnTxInPlaceDeactivate`。
-  `TxGetViewInset` 按宿主高度和行高算上下留白；行高用 `GetTextMetrics` 的实际字高 + 外部行距，
-  所以改 `text_edit.size` 后宿主窗高度和留白会跟着变。宿主窗高度只留 `行高 + 4` 并整体垂直居中。
-  **文本不再走 `TxDraw`**：宿主用 GDI 逐 run 绘制（`TextOutW`），普通文字用主题字体，`U+2026`
-  单独用 `Segoe UI` 画（点距固定），选区高亮 / 插入符也用同一套宽度和字体度量计算；因此
-  RichEdit 的 font binding 不会再影响显示，任意位置、选中与否的 `…` 都一致。
-  `TxGetPropertyBits` 返回 `TXTBIT_RICHTEXT | TXTBIT_SAVESELECTION`，RichEdit 只负责编辑模型、
-  选区和 TSF，不再负责文字 / 插入符绘制。鼠标悬停的 `WM_MOUSEMOVE` 不转给 RichEdit，也不主动
-  失效；只有按住左键拖选或键输入时才强制重绘，避免文字随鼠标移动高频闪烁。
-  拖选时单独记鼠标锚点（`drag_anchor`）：反向拖选按**光标端**（而不是 `EM_GETSEL` 的正序
-  右端）横向滚动；按住左键拖到编辑框左右边缘时，20 ms 定时器自动横向滚动并重送鼠标位置，
-  长文本往左拖也能继续扩选。计时器 ID 用 `SetTimer` 的返回值（不能假定等于请求的 ID）。
+- **文本编辑宿主**（`text_edit`，2026-12-08 起）：`control::TextEdit` / `TextBox` 仍负责背景 / 边框 /
+  可选 SVG / 内部滚动条与文本区几何；真正的编辑状态在 `text_edit::SelfDrawnTextHost` 里：
+  一块弹出的分层宿主窗（owner = 脚本窗 / 独立应用窗口，`WS_EX_TOOLWINDOW` 必有，`WS_EX_TOPMOST`
+  由 `top_most` 决定），内部 `cloud_ui_text::Editor`，绘制走
+  `view::text_edit::add_self_drawn_content`（只画文字 / 选区 / 光标）→ `Painter::render_text_field`
+  （无阴影、无面板背景）→ `layered::present`。控件背景 / 边框 / 滚动条仍由主窗口文档元素画，
+  宿主空白处透明。
+  `sync_text_edits` 按内容区坐标 + scale 摆位；列表盒行内的编辑框额外带裁剪矩形，宿主只显示交集。
+  列表滚动时宿主必须在主窗口 `UpdateLayeredWindow` **之前**按新内容摆位（`render_and_present` 先
+  `rebuild_text_edits` + `sync_text_edits`，再贴主窗口）。窗口按 8 行一块更新，块内只移动宿主位置；
+  换窗时按名字复用未聚焦的宿主，避免整窗销毁重建造成闪烁。
+  单行文本超过编辑区时横向滚动跟随光标；插入符 500 ms 闪烁由宿主窗口计时器驱动。
+  键鼠：点击命中光标（Shift 扩展、双击选词、三击全选）、拖选自动滚动、滚轮只通知所有者；
+  剪贴板 / 撤销 / 重做 / 右键菜单 / IME（TSF 或 IMM32）都在宿主里处理。
+  TSF 文本存储的异步改动在每个消息 / `WM_PAINT` / 光标计时器里收；按新旧文本的差异区间写回编辑框
+  （保留撤销历史），类型校验拒绝时用 `sync_force` 把镜像拉回编辑框；输入法 profile 切换会重建
+  TSF / IMM32 后端。
+  粘贴 / 外部赋值 / IME 提交统一 `\r\n`→`\n`，单行编辑框把换行换成空格；数字模式粘贴先 trim 再整段校验。
+  方向键 / Home / End / PageUp/Down 移动光标后自动把视口带上，多行同时通知滚动条刷新。
+  排版按“文本版本 + 光标 + 宽度 + 字体 / 行距”缓存（`TextGeometry.layout_cache`），
+  光标闪烁 / 悬停只重画不重新整形。
+  `read_only` / `deselect_on_blur` / `numeric_mode`（不支持输入法）保持原语义；
+  `passkey` 仍显示 `*`，但 `cloud-ui-text` 的密码类型只接受 ASCII 字母 / 数字 / 半角标点并关闭输入法
+  （旧宿主是“任意文本 + 显示掩码”）；普通文本用 `RichText`，接受任意 Unicode（含 emoji / 符号）。
+  `font_name` / `font_size` 生效；`font_flag`（加粗 / 斜体 / 下划线 / 删除线）渲染器暂不支持。
+  事件契约不变：`WM_TEXT_CHANGED` / `WM_TEXT_KEY` / `WM_TEXT_FOCUS` / `WM_TEXT_SCROLL` /
+  `WM_TEXT_WHEEL` / `WM_TEXT_TRIPLE_CLICK` 由脚本窗转成 Lua 事件；同一文本的重复通知用 `last_text` 去重。
+  宿主也响应 `WM_GETTEXT` / `WM_GETTEXTLENGTH`，外部工具 / 自动化仍能读到当前文本。
+  多行 `text_box` 的滚动范围由宿主 `scroll_info()` 给出（`max` = 内容总高度 / 宽度，`page` = 视口），
+  `scroll_state` 减 `page` 后写回 `Element::TextBox.h_scroll` / `v_scroll`；拖动 / 点轨道 / 滚轮动画
+  通过 `set_scroll(x, y)` 回写宿主。内部滚动条不进 `regions`。
+  TSF：`text_tsf` 的 `ITextStoreACP` 把文本 / 选区 / 光标矩形桥给输入法；微软拼音走 IMM32
+  （`WM_IME_COMPOSITION` + `ImmSetCompositionWindow`），数字模式不建输入法上下文。
 - **JSON 布局文件**（`cloudime-script/src/layout_file.rs`，2026-10-18）：`win:load_layout(path)` 与
   `create{ layout = path }` 读 JSON 后**先转成 Lua 内容表**，再交给 `window.rs::parse_document`；
   不复制元素解析逻辑，JSON 与 Lua 的字段 / 缺省值因此始终一致。支持顶层 `width` / `height` /
@@ -2171,7 +2115,7 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
   被销毁、它那一组销毁前按「生命周期末」自动归还焦点；克隆则原件与它那一组**一点不动**。
   **模态资产禁止克隆 / 窃取**：来源侧 `Assets::ensure_cloneable` 先查模态，命中直接 panic（不是返回失败），
   之后才看 `Asset::as_clonable`；`clone_asset` 原件不动，`steal_asset` 克隆成功后才 `retire_named` 原件。
-- **渲染**（`docs/design/windows.md` §6）：元素各是一条 trait（`cloudime-render`）—— `elements` 里六条
+- **渲染**（`docs/design/windows.md` §6）：元素各是一条 trait（`cloud-ui-render`）—— `elements` 里六条
   （`TextElement` / `SvgElement` / `ImageElement` / `LineElement` / `RectElement` / `PathElement`），实现是
   `Render`（离屏位图 + 共享字形管线，`measure` 也走它）。（曾经还有一份 GDI + GDI+ 的 `Paint`，2026-10-17 试完删了；
   那版在 git 历史里。）
@@ -2184,18 +2128,18 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
   一次 10.4ms、占整帧九成，缓存后 11.3ms → 0.74ms。② **量宽缓存** —— `TextPainter::measure` 把
   (文字, 字族, 字号, 行高, 斜体) → 宽度存进 `HashMap`（512 条封顶），布局阶段同一段字一次出帧会被量两三遍，
   命中后 `measure_frame` 35µs → 1.2µs，整帧内容再省 ~20%。
-  **两处热路径**：③ **贴图前换通道**（`cloud_ui::layered::swap_rb`）—— RGBA → BGRA 只是每组 4 字节换 R / B，
+  **两处热路径**：③ **贴图前换通道**（`cloudime_ui::layered::swap_rb`）—— RGBA → BGRA 只是每组 4 字节换 R / B，
   改成字节切片 + **SSSE3**（16 字节一组 shuffle，没有就标量），640×600@200% 那块 1.46MB 从 0.46ms 降到 0.06ms；
   ④ **字形合成**（`Canvas::blend_mask`）—— 按覆盖率把颜色预乘成 256 项表（每像素少 4 次乘法）、矩形先裁到画布内、
   再按行切片（不再每像素判边界）；9 行候选整帧 551µs → 501µs。
   窗口里只准经这些 trait 画。自绘的几个窗口**一律用渲染** —— 渲染器把一整帧出成预乘 RGBA 位图
-  （就是那块**内存区域**）→ `cloud_ui::layered::present` 换通道 → `UpdateLayeredWindow(ULW_ALPHA)` **整块一次**贴上。
+  （就是那块**内存区域**）→ `cloudime_ui::layered::present` 换通道 → `UpdateLayeredWindow(ULW_ALPHA)` **整块一次**贴上。
   窗口过程**不处理 `WM_PAINT`**、窗口类**不设 `hbrBackground`**、不调 `InvalidateRect`，所以没有「刷新把画布
   擦掉」的时机：贴上去的那一帧一直在，要变只能**再贴一帧**（重新出图）或**销毁窗口**。**能画的元素**：`text`（字形管线）/ `svg`（`svg.rs`：usvg + resvg 光栅化）/ `img`
   （`image.rs`：PNG 从文件或文件句柄读 + 解码 + 按目标矩形双线性缩放）/ `line`（细矩形或细长填充路径）/
   `rect`（含圆角矩形与圆：`fill_round_rect`，圆 = 半径取半边长）/ `path`（`fill_path`，tiny-skia 的路径）。
 
-**辅助窗口**（资产模型在 `crates/cloud-ui/src/auxiliary/`，候选窗口的键位映射参考在
+**辅助窗口**（资产模型在 `crates/cloudime-ui/src/auxiliary/`，候选窗口的键位映射参考在
 `apps/windows/server/src/ui/key_map/`）：眼下只一件资产 —— **键位映射参考**（`key_map/`，`KeyMapWindow`）：
 用**辅助窗口模板**搭的实窗（分层面板：阴影 / 圆角 / 内容一张位图），
 把当前方案的键位映射画成一张**键盘**给新手对着敲
@@ -2497,7 +2441,7 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 - 数据：`data/generated/ids.qj`，查找顺序是 `--data` > exe 同目录 `data/generated/ids.qj` > 当前目录；
   找不到或打不开时整窗显示错误页（带生成命令），不 panic。
 - 渲染：不用 `View` 拼布局（递归槽位表达不了），直接建 `Document`；
-  只把 `cloud_ui::view::text_edit::build`、`cloudime_render::build_text_list` 与主题样式拿出来复用。
+  只把 `cloudime_ui::view::text_edit::build`、`cloud_ui_render::build_text_list` 与主题样式拿出来复用。
 - 字体：`RenderSettings.candidate_font` / `pinyin_font` 指定「Microsoft YaHei UI」——系统 UI 字体的
   GDI 字体链接不覆盖 IDS 运算符（U+2FF0..），不指定会画成空心框；扩展区部件缺字仍可能显示占位
   （设计上的降级：结果行仍可双击复制）。
@@ -2513,14 +2457,14 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 - 交互：结构按钮（`op:<IdsOp::ALL 下标>`）拆当前槽；部件输入框（宿主名 `ids.input`）+ 填入 / ？ / 退格 / 清空；
   查询或回车把 `to_ids()` 交给 `IdsDatabase`（含 `？` 走通配，最多 200 条）；结果双击写剪贴板。
 - 复用：结果列表复用 `build_text_list`，自己补 `ids.results#<原下标>` 行区域与滚动条 `ScrollTarget`
-  （`apps/windows/ids/src/results.rs`，与 `cloud_ui::view::text_list` 同一套几何）。
+  （`apps/windows/ids/src/results.rs`，与 `cloudime_ui::view::text_list` 同一套几何）。
 - 实测：`⿰木？` 返回 2484 条、列表可滚；双击第一行复制到 `U+3B41`；输入框粘贴中文正常。
 - 窗口壳：`Decorations::None` + `caption_height: 36`，`app/chrome.rs` 画标题、最小化 / 关闭（没有最大化），
   尺寸与配色对齐 `cloud-ui-demo` 的浅色 / 深色标题栏（38×28、圆角 6、图标 12、关闭悬停红底）；
   窗口拖动与双击最大化由窗口壳负责，背景圆角随最大化在 12 / 0 之间切换。
 - 配色：`theme.rs` 读 `%APPDATA%\CloudIME\config.toml` 的 `[theme] curr_theme`，
   在用户 / 随包 `Themes\` 里找 JSON，把候选窗口的背景 / 正文 / 页码 / `extra` 映射成
-  `cloud_ui::Theme`；找不到就用内置深色。打开时默认 `Composer::with_structure(⿰)`，两个空槽。
+  `cloudime_ui::Theme`；找不到就用内置深色。打开时默认 `Composer::with_structure(⿰)`，两个空槽。
 - 交互：结构按钮显示 `⿰ 左右结构` 这类中文名（发送的仍是 `op:<下标>`）；部件输入框只保留一个汉字，
   `TextChanged` 时直接写入当前槽并跳槽，不再需要「填入」按钮；点画布任意槽会通过
   `Context::focus_text("ids.input")` 把焦点交回输入框，同时把该槽的内容同步进输入框：
@@ -2583,7 +2527,7 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
   输入变化与样式点击都重算结果，`复制结果` 写剪贴板。
   样式按钮的样例是 `convert("Abc", style)`（大写 A + 小写 b、c，与旧版 `Tag` 里的三个码位一致）：
   大写 / 小写共用一个字形的样式显示成 ⒜⒝⒞ / 🅐🅑🅒 这样，有区分的显示成 Ⓐⓑⓒ / 𝐀𝐛𝐜。
-  结果用**自绘 label**（`fit_text` 放不下时截断加「…」）而不是 RichEdit：RichEdit 只认配置的那一个
+  结果用**自绘 label**（`fit_text` 放不下时截断加「…」）而不是旧的 RichEdit 编辑框：它只认配置的那一个
   字族，选「ᴀʙᴄ」小号大写字母时整行变方块；自绘走 cosmic-text 的逐字回退，和样式按钮同一套字体。
   结果只读，复制走按钮（不做选中 / 手动复制）。
 - 字体：`candidate_font` 用「Segoe UI Symbol」——符号在它是单色字形，落到 Segoe UI Emoji 会变成
@@ -2604,3 +2548,11 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 拖入 `.yaml` / `.tsv` / `.dat` 文件后调用**同目录的 `cwt.exe`** 转换、随后自行退出。成品是预编译的，构建时只拷不编
 （见根 `build-installer.ps1` 与 `installer/cloudime.iss`），装进 `{app}\tools\`；安装包的 `tools.list` 登记的就是
 `cwt-gui.exe`，因此**必须与 `cwt.exe` 同目录**。
+
+## crates/cloud-ui / cloud-ui-render / cloud-ui-text（新 CloudUI 同步）
+
+- 这三个 crate 从 `D:\Programming\RUST\CloudUI` 整层同步；`crates/cloud-ui-core` / `cloud-ui-types` 也按上游更新。
+- 旧 IME UI 栈在 `crates/cloudime-ui`（原 `crates/cloud-ui`），承载 `script_window` / 独立窗口 / 自绘文本宿主等输入法差异；渲染器已统一到 `crates/cloud-ui-render`。
+- 自绘文本宿主（`cloudime-ui` 的 `text_edit::SelfDrawnTextHost`）没有字重 / 斜体 / 下划线 / 删除线；Lua `font_flag` 暂时不生效。
+- 同步 `crates/cloud-ui` 时，图片测试 fixture 在本仓库放在 `crates/cloud-ui/tests/fixtures/cloud-ui-demo-256.png`，测试路径已改；不要改回 `apps/cloud-ui-demo/resources/`。
+- 新 `cloud-ui` 的 `Cargo.toml` 额外依赖 `cloud-ui-render` / `cloud-ui-text`；根 `Cargo.toml` 已加入 `heic-decoder` / `qcms` / `unicode-segmentation`。

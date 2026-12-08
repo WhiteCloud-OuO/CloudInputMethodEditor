@@ -1,21 +1,17 @@
 //! **辅助窗口模板**（`auxiliary_window_template`）：给「辅助窗口」（独立窗口的**资产**，
 //! 见 [`super::auxiliary`]）共用的那块壳子 —— 一块自绘的**分层面板**。
 //!
-//! 画的是**一块面板**：主题背景色 + 圆角 + 阴影，圆角与候选窗口同源（都是 `theme.corner_radius`）。
-//! 走**渲染**（`docs/design/windows.md` §6）：云朵渲染器把整块（阴影 + 圆角 + 内容）出成预乘 RGBA 位图，
+//! 画的是**一块面板**：主题背景色 + 圆角 + 阴影。
+//! 走**渲染**（`docs/design/windows.md` §6）：渲染器把整块（阴影 + 圆角 + 内容）出成预乘 RGBA 位图，
 //! `UpdateLayeredWindow` 一次贴上 —— 贴上去之后窗口刷新不会把它擦掉。
 //!
-//! //! 三个属性：**宽 / 高 / 间隙**（[`AuxiliaryWindowSpec`]，物理像素）。没设过就按内容与宿主的形状来：
+//! 三个属性：**宽 / 高 / 间隙**（[`AuxiliaryWindowSpec`]，物理像素）。没设过就按内容与宿主的形状来：
 //!
-//! - **有内容**（眼下只有「键位映射参考」）：格子边长按**目标高度**反推 —— 竖排用宿主（候选窗口）
-//!   **现在的高度**（两个窗口一样高；候选窗底下多一行译文 / 多一页页码时它也跟着高），
-//!   横排宿主又扁又宽、按不了，直接按「候选窗口装 9 个候选项」那档；两种排布都再夹一道
-//!   `MIN_KEY_MAP_HEIGHT`（**316 物理像素**）—— 谁都不比它矮，格子里的字才撑得住；
-//! - **没内容**（版面还没生成）：竖排高度对齐「候选窗口装 9 个候选项」的高度，宽度取它的 **√2 倍**（向下取整）；
-//!   横排宽度对齐「候选窗口装 6 个候选项（每个两个字）」的宽度，高度取它的 **√5 倍**（向下取整）；
+//! - **有内容**：`Document` 自带尺寸，面板跟着内容走；
+//! - **没内容**（版面还没生成）：按渲染器给出的参考尺寸算一块空面板，竖排 / 横排各有缺省；
 //! - 间隙固定 16 逻辑像素（按 DPI 折成物理像素）。
 //!
-//! 摆位（[`AuxiliaryWindowTemplate::show`] 给宿主的内容区矩形与排布方向）：按**候选窗口矩形中心点**
+//! 摆位（[`AuxiliaryWindowTemplate::show`] 给宿主的内容区矩形与排布方向）：按**宿主矩形中心点**
 //! 所在的半屏往另一边摆 —— 竖排时中心在屏幕右半边就贴**左侧**（否则贴右侧），横排时中心在下半边就贴
 //! **上方**（否则贴下方）；最后整体夹进所在显示器的工作区。
 //!
@@ -49,21 +45,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, Result, w};
 
+use cloud_ui_render::{Color, ControlName, Layout, StaticTextContent};
 use cloud_ui_types::LayoutMode;
-#[cfg(feature = "ime")]
-use cloudime_platform::input_schemes;
-use cloudime_render::{Color, ControlName, Layout, StaticTextContent};
-#[cfg(feature = "ime")]
-use cloudime_render::{key_map_cell_for_layout, key_map_size};
 
-#[cfg(feature = "ime")]
 use crate::WindowMask;
-#[cfg(feature = "ime")]
 use crate::auxiliary::Bridge;
 use crate::layered;
 use crate::monitor;
 use crate::painter::{Painter, SharedPainter};
-use crate::text_edit::TextHostWindow;
 use crate::window::{module_handle, mouse_transparent, set_mouse_transparent};
 use crate::window_class::WindowClass;
 
@@ -86,11 +75,7 @@ const VERTICAL_ROWS: usize = 9;
 /// 横排的默认宽度按「候选窗口装 6 个候选项」量（每个候选假定两个字）。
 const HORIZONTAL_ROWS: usize = 6;
 
-/// u 模式符号窗口的格子边长（逻辑点）：四排 × 12 列，固定大小，不跟候选窗同高。
-#[cfg(feature = "ime")]
-const SYMBOL_CELL: f32 = 52.0;
-
-/// 辅助窗口模板的种类：普通辅助窗口（JSON / 调用方内容）还是 Cloud UI 内置对话框。
+/// 辅助窗口模板的种类：普通辅助窗口（JSON / 调用方内容）还是内置对话框。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AssetKind {
     /// 普通辅助窗口（缺省）。
@@ -126,12 +111,8 @@ enum Content {
     /// 空面板：主题背景 + 圆角 + 阴影，尺寸按宿主形状 / 用户设的属性算。
     Empty,
 
-    /// 键位映射参考 / u 模式符号窗口：格子边长按目标高度反推；`Some` 是固定的逻辑点边长。
-    #[cfg(feature = "ime")]
-    KeyMap(input_schemes::KeyMapLayout, Option<f32>),
-
     /// 脚本给的一份内容（`cloudime.window.create_auxiliary` + `set_content`）。
-    Document(cloudime_render::Document),
+    Document(cloud_ui_render::Document),
 }
 
 /// 面板摆在宿主旁边还是居中盖在宿主上。
@@ -189,15 +170,12 @@ pub struct AuxiliaryWindowTemplate {
     kind: AssetKind,
 
     /// 对话框要求所有者开的蒙版；`None` = 不碰所有者蒙版。
-    #[cfg(feature = "ime")]
     mask: Option<WindowMask>,
 
     /// 是否已经替所有者切到 `mask`（销毁 / detach 时恢复 `previous_mask`）。
-    #[cfg(feature = "ime")]
     mask_applied: Cell<bool>,
 
     /// 应用蒙版之前所有者原来的蒙版。
-    #[cfg(feature = "ime")]
     previous_mask: Cell<Option<WindowMask>>,
 
     /// 这会儿是不是**模态**（所有者经 [`super::auxiliary::Assets::set_modal`] 设的）。
@@ -225,10 +203,10 @@ pub struct AuxiliaryWindowTemplate {
     events: RefCell<Option<PanelEvents>>,
 
     /// 最近一帧每个元素的命中区域（内容区坐标，点）：脚本辅助窗口的鼠标事件用。
-    hits: RefCell<Vec<Option<cloudime_render::HitShape>>>,
+    hits: RefCell<Vec<Option<cloud_ui_render::HitShape>>>,
 
     /// 脚本内容里声明的区域（点击 / 拖拽范围）。
-    regions: RefCell<Vec<cloudime_render::Region>>,
+    regions: RefCell<Vec<cloud_ui_render::Region>>,
 
     /// 脚本内容里的控件名（布局文件）：事件里给 `control`。
     control_names: RefCell<Vec<ControlName>>,
@@ -269,9 +247,6 @@ pub struct AuxiliaryWindowTemplate {
 
     /// 这一按是否已经真的拖动过：拖动过的左键抬起不再当点击。
     dragged: Cell<bool>,
-
-    /// dialog 拖拽时跟着所有者一起挪的 RichEdit 宿主（所有者名下的 + 对话框自己的）。
-    follow_hosts: RefCell<Vec<Rc<TextHostWindow>>>,
 
     /// dialog 拖拽时跟着所有者一起挪的其它顶层窗口（例如蒙版）。
     follow_windows: RefCell<Vec<HWND>>,
@@ -331,11 +306,8 @@ impl AuxiliaryWindowTemplate {
         Ok(Self {
             hwnd,
             kind: AssetKind::Auxiliary,
-            #[cfg(feature = "ime")]
             mask: None,
-            #[cfg(feature = "ime")]
             mask_applied: Cell::new(false),
-            #[cfg(feature = "ime")]
             previous_mask: Cell::new(None),
             modal: Cell::new(false),
             focusable: able_to_get_focus,
@@ -360,7 +332,6 @@ impl AuxiliaryWindowTemplate {
             owner,
             drag: Cell::new(None),
             dragged: Cell::new(false),
-            follow_hosts: RefCell::new(Vec::new()),
             follow_windows: RefCell::new(Vec::new()),
         })
     }
@@ -371,12 +342,9 @@ impl AuxiliaryWindowTemplate {
         let mut template = Self::new(painter, true, Some(owner))?;
         template.kind = AssetKind::Dialog;
         template.set_top_most(true);
-        #[cfg(feature = "ime")]
         if options.mask {
             template.mask = Some(WindowMask::dim(0.35));
         }
-        #[cfg(not(feature = "ime"))]
-        let _ = options.mask;
         Ok(template)
     }
 
@@ -386,7 +354,6 @@ impl AuxiliaryWindowTemplate {
     }
 
     /// 对话框要求开蒙版时，第一次 `sync` 记下所有者原来的蒙版并切过去。
-    #[cfg(feature = "ime")]
     pub fn apply_mask(&self, owner: &dyn Bridge) {
         let Some(mask) = self.mask else {
             return;
@@ -399,7 +366,6 @@ impl AuxiliaryWindowTemplate {
     }
 
     /// 对话框销毁前恢复所有者原来的蒙版。
-    #[cfg(feature = "ime")]
     pub fn restore_mask(&self, owner: &dyn Bridge) {
         if self.mask_applied.replace(false) {
             owner.set_mask(self.previous_mask.get());
@@ -452,7 +418,7 @@ impl AuxiliaryWindowTemplate {
 
     /// 设置 / 取消**模态**（由所有者经 [`super::auxiliary::Assets::set_modal`] 调）。
     ///
-    /// 打开时把这件资产重新提到最前 —— 所有者可能刚抬过自己的 RichEdit 宿主或别的资产；
+    /// 打开时把这件资产重新提到最前 —— 所有者可能刚抬过别的资产；
     /// 辅助窗口本身是宿主的 owned window（见 [`Self::new`]），所以**始终排在所有者上层**。
     /// 关掉时只改状态，不改变 z-order 关系（辅助窗口本来就该在所有者上面）。
     pub fn set_modal(&self, modal: bool) {
@@ -484,26 +450,26 @@ impl AuxiliaryWindowTemplate {
         }
     }
 
-    /// 换面板里要画的键位映射参考版面（当前方案变了一整份重送）；空版面就是一块空面板。
-    #[cfg(feature = "ime")]
-    pub fn set_key_map(&self, layout: input_schemes::KeyMapLayout) {
-        *self.content.borrow_mut() = Content::KeyMap(layout, None);
-        // 版面变了：下次 `show` 一定重画
-        self.revision.set(self.revision.get() + 1);
-    }
-
-    /// u 模式符号窗口：四排方形格子，边长固定（逻辑点），不与候选窗同高。
-    #[cfg(feature = "ime")]
-    pub fn set_symbol_key_map(&self, layout: input_schemes::KeyMapLayout) {
-        *self.content.borrow_mut() = Content::KeyMap(layout, Some(SYMBOL_CELL));
-        self.revision.set(self.revision.get() + 1);
-    }
-
     /// 换面板里要画的脚本内容（`cloudime.window.create_auxiliary` + `set_content`）。
-    pub fn set_document(&self, document: cloudime_render::Document) {
+    pub fn set_document(&self, document: cloud_ui_render::Document) {
         *self.control_names.borrow_mut() = document.control_names.clone();
         *self.content.borrow_mut() = Content::Document(document);
         self.revision.set(self.revision.get() + 1);
+    }
+
+    /// 整块替换一个 `text_list`；选中项由调用方算好，滚动偏移保留并夹到新范围。
+    pub fn set_text_list(&self, name: &str, list: cloud_ui_render::ListBox) -> bool {
+        let mut content = self.content.borrow_mut();
+        let Content::Document(document) = &mut *content else {
+            tracing::warn!("辅助窗口：只有文档内容才能替换文本列表");
+            return false;
+        };
+        if !crate::text_list::replace(document, name, list) {
+            tracing::warn!(control = name, "辅助窗口：text_list 名字不匹配");
+            return false;
+        }
+        self.revision.set(self.revision.get() + 1);
+        true
     }
 
     /// 更新静态 `label` / `text_block` 的文字；只影响内容，不重建窗口。
@@ -515,21 +481,6 @@ impl AuxiliaryWindowTemplate {
         };
         if !document.update_static_content(name, content) {
             tracing::warn!(control = name, "辅助窗口：名字或内容类型不匹配");
-            return false;
-        }
-        self.revision.set(self.revision.get() + 1);
-        true
-    }
-
-    /// 整块替换一个 `text_list`；选中按行文本保留、滚动偏移保留。
-    pub fn set_text_list(&self, name: &str, list: cloudime_render::ListBox) -> bool {
-        let mut content = self.content.borrow_mut();
-        let Content::Document(document) = &mut *content else {
-            tracing::warn!("辅助窗口：只有脚本内容才能替换文本列表");
-            return false;
-        };
-        if !crate::text_list::replace(document, name, list) {
-            tracing::warn!(control = name, "辅助窗口：text_list 名字不匹配");
             return false;
         }
         self.revision.set(self.revision.get() + 1);
@@ -552,7 +503,7 @@ impl AuxiliaryWindowTemplate {
     }
 
     /// 动态改一个区域的命中范围（合并 / 剪除）：只影响鼠标命中，不重画。
-    pub fn edit_region(&self, name: &str, shape: cloudime_render::HitShape, combine: bool) {
+    pub fn edit_region(&self, name: &str, shape: cloud_ui_render::HitShape, combine: bool) {
         let mut content = self.content.borrow_mut();
         let Content::Document(document) = &mut *content else {
             tracing::warn!("窗口模板：只有脚本内容才有区域");
@@ -614,15 +565,9 @@ impl AuxiliaryWindowTemplate {
         (x, y, element, region)
     }
 
-    /// 指定 dialog 拖拽时要跟着所有者一起挪的窗口：RichEdit 宿主与其它顶层窗口（蒙版）。
-    pub(crate) fn set_owner_followers(&self, hosts: Vec<Rc<TextHostWindow>>, windows: Vec<HWND>) {
-        *self.follow_hosts.borrow_mut() = hosts;
+    /// 指定 dialog 拖拽时要跟着所有者一起挪的其它顶层窗口（例如蒙版）。
+    pub(crate) fn set_owner_followers(&self, windows: Vec<HWND>) {
         *self.follow_windows.borrow_mut() = windows;
-    }
-
-    /// 让一个额外顶层窗口跟着 dialog 平移（文本输入对话框自己的编辑框宿主）。
-    pub(crate) fn follow_edit_host(&self, host: Rc<TextHostWindow>) {
-        self.follow_hosts.borrow_mut().push(host);
     }
 
     /// dialog 拖拽：按下时记起点；按在按钮 / 区域上留给点击，不拖窗口。
@@ -673,10 +618,7 @@ impl AuxiliaryWindowTemplate {
         let before = window_origin(self.hwnd);
         move_window(self.hwnd, target.0, target.1);
         let (step_x, step_y) = (target.0 - before.0, target.1 - before.1);
-        // RichEdit 宿主 / 蒙版都是独立顶层窗口，不会跟着 dialog 或所有者移动。
-        for host in self.follow_hosts.borrow().iter() {
-            host.move_by(step_x, step_y);
-        }
+        // 蒙版等独立顶层窗口不会跟着 dialog 或所有者移动。
         for hwnd in self.follow_windows.borrow().iter() {
             let (x, y) = window_origin(*hwnd);
             move_window(*hwnd, x + step_x, y + step_y);
@@ -798,9 +740,7 @@ impl AuxiliaryWindowTemplate {
             .max(1);
         self.dpi.set(dpi);
         let spec = self.spec.get();
-        #[cfg(feature = "ime")]
-        let target = key_map_target(candidate, layout, dpi);
-        // 出图：键位映射参考 / 脚本内容 / 空面板，三选一
+        // 出图：脚本内容 / 空面板，二选一
         let (rendered, hits, regions, generation) = {
             let content = self.content.borrow();
             let mut painter = self.painter.borrow_mut();
@@ -811,36 +751,6 @@ impl AuxiliaryWindowTemplate {
             };
             let generation = painter.generation();
             match &*content {
-                #[cfg(feature = "ime")]
-                Content::KeyMap(layout_map, fixed_cell) if !layout_map.rows.is_empty() => {
-                    let render_layout = to_render_layout(layout_map);
-                    let nine_rows = painter.key_map_height_nine(dpi);
-                    let mut cell = fixed_cell.unwrap_or_else(|| {
-                        key_map_cell_for_layout(
-                            &render_layout,
-                            key_map_height(target, nine_rows, dpi),
-                        )
-                    });
-                    // 符号窗口至少和键位映射参考一样高（316 物理像素）；固定格子不够高时放大。
-                    if fixed_cell.is_some() {
-                        let scale = dpi.max(96) as f32 / 96.0;
-                        let min_height = MIN_KEY_MAP_HEIGHT / scale;
-                        for _ in 0..3 {
-                            let height = key_map_size(&render_layout, cell).1;
-                            if height >= min_height {
-                                break;
-                            }
-                            let rows = render_layout.rows.len().max(1) as f32;
-                            cell += (min_height - height) / rows;
-                        }
-                    }
-                    (
-                        painter.render_key_map(&render_layout, cell, dpi),
-                        Vec::new(),
-                        Vec::new(),
-                        generation,
-                    )
-                }
                 Content::Document(document) => {
                     let rendered = painter.render_document(
                         document,
@@ -897,7 +807,6 @@ impl AuxiliaryWindowTemplate {
         }
         // 位图四周还有阴影留白，摆的是内容左上角，贴图位置要把留白减掉。
         let margin = rendered.content_x as i32;
-        let present_started = std::time::Instant::now();
         if let Err(error) =
             layered::present(self.hwnd, &rendered.pixmap, (x - margin, y - margin), 255)
         {
@@ -905,23 +814,15 @@ impl AuxiliaryWindowTemplate {
             self.hide();
             return;
         }
-        let present_us = present_started.elapsed().as_micros();
         *self.hits.borrow_mut() = hits;
         *self.regions.borrow_mut() = regions;
         self.scale.set(rendered.scale.max(0.01));
         self.margin.set(margin);
-        let show_started = std::time::Instant::now();
         let _ = unsafe { ShowWindow(self.hwnd, SW_SHOWNA) };
         if self.modal.get() {
             // 显示动作可能把它压到刚建 / 刚抬起的宿主窗下面：模态窗口必须回到最前
             self.raise_above_owner();
         }
-        tracing::debug!(
-            target: "cloudime_timing",
-            present_us = present_us as u64,
-            show_us = show_started.elapsed().as_micros() as u64,
-            "窗口模板贴出"
-        );
         self.painted.set(Some(signature));
         // 从「没显示」到「显示」记一条：排查「按了键没看见」时看它就知道摆到哪去了。
         if self.placed.get().is_none() {
@@ -978,65 +879,6 @@ impl Drop for AuxiliaryWindowTemplate {
             map.borrow_mut().remove(&(self.hwnd.0 as isize));
         });
         let _ = unsafe { DestroyWindow(self.hwnd) };
-    }
-}
-
-/// 「键位映射参考」画多高（**点**）：竖排取**宿主（候选窗口）现在的内容高度** —— 两个窗口一样高，
-/// 候选窗底下多一行译文 / 多一页页码时它也就跟着高（那两行的有无要看译文与页数，量不出来）。
-/// 横排宿主又扁又宽、按不了，返回 `None`（调用方按「装 9 个候选项」量一个缺省高度）；
-/// 宿主没显示（高度不是正的）也返回 `None`。
-#[cfg(feature = "ime")]
-fn key_map_target(host: RECT, layout: LayoutMode, dpi: u32) -> Option<f32> {
-    match layout {
-        LayoutMode::Horizontal => None,
-        LayoutMode::Vertical => {
-            let points = (host.bottom - host.top) as f32 / (dpi.max(1) as f32 / 96.0);
-            (points > 0.0).then_some(points)
-        }
-    }
-}
-
-/// 「键位映射参考」窗口的**最低高度**（**物理像素**）：无论竖排还是横排都不比它矮。
-///
-/// 别按逻辑像素理解 —— 这是「看得清」那条线（格子边长由这个高度反推，太矮了格子里那些字号撑不住）。
-#[cfg(feature = "ime")]
-const MIN_KEY_MAP_HEIGHT: f32 = 316.0;
-
-/// 「键位映射参考」窗口画多高（**点**）：**竖排**跟宿主（候选窗口）现在的高度一样高，
-/// 候选窗底下多一行译文 / 多一页页码时它也跟着高（那两行的有无要看译文与页数，量不出来）；
-/// **横排**宿主又扁又宽、按不了，用「装 9 个候选项」那档（`nine_rows`）。
-/// 两种排布都再夹一道 [`MIN_KEY_MAP_HEIGHT`]（物理像素折成点）—— 谁都不比它矮。
-#[cfg(feature = "ime")]
-fn key_map_height(host: Option<f32>, nine_rows: f32, dpi: u32) -> f32 {
-    let floor = MIN_KEY_MAP_HEIGHT / (dpi.max(1) as f32 / 96.0);
-    host.unwrap_or(nine_rows).max(nine_rows).max(floor)
-}
-
-/// 平台那边的版面（Server 按当前方案准备）→ 渲染器要的版面（画什么）。
-///
-/// 两侧的 `KeyMapLayout` / `KeyCap` 各有一份：平台那份是「方案里有什么」，渲染器那份是「画什么」，
-/// 渲染器不依赖平台（那是另一层的类型），转换就落在这里。
-#[cfg(feature = "ime")]
-fn to_render_layout(layout: &input_schemes::KeyMapLayout) -> cloudime_render::KeyMapLayout {
-    let cap = |cap: &input_schemes::KeyCap| cloudime_render::KeyCap {
-        key: cap.key.clone(),
-        initial: cap.initial.clone(),
-        mapping: cap.mapping.clone(),
-        shifted: cap.shifted.clone(),
-    };
-    cloudime_render::KeyMapLayout {
-        rows: layout
-            .rows
-            .iter()
-            .map(|row| row.iter().map(cap).collect())
-            .collect(),
-        zero_initials: layout.zero_initials.iter().map(cap).collect(),
-        footer: layout.footer.clone(),
-        symbol: layout.symbol,
-        fallback_family: layout.fallback_family.clone(),
-        fallback_first: layout.fallback_first,
-        roots: layout.roots,
-        roots_pua: layout.roots_pua,
     }
 }
 
@@ -1254,8 +1096,6 @@ fn with_template(hwnd: HWND, act: impl FnOnce(&AuxiliaryWindowTemplate)) {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "ime")]
-    use super::{MIN_KEY_MAP_HEIGHT, key_map_height, key_map_target};
     use super::{center_in, place_in};
     use cloud_ui_types::LayoutMode;
     use windows::Win32::Foundation::RECT;
@@ -1276,41 +1116,6 @@ mod tests {
         assert_eq!(center_in(work, owner, (200, 100)), (200, 150));
         // 靠近屏幕边缘时夹回工作区
         assert_eq!(center_in(work, rect(0, 0, 100, 100), (300, 200)), (0, 0));
-    }
-
-    /// 「键位映射参考」的目标高度：竖排就是宿主现在的（内容）高度，按 DPI 折回点；横排不按宿主，
-    /// 宿主没显示（高度不是正的）也交给缺省。
-    #[cfg(feature = "ime")]
-    #[test]
-    fn the_key_map_target_follows_the_host_height_only_when_vertical() {
-        let host = rect(0, 0, 812, 302);
-        assert_eq!(key_map_target(host, LayoutMode::Vertical, 96), Some(302.0));
-        let scaled = key_map_target(host, LayoutMode::Vertical, 144).expect("竖排有目标");
-        assert!((scaled - 302.0 / 1.5).abs() < 0.01, "{scaled}");
-        assert_eq!(key_map_target(host, LayoutMode::Horizontal, 96), None);
-        assert_eq!(
-            key_map_target(rect(0, 0, 812, 0), LayoutMode::Vertical, 96),
-            None,
-            "宿主没显示（高度 0）→ 用「装 9 个候选项」的缺省"
-        );
-    }
-
-    /// 高度：竖排跟宿主、横排用「装 9 个候选项」那档，但两种排布都不低于 [`MIN_KEY_MAP_HEIGHT`]
-    /// （物理像素折成点）—— 候选很少、或者屏幕缩放 150% 时都按这条线来。
-    #[cfg(feature = "ime")]
-    #[test]
-    fn the_key_map_window_never_goes_below_the_minimum_height() {
-        let nine = 313.0_f32; // 「装 9 个候选项」量出来的高度（96 dpi、16pt 候选）
-        // 宿主比那档高 → 跟宿主
-        assert_eq!(key_map_height(Some(469.0), nine, 96), 469.0);
-        // 宿主比那档矮（1 行 = 69px）、或者横排（没有宿主）→ 停在最低高度
-        assert_eq!(key_map_height(Some(69.0), nine, 96), MIN_KEY_MAP_HEIGHT);
-        assert_eq!(key_map_height(None, nine, 96), MIN_KEY_MAP_HEIGHT);
-        // 150% 缩放：最低高度按物理像素算，折成点就是 316 / 1.5；「装 9 个候选项」那档在 144 dpi
-        // 是 469 点（比这条线高），所以只有目标比它矮时才看得出下限
-        assert!((key_map_height(None, 100.0, 144) - MIN_KEY_MAP_HEIGHT / 1.5).abs() < 0.01);
-        assert_eq!(key_map_height(None, 469.0, 144), 469.0);
-        assert_eq!(key_map_height(Some(500.0), 469.0, 144), 500.0);
     }
 
     /// 竖排：候选窗中心在屏幕**左半边**贴右侧、在**右半边**贴左侧 —— 总往屏幕里侧靠。

@@ -20,13 +20,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostQuitMessage, TranslateMessage, WM_APP,
 };
 
-use cloudime_render::Document;
+use cloud_ui_render::Document;
 
 use crate::auxiliary_window_template::{
     AuxiliaryWindowTemplate, DialogOptions, PanelAction, PanelEvent,
 };
 use crate::current::CurrentWindow;
-use crate::text_edit::TextHostWindow;
 use crate::view::Theme;
 
 /// 按钮点击后叫醒嵌套消息循环的自定义消息。
@@ -34,6 +33,19 @@ const WAKE: u32 = WM_APP + 0x62;
 
 /// 对话框里的非按钮事件处理器（行点击 / 滚轮）。
 type RegionEvents = Box<dyn FnMut(&PanelEvent, &DialogHandle)>;
+
+/// 对话框内控件对一条消息的处理结果。
+pub(super) enum FilterAction {
+    /// 不是控件的事，继续派发。
+    Pass,
+    /// 已被控件消化，不再派发。
+    Consumed,
+    /// 结束对话框并返回这个结果。
+    Finish(i32),
+}
+
+/// 对话框内的自绘控件：拦消息、消费消息、或直接结束对话框。
+type MessageFilter = Box<dyn FnMut(&MSG) -> FilterAction>;
 
 /// 对话框内容的更新入口：换文档后重新渲染并贴图。
 ///
@@ -71,17 +83,9 @@ impl DialogHandle {
     }
 }
 
-/// 按当前独立窗口最近一帧的背景色选深 / 浅主题。
+/// 对话框统一使用浅色主题。
 pub(super) fn theme() -> Theme {
-    crate::current::background().map_or_else(Theme::dark, |color| {
-        let luma =
-            0.299 * f32::from(color.r) + 0.587 * f32::from(color.g) + 0.114 * f32::from(color.b);
-        if luma > 128.0 {
-            Theme::light()
-        } else {
-            Theme::dark()
-        }
-    })
+    Theme::default()
 }
 
 /// 对话框遇到非法状态时异常终止程序（不是 panic）。
@@ -96,14 +100,14 @@ pub(super) struct BlockingPanel {
     result: Arc<AtomicI32>,
     owner: HWND,
     owner_was_enabled: bool,
-    /// 所有者的 RichEdit 宿主：独立顶层窗口，`EnableWindow(owner, false)` 管不到。
-    edit_hosts: Vec<Rc<TextHostWindow>>,
     /// 打开之前线程里的焦点窗口；关闭时还给所有者。
     previous_focus: Option<HWND>,
     /// 非按钮点击 / 滚轮：事件线程只入队，`pump_value` 里再交给 `on_event`。
     pending: Arc<Mutex<VecDeque<PanelEvent>>>,
     /// 处理行点击 / 滚轮（可更新对话框内容）；只在 UI 线程的 `pump_value` 里调用。
     on_event: RefCell<Option<RegionEvents>>,
+    /// 消息过滤器：对话框内的自绘控件先拦键鼠 / IME / 光标计时。
+    filter: RefCell<Option<MessageFilter>>,
 }
 
 impl BlockingPanel {
@@ -155,8 +159,8 @@ impl BlockingPanel {
         )?);
         template.attach();
         template.set_top_most(current.top_most);
-        // 拖拽时这些独立顶层窗口要跟着所有者一起挪（编辑框宿主 / 蒙版）。
-        template.set_owner_followers(current.edit_hosts.clone(), current.followers.clone());
+        // 拖拽时这些独立顶层窗口要跟着所有者一起挪（蒙版）。
+        template.set_owner_followers(current.followers.clone());
         // 背景 / 圆角由对话框文档自己画；关掉模板底色，避免两套圆角在边缘叠出亮边。
         template.set_background(false);
         template.set_document(document);
@@ -200,32 +204,41 @@ impl BlockingPanel {
         unsafe {
             let _ = GetWindowRect(current.hwnd, &mut owner);
         }
-        // 先记下焦点：禁用所有者会让它名下的 RichEdit 宿主先丢掉焦点。
         let owner_was_enabled = unsafe { IsWindowEnabled(current.hwnd).as_bool() };
         if owner_was_enabled {
             unsafe {
                 let _ = EnableWindow(current.hwnd, false);
             }
         }
-        // 挡住所有者名下的 RichEdit 宿主。
-        for host in &current.edit_hosts {
-            host.set_input_blocked(true);
-        }
         template.show_centered(owner, cloud_ui_types::LayoutMode::Vertical);
+        // 键盘焦点要落在对话框上：自绘编辑框在嵌套循环里直接读键鼠 / IME 消息。
+        unsafe {
+            let _ = SetFocus(Some(template.hwnd()));
+        }
         Ok(Self {
             template,
             result,
             owner: current.hwnd,
             owner_was_enabled,
-            edit_hosts: current.edit_hosts.clone(),
             previous_focus,
             pending,
             on_event: RefCell::new(on_event),
+            filter: RefCell::new(None),
         })
     }
 
+    /// 装一个消息过滤器（对话框内的自绘编辑框用）。
+    pub(super) fn set_filter(&self, filter: MessageFilter) {
+        *self.filter.borrow_mut() = Some(filter);
+    }
+
+    /// 卸掉消息过滤器；对话框内的编辑器要在恢复所有者焦点之前先析构。
+    pub(super) fn clear_filter(&self) {
+        *self.filter.borrow_mut() = None;
+    }
+
     /// 面板模板；给需要在其上摆宿主窗口的对话框用。
-    pub(super) fn template(&self) -> &AuxiliaryWindowTemplate {
+    pub(super) fn template(&self) -> &Rc<AuxiliaryWindowTemplate> {
         &self.template
     }
 
@@ -256,9 +269,22 @@ impl BlockingPanel {
                 }
                 return -1;
             }
-            unsafe {
-                let _ = TranslateMessage(&message);
-                DispatchMessageW(&message);
+            // 对话框内的自绘编辑框先处理键鼠 / IME / 光标计时。
+            let action = self
+                .filter
+                .borrow_mut()
+                .as_mut()
+                .map_or(FilterAction::Pass, |filter| filter(&message));
+            match action {
+                FilterAction::Pass => unsafe {
+                    let _ = TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                },
+                FilterAction::Consumed => continue,
+                FilterAction::Finish(value) => {
+                    self.result.store(value, Ordering::SeqCst);
+                    continue;
+                }
             }
             if !unsafe { IsWindow(Some(self.template.hwnd())) }.as_bool() {
                 return -1;
@@ -306,9 +332,6 @@ impl BlockingPanel {
 
 impl Drop for BlockingPanel {
     fn drop(&mut self) {
-        for host in &self.edit_hosts {
-            host.set_input_blocked(false);
-        }
         if self.owner_was_enabled {
             unsafe {
                 let _ = EnableWindow(self.owner, true);

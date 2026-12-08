@@ -3,9 +3,9 @@
 //! 与组字工具同一套映射：读 `%APPDATA%\CloudIME\config.toml` 的 `[theme] curr_theme`，
 //! 找到主题 JSON 就把候选窗口的颜色搬过来；找不到用深色主题。
 
-use cloud_ui::Theme;
+use cloud_ui_render::Color;
 use cloudime_platform::{Config, ThemeColor, ThemeFile, dirs, find_theme, resources};
-use cloudime_render::Color;
+use cloudime_ui::Theme;
 
 /// 读当前输入法主题并映射成工具主题。
 pub fn load() -> Theme {

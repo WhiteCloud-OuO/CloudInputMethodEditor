@@ -1,0 +1,12 @@
+[package]
+name = "cloud-ui-text"
+description = "Cloud UI 自绘文本编辑核心：光标、选区、grapheme 编辑与 IME 组合"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+unicode-segmentation.workspace = true

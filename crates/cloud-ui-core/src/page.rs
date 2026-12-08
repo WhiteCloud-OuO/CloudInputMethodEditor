@@ -170,6 +170,9 @@ pub struct Node {
     pub insets: Insets,
     pub visible: bool,
 
+    /// 子内容在纵向可以超出本节点高度；布局时子节点高度约束不再按节点视口夹紧。
+    pub scroll_vertical: bool,
+
     /// 子页面实例的数据 key；普通节点为 `None`。
     pub item_key: Option<String>,
 
@@ -211,6 +214,7 @@ impl Node {
             position: Position::Flow,
             insets: Insets::default(),
             visible: true,
+            scroll_vertical: false,
             item_key: None,
             item_index: None,
             virtual_top: None,

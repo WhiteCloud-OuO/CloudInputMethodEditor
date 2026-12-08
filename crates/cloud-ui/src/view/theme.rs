@@ -1,17 +1,20 @@
 //! `View` 的主题：一组颜色、圆角与字号，外加从它派生的控件样式。
 //!
-//! 主题只影响 `View` 生成的控件；IME 那套候选窗 / 状态条主题仍是
-//! `cloudime-platform` 的 `ThemeFile`，两者互不替换。
+//! 主题只影响 `View` 生成的控件；候选窗 / 状态条主题仍是
+//! `cloud_ui_types` 的 `ThemeFile`，两者互不替换。
 
-use cloudime_render::{Color, FontSlot};
+use cloud_ui_render::{CONTROL_RADIUS, Color, FontSlot, ROW_RADIUS};
+use cloud_ui_text::TextType;
 
 use super::{
-    ButtonStyle, CheckBoxStyle, DropDownButtonStyle, IconButtonStyle, LabelStyle, ListBoxStyle,
-    NumericSlideRailStyle, PanelStyle, RadioButtonStyle, ScrollablePageStyle, SwitchStyle,
-    TextEditStyle, TitleBarStyle,
+    ButtonSlideRailStyle, ButtonStyle, CheckBoxStyle, DropDownButtonStyle, IconButtonStyle,
+    LabelStyle, ListBoxStyle, NumericSlideRailStyle, PanelStyle, RadioButtonStyle,
+    ScrollablePageStyle, SwitchStyle, TextAccessibility, TextEditStyle, TitleBarStyle,
 };
 
 /// 独立应用的颜色与尺寸。
+///
+/// 目前只有一套浅色主题；用 [`Theme::default`] 取一份变量，不提供常量主题。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Theme {
     /// 整窗背景。
@@ -38,6 +41,18 @@ pub struct Theme {
     /// 强调色上的文字。
     pub accent_text: Color,
 
+    /// 错误 / 危险色。
+    pub danger: Color,
+
+    /// 警告色。
+    pub warning: Color,
+
+    /// 卡片底色。
+    pub card: Color,
+
+    /// 分隔线颜色。
+    pub divider: Color,
+
     /// 控件通用圆角。
     pub radius: f32,
 
@@ -57,35 +72,9 @@ pub struct Theme {
     pub row_height: f32,
 }
 
+/// 默认（也是唯一）浅色主题；按值返回，调用方可以自由修改变量。
 impl Default for Theme {
     fn default() -> Self {
-        Self::dark()
-    }
-}
-
-impl Theme {
-    /// 深色（与 IME 候选窗接近的一套灰蓝）。
-    pub const fn dark() -> Self {
-        Self {
-            background: Color::rgb(24, 24, 30),
-            surface: Color::rgb(30, 30, 38),
-            surface_alt: Color::rgb(40, 40, 50),
-            border: Color::rgb(58, 58, 70),
-            text: Color::rgb(236, 236, 242),
-            muted: Color::rgb(150, 150, 162),
-            accent: Color::rgb(48, 108, 220),
-            accent_text: Color::rgb(255, 255, 255),
-            radius: 12.0,
-            font_size: 16.0,
-            title_size: 26.0,
-            muted_size: 13.0,
-            button_height: 34.0,
-            row_height: 30.0,
-        }
-    }
-
-    /// 浅色。
-    pub const fn light() -> Self {
         Self {
             background: Color::rgb(245, 245, 247),
             surface: Color::rgb(255, 255, 255),
@@ -95,6 +84,10 @@ impl Theme {
             muted: Color::rgb(110, 110, 118),
             accent: Color::rgb(10, 102, 216),
             accent_text: Color::rgb(255, 255, 255),
+            danger: Color::rgb(198, 40, 40),
+            warning: Color::rgb(178, 106, 0),
+            card: Color::rgb(250, 250, 252),
+            divider: Color::rgb(224, 224, 229),
             radius: 12.0,
             font_size: 16.0,
             title_size: 26.0,
@@ -103,13 +96,16 @@ impl Theme {
             row_height: 30.0,
         }
     }
+}
 
+impl Theme {
     /// 标题标签。
     pub fn title(&self) -> LabelStyle {
         LabelStyle {
             size: self.title_size,
             slot: FontSlot::Candidate,
             color: self.text,
+            ..LabelStyle::default()
         }
     }
 
@@ -119,6 +115,7 @@ impl Theme {
             size: self.font_size,
             slot: FontSlot::Candidate,
             color: self.text,
+            ..LabelStyle::default()
         }
     }
 
@@ -128,6 +125,7 @@ impl Theme {
             size: self.muted_size,
             slot: FontSlot::Candidate,
             color: self.muted,
+            ..LabelStyle::default()
         }
     }
 
@@ -138,9 +136,10 @@ impl Theme {
             slot: FontSlot::Candidate,
             color: self.accent_text,
             background: self.accent,
-            radius: self.radius.min(8.0),
+            radius: CONTROL_RADIUS,
             padding_x: 16.0,
             height: self.button_height,
+            enabled: true,
         }
     }
 
@@ -189,6 +188,28 @@ impl Theme {
         }
     }
 
+    /// 按钮滑轨：主题只给颜色 / 字号 / 圆角，项目列表和选中项由页面填。
+    pub fn button_slide_rail(&self) -> ButtonSlideRailStyle {
+        ButtonSlideRailStyle {
+            list: Vec::new(),
+            selected: 0,
+            width: 220.0,
+            height: 40.0,
+            padding: 4.0,
+            gap: 2.0,
+            radius: self.radius.min(14.0),
+            border_color: self.border,
+            border_width: 1.0,
+            back_color: self.surface,
+            slider_color: self.border,
+            thumb_inset: 3.0,
+            text_size: self.font_size,
+            normal_item_color: self.muted,
+            selected_item_color: self.text,
+            enabled: true,
+        }
+    }
+
     /// 下拉式按钮（text / editable / expanded 由调用方填）。
     pub fn drop_down_button(&self) -> DropDownButtonStyle {
         DropDownButtonStyle {
@@ -198,7 +219,7 @@ impl Theme {
             expanded: false,
             width: 220.0,
             height: 32.0,
-            radius: self.radius.min(8.0),
+            radius: CONTROL_RADIUS,
             background: self.surface_alt,
             text_color: self.text,
             chevron_color: self.muted,
@@ -210,8 +231,10 @@ impl Theme {
     pub fn panel(&self) -> PanelStyle {
         PanelStyle {
             background: self.surface,
-            radius: self.radius,
+            radius: CONTROL_RADIUS,
             padding: cloud_ui_core::Edges::all(16.0),
+            border_width: 0.0,
+            border_color: self.border,
         }
     }
 
@@ -222,13 +245,16 @@ impl Theme {
             row_height: self.row_height,
             gap: 2.0,
             auto_item_gap_averaging: true,
-            radius: self.radius.min(10.0),
+            radius: CONTROL_RADIUS,
             background: self.surface,
             border: self.border,
             border_width: 1.0,
             content_gap: 4.0,
             padding_x: 10.0,
-            row_radius: 6.0,
+            row_radius: ROW_RADIUS,
+            checkbox_size: 16.0,
+            checkbox_left: 4.0,
+            checkbox_gap: 8.0,
             size: 14.0,
             muted_size: 12.0,
             font: FontSlot::Candidate,
@@ -241,21 +267,21 @@ impl Theme {
     }
 
     /// 文本列表（高度按行数自动算）。
-    pub fn text_list(&self) -> cloudime_render::TextListStyle {
-        cloudime_render::TextListStyle {
+    pub fn text_list(&self) -> cloud_ui_render::TextListStyle {
+        cloud_ui_render::TextListStyle {
             width: None,
             height: None,
             auto_height: true,
             row_height: self.row_height,
             gap: 2.0,
             content_gap: 4.0,
-            radius: self.radius.min(8.0),
+            radius: CONTROL_RADIUS,
             fill: Some(self.surface),
             edge_color: self.border,
             edge_width: 1.0,
             show_border: true,
             padding_x: 10.0,
-            row_radius: 5.0,
+            row_radius: ROW_RADIUS,
             size: 14.0,
             font: FontSlot::Candidate,
             text: self.text,
@@ -270,7 +296,7 @@ impl Theme {
     pub fn text_edit(&self) -> TextEditStyle {
         TextEditStyle {
             height: 34.0,
-            radius: self.radius.min(8.0),
+            radius: CONTROL_RADIUS,
             fill: Some(self.surface),
             border: Some(self.border),
             border_width: 1.0,
@@ -280,16 +306,25 @@ impl Theme {
             caret_color: Some(self.text),
             size: 14.0,
             font: FontSlot::Candidate,
-            read_only: false,
-            numeric_mode: false,
+            family: None,
+            ligature: false,
+            accessibility: TextAccessibility::Full,
+            placeholder: String::new(),
+            max_length: None,
+            text_type: TextType::PureText,
+            integer_range: None,
             auto_line_wrap: true,
+            line_spacing: 6,
+            keep_selection_on_blur: false,
+            opacity: 255,
         }
     }
 
-    /// 多行文本编辑框（固定高度）。
+    /// 多行文本编辑框（固定高度）；产品语义是富文本，接受 emoji。
     pub fn text_box(&self, height: f32) -> TextEditStyle {
         TextEditStyle {
             height,
+            text_type: TextType::RichText,
             ..self.text_edit()
         }
     }
@@ -299,11 +334,8 @@ impl Theme {
         ScrollablePageStyle {
             height,
             background: Some(self.surface),
-            radius: self.radius.min(10.0),
+            radius: CONTROL_RADIUS,
             gap: 8.0,
-            scrollbar_width: 6.0,
-            track: Color::rgba(self.muted.r, self.muted.g, self.muted.b, 70),
-            thumb: Color::rgba(self.muted.r, self.muted.g, self.muted.b, 170),
             ..ScrollablePageStyle::with_height(height)
         }
     }
@@ -319,15 +351,20 @@ impl Theme {
             icon: IconButtonStyle {
                 width: 38.0,
                 height: 28.0,
-                radius: 6.0,
+                radius: CONTROL_RADIUS,
                 icon_size: 12.0,
                 icon: self.text,
                 hover_background: self.surface_alt,
                 hover_icon: self.text,
                 anti_alias: true,
+                enabled: true,
             },
             close_hover_background: Color::rgb(196, 43, 28),
             close_hover_icon: Color::rgb(255, 255, 255),
+            minimize_hover_background: self.surface_alt,
+            minimize_hover_icon: self.text,
+            maximize_hover_background: self.surface_alt,
+            maximize_hover_icon: self.text,
             ..TitleBarStyle::default()
         }
     }

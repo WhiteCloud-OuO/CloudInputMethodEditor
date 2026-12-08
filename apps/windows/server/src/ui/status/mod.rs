@@ -1,5 +1,5 @@
 //! 悬浮状态条：桌面上常驻、可拖动的浮条，画一排图标按钮。
-//! 按钮来自 exe 旁 `data\icons-arrangement.cfg`（排布见 [`arrangement`]），由云朵渲染器画（[`cloud_ui::painter`]）。
+//! 按钮来自 exe 旁 `data\icons-arrangement.cfg`（排布见 [`arrangement`]），由云朵渲染器画（[`cloudime_ui::painter`]）。
 //!
 //! 按下鼠标先 `DragDetect`：挪出拖动阈值就交给系统的移动循环（`WM_NCLBUTTONDOWN` + `HTCAPTION`），
 //! 结束时 `WM_EXITSIZEMOVE` 报新位置；没挪就是点击，按 x 落进哪个按钮（[`placement`]）。
@@ -29,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, Result, w};
 
-use cloudime_render::{HitRect, HitShape, Region, StatusCell};
+use cloud_ui_render::{HitRect, HitShape, Region, StatusCell};
 
 use self::arrangement::{Arrangement, ButtonState};
 use self::placement::{Placement, StatusAction};
@@ -37,11 +37,11 @@ use self::tooltip::Tooltip;
 use super::StatusEvents;
 use super::WM_STATUS_CAPS;
 use crate::dispatch::{StatusItems, StatusView};
-use cloud_ui::independent_window_template::IndependentWindowTemplate;
-use cloud_ui::layered;
-use cloud_ui::monitor;
-use cloud_ui::painter::SharedPainter;
-use cloud_ui::window_class::WindowClass;
+use cloudime_ui::independent_window_template::IndependentWindowTemplate;
+use cloudime_ui::layered;
+use cloudime_ui::monitor;
+use cloudime_ui::painter::SharedPainter;
+use cloudime_ui::window_class::WindowClass;
 
 const CLASS_NAME: PCWSTR = w!("CloudIMEStatusBar");
 static CLASS: WindowClass = WindowClass::new();
@@ -231,9 +231,11 @@ impl StatusBar {
             None,
         );
         let rendered = match (cells.is_empty(), self.painter.borrow_mut().as_mut()) {
-            (false, Some(painter)) => {
-                painter.render_status(&cells, self.dpi.get(), cloud_ui::painter::StatusKind::Bar)
-            }
+            (false, Some(painter)) => painter.render_status(
+                &cells,
+                self.dpi.get(),
+                cloudime_ui::painter::StatusKind::Bar,
+            ),
             _ => None,
         };
         let Some(rendered) = rendered else {

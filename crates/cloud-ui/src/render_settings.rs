@@ -5,7 +5,7 @@ use cloud_ui_types::{ItemNumberStyle, ThemeFile};
 /// 窗口的渲染设置。
 #[derive(Debug, Clone, PartialEq)]
 pub struct RenderSettings {
-    /// 拼音串字体：字族名（空为系统界面字体）+ 字号（点）。
+    /// 拼音串字体：字族名（空为 Cloud UI 的默认界面字体）+ 字号（点）。
     pub pinyin_font: (String, f32),
 
     /// 候选词字体。

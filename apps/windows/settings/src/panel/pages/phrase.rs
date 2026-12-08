@@ -25,6 +25,14 @@ const ACTION_WIDTH: f64 = 120.0;
 /// 列表里预览文本保留几个字符。
 const PREVIEW_CHARS: usize = 24;
 
+/// 短语表格每页最多显示多少条。
+pub(crate) const PAGE_SIZE: usize = 50;
+
+/// 短语表格页数；空表也算 1 页。
+pub(crate) fn page_count(len: usize) -> usize {
+    len.div_ceil(PAGE_SIZE).max(1)
+}
+
 /// 表单里正在编辑的一条短语。
 #[derive(Clone)]
 pub(crate) struct PhraseForm {
@@ -97,11 +105,19 @@ pub(crate) fn save(settings: &mut Settings) {
             .clamp(f64::from(MIN_POSITION), f64::from(MAX_POSITION)) as u32,
     };
     let mut phrases = settings.phrases.clone();
-    match settings.phrase_edit {
-        Some(index) if index < phrases.len() => phrases[index] = candidate,
-        _ => phrases.push(candidate),
+    let target = match settings.phrase_edit {
+        Some(index) if index < phrases.len() => {
+            phrases[index] = candidate;
+            index
+        }
+        _ => {
+            phrases.push(candidate);
+            phrases.len() - 1
+        }
+    };
+    if persist(settings, phrases, "已保存") {
+        settings.phrase_page = target / PAGE_SIZE;
     }
-    persist(settings, phrases, "已保存");
 }
 
 /// 删除第 `index` 条。
@@ -115,19 +131,27 @@ pub(crate) fn remove(settings: &mut Settings, index: usize) {
         "已删除「{}」",
         CustomPhrase::preview(&removed.text, PREVIEW_CHARS)
     );
-    persist(settings, phrases, &message);
+    if persist(settings, phrases, &message) {
+        settings.phrase_page = settings
+            .phrase_page
+            .min(page_count(settings.phrases.len()) - 1);
+    }
 }
 
 /// 写短语库的 `user` 表；成功才更新界面状态，失败保留表单内容好让用户改。
-fn persist(settings: &mut Settings, phrases: Vec<CustomPhrase>, ok: &str) {
+fn persist(settings: &mut Settings, phrases: Vec<CustomPhrase>, ok: &str) -> bool {
     match store(settings).save_user(&phrases) {
         Ok(()) => {
             settings.phrases = phrases;
             settings.phrase_form = PhraseForm::default();
             settings.phrase_edit = None;
             settings.phrase_status = format!("{ok}，输入法将自动更新。");
+            true
         }
-        Err(error) => settings.phrase_status = format!("保存失败：{error}"),
+        Err(error) => {
+            settings.phrase_status = format!("保存失败：{error}");
+            false
+        }
     }
 }
 
@@ -163,7 +187,12 @@ pub(crate) fn view(settings: &Settings, context: &mut ViewContext<Settings>) -> 
             note("还没有短语，用下面的表单加一条。"),
         ));
     }
-    for (index, phrase) in settings.phrases.iter().enumerate() {
+    let pages = page_count(settings.phrases.len());
+    let current_page = settings.phrase_page.min(pages - 1);
+    let start = current_page * PAGE_SIZE;
+    let end = (start + PAGE_SIZE).min(settings.phrases.len());
+    for (offset, phrase) in settings.phrases[start..end].iter().enumerate() {
+        let index = start + offset;
         // 第五列：编辑 / 删除两个按钮（原来是直接排在横排 StackPanel 末尾）。
         let actions = StackPanel::new()
             .orientation(Orientation::Horizontal)
@@ -199,6 +228,28 @@ pub(crate) fn view(settings: &Settings, context: &mut ViewContext<Settings>) -> 
         ));
     }
 
+    let pager = StackPanel::new()
+        .orientation(Orientation::Horizontal)
+        .spacing(8.0)
+        .vertical_alignment(VerticalAlignment::Center)
+        .children((
+            Button::new()
+                .on_click(context.message(Message::PhrasePagePrev))
+                .is_enabled(current_page > 0)
+                .content("上一页"),
+            TextBlock::new().text(format!(
+                "第 {} / {} 页 · 共 {} 条 · 每页最多 {} 条",
+                current_page + 1,
+                pages,
+                settings.phrases.len(),
+                PAGE_SIZE
+            )),
+            Button::new()
+                .on_click(context.message(Message::PhrasePageNext))
+                .is_enabled(current_page + 1 < pages)
+                .content("下一页"),
+        ));
+
     let editing = settings.phrase_edit.is_some();
     let mut buttons: Vec<KeyedView> = vec![KeyedView::new(
         "phrase-save",
@@ -233,6 +284,7 @@ pub(crate) fn view(settings: &Settings, context: &mut ViewContext<Settings>) -> 
             store.path.display()
         )),
         table(rows),
+        pager,
         field(
             "短语内容",
             "原样上屏的文本，可以有多行。",
@@ -277,4 +329,17 @@ pub(crate) fn view(settings: &Settings, context: &mut ViewContext<Settings>) -> 
         note(&settings.phrase_status),
     ]);
     page("短语", body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_count_rounds_up_and_never_zero() {
+        assert_eq!(page_count(0), 1);
+        assert_eq!(page_count(1), 1);
+        assert_eq!(page_count(PAGE_SIZE), 1);
+        assert_eq!(page_count(PAGE_SIZE + 1), 2);
+    }
 }

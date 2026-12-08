@@ -1,6 +1,6 @@
 //! V 模式辅助窗口：拼音串只有一个 `v` 时贴在候选窗旁边，列出可用写法。
 //!
-//! 它和「键位映射参考」一样是候选窗口的一件资产（[`cloud_ui::auxiliary`]），
+//! 它和「键位映射参考」一样是候选窗口的一件资产（[`cloudime_ui::auxiliary`]），
 //! 用辅助窗口模板显示一块静态 `Document`；内容只描述能力，不参与按键。
 
 use std::cell::Cell;
@@ -9,10 +9,10 @@ use std::rc::Rc;
 use windows::Win32::Foundation::HWND;
 use windows::core::Result;
 
-use cloud_ui::auxiliary::{Asset, Bridge};
-use cloud_ui::auxiliary_window_template::AuxiliaryWindowTemplate;
-use cloud_ui::painter::SharedPainter;
-use cloudime_render::{Document, Element, FontSlot};
+use cloud_ui_render::{Document, Element, FontSlot};
+use cloudime_ui::auxiliary::{Asset, Bridge};
+use cloudime_ui::auxiliary_window_template::AuxiliaryWindowTemplate;
+use cloudime_ui::painter::SharedPainter;
 
 use crate::dispatch::VModeScheme;
 
@@ -175,7 +175,7 @@ fn help_content(
 
 /// 标签用候选项颜色，正文用额外内容颜色，退出提示用角标颜色；正文按固定宽度折行。
 fn build_document(
-    painter: &mut cloud_ui::painter::Painter,
+    painter: &mut cloudime_ui::painter::Painter,
     mode: HelpMode,
     scheme: VModeScheme,
 ) -> Document {
@@ -227,6 +227,8 @@ fn build_document(
         text: title.to_owned(),
         size: title_size,
         slot: FontSlot::Candidate,
+        family: None,
+        ligatures: false,
         color: palette.text,
         italic: false,
     });
@@ -238,6 +240,8 @@ fn build_document(
             text: line,
             size: body_size,
             slot: FontSlot::Translate,
+            family: None,
+            ligatures: false,
             color: palette.extra,
             italic: false,
         });
@@ -250,6 +254,8 @@ fn build_document(
             text: line,
             size: body_size,
             slot: FontSlot::Translate,
+            family: None,
+            ligatures: false,
             color: palette.badge,
             italic: false,
         });

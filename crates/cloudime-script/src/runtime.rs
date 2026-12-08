@@ -5342,7 +5342,7 @@ error('boom')\n"
         assert_eq!(request.buttons, ["是", "否", "取消"]);
         assert_eq!(
             request.style.text_color,
-            Some(cloudime_render::Color::rgb(0x12, 0x34, 0x56))
+            Some(cloud_ui_render::Color::rgb(0x12, 0x34, 0x56))
         );
         assert_eq!(request.style.text_size, Some(15.0));
     }
@@ -5389,7 +5389,7 @@ error('boom')\n"
         assert_eq!(request.default_text, "旧名字");
         assert_eq!(
             request.style.button_background,
-            Some(cloudime_render::Color::rgb(0x11, 0x22, 0x33))
+            Some(cloud_ui_render::Color::rgb(0x11, 0x22, 0x33))
         );
     }
 
@@ -5590,14 +5590,14 @@ error('boom')\n"
             } => {
                 assert_eq!(name, "box");
                 assert!(combine);
-                assert!(matches!(shape, cloudime_render::HitShape::Rect(_)));
+                assert!(matches!(shape, cloud_ui_render::HitShape::Rect(_)));
             }
             other => panic!("第二条该是合并：{other:?}"),
         }
         match &requests[2] {
             window::Request::EditRegion {
                 combine: false,
-                shape: cloudime_render::HitShape::RoundRect { .. },
+                shape: cloud_ui_render::HitShape::RoundRect { .. },
                 ..
             } => {}
             other => panic!("第三条该是剪除（圆角）：{other:?}"),

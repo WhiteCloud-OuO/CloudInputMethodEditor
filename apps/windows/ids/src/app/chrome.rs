@@ -6,8 +6,8 @@
 //! 按钮尺寸与配色对齐 `cloud-ui-demo` 的浅色 / 深色主题：38×28、圆角 6、图标 12，
 //! 悬停用主题 `surface_alt`，关闭按钮悬停为红色。
 
-use cloud_ui::{CLOSE_ACTION, MINIMIZE_ACTION, Theme, TitleBarIcons};
-use cloudime_render::{Element, FontSlot, HitShape, Region, WindowGlyph};
+use cloud_ui_render::{Element, FontSlot, HitShape, Region, WindowGlyph};
+use cloudime_ui::{CLOSE_ACTION, MINIMIZE_ACTION, Theme, TitleBarIcons};
 
 use crate::ui;
 
@@ -37,7 +37,7 @@ pub fn paint(
     label.color = style.title_color;
     ui::label(
         elements,
-        cloud_ui::Rect {
+        cloudime_ui::Rect {
             x: style.padding.left,
             y: 0.0,
             width: (width - style.padding.left - style.padding.right - 38.0 * 2.0 - style.gap)
@@ -59,7 +59,7 @@ pub fn paint(
             - style.padding.right
             - style.icon.width * (buttons.len() - index) as f32
             - style.gap * (buttons.len() - index - 1) as f32;
-        let rect = cloud_ui::Rect {
+        let rect = cloudime_ui::Rect {
             x,
             y: (HEIGHT - style.icon.height) / 2.0,
             width: style.icon.width,

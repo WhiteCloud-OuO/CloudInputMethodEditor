@@ -2,15 +2,16 @@
 //! 字体库加载失败时没有它（`None`），两个窗口不绘制也不显示，并记日志。
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use cloud_ui_types::LayoutMode;
-use cloudime_render::{
+use cloud_ui_render::{
     CandidateView, Color, Document, Element, FontLibrary, FontSlot, FontSpec, Layout, Palette,
     Preedit, Rendered, RenderedStatus, Renderer, Row, Shadow, StatusCell, Theme, UiFont,
     system_fonts,
 };
+use cloud_ui_types::LayoutMode;
 
 use cloud_ui_core::{
     Align, Axis, Constraints, Edges, Justify, LayoutSpec, Node, NodeKind, NoopMeasure, PageTree,
@@ -45,6 +46,9 @@ pub struct Painter {
 
     /// 建它时用的渲染设置，没变就不重建。
     settings: RenderSettings,
+
+    /// 已经尝试加载过的字族；`font_family` 不会每帧重复走 DirectWrite。
+    attempted_families: HashSet<String>,
 }
 
 /// 状态条 / 状态切换提示用哪一套主题色。
@@ -157,6 +161,7 @@ impl Painter {
             },
             theme,
             settings: settings.clone(),
+            attempted_families: HashSet::new(),
         })
     }
 
@@ -234,7 +239,7 @@ impl Painter {
 
     /// 某个字体槽位的字族与字号（点）：`text_edit` 的字体用。
     pub fn text_font(&self, slot: FontSlot) -> (Option<String>, f32) {
-        match slot {
+        let (family, size) = match slot {
             FontSlot::Candidate => (self.theme.text_family.clone(), self.theme.text_font.size),
             FontSlot::Pinyin => (
                 self.theme.pinyin_family.clone(),
@@ -245,14 +250,79 @@ impl Painter {
                 self.theme.translate_family.clone(),
                 self.theme.translate_font.size,
             ),
-        }
+        };
+        // 没有显式配置字族时，view 文字走默认界面字体（更纱黑体 UI SC → 微软雅黑）；
+        // RichEdit 宿主也要用同一个名字，否则 Windows 会回退到宋体。
+        (family.or_else(|| Some(self.renderer.ui_family())), size)
     }
 
     /// 量一段文字（点）：给独立应用 / view 布局用。
     pub fn measure_text(&mut self, text: &str, slot: FontSlot, size: f32) -> (f32, f32) {
-        let (family, _) = self.text_font(slot);
+        self.measure_text_family(text, slot, size, None, true)
+    }
+
+    /// 带字族覆盖 / 连字开关的测量；`family = None` 时用槽位默认字族。
+    pub fn measure_text_family(
+        &mut self,
+        text: &str,
+        slot: FontSlot,
+        size: f32,
+        family: Option<&str>,
+        ligatures: bool,
+    ) -> (f32, f32) {
+        let (slot_family, _) = self.text_font(slot);
+        let family = family.map(str::to_owned).or(slot_family);
+        self.ensure_family(family.as_deref());
         let font = FontSpec::with_size(size);
-        self.renderer.measure_font(text, &font, family.as_ref())
+        self.renderer
+            .measure_font_with_ligatures(text, &font, family.as_ref(), ligatures)
+    }
+
+    /// 整形一段文字（可多行），返回每行的字形簇；宽 / 换行 / 行距与 `layout` 一致。
+    pub fn shape_text(
+        &mut self,
+        text: &str,
+        slot: FontSlot,
+        size: f32,
+        family: Option<&str>,
+        ligatures: bool,
+        layout: &cloud_ui_text::LayoutStyle,
+    ) -> cloud_ui_text::ShapedText {
+        let (slot_family, _) = self.text_font(slot);
+        let family = family.map(str::to_owned).or(slot_family);
+        self.ensure_family(family.as_deref());
+        let font = FontSpec::new(size, layout.line_height);
+        self.renderer.shape_text(
+            text,
+            &font,
+            family.as_ref(),
+            ligatures,
+            Some(layout.width),
+            layout.wrap,
+            layout.line_gap,
+        )
+    }
+
+    /// 按字族名加载系统字体（例如字体预览）；已加载或不可用时返回 `false`。
+    pub fn load_font_family(&mut self, family: &str) -> bool {
+        let family = family.trim();
+        if family.is_empty() {
+            return false;
+        }
+        self.attempted_families.insert(family.to_owned());
+        self.renderer.load_font_family(family)
+    }
+
+    /// 编辑框 / 自定义字族第一次出现时自动加载，之后不再重复查系统字体。
+    fn ensure_family(&mut self, family: Option<&str>) {
+        let Some(family) = family else {
+            return;
+        };
+        let family = family.trim();
+        if family.is_empty() || !self.attempted_families.insert(family.to_owned()) {
+            return;
+        }
+        self.renderer.load_font_family(family);
     }
 
     /// 改窗口 / 面板的圆角半径（点）；无边框窗口用。
@@ -277,7 +347,7 @@ impl Painter {
     /// 画一块「键位映射参考」面板（版面给进来，内容区尺寸由版面自己定）：给「窗口模板」用。
     pub fn render_key_map(
         &mut self,
-        layout: &cloudime_render::KeyMapLayout,
+        layout: &cloud_ui_render::KeyMapLayout,
         cell: f32,
         dpi: u32,
     ) -> Option<Rendered> {
@@ -297,11 +367,11 @@ impl Painter {
     /// 给「辅助窗口模板」与脚本独立窗口用。
     pub fn render_document(
         &mut self,
-        document: &cloudime_render::Document,
+        document: &cloud_ui_render::Document,
         dpi: u32,
         shadow: bool,
         background: bool,
-    ) -> Option<cloudime_render::RenderedDocument> {
+    ) -> Option<cloud_ui_render::RenderedDocument> {
         self.renderer
             .render_document(
                 document,
@@ -511,8 +581,8 @@ fn scale(dpi: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::{Painter, StatusKind};
+    use cloud_ui_render::StatusCell;
     use cloud_ui_types::ItemNumberStyle;
-    use cloudime_render::StatusCell;
 
     fn settings() -> crate::RenderSettings {
         crate::RenderSettings {

@@ -146,6 +146,10 @@ pub(crate) enum Message {
     PhraseEdit(usize),
     /// 删除第 `index` 条。
     PhraseRemove(usize),
+    /// 短语表格上一页。
+    PhrasePagePrev,
+    /// 短语表格下一页。
+    PhrasePageNext,
 
     // 翻译页
     /// 启用翻译 Tip（`[translate] enabled`）。

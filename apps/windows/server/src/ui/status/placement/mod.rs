@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 
-use cloudime_render::Region;
+use cloud_ui_render::Region;
 
 pub(super) use self::action::StatusAction;
 use crate::dispatch::StatusEvent;

@@ -11,7 +11,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use cloudime_render::{ControlName, InstanceInfo};
+use cloud_ui_render::{ControlName, InstanceInfo};
 use mlua::{Lua, Table, Value as LuaValue};
 use serde_json::Value;
 

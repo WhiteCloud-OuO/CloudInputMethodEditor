@@ -13,29 +13,28 @@
 //!         for event in ctx.events() { /* 处理输入 */ }
 //!     }
 //!
-//!     fn view(&mut self, ctx: &Context) -> cloudime_render::Document {
+//!     fn view(&mut self, ctx: &Context) -> cloud_ui_render::Document {
 //!         let (width, height) = ctx.size();
-//!         cloudime_render::Document::empty(width, height)
+//!         cloud_ui_render::Document::empty(width, height)
 //!     }
 //! }
 //!
 //! run_native(WindowOptions::default(), Demo)?;
 //! ```
 
+use std::any::Any;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::fmt;
+use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use cloudime_render::{
-    Color, Document, Element, FontSlot, HitShape, Pixmap, Region, ScrollAxis, ScrollHandle,
-    ScrollTarget, Shadow, TextBox, TextBoxScroll,
-};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use cloud_ui_render::{Document, FontSlot, HitShape, Region, ScrollAxis, ScrollTarget, Shadow};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, ClientToScreen, DIB_RGB_COLORS, EndPaint,
-    HDC, InvalidateRect, PAINTSTRUCT, SRCCOPY, ScreenToClient, StretchDIBits, UpdateWindow,
+    BeginPaint, ClientToScreen, EndPaint, InvalidateRect, PAINTSTRUCT, ScreenToClient, UpdateWindow,
 };
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -43,40 +42,50 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, GetDpiForWindow,
     SetProcessDpiAwarenessContext,
 };
+use windows::Win32::UI::Input::Ime::{
+    CANDIDATEFORM, CFS_CANDIDATEPOS, CFS_POINT, COMPOSITIONFORM, GCS_COMPSTR, GCS_RESULTSTR, HIMC,
+    IME_COMPOSITION_STRING, ImmAssociateContext, ImmCreateContext, ImmGetCompositionStringW,
+    ImmGetContext, ImmReleaseContext, ImmSetCandidateWindow, ImmSetCompositionWindow,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    VK_CONTROL, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AdjustWindowRectEx, CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    DispatchMessageW, GWL_EXSTYLE, GetClientRect, GetMessageW, GetWindowLongPtrW, GetWindowRect,
-    HTCAPTION, HTCLIENT, HTTRANSPARENT, IDC_ARROW, IsIconic, IsWindowVisible, IsZoomed, KillTimer,
-    LoadCursorW, MA_NOACTIVATE, MINMAXINFO, MSG, PostMessageW, PostQuitMessage,
-    RegisterWindowMessageW, SC_MOVE, SC_SIZE, SIZE_MINIMIZED, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE,
-    SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow,
-    SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WM_CAPTURECHANGED,
-    WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
-    WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_PAINT,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SHOWWINDOW, WM_SIZE, WM_SYSCOMMAND, WM_TIMER,
-    WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_MAXIMIZEBOX,
-    WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP,
+    CS_DBLCLKS, CreateCaret, CreateIconFromResourceEx, CreateWindowExW, DefWindowProcW,
+    DestroyIcon, DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos, GetMessageW,
+    GetSystemMetrics, GetWindowRect, HICON, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION,
+    HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, HideCaret, ICON_BIG,
+    ICON_SMALL, IDC_ARROW, IDC_IBEAM, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE,
+    IMAGE_ICON, IsIconic, IsWindowVisible, IsZoomed, KillTimer, LR_DEFAULTCOLOR, LR_LOADFROMFILE,
+    LoadCursorW, LoadImageW, MA_NOACTIVATE, MINMAXINFO, MSG, PostMessageW, PostQuitMessage,
+    RegisterWindowMessageW, SC_MOVE, SC_SIZE, SIZE_MINIMIZED, SM_CXICON, SM_CXSMICON, SM_CYICON,
+    SM_CYSMICON, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCaretPos, SetCursor,
+    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, WM_CAPTURECHANGED,
+    WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
+    WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_NOTIFY, WM_IME_STARTCOMPOSITION,
+    WM_INPUTLANGCHANGE, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_NCCALCSIZE,
+    WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETICON, WM_SHOWWINDOW, WM_SIZE, WM_SYSCOMMAND,
+    WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
+    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_THICKFRAME,
 };
+use windows::core::ComObject;
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
 use crate::RenderSettings;
 use crate::layered;
 use crate::monitor;
 use crate::painter::{Painter, SharedPainter};
-use crate::text_edit::{
-    ScrollInfo, TextHostWindow, WM_TEXT_CHANGED, WM_TEXT_FOCUS, WM_TEXT_KEY, WM_TEXT_SCROLL,
-    WM_TEXT_WHEEL,
-};
 use crate::window::module_handle;
 use crate::window_class::WindowClass;
 
 mod tray;
 
 use crate::mask::{MaskWindow, WindowMask};
+use crate::view::{CLOSE_ACTION, MAXIMIZE_ACTION, MINIMIZE_ACTION, RESIZE_BORDER};
 use tray::TrayIcon;
 pub use tray::{TrayEvent, TrayMenuItem, TrayOptions};
 
@@ -85,9 +94,13 @@ const WM_TRAY_ICON: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x50
 
 /// 让辅助窗口把滚轮转给自己滚动条的消息（`lparam` 是 `f32` 的位模式）。
 const WM_SCROLL_BY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x51;
+/// 后台线程投递用户事件后唤醒 UI 线程的消息。
+const WM_USER_EVENT: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x52;
 
 /// `Document.animating` 时每 16ms 触发一次的动画定时器。
 const ANIMATION_TIMER_ID: usize = 1;
+/// 光标闪烁 / 低频重绘计时器。
+const CARET_TIMER_ID: usize = 2;
 
 /// 滚轮平滑动画时长；每帧由 `ANIMATION_TIMER_ID` 推进。
 const SCROLL_ANIMATION: Duration = Duration::from_millis(140);
@@ -96,60 +109,93 @@ thread_local! {
     /// 同一个 UI 线程上所有应用窗口，按 HWND 找；窗口过程只碰自己那块。
     static WINDOWS: RefCell<HashMap<isize, Rc<RefCell<AppWindow>>>> = RefCell::new(HashMap::new());
 
+    /// HWND → 自绘阴影边距。`Application::update` 期间 `WINDOWS` 已被可变借用，
+    /// 位置 API 从这里读边距，避免再借一次 `AppWindow`。
+    static SHADOW_MARGINS: RefCell<HashMap<isize, i32>> = RefCell::new(HashMap::new());
+
     /// 在窗口过程里新开的窗口先登记，等这一帧的借用结束再 `ShowWindow`（避免同步焦点消息重入）。
     static PENDING_SHOW: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
 }
 
 static CLASS: WindowClass = WindowClass::new();
 
-/// 窗口边框。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Decorations {
-    /// 系统边框、标题栏和任务栏项（缺省）。
-    #[default]
-    System,
-
-    /// 无边框：窗口内容完全自绘，可配合阴影与圆角。
-    None,
+/// 独立窗口的创建参数。尺寸单位是逻辑点（96 DPI 下的像素）。
+/// 窗口 / 任务栏图标来源。
+#[derive(Debug, Clone)]
+pub enum WindowIcon {
+    /// 当前 exe 里的图标资源 ID（`winresource` 写入的 ID 1 等）。
+    Resource(u16),
+    /// 外部 `.ico` 文件。
+    File(PathBuf),
+    /// 内嵌的 `.ico` 文件字节。
+    Bytes(Vec<u8>),
 }
 
-/// 独立窗口的创建参数。尺寸单位是逻辑点（96 DPI 下的像素）。
 #[derive(Debug, Clone)]
 pub struct WindowOptions {
     /// 窗口标题。
     pub title: String,
 
+    /// 窗口 / 任务栏图标；`None` = 不主动设置，沿用系统默认。
+    pub icon: Option<WindowIcon>,
+
     /// 初始客户区尺寸（点）。
     pub size: (f32, f32),
 
-    /// 最小客户区尺寸（点）；`None` = 不限制。
-    pub min_size: Option<(f32, f32)>,
+    /// 初始可见界面（客户区，不含阴影白边）左上角，物理像素、相对虚拟桌面；
+    /// `None` = 所在工作区居中。
+    pub position: Option<(i32, i32)>,
 
-    /// 系统边框，还是完全自绘无边框。
-    pub decorations: Decorations,
+    /// 位置记忆文件；`Some` 时启动读取上次位置（`position` 为 `None` 时），
+    /// 拖动结束 / 窗口销毁时写回。存的是可见界面左上角，不含阴影白边。
+    /// 父目录不存在会自动创建。
+    ///
+    /// 恢复前会检查旧坐标是否还在某台显示器上，避免拔掉副屏后窗口跑到屏幕外。
+    pub remember_position: Option<PathBuf>,
+
+    /// 最小客户区宽度（点）；`None` = 用创建时的 `size.0`。
+    pub minimum_width: Option<f32>,
+
+    /// 最小客户区高度（点）；`None` = 用创建时的 `size.1`。
+    pub minimum_height: Option<f32>,
+
+    /// 初始窗口不透明度（0.0 - 1.0）；缺省 1.0（完全不透明）。
+    pub opacity: f32,
+
+    /// 是否显示标题栏关闭按钮；缺省 true。
+    pub show_close: bool,
+
+    /// 是否显示标题栏最大化 / 还原按钮；缺省 true。
+    pub show_maximize: bool,
+
+    /// 是否显示标题栏最小化按钮；缺省 true。
+    pub show_minimize: bool,
+
+    /// 是否允许鼠标拖拽窗口边缘改变尺寸；缺省 false，由布局文件显式开启。
+    pub allow_resize: bool,
 
     /// 是否置顶；缺省 false。
     pub top_most: bool,
 
-    /// 创建后默认不抢焦点（`WS_EX_NOACTIVATE` + 点击不激活）；缺省 false。
+    /// 创建后不抢焦点（`WS_EX_NOACTIVATE` + 点击不激活）；缺省 false。
     ///
-    /// 工具面板用：点击按钮时键盘焦点留在目标程序里。需要输入时用
-    /// [`Context::set_no_activate`] 临时关掉，再自己 `SetForegroundWindow`。
+    /// 弹出列表 / 工具面板用：点它时键盘焦点留在原窗口。
     pub no_activate: bool,
 
-    /// 是否允许用户拖动 / 缩放窗口；缺省 true。`false` 时忽略标题栏拖动与系统菜单移动。
+    /// 是否允许用户拖动窗口；缺省 true。`false` 时忽略标题栏拖动与系统菜单移动。
+    ///
+    /// 缩放由 [`WindowOptions::allow_resize`] 单独控制。
     pub movable: bool,
 
-    /// 无边框时是否在窗口外画一圈阴影；缺省 true。
+    /// 是否在窗口外画一圈阴影；缺省 true。
     pub shadow: bool,
 
-    /// 无边框时的圆角半径（点）；同时用于窗口阴影轮廓。
+    /// 窗口圆角半径（点）；同时用于窗口阴影轮廓。
     pub corner_radius: f32,
 
     /// 自绘标题栏高度（点）；`Some` 时这一段空白可拖动、可双击最大化。
     ///
-    /// 只有 `Decorations::None` 用；系统边框走系统标题栏。标题栏里的按钮区域仍算客户区，
-    /// 所以在 `View::title_bar` 的按钮上点击不会被当成拖动。
+    /// 标题栏里的按钮区域仍算客户区，所以在 `View::title_bar` 的按钮上点击不会被当成拖动。
     pub caption_height: Option<f32>,
 
     /// 通知区域（托盘）图标；窗口创建时注册，窗口销毁时移除。
@@ -166,19 +212,46 @@ impl Default for WindowOptions {
     fn default() -> Self {
         Self {
             title: "Cloud UI".to_owned(),
+            icon: None,
             size: (800.0, 600.0),
-            min_size: Some((320.0, 240.0)),
-            decorations: Decorations::System,
+            position: None,
+            remember_position: None,
+            minimum_width: None,
+            minimum_height: None,
+            opacity: 1.0,
+            show_close: true,
+            show_maximize: true,
+            show_minimize: true,
+            allow_resize: false,
             top_most: false,
             no_activate: false,
             movable: true,
             shadow: true,
-            corner_radius: 12.0,
+            corner_radius: 8.0,
             caption_height: None,
             tray: None,
             mask: None,
             render_settings: RenderSettings::default(),
         }
+    }
+}
+
+impl WindowOptions {
+    /// 实际生效的最小客户区尺寸（点）：哪一维没设就用创建时的 `size`。
+    pub fn minimum_size(&self) -> (f32, f32) {
+        (
+            self.minimum_width.unwrap_or(self.size.0),
+            self.minimum_height.unwrap_or(self.size.1),
+        )
+    }
+
+    /// 实际创建的客户区尺寸：不小于最小尺寸。
+    pub fn initial_size(&self) -> (f32, f32) {
+        let (minimum_width, minimum_height) = self.minimum_size();
+        (
+            self.size.0.max(minimum_width),
+            self.size.1.max(minimum_height),
+        )
     }
 }
 
@@ -219,6 +292,12 @@ pub enum AppEvent {
         value: bool,
     },
 
+    /// 按钮滑轨的选中项被单击，`selected_index` 是 `list` 下标。
+    ButtonSlideRailSelectedIndexChanged { name: String, selected_index: u16 },
+
+    /// 鼠标滚轮在按钮滑轨上滚动；`delta < 0` 上一项，`delta > 0` 下一项。
+    ButtonSlideRailWheel { name: String, delta: i32 },
+
     /// 复选框被按下；`value` 是切换后的新值（在原来状态上取反）。
     CheckBoxChanged { name: String, value: bool },
 
@@ -244,17 +323,28 @@ pub enum AppEvent {
     /// 字符输入。
     Text(String),
 
-    /// `View::text_edit` 的文本变化；`name` 是控件名。
-    TextChanged { name: String, text: String },
+    /// 输入法组合串更新（自绘编辑框）；组合期间不写入正文。
+    ImePreedit(String),
 
-    /// `View::text_edit` 获得 / 失去焦点。
-    TextFocusChanged { name: String, focused: bool },
+    /// 输入法提交文本（自绘编辑框）。
+    ImeCommit(String),
 
-    /// 焦点在 `View::text_edit` 里时按下按键（按键由 RichEdit 宿主接收）。
-    TextKey {
+    /// 输入法取消组合。
+    ImeCancel,
+
+    /// TSF 文本存储改了整段文本（自绘编辑框）；偏移是 UTF-8 字节偏移。
+    ImeStore {
         name: String,
-        vk: u32,
-        modifiers: u8,
+        text: String,
+        anchor: usize,
+        caret: usize,
+    },
+
+    /// TSF 文本存储只移动了选区（自绘编辑框）；偏移是 UTF-8 字节偏移。
+    ImeSelection {
+        name: String,
+        anchor: usize,
+        caret: usize,
     },
 
     /// 托盘图标事件。
@@ -262,6 +352,22 @@ pub enum AppEvent {
 
     /// 窗口获得 / 失去焦点。
     Focused(bool),
+}
+
+/// 主窗口客户区可用的鼠标指针形状。
+///
+/// 应用在 `update` 里通过 [`Context::set_cursor`] 设置；`None` 表示箭头。
+/// `AppLayout` 会在指针移到面板四边 / 四角时自动设置对应的缩放指针。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CursorKind {
+    #[default]
+    Arrow,
+    SizeNs,
+    SizeEw,
+    SizeNwse,
+    SizeNesw,
+    /// 文本编辑态（I 型光标）。
+    IBeam,
 }
 
 /// 鼠标按键。
@@ -281,7 +387,6 @@ enum WindowCommand {
     Show,
     Hide,
     Close,
-    SetNoActivate(bool),
 }
 
 /// 独立窗口应用。
@@ -296,6 +401,8 @@ pub trait Application {
 /// 应用在 [`Application::update`] / [`Application::view`] 里能看到的窗口状态。
 pub struct Context {
     events: Vec<AppEvent>,
+    user_events: Vec<UserEvent>,
+    dispatcher: Dispatcher,
     size: (f32, f32),
     dpi: u32,
     hwnd: HWND,
@@ -305,8 +412,15 @@ pub struct Context {
     margin: i32,
     close: Cell<bool>,
     command: Cell<Option<WindowCommand>>,
-    focus_text: Cell<Option<&'static str>>,
     mask: Cell<Option<WindowMask>>,
+    /// 本帧设置的光标；`None` = 箭头。
+    cursor: Cell<Option<CursorKind>>,
+    /// 下一帧的延迟重绘请求（例如光标闪烁）。
+    redraw_after: Cell<Option<Duration>>,
+    /// 自绘文本编辑框的光标区域（窗口内容坐标、点）；IME 候选窗用。
+    ime_caret: Cell<Option<(f32, f32, f32, f32)>>,
+    /// 当前焦点是数字编辑框：窗口壳要禁用输入法上下文。
+    ime_disabled: Cell<bool>,
     painter: SharedPainter,
 }
 
@@ -316,9 +430,58 @@ impl Context {
         &self.events
     }
 
+    /// 取走后台线程投递来的用户事件；取走即清空。
+    pub fn take_user_events(&mut self) -> Vec<UserEvent> {
+        std::mem::take(&mut self.user_events)
+    }
+
+    /// 可克隆、可跨线程的投递句柄；后台线程用它把结果送回 UI 线程。
+    pub fn dispatcher(&self) -> Dispatcher {
+        self.dispatcher.clone()
+    }
+
+    /// 把一条用户事件投递到下一帧；等价于 `self.dispatcher().post(event)`。
+    pub fn post<T: Any + Send>(&self, event: T) {
+        self.dispatcher.post(event);
+    }
+
     /// 客户区尺寸（点）。
     pub fn size(&self) -> (f32, f32) {
         self.size
+    }
+
+    /// 当前窗口的 `WindowId`；位置记忆 / 移动窗口用。
+    pub fn window_id(&self) -> WindowId {
+        WindowId(self.hwnd.0 as isize)
+    }
+
+    /// 当前窗口可见界面（客户区，不含阴影白边）左上角（物理像素）；
+    /// 窗口已关闭时为 `None`。
+    pub fn position(&self) -> Option<(i32, i32)> {
+        self.window_id().position()
+    }
+
+    /// 把当前窗口可见界面左上角移到 `(x, y)`（物理像素），尺寸不变。
+    pub fn set_position(&self, position: (i32, i32)) {
+        self.window_id().set_position(position);
+    }
+
+    /// 相对当前位置移动 `(dx, dy)`（物理像素）。
+    pub fn move_by(&self, delta: (i32, i32)) {
+        self.window_id().move_by(delta);
+    }
+
+    /// 把当前窗口贴到目标窗口的对齐点，再偏移 `offset`（物理像素）。
+    ///
+    /// 返回移动后的外框左上角；目标窗口不存在时返回 `None` 且不动。
+    pub fn set_position_relative_to(
+        &self,
+        target: &crate::WindowTarget,
+        anchor: crate::AnchorPoint,
+        offset: (i32, i32),
+    ) -> Option<(i32, i32)> {
+        self.window_id()
+            .set_position_relative_to(target, anchor, offset)
     }
 
     /// 内容区四周的阴影留白（客户区像素）；无边框窗口的辅助窗口定位要用。
@@ -359,11 +522,49 @@ impl Context {
 
     /// 量一段文字（点）：`View::build` 的布局用。
     pub fn measure_text(&self, text: &str, slot: FontSlot, size: f32) -> (f32, f32) {
+        self.measure_text_family(text, slot, size, None, true)
+    }
+
+    /// 带字族覆盖 / 连字开关的测量；`family = None` 时用槽位默认字族。
+    pub fn measure_text_family(
+        &self,
+        text: &str,
+        slot: FontSlot,
+        size: f32,
+        family: Option<&str>,
+        ligatures: bool,
+    ) -> (f32, f32) {
         self.painter
             .borrow_mut()
             .as_mut()
-            .map(|painter| painter.measure_text(text, slot, size))
+            .map(|painter| painter.measure_text_family(text, slot, size, family, ligatures))
             .unwrap_or((0.0, 0.0))
+    }
+
+    /// 整形一段文字（供编辑框使用）；没有渲染器时返回空结果。
+    #[allow(clippy::too_many_arguments)]
+    pub fn shape_text(
+        &self,
+        text: &str,
+        slot: FontSlot,
+        size: f32,
+        family: Option<&str>,
+        ligatures: bool,
+        style: &cloud_ui_text::LayoutStyle,
+    ) -> cloud_ui_text::ShapedText {
+        self.painter
+            .borrow_mut()
+            .as_mut()
+            .map(|painter| painter.shape_text(text, slot, size, family, ligatures, style))
+            .unwrap_or_default()
+    }
+
+    /// 按字族名加载系统字体（字体预览用）；已加载或不可用时返回 `false`。
+    pub fn load_font_family(&self, family: &str) -> bool {
+        self.painter
+            .borrow_mut()
+            .as_mut()
+            .is_some_and(|painter| painter.load_font_family(family))
     }
 
     /// 请求下一帧重画。输入事件本身已经会触发重画，这里给定时器 / 异步状态用。
@@ -378,23 +579,9 @@ impl Context {
         self.close.set(true);
     }
 
-    /// 把焦点交给某个文本编辑框（`region_name`）；这一帧同步宿主之后执行。
-    pub fn focus_text(&self, name: &'static str) {
-        self.focus_text.set(Some(name));
-    }
-
     /// 窗口句柄（`SetForegroundWindow` 这类调用自己用）。
     pub fn hwnd(&self) -> HWND {
         self.hwnd
-    }
-
-    /// 打开 / 关闭「不抢焦点」：`true` 时窗口加回 `WS_EX_NOACTIVATE`，点击不再激活它。
-    ///
-    /// 默认值来自 [`WindowOptions::no_activate`]；工具面板切到需要键盘输入的页时临时关掉，
-    /// 离开时再打开。
-    pub fn set_no_activate(&self, no_activate: bool) {
-        self.command
-            .set(Some(WindowCommand::SetNoActivate(no_activate)));
     }
 
     /// 窗口是否最大化 / 还原态。
@@ -432,6 +619,36 @@ impl Context {
         self.mask.set(mask);
     }
 
+    /// 设置鼠标指针；`None` 恢复箭头。`update` 返回后生效。
+    pub fn set_cursor(&self, cursor: Option<CursorKind>) {
+        self.cursor.set(cursor);
+    }
+
+    /// 请求在 `delay` 后重绘一次；用于光标闪烁等低频刷新。
+    pub fn request_redraw_after(&self, delay: Duration) {
+        self.redraw_after.set(Some(delay));
+    }
+
+    /// 报告自绘文本光标区域，窗口壳用它定位 IME 候选窗。
+    pub fn set_ime_caret(&self, area: Option<(f32, f32, f32, f32)>) {
+        self.ime_caret.set(area);
+    }
+
+    /// 当前焦点是数字编辑框：窗口壳在下一帧禁用输入法上下文。
+    pub fn set_ime_disabled(&self, disabled: bool) {
+        self.ime_disabled.set(disabled);
+    }
+
+    /// Shift 是否按下；自绘编辑框按词选择 / 移动用。
+    pub fn shift_down(&self) -> bool {
+        key_down(VK_SHIFT)
+    }
+
+    /// Ctrl 是否按下；自绘编辑框的全选 / 复制 / 按词移动用。
+    pub fn ctrl_down(&self) -> bool {
+        key_down(VK_CONTROL)
+    }
+
     /// 再开一个普通窗口（同一个 UI 线程、同一个消息循环）。
     ///
     /// 新窗口关闭后不影响已有窗口；最后一个窗口关闭时 `run_native` 的消息循环退出。
@@ -448,7 +665,7 @@ impl Context {
             }
         };
         let id = WindowId(hwnd.0 as isize);
-        WINDOWS.with(|windows| windows.borrow_mut().insert(id.0, window));
+        register_window(hwnd, window);
         PENDING_SHOW.with(|pending| pending.borrow_mut().push(id.0));
         Some(id)
     }
@@ -472,12 +689,7 @@ impl WindowId {
 
     /// 窗口自身的阴影留白（物理像素）；窗口已关闭时为 `None`。
     pub fn shadow_margin(self) -> Option<i32> {
-        WINDOWS.with(|windows| {
-            windows
-                .borrow()
-                .get(&self.0)
-                .map(|window| window.borrow().shadow_margin)
-        })
+        SHADOW_MARGINS.with(|margins| margins.borrow().get(&self.0).copied())
     }
 
     /// 让这块窗口重画一帧；`WM_PAINT` 会重新跑 `Application::update` / `view`。
@@ -487,6 +699,97 @@ impl WindowId {
                 let _ = InvalidateRect(Some(self.hwnd()), None, false);
             }
         }
+    }
+
+    /// 可见界面（客户区，不含阴影白边）左上角的屏幕坐标（物理像素）；
+    /// 窗口已关闭时为 `None`。
+    pub fn position(self) -> Option<(i32, i32)> {
+        if !self.is_open() {
+            return None;
+        }
+        let margin = self.shadow_margin().unwrap_or(0);
+        let mut rect = RECT::default();
+        unsafe { GetWindowRect(self.hwnd(), &mut rect) }.ok()?;
+        Some((rect.left + margin, rect.top + margin))
+    }
+
+    /// 把可见界面左上角移到 `(x, y)`（物理像素，相对虚拟桌面），尺寸不变。
+    ///
+    /// 窗口外框会自动扣掉阴影白边；`position()` 与 `set_position()` 的坐标口径一致。
+    pub fn set_position(self, position: (i32, i32)) {
+        if !self.is_open() {
+            return;
+        }
+        let margin = self.shadow_margin().unwrap_or(0);
+        let (x, y) = outer_origin(position, margin);
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd(),
+                None,
+                x,
+                y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+
+    /// 相对当前位置移动 `(dx, dy)`（物理像素）。
+    pub fn move_by(self, delta: (i32, i32)) {
+        if let Some((x, y)) = self.position() {
+            self.set_position((x.saturating_add(delta.0), y.saturating_add(delta.1)));
+        }
+    }
+
+    /// 把窗口贴到目标窗口的对齐点，再偏移 `offset`（物理像素）。
+    ///
+    /// 目标用 [`crate::WindowTarget`] 描述（句柄 / 进程 ID / 进程名），
+    /// `anchor` 决定自身的哪个角或中心对齐过去。两边都按**可见界面**计算，
+    /// 不含阴影白边。返回移动后的可见界面左上角；目标窗口不存在、
+    /// 当前窗口已关闭时返回 `None`，窗口不动。
+    pub fn set_position_relative_to(
+        self,
+        target: &crate::WindowTarget,
+        anchor: crate::AnchorPoint,
+        offset: (i32, i32),
+    ) -> Option<(i32, i32)> {
+        if !self.is_open() {
+            return None;
+        }
+        let target = target.rect()?;
+        let margin = self.shadow_margin().unwrap_or(0);
+        let mut own = RECT::default();
+        unsafe { GetWindowRect(self.hwnd(), &mut own) }.ok()?;
+        let own_size = (
+            own.right - own.left - margin * 2,
+            own.bottom - own.top - margin * 2,
+        );
+        let position = crate::window_anchor::anchored_position(target, own_size, anchor, offset);
+        self.set_position(position);
+        Some(position)
+    }
+
+    /// 设置窗口不透明度（0.0 - 1.0）并立刻重绘；用于淡入 / 淡出动画。
+    pub fn set_opacity(self, opacity: f32) {
+        if !self.is_open() {
+            return;
+        }
+        let alpha = opacity_byte(opacity);
+        WINDOWS.with(|windows| {
+            let windows = windows.borrow_mut();
+            let Some(window) = windows.get(&self.0) else {
+                return;
+            };
+            let mut window = window.borrow_mut();
+            if window.opacity == alpha {
+                return;
+            }
+            window.opacity = alpha;
+            unsafe {
+                let _ = InvalidateRect(Some(self.hwnd()), None, false);
+            }
+        });
     }
 
     /// 按 `delta` 格平滑滚自己的竖向滚动条；辅助窗口（如 ComboBox 列表）把滚轮转回来用。
@@ -532,6 +835,74 @@ impl WindowId {
     }
 }
 
+impl From<WindowId> for crate::WindowTarget {
+    fn from(window: WindowId) -> Self {
+        Self::Handle(window.raw())
+    }
+}
+
+/// 后台线程投递给 UI 线程的一条用户事件。
+///
+/// 应用用 [`UserEvent::downcast_ref`] / [`UserEvent::into_inner`] 取回自己的类型；
+/// 事件只在 UI 线程的 `Application::update` 里出现。
+pub struct UserEvent(Box<dyn Any + Send>);
+
+impl UserEvent {
+    pub fn new<T: Any + Send>(value: T) -> Self {
+        Self(Box::new(value))
+    }
+
+    pub fn downcast_ref<T: Any>(&self) -> Option<&T> {
+        self.0.downcast_ref()
+    }
+
+    pub fn downcast_mut<T: Any>(&mut self) -> Option<&mut T> {
+        self.0.downcast_mut()
+    }
+
+    pub fn into_inner<T: Any>(self) -> std::result::Result<T, Self> {
+        self.0.downcast::<T>().map(|value| *value).map_err(Self)
+    }
+}
+
+impl fmt::Debug for UserEvent {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("UserEvent")
+    }
+}
+
+/// 可克隆、可跨线程的 UI 线程投递句柄。
+///
+/// 后台线程只拿这个句柄；事件入队后通过窗口消息唤醒 UI 线程。窗口已关闭时
+/// `PostMessageW` 会失败，事件随窗口状态一起丢弃。
+#[derive(Clone)]
+pub struct Dispatcher {
+    window: WindowId,
+    queue: std::sync::Weak<Mutex<VecDeque<UserEvent>>>,
+}
+
+impl Dispatcher {
+    /// 把一个 `Send` 值投递到 UI 线程；值在下一帧 `update` 里通过
+    /// [`Context::take_user_events`] 取出。窗口已经销毁时直接丢弃。
+    pub fn post<T: Any + Send>(&self, event: T) {
+        let Some(queue) = self.queue.upgrade() else {
+            return;
+        };
+        queue
+            .lock()
+            .expect("用户事件队列锁被污染")
+            .push_back(UserEvent::new(event));
+        unsafe {
+            let _ = PostMessageW(
+                Some(self.window.hwnd()),
+                WM_USER_EVENT,
+                WPARAM(0),
+                LPARAM(0),
+            );
+        }
+    }
+}
+
 /// 打开一个普通窗口并跑消息循环，直到所有窗口关闭。
 ///
 /// 必须在主线程调用；窗口和 `cloud-ui` 的状态都在这个线程上，不能跨线程移动。
@@ -541,25 +912,18 @@ where
     A: Application + 'static,
 {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    // TSF / RichEdit 需要 STA；已经初始化成别的 apartment 时不让启动失败，窗口本身照常能跑。
+    // TSF 需要 STA；已经初始化成别的 apartment 时不让启动失败，窗口本身照常能跑。
     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
 
+    let no_activate = options.no_activate;
     let (hwnd, window) = create_window(options, Box::new(app), None)?;
-    WINDOWS.with(|windows| windows.borrow_mut().insert(hwnd.0 as isize, window));
-    let no_activate = with_window_value(hwnd, |window| window.no_activate).unwrap_or(false);
+    register_window(hwnd, window);
     unsafe {
-        let _ = ShowWindow(
-            hwnd,
-            if no_activate {
-                SW_SHOWNOACTIVATE
-            } else {
-                SW_SHOW
-            },
-        );
         if no_activate {
-            // `SW_SHOWNOACTIVATE` 不会给分层窗口留下更新区，`UpdateWindow` 就什么都不画；
-            // 手动标脏一次，首帧才会走 `WM_PAINT`。
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             let _ = InvalidateRect(Some(hwnd), None, false);
+        } else {
+            let _ = ShowWindow(hwnd, SW_SHOW);
         }
         let _ = UpdateWindow(hwnd);
     }
@@ -573,24 +937,144 @@ where
     }
 
     WINDOWS.with(|windows| windows.borrow_mut().clear());
+    SHADOW_MARGINS.with(|margins| margins.borrow_mut().clear());
     PENDING_SHOW.with(|pending| pending.borrow_mut().clear());
     Ok(())
 }
 
-/// 应用 `View` 画的整窗背景色（第一个铺满文档的矩形）；没有就用上一帧 / 默认深色。
-fn document_background(document: &Document) -> Option<Color> {
-    match document.elements.first()? {
-        Element::Rect {
-            x,
-            y,
-            width,
-            height,
-            color,
-            ..
-        } if *x <= 0.0 && *y <= 0.0 && *width >= document.width && *height >= document.height => {
-            Some(*color)
+/// 可见界面（内容区）左上角 → 窗口外框左上角；外框含四周阴影白边。
+fn outer_origin(interface: (i32, i32), margin: i32) -> (i32, i32) {
+    (interface.0 - margin, interface.1 - margin)
+}
+
+/// 初始窗口外框左上角：`position` 是可见界面坐标，先换成外框再创建；
+/// `None` 时让可见界面在工作区内居中（外框同样居中）。
+fn initial_window_origin(
+    position: Option<(i32, i32)>,
+    work: RECT,
+    interface_width: i32,
+    interface_height: i32,
+    margin: i32,
+) -> (i32, i32) {
+    match position {
+        Some(interface) => outer_origin(interface, margin),
+        None => {
+            let width = interface_width + margin * 2;
+            let height = interface_height + margin * 2;
+            (
+                work.left + ((work.right - work.left - width) / 2).max(0),
+                work.top + ((work.bottom - work.top - height) / 2).max(0),
+            )
         }
-        _ => None,
+    }
+}
+
+/// 0.0 - 1.0 的不透明度换算成图层贴图用的 0 - 255。
+fn opacity_byte(opacity: f32) -> u8 {
+    (opacity.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+fn apply_window_icon(hwnd: HWND, icon: Option<&WindowIcon>) -> Vec<HICON> {
+    let Some(icon) = icon else {
+        return Vec::new();
+    };
+    let mut handles = Vec::new();
+    for (cx_metric, cy_metric, kind) in [
+        (SM_CXICON, SM_CYICON, ICON_BIG),
+        (SM_CXSMICON, SM_CYSMICON, ICON_SMALL),
+    ] {
+        let cx = unsafe { GetSystemMetrics(cx_metric) };
+        let cy = unsafe { GetSystemMetrics(cy_metric) };
+        let loaded: Option<HANDLE> = match icon {
+            WindowIcon::Resource(id) => unsafe {
+                LoadImageW(
+                    Some(module_handle()),
+                    PCWSTR(std::ptr::without_provenance::<u16>(*id as usize)),
+                    IMAGE_ICON,
+                    cx,
+                    cy,
+                    LR_DEFAULTCOLOR,
+                )
+                .ok()
+            },
+            WindowIcon::File(path) => {
+                let wide = HSTRING::from(path.as_os_str());
+                unsafe {
+                    LoadImageW(
+                        None,
+                        PCWSTR(wide.as_ptr()),
+                        IMAGE_ICON,
+                        cx,
+                        cy,
+                        LR_LOADFROMFILE | LR_DEFAULTCOLOR,
+                    )
+                    .ok()
+                }
+            }
+            WindowIcon::Bytes(bytes) => icon_from_ico(bytes, cx, cy).map(|icon| HANDLE(icon.0)),
+        };
+        if let Some(handle) = loaded {
+            let hicon = HICON(handle.0);
+            unsafe {
+                SendMessageW(
+                    hwnd,
+                    WM_SETICON,
+                    Some(WPARAM(kind as usize)),
+                    Some(LPARAM(hicon.0 as isize)),
+                );
+            }
+            handles.push(hicon);
+        }
+    }
+    handles
+}
+
+fn icon_from_ico(bytes: &[u8], cx: i32, cy: i32) -> Option<HICON> {
+    if bytes.len() < 6 {
+        return None;
+    }
+    let count = u16::from_le_bytes([bytes[4], bytes[5]]) as usize;
+    let directory_end = 6 + count * 16;
+    if count == 0 || directory_end > bytes.len() {
+        return None;
+    }
+    let mut best: Option<(i32, usize, usize)> = None;
+    for index in 0..count {
+        let entry = 6 + index * 16;
+        if entry + 16 > bytes.len() {
+            break;
+        }
+        let width = if bytes[entry] == 0 {
+            256
+        } else {
+            bytes[entry] as i32
+        };
+        let height = if bytes[entry + 1] == 0 {
+            256
+        } else {
+            bytes[entry + 1] as i32
+        };
+        let size = u32::from_le_bytes(bytes[entry + 8..entry + 12].try_into().ok()?) as usize;
+        let offset = u32::from_le_bytes(bytes[entry + 12..entry + 16].try_into().ok()?) as usize;
+        if size == 0 || offset + size > bytes.len() {
+            continue;
+        }
+        let score = (width - cx).abs() + (height - cy).abs();
+        if best.is_none_or(|(current, _, _)| score < current) {
+            best = Some((score, offset, size));
+        }
+    }
+    let (_, offset, size) = best?;
+    unsafe {
+        CreateIconFromResourceEx(
+            &bytes[offset..offset + size],
+            true,
+            0x0003_0000,
+            cx,
+            cy,
+            LR_DEFAULTCOLOR,
+        )
+        .ok()
     }
 }
 
@@ -609,33 +1093,37 @@ fn create_window(
         ..Default::default()
     })?;
 
-    let layered = options.decorations == Decorations::None;
-    let shadow = layered && options.shadow;
+    let shadow = options.shadow;
     let dpi = near
         .map(|hwnd| unsafe { GetDpiForWindow(hwnd) })
         .unwrap_or_else(|| unsafe { GetDpiForSystem() })
         .max(96);
     let scale = dpi as f32 / 96.0;
-    let content_width = (options.size.0 * scale).round().max(1.0) as i32;
-    let content_height = (options.size.1 * scale).round().max(1.0) as i32;
+    let (initial_width, initial_height) = options.initial_size();
+    let content_width = (initial_width * scale).round().max(1.0) as i32;
+    let content_height = (initial_height * scale).round().max(1.0) as i32;
     let shadow_margin = if shadow {
         (Shadow::panel().margin() * scale).round() as i32
     } else {
         0
     };
 
-    let mut ex_style = WS_EX_APPWINDOW;
-    let window_style = if layered {
-        ex_style |= WS_EX_LAYERED;
-        let mut style = WS_POPUP;
-        if options.caption_height.is_some() {
-            // 自绘标题栏要能最小化 / 最大化；不加 WS_THICKFRAME，避免系统边框和命中区。
-            style |= WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+    let mut ex_style = WS_EX_APPWINDOW | WS_EX_LAYERED;
+    let mut window_style = WS_POPUP;
+    if options.caption_height.is_some() {
+        // 自绘标题栏要能最小化 / 最大化；系统标题栏和边框由自绘内容代替。
+        if options.show_minimize {
+            window_style |= WS_MINIMIZEBOX;
         }
-        style
-    } else {
-        WS_OVERLAPPEDWINDOW
-    };
+        if options.show_maximize {
+            window_style |= WS_MAXIMIZEBOX;
+        }
+    }
+    if options.allow_resize {
+        // `WS_THICKFRAME` 让系统认窗口可缩放；`WM_NCCALCSIZE` 把非客户区清零，
+        // 所以不会出现系统边框，命中区由 `WM_NCHITTEST` 自己算。
+        window_style |= WS_THICKFRAME;
+    }
     if options.top_most {
         ex_style |= WS_EX_TOPMOST;
     }
@@ -643,26 +1131,20 @@ fn create_window(
         ex_style |= WS_EX_NOACTIVATE;
     }
 
-    let mut rect = RECT {
-        left: 0,
-        top: 0,
-        right: content_width,
-        bottom: content_height,
-    };
-    let (width, height) = if layered {
-        (
-            content_width + shadow_margin * 2,
-            content_height + shadow_margin * 2,
-        )
-    } else {
-        unsafe { AdjustWindowRectEx(&mut rect, window_style, false, ex_style)? };
-        (rect.right - rect.left, rect.bottom - rect.top)
-    };
-    let width = width.max(1);
-    let height = height.max(1);
+    let width = (content_width + shadow_margin * 2).max(1);
+    let height = (content_height + shadow_margin * 2).max(1);
     let work = near.map_or_else(monitor::primary_work_area, monitor::work_area_of_window);
-    let x = work.left + ((work.right - work.left - width) / 2).max(0);
-    let y = work.top + ((work.bottom - work.top - height) / 2).max(0);
+    let remembered = options
+        .remember_position
+        .as_deref()
+        .and_then(crate::placement::restore);
+    let (x, y) = initial_window_origin(
+        options.position.or(remembered),
+        work,
+        content_width,
+        content_height,
+        shadow_margin,
+    );
 
     let title = HSTRING::from(options.title.as_str());
     let hwnd = unsafe {
@@ -682,9 +1164,11 @@ fn create_window(
         )?
     };
 
+    let icons = apply_window_icon(hwnd, options.icon.as_ref());
+
     let painter: SharedPainter = Rc::new(RefCell::new(None));
     Painter::configure(&painter, &options.render_settings);
-    if layered && let Some(painter) = painter.borrow_mut().as_mut() {
+    if let Some(painter) = painter.borrow_mut().as_mut() {
         painter.set_corner_radius(options.corner_radius);
     }
     let tray = options.tray.as_ref().and_then(|tray| {
@@ -705,24 +1189,39 @@ fn create_window(
         app,
         painter,
         events: Vec::new(),
+        user_events: Vec::new(),
+        user_event_queue: Arc::new(Mutex::new(VecDeque::new())),
         dpi,
-        min_size: options.min_size,
+        minimum_size: options.minimum_size(),
+        opacity: opacity_byte(options.opacity),
         regions: Vec::new(),
         pressed_region: None,
-        layered,
         shadow,
         shadow_margin,
         top_most: options.top_most,
         no_activate: options.no_activate,
         movable: options.movable,
+        allow_resize: options.allow_resize,
+        show_maximize: options.show_maximize,
+        icons,
+        resize_drag: None,
         caption_height: options.caption_height,
+        remember_position: options.remember_position.clone(),
         pending_command: None,
-        edits: Vec::new(),
-        retired: Vec::new(),
         tray,
         mask: options.mask,
         mask_window: None,
         corner_radius: options.corner_radius,
+        cursor: None,
+        ime_commit_until: None,
+        ime_caret: None,
+        ime_disabled: false,
+        saved_ime_context: HIMC::default(),
+        ime_caret_applied: None,
+        tsf: self_drawn_tsf(hwnd),
+        self_drawn_focus: false,
+        ime_key_eaten: false,
+        caret_timer: false,
         last_pointer: None,
         scroll_targets: Vec::new(),
         scroll_animation: None,
@@ -733,32 +1232,133 @@ fn create_window(
     Ok((hwnd, window))
 }
 
+/// 微软拼音的 TSF 组字在当前 Windows 上不工作（微软自带的 uiless 宿主也吃不到键），
+/// 退回 IMM32 兼容层：组合串 / 候选窗 / 提交都由系统桥接。
+const MICROSOFT_PINYIN_CLSID: windows::core::GUID =
+    windows::core::GUID::from_u128(0x81D4E9C9_1D3B_41BC_9E6C_4B40BF79E35E);
+
+/// 当前输入法是否应该走 IMM32（而不是 TSF 文本存储）。
+fn ime_uses_imm32() -> bool {
+    if std::env::var_os("CLOUDUI_NO_TSF").is_some() {
+        return true;
+    }
+    crate::text_tsf::tsf::active_profile_clsid() == Some(MICROSOFT_PINYIN_CLSID)
+}
+
+/// 为自绘编辑框建 TSF 会话；失败只告警，退回 IMM32。
+fn self_drawn_tsf(hwnd: HWND) -> Option<SelfDrawnTsf> {
+    if ime_uses_imm32() {
+        // 即使走 IMM32 也要监听输入法切换，切回云朵时才能立刻建 TSF。
+        crate::text_tsf::tsf::watch_profile_changes();
+        crate::text_tsf::debug_log(|| "当前输入法走 IMM32（跳过 TSF）".to_owned());
+        return None;
+    }
+    let store = ComObject::new(crate::text_tsf::text_store::TextStore::new(hwnd));
+    let store_unknown: windows::core::IUnknown = store.to_interface();
+    match crate::text_tsf::tsf::TsfContext::create_document(hwnd, &store_unknown) {
+        Ok(context) => {
+            crate::text_tsf::debug_log(|| {
+                format!(
+                    "自绘编辑框 TSF 会话已创建 hwnd={} 当前输入法 {}",
+                    hwnd.0 as isize,
+                    crate::text_tsf::tsf::active_profile()
+                )
+            });
+            Some(SelfDrawnTsf {
+                context,
+                _store: store,
+            })
+        }
+        Err(error) => {
+            tracing::warn!(%error, "自绘编辑框：TSF 初始化失败，退回 IMM32");
+            None
+        }
+    }
+}
+
+/// 自绘编辑框的 TSF 会话；同时持有文本存储对象，保证上下文存活期间存储不被释放。
+struct SelfDrawnTsf {
+    context: crate::text_tsf::tsf::TsfContext,
+    _store: ComObject<crate::text_tsf::text_store::TextStore>,
+}
+
+/// 手动拖拽缩放时命中的窗口边缘。
+#[derive(Debug, Clone, Copy, Default)]
+struct WindowResizeEdges {
+    left: bool,
+    right: bool,
+    top: bool,
+    bottom: bool,
+}
+
+/// 一次手动拖拽缩放的起始快照。
+#[derive(Debug, Clone, Copy)]
+struct WindowResizeDrag {
+    edges: WindowResizeEdges,
+    start_rect: RECT,
+    start_pointer: POINT,
+    cursor: CursorKind,
+}
+
 struct AppWindow {
     app: Box<dyn Application>,
     painter: SharedPainter,
     events: Vec<AppEvent>,
+    /// 已经从后台队列搬进 UI 线程、等下一帧交给 `Application::update` 的事件。
+    user_events: Vec<UserEvent>,
+    /// 后台线程投递队列；`Dispatcher` 与窗口共享。
+    user_event_queue: Arc<Mutex<VecDeque<UserEvent>>>,
     dpi: u32,
-    min_size: Option<(f32, f32)>,
+    /// 最小客户区尺寸（点）；哪一维没显式设置就用创建时的 `size`。
+    minimum_size: (f32, f32),
+    /// 当前窗口不透明度（0 - 255）；图层贴图时用。
+    opacity: u8,
     regions: Vec<Region>,
     pressed_region: Option<String>,
-    layered: bool,
     shadow: bool,
     shadow_margin: i32,
     top_most: bool,
-    /// 当前是否 `WS_EX_NOACTIVATE`（工具面板默认不抢焦点）。
+    /// 是否不抢焦点（`WS_EX_NOACTIVATE` + `WM_MOUSEACTIVATE` 不激活）。
     no_activate: bool,
-    /// 是否允许用户拖动 / 缩放窗口。
+    /// 是否允许用户拖动窗口。
     movable: bool,
+    /// 是否允许用户拖拽窗口边缘缩放。
+    allow_resize: bool,
+    /// 是否显示最大化 / 还原按钮；双击标题栏也按它决定是否最大化。
+    show_maximize: bool,
+    /// 窗口 / 任务栏图标句柄；窗口销毁时 `DestroyIcon`。
+    icons: Vec<HICON>,
+    /// 正在手动拖拽缩放窗口；`None` = 没有在缩放。
+    resize_drag: Option<WindowResizeDrag>,
     caption_height: Option<f32>,
+    /// 位置记忆文件；拖动结束 / 窗口销毁时写回。
+    remember_position: Option<PathBuf>,
     pending_command: Option<WindowCommand>,
-    edits: Vec<EditHost>,
-    /// 已经从 document 里消失、但还没析构的宿主；等窗口借用结束再 drop。
-    retired: Vec<EditHost>,
     tray: Option<Rc<TrayIcon>>,
     /// 当前蒙版配置；`None` 时蒙版窗保留但隐藏。
     mask: Option<WindowMask>,
     mask_window: Option<MaskWindow>,
     corner_radius: f32,
+    /// 当前客户区鼠标指针；`None` = 箭头。
+    cursor: Option<CursorKind>,
+    /// IME 提交后短暂屏蔽 WM_CHAR / WM_IME_CHAR，避免重复插入。
+    ime_commit_until: Option<Instant>,
+    /// 自绘文本光标区域（窗口内容坐标），用于 IME 候选窗。
+    ime_caret: Option<(f32, f32, f32, f32)>,
+    /// 数字编辑框聚焦时禁用了窗口的输入法上下文；离开时要恢复。
+    ime_disabled: bool,
+    /// 禁用前的输入法上下文。
+    saved_ime_context: HIMC,
+    /// 上次真正写进 IME / 文本存储的光标位置与高度（屏幕坐标）。
+    ime_caret_applied: Option<(i32, i32, i32)>,
+    /// 自绘编辑框的 TSF 会话；创建失败时退回 IMM32。
+    tsf: Option<SelfDrawnTsf>,
+    /// 上一帧是否有自绘编辑框持有焦点（切换时把 TSF 文档焦点交给 / 收回）。
+    self_drawn_focus: bool,
+    /// 上一个按键是否被 TSF 吃掉；紧跟的 WM_CHAR 要屏蔽掉。
+    ime_key_eaten: bool,
+    /// 低频光标计时器是否已启动。
+    caret_timer: bool,
     /// 上一次鼠标位置（内容坐标）；连续重复的 `WM_MOUSEMOVE` 不再触发重画。
     last_pointer: Option<(f32, f32)>,
     /// 当前帧的滚动条（绝对文档坐标）；窗口壳按它命中拖拽 / 滚轮。
@@ -800,22 +1400,10 @@ fn slide_rail_value(center_x: f32, left: f32, right: f32, minimum: i64, maximum:
 /// 窗口壳里的一条可拖 / 可滚滚动条。
 ///
 /// 几何与范围来自 `Document.scroll_targets`（列表盒 / 文本列表 / 可滚动页面），
-/// 或多行编辑框宿主排版后的滚动范围；偏移写到哪由 `edit` 决定。
+/// 或多行编辑框宿主排版后的滚动范围；偏移写到 `target.handle`。
 #[derive(Clone)]
 struct ShellScrollTarget {
     target: ScrollTarget,
-
-    /// 多行编辑框：偏移要经过 RichEdit 宿主；`None` = 直接写 `target.handle`。
-    edit: Option<EditScrollOwner>,
-}
-
-/// 多行编辑框的滚动偏移写成 RichEdit 的滚动位置。
-#[derive(Clone)]
-struct EditScrollOwner {
-    host: Rc<TextHostWindow>,
-
-    /// RichEdit 滚动范围起点；`target.handle` 存的是 `value - min`。
-    min: f32,
 }
 
 /// 滚轮平滑动画；按 ease-out 从 `from` 追到 `to`。
@@ -828,7 +1416,7 @@ struct ScrollAnimation {
 
 impl ShellScrollTarget {
     fn from_document(target: ScrollTarget) -> Self {
-        Self { target, edit: None }
+        Self { target }
     }
 
     fn smooth(&self) -> bool {
@@ -855,13 +1443,9 @@ impl ShellScrollTarget {
         self.target.offset_for(x, y, grab)
     }
 
-    /// 写入偏移；多行编辑框同时通过宿主滚动 RichEdit。
+    /// 写入偏移。
     fn set_offset(&self, offset: f32) {
-        let offset = offset.clamp(0.0, self.target.max);
-        self.target.handle.set(offset);
-        if let Some(edit) = &self.edit {
-            edit.apply(self.target.axis, offset, self.target.max);
-        }
+        self.target.handle.set(offset.clamp(0.0, self.target.max));
     }
 
     /// 滚轮一格后的偏移；`delta` 正数向上滚。
@@ -870,21 +1454,26 @@ impl ShellScrollTarget {
     }
 }
 
-impl EditScrollOwner {
-    /// 把偏移写成 RichEdit 的滚动位置；只动这条轴，另一条轴保持原值。
-    fn apply(&self, axis: ScrollAxis, offset: f32, max: f32) {
-        let value = self.min + offset.clamp(0.0, max);
-        if !(0.0..=i32::MAX as f32).contains(&value) {
-            return;
-        }
-        let value = value.round() as i32;
-        let (horizontal, vertical) = self.host.scroll_info();
-        let (x, y) = match axis {
-            ScrollAxis::Horizontal => (value, vertical.pos),
-            ScrollAxis::Vertical => (horizontal.pos, value),
-        };
-        self.host.set_scroll(x, y);
-    }
+/// 指针下同方向的滚动目标里取**面积最小**的（最内层）那个。
+///
+/// 内层控件自带垂直滚动条、或指针正压在它的滚动条上时，滚轮先交给内层控件；
+/// 指针落在内层控件之外时才轮到外层可滚动页面。同面积（完全重叠）时后登记
+/// （绘制更靠上）的目标优先，所以调用方传反向迭代器。
+fn innermost_scroll_target<'a>(
+    targets: impl DoubleEndedIterator<Item = &'a ScrollTarget>,
+    x: f32,
+    y: f32,
+    axis: ScrollAxis,
+) -> Option<&'a ScrollTarget> {
+    targets
+        .filter(|target| target.axis == axis && (target.contains(x, y) || target.hits_track(x, y)))
+        .min_by(|a, b| wheel_area(a).total_cmp(&wheel_area(b)))
+}
+
+/// 控件的可滚区域面积；面积越小越靠内。
+fn wheel_area(target: &ScrollTarget) -> f32 {
+    let (_, _, width, height) = target.area;
+    (width * height).max(0.0)
 }
 
 /// 一次滚动条拖拽：几何用按下时的快照，指针移动只换偏移。
@@ -893,145 +1482,13 @@ struct ScrollDrag {
     grab: f32,
 }
 
-/// 一个 `View::text_edit` 对应的 RichEdit 宿主。
-struct EditHost {
-    name: String,
-    host: Rc<TextHostWindow>,
-    colors: EditColors,
-    /// 数字输入模式；变化时重建宿主以重新决定是否建 TSF。
-    numeric_mode: bool,
-    /// 最近一次排版后的滚动范围（多行编辑框滚轮 / 宿主让位用）。
-    h_scroll: TextBoxScroll,
-    v_scroll: TextBoxScroll,
-}
-
-/// 宿主建窗时用的颜色；主题切换后颜色对不上就重建宿主。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct EditColors {
-    background: u32,
-    text: u32,
-    selection: u32,
-    selection_text: u32,
-    caret: u32,
-}
-
-/// 一帧里一个编辑框的只读描述；sync 时不用反复借用 `Document`。
-struct EditSpec {
-    path: Vec<usize>,
-    name: String,
-    text: String,
-    font: FontSlot,
-    font_name: Option<String>,
-    size: Option<f32>,
-    fill: Option<Color>,
-    text_color: Option<Color>,
-    selection_background: Option<Color>,
-    selection_color: Option<Color>,
-    caret_color: Option<Color>,
-    font_flag: u8,
-    read_only: bool,
-    numeric_mode: bool,
-    deselect_on_blur: bool,
-    passkey: bool,
-    multiline: bool,
-    auto_line_wrap: bool,
-    line_spacing: u16,
-    x: f32,
-    y: f32,
-    clip: Option<(f32, f32, f32, f32)>,
-    visible: bool,
-}
-
-fn edit_specs(document: &Document) -> Vec<EditSpec> {
-    let mut specs = Vec::new();
-    for placement in document.text_edits() {
-        let Some(Element::TextEdit(edit)) = document.element_at_path(&placement.path) else {
-            continue;
-        };
-        if edit.region_name.is_empty() {
-            continue;
+impl Drop for AppWindow {
+    fn drop(&mut self) {
+        for icon in self.icons.drain(..) {
+            unsafe {
+                let _ = DestroyIcon(icon);
+            }
         }
-        specs.push(EditSpec {
-            path: placement.path.clone(),
-            name: edit.region_name.clone(),
-            text: edit.text.clone(),
-            font: edit.font,
-            font_name: edit.font_name.clone(),
-            size: edit.size,
-            fill: edit.fill,
-            text_color: edit.text_color,
-            selection_background: edit.selection_background,
-            selection_color: edit.selection_color,
-            caret_color: edit.caret_color,
-            font_flag: edit.font_flag,
-            read_only: edit.read_only,
-            numeric_mode: edit.numeric_mode,
-            deselect_on_blur: edit.deselect_on_blur,
-            passkey: edit.passkey,
-            multiline: false,
-            auto_line_wrap: false,
-            line_spacing: 0,
-            x: placement.x,
-            y: placement.y,
-            clip: placement.clip,
-            visible: placement.visible,
-        });
-    }
-    for placement in document.text_boxes() {
-        let Some(Element::TextBox(edit)) = document.element_at_path(&placement.path) else {
-            continue;
-        };
-        if edit.region_name.is_empty() {
-            continue;
-        }
-        specs.push(EditSpec {
-            path: placement.path.clone(),
-            name: edit.region_name.clone(),
-            text: edit.text.clone(),
-            font: edit.font,
-            font_name: edit.font_name.clone(),
-            size: edit.size,
-            fill: edit.fill,
-            text_color: edit.text_color,
-            selection_background: edit.selection_background,
-            selection_color: edit.selection_color,
-            caret_color: edit.caret_color,
-            font_flag: edit.font_flag,
-            read_only: edit.read_only,
-            numeric_mode: false,
-            deselect_on_blur: edit.deselect_on_blur,
-            passkey: false,
-            multiline: true,
-            auto_line_wrap: edit.auto_line_wrap,
-            line_spacing: edit.line_spacing,
-            x: placement.x,
-            y: placement.y,
-            clip: placement.clip,
-            visible: placement.visible,
-        });
-    }
-    specs
-}
-
-/// RichEdit 内部用 `\r\n` 存换行、应用文本可能只有 `\n`：比较前统一，
-/// 避免每帧都 `set_text` 把滚动位置和插入点重置掉。
-fn same_text(left: &str, right: &str) -> bool {
-    left.replace("\r\n", "\n") == right.replace("\r\n", "\n")
-}
-
-/// RichEdit 的滚动范围转成渲染器画滚动条用的状态。
-fn scroll_state(info: ScrollInfo) -> TextBoxScroll {
-    let min = info.min.max(0) as u64;
-    let page = info.page.max(0) as u64;
-    let extent = info.max.max(info.min) as u64;
-    let max = extent.saturating_sub(page).max(min);
-    let value = (info.pos.max(info.min) as u64).clamp(min, max);
-    TextBoxScroll {
-        min,
-        max,
-        value,
-        page,
-        visible: max > min,
     }
 }
 
@@ -1041,11 +1498,126 @@ impl AppWindow {
         self.redraw(hwnd);
     }
 
+    /// 把当前可见界面左上角写进位置记忆文件；最大化 / 最小化时保留上次的正常位置。
+    fn remember_position(&self, hwnd: HWND) {
+        let Some(path) = self.remember_position.as_deref() else {
+            return;
+        };
+        if unsafe { IsZoomed(hwnd).as_bool() || IsIconic(hwnd).as_bool() } {
+            return;
+        }
+        let mut rect = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut rect) }.is_err() {
+            return;
+        }
+        let margin = self.shadow_margin;
+        if let Err(error) = crate::placement::save(path, (rect.left + margin, rect.top + margin)) {
+            tracing::warn!(%error, path = %path.display(), "写入窗口位置记忆失败");
+        }
+    }
+
+    /// 把后台队列搬进本帧的 `user_events`；仍然在 UI 线程执行。
+    fn drain_user_events(&mut self) {
+        let mut queue = self.user_event_queue.lock().expect("用户事件队列锁被污染");
+        while let Some(event) = queue.pop_front() {
+            self.user_events.push(event);
+        }
+    }
+
+    fn dispatcher(&self, hwnd: HWND) -> Dispatcher {
+        Dispatcher {
+            window: WindowId(hwnd.0 as isize),
+            queue: Arc::downgrade(&self.user_event_queue),
+        }
+    }
+
+    /// 输入法切换后重新选择后端（TSF 文本存储 / IMM32 兼容层）。
+    fn sync_ime_backend(&mut self, hwnd: HWND) {
+        let want_tsf = !ime_uses_imm32() && !self.ime_disabled;
+        if want_tsf == self.tsf.is_some() {
+            return;
+        }
+        if want_tsf {
+            self.tsf = self_drawn_tsf(hwnd);
+        } else {
+            self.tsf = None;
+        }
+        self.self_drawn_focus = false;
+        self.ime_caret_applied = None;
+        crate::text_tsf::debug_log(|| format!("IME 后端切换：TSF={want_tsf}"));
+        self.redraw(hwnd);
+    }
+
+    /// 把文本存储里输入法做过的修改转成应用事件。
+    fn drain_tsf_events(&mut self, hwnd: HWND) {
+        // 对话框输入期间事件归对话框，主窗口不要抢。
+        if crate::text_tsf::is_blocked() {
+            return;
+        }
+        let events = crate::text_tsf::take_events();
+        for event in events {
+            match event {
+                crate::text_tsf::StoreEvent::Edited {
+                    name: Some(name),
+                    text,
+                    anchor,
+                    caret,
+                } => {
+                    crate::text_tsf::debug_log(|| {
+                        format!("TSF 文本改动：{name} {anchor}/{caret} {text:?}")
+                    });
+                    self.push(
+                        hwnd,
+                        AppEvent::ImeStore {
+                            name,
+                            text,
+                            anchor,
+                            caret,
+                        },
+                    );
+                }
+                crate::text_tsf::StoreEvent::Selection {
+                    name: Some(name),
+                    anchor,
+                    caret,
+                } => {
+                    crate::text_tsf::debug_log(|| format!("TSF 选区改动：{name} {anchor}/{caret}"));
+                    self.push(
+                        hwnd,
+                        AppEvent::ImeSelection {
+                            name,
+                            anchor,
+                            caret,
+                        },
+                    );
+                }
+                crate::text_tsf::StoreEvent::Edited {
+                    name: None, text, ..
+                } => {
+                    crate::text_tsf::debug_log(|| {
+                        format!("TSF 文本改动没有焦点控件，丢弃 {text:?}")
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// 重画一帧；滚动条拖拽只改共享句柄，不往应用派鼠标事件。
     fn redraw(&self, hwnd: HWND) {
         unsafe {
             let _ = InvalidateRect(Some(hwnd), None, false);
         }
+    }
+
+    /// 自绘标题栏右上角的三个按钮由窗口壳直接执行，不再派给应用。
+    fn title_bar_action(&mut self, hwnd: HWND, name: &str) -> bool {
+        let Some(command) = window_command_for_action(name) else {
+            return false;
+        };
+        self.pending_command = Some(command);
+        self.redraw(hwnd);
+        true
     }
 
     /// 指针落在哪条滚动条的轨道上（从后往前找，和命中测试顺序一致）。
@@ -1057,13 +1629,48 @@ impl AppWindow {
             .cloned()
     }
 
-    /// 滚轮只滚纵向：指针压在列表 / 可滚动页面 / 多行编辑框上就返回它。
-    fn scroll_target_for_wheel(&self, x: f32, y: f32) -> Option<ShellScrollTarget> {
-        self.scroll_targets
+    /// 指针落在按钮滑轨的项目上时返回控件名；滚轮优先交给它。
+    fn button_slide_rail_at(&self, x: f32, y: f32) -> Option<String> {
+        self.regions
             .iter()
             .rev()
-            .find(|target| target.axis() == ScrollAxis::Vertical && target.contains(x, y))
+            .filter(|region| region.contains(x, y))
+            .find_map(|region| {
+                region
+                    .handlers
+                    .iter()
+                    .find(|(event, _)| event == "button_slide_rail_wheel")
+                    .map(|(_, name)| name.clone())
+            })
+    }
+
+    /// 指针压在列表 / 可滚动页面 / 多行编辑框上就返回它。
+    ///
+    /// 指针下嵌套多层的滚动控件（如 `scrollable_page` 里的 `text_box`）时，
+    /// 取**面积最小**的那个：内层控件自带垂直滚动条、或指针正压在它的滚动条上，
+    /// 滚轮就先交给内层控件，外层页面不再抢。
+    ///
+    /// `Shift+滚轮` 优先找横向目标；没有横向可滚时退回纵向，纵向目标也能正常滚。
+    fn scroll_target_for_wheel(
+        &self,
+        x: f32,
+        y: f32,
+        axis: ScrollAxis,
+    ) -> Option<ShellScrollTarget> {
+        let find = |axis| {
+            innermost_scroll_target(
+                self.scroll_targets
+                    .iter()
+                    .rev()
+                    .map(|target| &target.target),
+                x,
+                y,
+                axis,
+            )
             .cloned()
+            .map(ShellScrollTarget::from_document)
+        };
+        find(axis).or_else(|| find(ScrollAxis::Vertical))
     }
 
     /// 开始 / 延长滚轮动画；同一目标连续滚轮会把终点继续外推。
@@ -1099,7 +1706,7 @@ impl AppWindow {
         }
     }
 
-    fn paint(&mut self, hwnd: HWND, hdc: HDC) {
+    fn paint(&mut self, hwnd: HWND) {
         let mut rect = RECT::default();
         unsafe {
             let _ = GetClientRect(hwnd, &mut rect);
@@ -1112,6 +1719,8 @@ impl AppWindow {
         let scale = dpi as f32 / 96.0;
         let mut ctx = Context {
             events: std::mem::take(&mut self.events),
+            user_events: std::mem::take(&mut self.user_events),
+            dispatcher: self.dispatcher(hwnd),
             size: (width as f32 / scale, height as f32 / scale),
             dpi,
             hwnd,
@@ -1119,30 +1728,22 @@ impl AppWindow {
             margin,
             close: Cell::new(false),
             command: Cell::new(None),
-            focus_text: Cell::new(None),
             mask: Cell::new(self.mask),
+            cursor: Cell::new(self.cursor),
+            redraw_after: Cell::new(None),
+            ime_caret: Cell::new(None),
+            ime_disabled: Cell::new(false),
             painter: self.painter.clone(),
         };
-        let edit_hosts = self
-            .edits
-            .iter()
-            .map(|edit| edit.host.clone())
-            .collect::<Vec<_>>();
         let followers = self
             .mask_window
             .as_ref()
             .map(|window| window.hwnd())
             .into_iter()
             .collect::<Vec<_>>();
-        let current = crate::current::enter(
-            hwnd,
-            self.painter.clone(),
-            self.top_most,
-            edit_hosts,
-            followers,
-        );
+        let current = crate::current::enter(hwnd, self.painter.clone(), self.top_most, followers);
         self.app.update(&mut ctx);
-        let mut document = self.app.view(&ctx);
+        let document = self.app.view(&ctx);
         // 这一帧的滚动条几何交给窗口壳，鼠标拖拽 / 滚轮直接用。
         self.scroll_targets = document
             .scroll_targets
@@ -1150,7 +1751,6 @@ impl AppWindow {
             .cloned()
             .map(ShellScrollTarget::from_document)
             .collect();
-        crate::current::set_background(document_background(&document));
         drop(current);
         if ctx.close.get() {
             self.pending_command = Some(WindowCommand::Close);
@@ -1160,35 +1760,54 @@ impl AppWindow {
         }
         self.regions = document.regions.clone();
         self.mask = ctx.mask.get();
-        self.sync_text_edits(hwnd, &mut document, dpi);
-        if let Some(name) = ctx.focus_text.take() {
-            self.focus_edit(name);
-        }
-        self.sync_mask(hwnd);
-        if self.layered {
-            let shadow = (self.shadow && !zoomed).then_some(Shadow::panel());
-            if let Some(rendered) = self.painter.borrow_mut().as_mut().and_then(|painter| {
-                painter.render_document(&document, dpi, shadow.is_some(), false)
-            }) {
-                let mut window_rect = RECT::default();
-                unsafe {
-                    let _ = GetWindowRect(hwnd, &mut window_rect);
-                }
-                // 位图已经包含阴影白边，`UpdateLayeredWindow` 的目标点是窗口左上角；
-                // 传内容区坐标会每帧把窗口往右下挪一个白边宽度。
-                let position = (window_rect.left, window_rect.top);
-                if let Err(error) = layered::present(hwnd, &rendered.rendered.pixmap, position, 255)
-                {
-                    tracing::warn!(%error, "无边框窗口贴图失败");
+        self.cursor = ctx.cursor.get();
+        self.ime_caret = ctx.ime_caret.get();
+        // 输入法可能在上一次按键之后才异步写文本存储；每帧都收一次。
+        self.drain_tsf_events(hwnd);
+        self.apply_ime_caret(hwnd);
+        self.apply_ime_disabled(hwnd, ctx.ime_disabled.get());
+        {
+            if crate::text_tsf::tsf::take_profile_changed() {
+                self.sync_ime_backend(hwnd);
+            }
+            let has_focus = self.ime_caret.is_some();
+            if has_focus && !self.self_drawn_focus {
+                // 编辑框刚拿到焦点：输入法可能已经换了，重新选后端。
+                self.sync_ime_backend(hwnd);
+            }
+            if has_focus != self.self_drawn_focus {
+                self.self_drawn_focus = has_focus;
+                crate::text_tsf::debug_log(|| format!("TSF 焦点切换：自绘编辑框焦点 {has_focus}"));
+                if let Some(tsf) = &self.tsf {
+                    if has_focus {
+                        tsf.context.focus();
+                    } else {
+                        tsf.context.blur();
+                    }
                 }
             }
-        } else if let Some(rendered) = self
-            .painter
-            .borrow_mut()
-            .as_mut()
-            .and_then(|painter| painter.render_document(&document, dpi, false, true))
+        }
+        self.apply_cursor();
+        self.schedule_caret_timer(hwnd, ctx.redraw_after.get());
+        self.sync_mask(hwnd);
+        let shadow = (self.shadow && !zoomed).then_some(Shadow::panel());
+        if let Some(rendered) =
+            self.painter.borrow_mut().as_mut().and_then(|painter| {
+                painter.render_document(&document, dpi, shadow.is_some(), false)
+            })
         {
-            blit(hdc, &rendered.rendered.pixmap, width, height);
+            let mut window_rect = RECT::default();
+            unsafe {
+                let _ = GetWindowRect(hwnd, &mut window_rect);
+            }
+            // 位图已经包含阴影白边，`UpdateLayeredWindow` 的目标点是窗口左上角；
+            // 传内容区坐标会每帧把窗口往右下挪一个白边宽度。
+            let position = (window_rect.left, window_rect.top);
+            if let Err(error) =
+                layered::present(hwnd, &rendered.rendered.pixmap, position, self.opacity)
+            {
+                tracing::warn!(%error, "无边框窗口贴图失败");
+            }
         }
         if document.animating || self.scroll_animation.is_some() {
             unsafe {
@@ -1203,14 +1822,158 @@ impl AppWindow {
 
     /// 内容区四周的留白：无边框阴影边；最大化时去掉，内容贴满窗口。
     fn margin(&self, hwnd: HWND) -> i32 {
-        if self.layered && !is_zoomed(hwnd) {
+        if !is_zoomed(hwnd) {
             self.shadow_margin
         } else {
             0
         }
     }
 
+    /// 数字编辑框聚焦时禁用窗口的输入法上下文；离开时恢复。
+    fn apply_ime_disabled(&mut self, hwnd: HWND, disabled: bool) {
+        if disabled == self.ime_disabled {
+            return;
+        }
+        self.ime_disabled = disabled;
+        if disabled {
+            // 数字框不接输入法：把 TSF 文档也收掉，否则输入法仍会把键写进文本存储。
+            self.tsf = None;
+        }
+        unsafe {
+            if disabled {
+                self.saved_ime_context = ImmAssociateContext(hwnd, HIMC::default());
+                crate::text_tsf::debug_log(|| {
+                    format!(
+                        "禁用输入法上下文，保存的 HIMC 有效：{}",
+                        !self.saved_ime_context.is_invalid()
+                    )
+                });
+            } else {
+                let previous = self.saved_ime_context;
+                self.saved_ime_context = HIMC::default();
+                crate::text_tsf::debug_log(|| "恢复输入法上下文".to_owned());
+                if previous.is_invalid() {
+                    let context = ImmCreateContext();
+                    if !context.is_invalid() {
+                        let _ = ImmAssociateContext(hwnd, context);
+                    }
+                } else {
+                    let _ = ImmAssociateContext(hwnd, previous);
+                }
+            }
+        }
+        if !disabled {
+            // 离开数字框后按当前输入法重新建 TSF 会话。
+            self.sync_ime_backend(hwnd);
+        }
+    }
+
     /// 让蒙版窗跟住内容区、可见性和层级；主窗口隐藏 / 最小化时一起收起。
+    /// 把 IME 组合窗 / 候选窗定位到自绘光标。
+    fn apply_ime_caret(&mut self, hwnd: HWND) {
+        // 对话框输入期间由对话框写光标矩形，主窗口不要覆盖。
+        if crate::text_tsf::is_blocked() {
+            return;
+        }
+        let Some((x, y, _width, height)) = self.ime_caret else {
+            return;
+        };
+        let dpi = unsafe { GetDpiForWindow(hwnd) };
+        let scale = dpi as f32 / 96.0;
+        let margin = self.margin(hwnd);
+        let caret_height = (height * scale).round().max(1.0) as i32;
+        let point = POINT {
+            x: margin + (x * scale).round() as i32,
+            y: margin + ((y + height) * scale).round() as i32,
+        };
+        let mut screen = point;
+        unsafe {
+            let _ = ClientToScreen(hwnd, &mut screen);
+        }
+        let mut client_origin = POINT { x: 0, y: 0 };
+        unsafe {
+            let _ = ClientToScreen(hwnd, &mut client_origin);
+        }
+        crate::text_tsf::set_transform(scale, margin, (client_origin.x, client_origin.y));
+        let screen_rect = RECT {
+            left: screen.x,
+            top: screen.y,
+            right: screen.x + 1,
+            bottom: screen.y + caret_height,
+        };
+        // 缓存用屏幕坐标：窗口移动后同一客户区位置也要重新上报。
+        if self.ime_caret_applied == Some((screen_rect.left, screen_rect.top, screen_rect.bottom)) {
+            return;
+        }
+        self.ime_caret_applied = Some((screen_rect.left, screen_rect.top, screen_rect.bottom));
+        crate::text_tsf::debug_log(|| {
+            format!(
+                "apply_ime_caret：内容 ({x:.1},{y:.1}) 高 {height:.1} dpi {dpi} margin {margin} → 客户 ({},{}) 屏幕 l/t/b ({},{},{})",
+                point.x, point.y, screen_rect.left, screen_rect.top, screen_rect.bottom,
+            )
+        });
+        // 旧式 IME 用隐藏系统光标 / 组合窗定位；TSF 输入法读文本存储的 `GetTextExt`。
+        unsafe {
+            let _ = CreateCaret(hwnd, None, 1, caret_height);
+            let _ = SetCaretPos(point.x, point.y);
+            let _ = HideCaret(Some(hwnd));
+        }
+        crate::text_tsf::set_caret_rect(screen_rect);
+        // IME 收到布局 / 选区变化后会重新调 `GetTextExt`，候选窗跟着自绘光标走。
+        if let Some(tsf) = &self.tsf {
+            tsf._store.notify_layout();
+            tsf._store.notify_selection();
+        }
+        let himc = unsafe { ImmGetContext(hwnd) };
+        if himc.is_invalid() {
+            return;
+        }
+        let composition = COMPOSITIONFORM {
+            dwStyle: CFS_POINT,
+            ptCurrentPos: point,
+            rcArea: RECT::default(),
+        };
+        // CANDIDATEFORM 的坐标同样是**相对窗口客户区**，不是屏幕坐标；
+        // 传屏幕坐标会把候选窗推到窗口原点再往下偏移（窗口靠右下时被夹到屏幕底边）。
+        let candidate = CANDIDATEFORM {
+            dwIndex: 0,
+            dwStyle: CFS_CANDIDATEPOS,
+            ptCurrentPos: point,
+            rcArea: RECT::default(),
+        };
+        unsafe {
+            let _ = ImmSetCompositionWindow(himc, &composition);
+            let _ = ImmSetCandidateWindow(himc, &candidate);
+            let _ = ImmReleaseContext(hwnd, himc);
+        }
+    }
+
+    /// 按延迟重绘请求启动 / 停止低频计时器。
+    fn schedule_caret_timer(&mut self, hwnd: HWND, delay: Option<Duration>) {
+        unsafe {
+            match delay {
+                Some(delay) if !self.caret_timer => {
+                    let millis = delay.as_millis().clamp(16, u32::MAX as u128) as u32;
+                    let _ = SetTimer(Some(hwnd), CARET_TIMER_ID, millis, None);
+                    self.caret_timer = true;
+                }
+                None if self.caret_timer => {
+                    let _ = KillTimer(Some(hwnd), CARET_TIMER_ID);
+                    self.caret_timer = false;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn apply_cursor(&self) {
+        if let Some(drag) = &self.resize_drag {
+            set_system_cursor(drag.cursor);
+        } else {
+            set_system_cursor(self.cursor.unwrap_or_default());
+        }
+    }
+
     fn sync_mask(&mut self, hwnd: HWND) {
         let Some(mask) = self.mask else {
             if let Some(window) = &self.mask_window {
@@ -1249,7 +2012,7 @@ impl AppWindow {
             let _ = ClientToScreen(hwnd, &mut origin);
         }
         let dpi = unsafe { GetDpiForWindow(hwnd) };
-        let radius = if self.layered && !is_zoomed(hwnd) {
+        let radius = if !is_zoomed(hwnd) {
             (self.corner_radius * dpi as f32 / 96.0).max(0.0)
         } else {
             0.0
@@ -1266,11 +2029,8 @@ impl AppWindow {
         }
     }
 
-    /// 主窗口隐藏 / 最小化时，把不会自动跟着收起的顶层宿主和蒙版一起藏掉。
+    /// 主窗口隐藏 / 最小化时，把不会自动跟着收起的顶层窗口（蒙版）一起藏掉。
     fn hide_owned(&mut self) {
-        for edit in &self.edits {
-            edit.host.show(false);
-        }
         if let Some(mask) = &self.mask_window {
             mask.show(false);
         }
@@ -1287,6 +2047,8 @@ impl AppWindow {
         let scale = dpi as f32 / 96.0;
         let mut ctx = Context {
             events: std::mem::take(&mut self.events),
+            user_events: std::mem::take(&mut self.user_events),
+            dispatcher: self.dispatcher(hwnd),
             size: (
                 ((rect.right - rect.left) - margin * 2).max(1) as f32 / scale,
                 ((rect.bottom - rect.top) - margin * 2).max(1) as f32 / scale,
@@ -1297,28 +2059,20 @@ impl AppWindow {
             margin,
             close: Cell::new(false),
             command: Cell::new(None),
-            focus_text: Cell::new(None),
             mask: Cell::new(self.mask),
+            cursor: Cell::new(self.cursor),
+            redraw_after: Cell::new(None),
+            ime_caret: Cell::new(None),
+            ime_disabled: Cell::new(false),
             painter: self.painter.clone(),
         };
-        let edit_hosts = self
-            .edits
-            .iter()
-            .map(|edit| edit.host.clone())
-            .collect::<Vec<_>>();
         let followers = self
             .mask_window
             .as_ref()
             .map(|window| window.hwnd())
             .into_iter()
             .collect::<Vec<_>>();
-        let current = crate::current::enter(
-            hwnd,
-            self.painter.clone(),
-            self.top_most,
-            edit_hosts,
-            followers,
-        );
+        let current = crate::current::enter(hwnd, self.painter.clone(), self.top_most, followers);
         self.app.update(&mut ctx);
         drop(current);
         if ctx.close.get() {
@@ -1328,18 +2082,26 @@ impl AppWindow {
             self.pending_command = Some(command);
         }
         self.mask = ctx.mask.get();
+        self.cursor = ctx.cursor.get();
+        self.ime_caret = ctx.ime_caret.get();
+        self.apply_ime_caret(hwnd);
+        self.apply_cursor();
+        self.schedule_caret_timer(hwnd, ctx.redraw_after.get());
         self.sync_mask(hwnd);
     }
 
     fn set_dpi(&mut self, hwnd: HWND, dpi: u32) {
         self.dpi = dpi;
-        if self.layered {
-            self.shadow_margin = if self.shadow {
-                (Shadow::panel().margin() * dpi as f32 / 96.0).round() as i32
-            } else {
-                0
-            };
-        }
+        self.shadow_margin = if self.shadow {
+            (Shadow::panel().margin() * dpi as f32 / 96.0).round() as i32
+        } else {
+            0
+        };
+        SHADOW_MARGINS.with(|margins| {
+            margins
+                .borrow_mut()
+                .insert(hwnd.0 as isize, self.shadow_margin);
+        });
         let mut rect = RECT::default();
         unsafe {
             let _ = GetClientRect(hwnd, &mut rect);
@@ -1356,402 +2118,15 @@ impl AppWindow {
         self.sync_mask(hwnd);
     }
 
-    /// 按当前 `Document` 摆放 / 增删 RichEdit 宿主（`View::text_edit` / `text_box`）。
-    /// 把焦点交给名字匹配的文本宿主。
-    fn focus_edit(&self, name: &str) {
-        if let Some(edit) = self.edits.iter().find(|edit| edit.name == name) {
-            edit.host.focus();
-        }
-    }
-
-    fn sync_text_edits(&mut self, hwnd: HWND, document: &mut Document, dpi: u32) {
-        let visible = unsafe { IsWindowVisible(hwnd).as_bool() };
-        // 蒙版在上面时不要再把宿主抬到蒙版之上，否则每帧 z-order 来回切会让编辑框背景闪。
-        let masked = self.mask.is_some_and(|mask| mask.color.a > 0);
-        let scale = dpi as f32 / 96.0;
-        let offset = self.margin(hwnd);
-        let specs = edit_specs(document);
-        let mut old = std::mem::take(&mut self.edits);
-        let mut next = Vec::new();
-        for spec in specs {
-            let (family, size, colors) = self.edit_settings(&spec);
-            let (host, created, previous) = match old.iter().position(|item| {
-                item.name == spec.name
-                    && item.colors == colors
-                    && item.numeric_mode == spec.numeric_mode
-            }) {
-                Some(index) => {
-                    let item = old.swap_remove(index);
-                    (item.host, false, (item.h_scroll, item.v_scroll))
-                }
-                None => match self.create_text_host(hwnd, &spec, family, size, colors, dpi) {
-                    Some(host) => (
-                        host,
-                        true,
-                        (TextBoxScroll::default(), TextBoxScroll::default()),
-                    ),
-                    None => continue,
-                },
-            };
-            let desired = if spec.numeric_mode {
-                crate::text_edit::numeric::normalize(&spec.text)
-            } else {
-                Some(spec.text.clone())
-            };
-            if let Some(desired) = desired
-                && !same_text(&host.text_string(), &desired)
-            {
-                host.set_text(&desired);
-            }
-            if created
-                && spec.multiline
-                && let Some(Element::TextBox(edit)) = document.element_at_path(&spec.path)
-            {
-                // 多行 RichEdit 要先 OnTxInPlaceActivate 才会排版；先用初始文本区让它排一次。
-                let (_, _, width, height) = edit.edit_rect();
-                let _ = host.set_bounds(
-                    0,
-                    0,
-                    (width * scale).round().max(1.0) as i32,
-                    (height * scale).round().max(1.0) as i32,
-                    !masked,
-                );
-                host.ensure_layout();
-            }
-            if !visible || !spec.visible {
-                host.show(false);
-                next.push(EditHost {
-                    name: spec.name.clone(),
-                    host,
-                    colors,
-                    numeric_mode: spec.numeric_mode,
-                    h_scroll: TextBoxScroll::default(),
-                    v_scroll: TextBoxScroll::default(),
-                });
-                continue;
-            }
-            // 上一帧的滚动条可见性决定宿主让出多少：先套用，`edit_rect` 才会把滚动条区域
-            // 排除在外；否则宿主窗口会盖住滚动条，点击落到 RichEdit 上而不是窗口壳。
-            if spec.multiline
-                && let Some(Element::TextBox(edit)) = document.element_at_path_mut(&spec.path)
-            {
-                edit.h_scroll = previous.0;
-                edit.v_scroll = previous.1;
-            }
-            let (x, y, width, height) = match document.element_at_path(&spec.path) {
-                Some(Element::TextEdit(edit)) => edit.edit_rect(),
-                Some(Element::TextBox(edit)) => edit.edit_rect(),
-                _ => {
-                    host.show(false);
-                    next.push(EditHost {
-                        name: spec.name.clone(),
-                        host,
-                        colors,
-                        numeric_mode: spec.numeric_mode,
-                        h_scroll: TextBoxScroll::default(),
-                        v_scroll: TextBoxScroll::default(),
-                    });
-                    continue;
-                }
-            };
-            let mut left = spec.x + x;
-            let mut top = spec.y + y;
-            let mut right = left + width;
-            let mut bottom = top + height;
-            if let Some((clip_x, clip_y, clip_width, clip_height)) = spec.clip {
-                left = left.max(clip_x);
-                top = top.max(clip_y);
-                right = right.min(clip_x + clip_width);
-                bottom = bottom.min(clip_y + clip_height);
-                if right <= left || bottom <= top {
-                    host.show(false);
-                    next.push(EditHost {
-                        name: spec.name.clone(),
-                        host,
-                        colors,
-                        numeric_mode: spec.numeric_mode,
-                        h_scroll: TextBoxScroll::default(),
-                        v_scroll: TextBoxScroll::default(),
-                    });
-                    continue;
-                }
-            }
-            let mut point = POINT {
-                x: offset + (left * scale).round() as i32,
-                y: offset + (top * scale).round() as i32,
-            };
-            unsafe {
-                let _ = ClientToScreen(hwnd, &mut point);
-            }
-            let width = ((right - left) * scale).round().max(1.0) as i32;
-            let height = ((bottom - top) * scale).round().max(1.0) as i32;
-            let changed = host.set_bounds(point.x, point.y, width, height, !masked);
-            let shown = host.show(true);
-            if changed || shown {
-                host.refresh();
-            }
-            if !masked {
-                host.raise();
-            }
-            let (h_scroll, v_scroll) = if spec.multiline {
-                // 宿主排完版才知道真实滚动范围；写回 Document，渲染器下一帧画滚动条。
-                let (horizontal, vertical) = host.scroll_info();
-                let h_scroll = if spec.auto_line_wrap {
-                    TextBoxScroll::default()
-                } else {
-                    scroll_state(horizontal)
-                };
-                let v_scroll = scroll_state(vertical);
-                if let Some(Element::TextBox(edit)) = document.element_at_path_mut(&spec.path) {
-                    edit.h_scroll = h_scroll;
-                    edit.v_scroll = v_scroll;
-                }
-                if let Some(Element::TextBox(edit)) = document.element_at_path(&spec.path) {
-                    self.push_text_box_scroll_targets(&spec, edit, &host);
-                }
-                (h_scroll, v_scroll)
-            } else {
-                (TextBoxScroll::default(), TextBoxScroll::default())
-            };
-            next.push(EditHost {
-                name: spec.name.clone(),
-                host,
-                colors,
-                numeric_mode: spec.numeric_mode,
-                h_scroll,
-                v_scroll,
-            });
-        }
-        self.edits = next;
-        // 动画指向的编辑框宿主已不在这一帧：直接停掉，别再往旧宿主写滚动位置。
-        let stale = self
-            .scroll_animation
-            .as_ref()
-            .and_then(|animation| animation.target.edit.as_ref())
-            .is_some_and(|owner| {
-                !self
-                    .edits
-                    .iter()
-                    .any(|edit| edit.host.hwnd() == owner.host.hwnd())
-            });
-        if stale {
-            self.scroll_animation = None;
-        }
-        // 不在这一帧里的旧宿主先寄存，等 `paint` 的借用结束再析构（析构会碰 TSF / 焦点）。
-        self.retired.append(&mut old);
-    }
-
-    /// 多行编辑框的两条滚动条登记到窗口壳；几何用文档坐标，范围用 `TextBoxScroll`。
-    fn push_text_box_scroll_targets(
-        &mut self,
-        spec: &EditSpec,
-        edit: &TextBox,
-        host: &Rc<TextHostWindow>,
-    ) {
-        for axis in [ScrollAxis::Vertical, ScrollAxis::Horizontal] {
-            let scroll = edit.scroll(axis);
-            if !scroll.visible || scroll.max <= scroll.min {
-                continue;
-            }
-            let (bx, by, bw, bh) = edit.bar_rect(axis);
-            let (tx, ty, tw, th) = edit.thumb_rect(axis);
-            self.scroll_targets.push(ShellScrollTarget {
-                target: ScrollTarget {
-                    name: spec.name.clone(),
-                    axis,
-                    area: (spec.x, spec.y, edit.width, edit.height),
-                    track: (spec.x + bx, spec.y + by, bw, bh),
-                    thumb: (spec.x + tx, spec.y + ty, tw, th),
-                    max: (scroll.max - scroll.min) as f32,
-                    step: (scroll.page.max(16) / 4).max(8) as f32,
-                    smooth: axis == ScrollAxis::Vertical,
-                    handle: ScrollHandle::new(scroll.value.saturating_sub(scroll.min) as f32),
-                },
-                edit: Some(EditScrollOwner {
-                    host: host.clone(),
-                    min: scroll.min as f32,
-                }),
-            });
-        }
-    }
-
-    /// 滚轮落在多行编辑框上：宿主把 delta 转给窗口，这里平滑滚竖向文本。
-    fn text_wheel(&mut self, hwnd: HWND, host_hwnd: HWND, delta: i32) {
-        let Some(index) = self
-            .edits
-            .iter()
-            .position(|edit| edit.host.hwnd() == host_hwnd)
-        else {
-            return;
-        };
-        let (name, host, scroll) = {
-            let edit = &self.edits[index];
-            (edit.name.clone(), edit.host.clone(), edit.v_scroll)
-        };
-        if !scroll.visible || scroll.max <= scroll.min {
-            return;
-        }
-        let step = (scroll.page.max(16) / 4).max(8) as f32;
-        let max = (scroll.max - scroll.min) as f32;
-        let current = scroll.value.saturating_sub(scroll.min) as f32;
-        let target = ShellScrollTarget {
-            target: ScrollTarget {
-                name,
-                axis: ScrollAxis::Vertical,
-                area: (0.0, 0.0, 0.0, 0.0),
-                track: (0.0, 0.0, 0.0, 0.0),
-                thumb: (0.0, 0.0, 0.0, 0.0),
-                max,
-                step,
-                smooth: true,
-                handle: ScrollHandle::new(current),
-            },
-            edit: Some(EditScrollOwner {
-                host,
-                min: scroll.min as f32,
-            }),
-        };
-        self.start_scroll_animation(target, delta as f32 / 120.0);
-        self.redraw(hwnd);
-    }
-
-    /// 编辑框宿主需要的字体与颜色（主题切换后颜色变了会触发重建宿主）。
-    fn edit_settings(&self, spec: &EditSpec) -> (Option<String>, f32, EditColors) {
-        let painter = self.painter.borrow();
-        let (default_family, default_size, background, text, selection, selection_text) =
-            match painter.as_ref() {
-                Some(painter) => {
-                    let (family, size) = painter.text_font(spec.font);
-                    let (background, text) = painter.text_edit_colors();
-                    let (selection, selection_text) = painter.text_edit_selection_colors();
-                    (family, size, background, text, selection, selection_text)
-                }
-                None => (
-                    None,
-                    14.0,
-                    Color::rgb(255, 255, 255),
-                    Color::rgb(34, 34, 34),
-                    Color::rgb(204, 232, 255),
-                    Color::rgb(34, 34, 34),
-                ),
-            };
-        let family = spec.font_name.clone().or(default_family);
-        let size = spec.size.unwrap_or(default_size);
-        let background = spec
-            .fill
-            .filter(|color| color.a == 255)
-            .unwrap_or(background);
-        let text = spec.text_color.unwrap_or(text);
-        let selection = spec.selection_background.unwrap_or(selection);
-        let selection_text = spec.selection_color.unwrap_or(selection_text);
-        let caret = spec.caret_color.unwrap_or(text);
-        (
-            family,
-            size,
-            EditColors {
-                background: colorref(background).0,
-                text: colorref(text).0,
-                selection: colorref(selection).0,
-                selection_text: colorref(selection_text).0,
-                caret: colorref(caret).0,
-            },
-        )
-    }
-
-    fn create_text_host(
-        &self,
-        owner: HWND,
-        spec: &EditSpec,
-        family: Option<String>,
-        size: f32,
-        colors: EditColors,
-        dpi: u32,
-    ) -> Option<Rc<TextHostWindow>> {
-        let initial = if spec.numeric_mode {
-            crate::text_edit::numeric::normalize(&spec.text).unwrap_or_default()
-        } else {
-            spec.text.clone()
-        };
-        TextHostWindow::create(
-            owner,
-            &initial,
-            family.as_deref(),
-            size,
-            COLORREF(colors.background),
-            COLORREF(colors.text),
-            COLORREF(colors.selection),
-            COLORREF(colors.selection_text),
-            COLORREF(colors.caret),
-            spec.font_flag,
-            spec.read_only,
-            spec.deselect_on_blur,
-            spec.passkey,
-            spec.numeric_mode,
-            spec.multiline,
-            false,
-            spec.auto_line_wrap,
-            spec.line_spacing,
-            self.top_most,
-            dpi,
-        )
-        .inspect_err(|error| tracing::warn!(%error, "独立窗口：建文本编辑宿主失败"))
-        .ok()
-    }
-
-    /// 编辑框文本变了：把新文本交给应用。
-    fn text_changed(&mut self, hwnd: HWND, host: HWND) {
-        let found = self
-            .edits
-            .iter()
-            .find(|edit| edit.host.hwnd() == host)
-            .map(|edit| (edit.name.clone(), edit.host.text_string()));
-        if let Some((name, text)) = found {
-            self.push(hwnd, AppEvent::TextChanged { name, text });
-        }
-    }
-
-    fn text_focus_changed(&mut self, hwnd: HWND, host: HWND, focused: bool) {
-        let name = self
-            .edits
-            .iter()
-            .find(|edit| edit.host.hwnd() == host)
-            .map(|edit| edit.name.clone());
-        if let Some(name) = name {
-            self.push(hwnd, AppEvent::TextFocusChanged { name, focused });
-        }
-    }
-
-    fn text_key_pressed(&mut self, hwnd: HWND, host: HWND, vk: u32, modifiers: u8) {
-        let name = self
-            .edits
-            .iter()
-            .find(|edit| edit.host.hwnd() == host)
-            .map(|edit| edit.name.clone());
-        if let Some(name) = name {
-            self.push(
-                hwnd,
-                AppEvent::TextKey {
-                    name,
-                    vk,
-                    modifiers,
-                },
-            );
-        }
-    }
-
-    fn min_track_size(&self) -> Option<(i32, i32)> {
-        let (width, height) = self.min_size?;
+    fn min_track_size(&self) -> (i32, i32) {
+        let (width, height) = self.minimum_size;
         let scale = self.dpi as f32 / 96.0;
         // 无边框窗口的阴影白边也算进窗口矩形里，不然「最小客户区」会少一圈。
-        let margin = if self.layered {
-            self.shadow_margin * 2
-        } else {
-            0
-        };
-        Some((
+        let margin = self.shadow_margin * 2;
+        (
             (width * scale).round() as i32 + margin,
             (height * scale).round() as i32 + margin,
-        ))
+        )
     }
 }
 
@@ -1764,18 +2139,15 @@ unsafe extern "system" fn wndproc(
     match message {
         WM_PAINT => {
             let mut paint = PAINTSTRUCT::default();
-            let hdc = unsafe { BeginPaint(hwnd, &mut paint) };
+            let _hdc = unsafe { BeginPaint(hwnd, &mut paint) };
             let mut command = None;
-            let mut retired = Vec::new();
             with_window(hwnd, |window| {
-                window.paint(hwnd, hdc);
+                window.paint(hwnd);
                 command = window.pending_command.take();
-                retired = std::mem::take(&mut window.retired);
             });
             unsafe {
                 let _ = EndPaint(hwnd, &paint);
             }
-            drop(retired);
             if let Some(command) = command {
                 apply_window_command(hwnd, command);
             }
@@ -1788,6 +2160,10 @@ unsafe extern "system" fn wndproc(
                 window.advance_scroll_animation();
                 window.redraw(hwnd);
             });
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == CARET_TIMER_ID => {
+            with_window(hwnd, |window| window.redraw(hwnd));
             LRESULT(0)
         }
         WM_SIZE => {
@@ -1847,11 +2223,10 @@ unsafe extern "system" fn wndproc(
         }
         WM_GETMINMAXINFO => {
             with_window(hwnd, |window| {
-                if let Some((width, height)) = window.min_track_size() {
-                    let info = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
-                    info.ptMinTrackSize.x = width;
-                    info.ptMinTrackSize.y = height;
-                }
+                let (width, height) = window.min_track_size();
+                let info = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
+                info.ptMinTrackSize.x = width;
+                info.ptMinTrackSize.y = height;
                 if window.caption_height.is_some() {
                     // WS_POPUP 默认最大化到整屏；按当前显示器工作区排，别盖任务栏。
                     let work = monitor::work_area_of_window(hwnd);
@@ -1864,6 +2239,24 @@ unsafe extern "system" fn wndproc(
             });
             LRESULT(0)
         }
+        WM_SETCURSOR => {
+            let hit = (lparam.0 & 0xFFFF) as u32;
+            // 手动拖拽缩放时即使命中码变成 HTCLIENT，也保持按下时确定的缩放光标。
+            let resizing = with_window_value(hwnd, |window| {
+                window.resize_drag.as_ref().map(|drag| drag.cursor)
+            })
+            .flatten();
+            if let Some(kind) = resizing.or_else(|| resize_cursor_kind(hit)) {
+                set_system_cursor(kind);
+                return LRESULT(1);
+            }
+            // 客户区用应用设置的指针；标题栏 / 非缩放边框仍交给系统。
+            if hit == HTCLIENT {
+                with_window(hwnd, |window| window.apply_cursor());
+                return LRESULT(1);
+            }
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
         WM_MOUSEMOVE => {
             // 进了客户区才登记离开消息；重复登记会重置跟踪，开销很小。
             let mut track = TRACKMOUSEEVENT {
@@ -1874,6 +2267,12 @@ unsafe extern "system" fn wndproc(
             };
             unsafe {
                 let _ = TrackMouseEvent(&mut track);
+            }
+            if let Some(drag) = with_window_value(hwnd, |window| window.resize_drag).flatten() {
+                let min =
+                    with_window_value(hwnd, |window| window.min_track_size()).unwrap_or((1, 1));
+                resize_window(hwnd, &drag, min);
+                return LRESULT(0);
             }
             let (x, y) = mouse_point(hwnd, lparam.0);
             with_window(hwnd, |window| {
@@ -1898,6 +2297,16 @@ unsafe extern "system" fn wndproc(
                         drag.minimum,
                         drag.maximum,
                     );
+                    let fraction = if drag.right > drag.left {
+                        ((x - drag.grab - drag.left) / (drag.right - drag.left)).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    crate::view::set_numeric_slide_rail_drag(
+                        hwnd.0 as isize,
+                        &name,
+                        Some(fraction),
+                    );
                     window.push(hwnd, AppEvent::SlideRailChanged { name, value });
                     window.redraw(hwnd);
                     return;
@@ -1917,6 +2326,15 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONUP => {
+            if with_window_value(hwnd, |window| window.resize_drag.is_some()).unwrap_or(false) {
+                if message == WM_LBUTTONUP {
+                    with_window(hwnd, |window| window.resize_drag = None);
+                    unsafe {
+                        let _ = ReleaseCapture();
+                    }
+                }
+                return LRESULT(0);
+            }
             let (x, y) = mouse_point(hwnd, lparam.0);
             let button = match message {
                 WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK => MouseButton::Left,
@@ -1959,6 +2377,7 @@ unsafe extern "system" fn wndproc(
                         drag.minimum,
                         drag.maximum,
                     );
+                    crate::view::set_numeric_slide_rail_drag(hwnd.0 as isize, &drag.name, None);
                     window.push(
                         hwnd,
                         AppEvent::SlideRailChanged {
@@ -2008,6 +2427,7 @@ unsafe extern "system" fn wndproc(
                             })
                     });
                     if let Some((name, left, right, grab, minimum, maximum)) = slide {
+                        crate::view::set_numeric_slide_rail_drag(hwnd.0 as isize, &name, None);
                         window.slide_drag = Some(SlideDrag {
                             name,
                             left,
@@ -2087,6 +2507,22 @@ unsafe extern "system" fn wndproc(
                                     Some((name.clone(), value))
                                 })
                         });
+                        let button_slide_rail = hit.as_ref().and_then(|name| {
+                            window
+                                .regions
+                                .iter()
+                                .rev()
+                                .find(|region| region.name == *name)
+                                .and_then(|region| {
+                                    let value = region
+                                        .handlers
+                                        .iter()
+                                        .find(|(event, _)| event == "button_slide_rail_index")
+                                        .map(|(_, value)| value.clone())?;
+                                    let (control, index) = value.split_once('\u{1f}')?;
+                                    Some((control.to_owned(), index.parse::<usize>().ok()?))
+                                })
+                        });
                         if let Some((name, expanded)) = drop_down {
                             window.push(hwnd, AppEvent::RegionClicked(name.clone()));
                             window.push(
@@ -2130,6 +2566,22 @@ unsafe extern "system" fn wndproc(
                                 },
                             );
                             window.pressed_region = None;
+                        } else if let Some((name, index)) = button_slide_rail {
+                            // AppLayout 靠区域名更新内部选中项；直接使用 View 的应用
+                            // 也可以只监听结构化事件。
+                            if let Some(region) = &hit {
+                                window.push(hwnd, AppEvent::RegionClicked(region.clone()));
+                            }
+                            if let Ok(selected_index) = u16::try_from(index) {
+                                window.push(
+                                    hwnd,
+                                    AppEvent::ButtonSlideRailSelectedIndexChanged {
+                                        name,
+                                        selected_index,
+                                    },
+                                );
+                            }
+                            window.pressed_region = None;
                         } else {
                             window.pressed_region = hit;
                         }
@@ -2142,6 +2594,7 @@ unsafe extern "system" fn wndproc(
                 } else if message == WM_LBUTTONUP
                     && let Some(name) = window.pressed_region.take()
                     && hit.as_deref() == Some(name.as_str())
+                    && !window.title_bar_action(hwnd, &name)
                 {
                     window.push(hwnd, AppEvent::RegionClicked(name));
                 }
@@ -2164,8 +2617,12 @@ unsafe extern "system" fn wndproc(
             // 捕获被系统或别的窗口拿走时，拖拽不会再收到松开消息，直接结束。
             with_window(hwnd, |window| {
                 let scroll = window.scroll_drag.take().is_some();
-                let slide = window.slide_drag.take().is_some();
-                if scroll || slide {
+                let slide = window.slide_drag.take();
+                if let Some(drag) = &slide {
+                    crate::view::set_numeric_slide_rail_drag(hwnd.0 as isize, &drag.name, None);
+                }
+                let resize = window.resize_drag.take().is_some();
+                if scroll || slide.is_some() || resize {
                     window.redraw(hwnd);
                 }
             });
@@ -2175,8 +2632,20 @@ unsafe extern "system" fn wndproc(
             let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16 as f32 / 120.0;
             let (x, y) = wheel_point(hwnd, lparam.0);
             let mut consumed = false;
+            let axis = if key_down(VK_SHIFT) {
+                ScrollAxis::Horizontal
+            } else {
+                ScrollAxis::Vertical
+            };
             with_window(hwnd, |window| {
-                if let Some(target) = window.scroll_target_for_wheel(x, y) {
+                if let Some(name) = window.button_slide_rail_at(x, y) {
+                    // 按钮滑轨自己的滚轮语义：向上滚 = 上一项，向下滚 = 下一项。
+                    if delta != 0.0 {
+                        let step = if delta > 0.0 { -1 } else { 1 };
+                        window.push(hwnd, AppEvent::ButtonSlideRailWheel { name, delta: step });
+                    }
+                    consumed = true;
+                } else if let Some(target) = window.scroll_target_for_wheel(x, y, axis) {
                     if target.smooth() {
                         window.start_scroll_animation(target, delta);
                     } else {
@@ -2192,6 +2661,13 @@ unsafe extern "system" fn wndproc(
                     window.push(hwnd, AppEvent::MouseWheel { delta })
                 });
             }
+            LRESULT(0)
+        }
+        WM_USER_EVENT => {
+            with_window(hwnd, |window| {
+                window.drain_user_events();
+                window.redraw(hwnd);
+            });
             LRESULT(0)
         }
         WM_SCROLL_BY => {
@@ -2217,6 +2693,15 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_KEYDOWN | WM_KEYUP => {
+            {
+                let eaten = route_tsf_key(hwnd, message, wparam, lparam);
+                if message == WM_KEYDOWN {
+                    with_window(hwnd, |window| window.ime_key_eaten = eaten);
+                }
+                if eaten {
+                    return LRESULT(0);
+                }
+            }
             let pressed = message == WM_KEYDOWN;
             let vk = wparam.0 as u32;
             with_window(hwnd, |window| {
@@ -2224,18 +2709,126 @@ unsafe extern "system" fn wndproc(
             });
             LRESULT(0)
         }
-        WM_CHAR => {
+        WM_IME_STARTCOMPOSITION => {
+            if tsf_active(hwnd) {
+                return LRESULT(0);
+            }
+            with_window(hwnd, |window| window.apply_ime_caret(hwnd));
+            LRESULT(0)
+        }
+        WM_IME_COMPOSITION => {
+            if tsf_active(hwnd) {
+                with_window(hwnd, |window| window.drain_tsf_events(hwnd));
+                return LRESULT(0);
+            }
+            // 没有自绘编辑框光标（未聚焦 / 数字模式）时不接收组合串。
+            if !ime_caret_ready(hwnd) {
+                return LRESULT(0);
+            }
+            with_window(hwnd, |window| window.apply_ime_caret(hwnd));
+            let himc = unsafe { ImmGetContext(hwnd) };
+            if !himc.is_invalid() {
+                let flags = lparam.0 as u32;
+                let result = (flags & GCS_RESULTSTR.0 != 0)
+                    .then(|| composition_string(himc, GCS_RESULTSTR))
+                    .flatten()
+                    .filter(|text| !text.is_empty());
+                if let Some(text) = result {
+                    crate::text_tsf::debug_log(|| format!("IMM32 提交 {text:?}"));
+                    with_window(hwnd, |window| {
+                        window.push(hwnd, AppEvent::ImeCommit(text));
+                        // IME 通常还会补一个 WM_IME_CHAR / WM_CHAR；短暂屏蔽避免重复。
+                        window.ime_commit_until = Some(Instant::now() + Duration::from_millis(100));
+                    });
+                } else if flags & GCS_COMPSTR.0 != 0 {
+                    let text = composition_string(himc, GCS_COMPSTR).unwrap_or_default();
+                    crate::text_tsf::debug_log(|| format!("IMM32 组合 {text:?}"));
+                    with_window(hwnd, |window| window.push(hwnd, AppEvent::ImePreedit(text)));
+                }
+                unsafe {
+                    let _ = ImmReleaseContext(hwnd, himc);
+                }
+                // IME 可能在处理组合串时自己移动过候选窗，读完再定位一次。
+                with_window(hwnd, |window| window.apply_ime_caret(hwnd));
+            }
+            LRESULT(0)
+        }
+        WM_IME_ENDCOMPOSITION => {
+            if tsf_active(hwnd) {
+                with_window(hwnd, |window| window.drain_tsf_events(hwnd));
+                return LRESULT(0);
+            }
+            if !ime_caret_ready(hwnd) {
+                return LRESULT(0);
+            }
+            with_window(hwnd, |window| window.push(hwnd, AppEvent::ImeCancel));
+            LRESULT(0)
+        }
+        WM_IME_NOTIFY => {
+            if tsf_active(hwnd) {
+                with_window(hwnd, |window| window.drain_tsf_events(hwnd));
+                return LRESULT(0);
+            }
+            with_window(hwnd, |window| window.apply_ime_caret(hwnd));
+            LRESULT(0)
+        }
+        WM_CHAR | WM_IME_CHAR => {
+            let mut suppressed = false;
+            with_window(hwnd, |window| {
+                if std::mem::take(&mut window.ime_key_eaten) {
+                    suppressed = true;
+                }
+                suppressed |= window
+                    .ime_commit_until
+                    .is_some_and(|until| Instant::now() < until);
+            });
+            if suppressed {
+                crate::text_tsf::debug_log(|| format!("WM_CHAR {} 被屏蔽", wparam.0));
+                return LRESULT(0);
+            }
             if let Some(text) = char::from_u32(wparam.0 as u32)
                 && !text.is_control()
             {
+                crate::text_tsf::debug_log(|| format!("WM_CHAR {text:?} → 插入正文"));
                 with_window(hwnd, |window| {
                     window.push(hwnd, AppEvent::Text(text.to_string()))
                 });
             }
             LRESULT(0)
         }
+        WM_MOUSEACTIVATE => {
+            let no_activate = with_window_value(hwnd, |window| window.no_activate).unwrap_or(false);
+            if no_activate {
+                LRESULT(MA_NOACTIVATE as isize)
+            } else {
+                unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+            }
+        }
+        WM_INPUTLANGCHANGE => {
+            with_window(hwnd, |window| window.sync_ime_backend(hwnd));
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
         WM_SETFOCUS | WM_KILLFOCUS => {
             let focused = message == WM_SETFOCUS;
+            crate::text_tsf::debug_log(|| format!("窗口焦点：{focused} hwnd={}", hwnd.0 as isize));
+            with_window(hwnd, |window| {
+                if focused {
+                    // 切走再切回来时输入法可能已经变了，重新选后端。
+                    window.sync_ime_backend(hwnd);
+                }
+                if let Some(tsf) = &window.tsf {
+                    // 只有非数字的自绘编辑框持有焦点时才把 TSF 文档设为焦点；
+                    // 否则输入法仍会拿到按键（数字框也会被组字）。
+                    if focused && window.self_drawn_focus {
+                        tsf.context.focus();
+                    } else {
+                        tsf.context.blur();
+                    }
+                }
+                if !focused {
+                    crate::text_tsf::clear_focus();
+                }
+            });
             with_window(hwnd, |window| window.push(hwnd, AppEvent::Focused(focused)));
             LRESULT(0)
         }
@@ -2250,70 +2843,117 @@ unsafe extern "system" fn wndproc(
             });
             LRESULT(0)
         }
+        WM_EXITSIZEMOVE => {
+            // 一次拖动 / 缩放结束再落盘，避免 WM_MOVE 期间连续写文件。
+            with_window(hwnd, |window| window.remember_position(hwnd));
+            LRESULT(0)
+        }
         WM_SYSCOMMAND => {
             let command = (wparam.0 & 0xFFF0) as u32;
-            let movable = with_window_value(hwnd, |window| window.movable).unwrap_or(true);
-            if !movable && (command == SC_MOVE || command == SC_SIZE) {
+            let (movable, allow_resize) =
+                with_window_value(hwnd, |window| (window.movable, window.allow_resize))
+                    .unwrap_or((true, false));
+            if (command == SC_MOVE && !movable) || (command == SC_SIZE && !allow_resize) {
                 LRESULT(0)
             } else {
                 unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
             }
         }
+        // 无边框窗口自己也占满整个窗口，非客户区清零后 `GetClientRect` 就是整窗。
+        WM_NCCALCSIZE => LRESULT(0),
         WM_NCHITTEST => {
-            if layered(hwnd) {
-                let mut point = POINT {
-                    x: loword(lparam.0),
-                    y: hiword(lparam.0),
-                };
-                unsafe {
-                    let _ = ScreenToClient(hwnd, &mut point);
+            let mut point = POINT {
+                x: loword(lparam.0),
+                y: hiword(lparam.0),
+            };
+            unsafe {
+                let _ = ScreenToClient(hwnd, &mut point);
+            }
+            let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+            let (margin, caption, movable, allow_resize) = with_window_value(hwnd, |window| {
+                (
+                    window.margin(hwnd),
+                    window.caption_height,
+                    window.movable,
+                    window.allow_resize,
+                )
+            })
+            .unwrap_or((0, None, true, false));
+            let mut client = RECT::default();
+            unsafe {
+                let _ = GetClientRect(hwnd, &mut client);
+            }
+            if point.x < margin
+                || point.y < margin
+                || point.x >= client.right - margin
+                || point.y >= client.bottom - margin
+            {
+                return LRESULT(HTTRANSPARENT as isize);
+            }
+            let content = (
+                (point.x - margin) as f32 / scale,
+                (point.y - margin) as f32 / scale,
+            );
+            if allow_resize && !is_zoomed(hwnd) {
+                let width = (client.right - margin * 2) as f32 / scale;
+                let height = (client.bottom - margin * 2) as f32 / scale;
+                let border = (RESIZE_BORDER * scale).max(3.0);
+                if let Some(hit) = resize_hit_test(content.0, content.1, width, height, border) {
+                    return LRESULT(hit as isize);
                 }
-                let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-                let (margin, caption, movable) = with_window_value(hwnd, |window| {
-                    (window.margin(hwnd), window.caption_height, window.movable)
+            }
+            if let Some(caption_height) = caption
+                && content.1 < caption_height
+            {
+                let over_region = with_window_value(hwnd, |window| {
+                    window
+                        .regions
+                        .iter()
+                        .rev()
+                        .any(|region| region.contains(content.0, content.1))
                 })
-                .unwrap_or((0, None, true));
-                let mut client = RECT::default();
-                unsafe {
-                    let _ = GetClientRect(hwnd, &mut client);
-                }
-                if point.x < margin
-                    || point.y < margin
-                    || point.x >= client.right - margin
-                    || point.y >= client.bottom - margin
-                {
-                    return LRESULT(HTTRANSPARENT as isize);
-                }
-                let content = (
-                    (point.x - margin) as f32 / scale,
-                    (point.y - margin) as f32 / scale,
-                );
-                if let Some(caption_height) = caption
-                    && content.1 < caption_height
-                {
-                    let over_region = with_window_value(hwnd, |window| {
-                        window
-                            .regions
-                            .iter()
-                            .rev()
-                            .any(|region| region.contains(content.0, content.1))
-                    })
-                    .unwrap_or(false);
-                    if over_region || !movable {
-                        LRESULT(HTCLIENT as isize)
-                    } else {
-                        LRESULT(HTCAPTION as isize)
-                    }
-                } else {
+                .unwrap_or(false);
+                if over_region || !movable {
                     LRESULT(HTCLIENT as isize)
+                } else {
+                    LRESULT(HTCAPTION as isize)
                 }
+            } else {
+                LRESULT(HTCLIENT as isize)
+            }
+        }
+        WM_NCLBUTTONDOWN => {
+            let hit = wparam.0 as u32;
+            let cursor = resize_cursor_kind(hit);
+            let edges = resize_edges(hit);
+            if let (Some(cursor), Some(edges)) = (cursor, edges)
+                && with_window_value(hwnd, |window| window.allow_resize && !is_zoomed(hwnd))
+                    .unwrap_or(false)
+            {
+                let mut start_rect = RECT::default();
+                let mut start_pointer = POINT::default();
+                unsafe {
+                    let _ = GetWindowRect(hwnd, &mut start_rect);
+                    let _ = GetCursorPos(&mut start_pointer);
+                    let _ = SetCapture(hwnd);
+                }
+                with_window(hwnd, |window| {
+                    window.resize_drag = Some(WindowResizeDrag {
+                        edges,
+                        start_rect,
+                        start_pointer,
+                        cursor,
+                    });
+                });
+                set_system_cursor(cursor);
+                LRESULT(0)
             } else {
                 unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
             }
         }
         WM_NCLBUTTONDBLCLK => {
             let caption = with_window_value(hwnd, |window| {
-                window.caption_height.is_some() && window.movable
+                window.caption_height.is_some() && window.movable && window.show_maximize
             })
             .unwrap_or(false);
             if caption && wparam.0 as i32 == HTCAPTION as i32 {
@@ -2322,41 +2962,6 @@ unsafe extern "system" fn wndproc(
             } else {
                 unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
             }
-        }
-        WM_TEXT_CHANGED => {
-            let host = HWND(wparam.0 as *mut _);
-            with_window(hwnd, |window| window.text_changed(hwnd, host));
-            LRESULT(0)
-        }
-        WM_TEXT_FOCUS => {
-            let host = HWND(wparam.0 as *mut _);
-            with_window(hwnd, |window| {
-                window.text_focus_changed(hwnd, host, lparam.0 != 0)
-            });
-            LRESULT(0)
-        }
-        WM_TEXT_KEY => {
-            let host = HWND(wparam.0 as *mut _);
-            let key = (lparam.0 & 0xFFFF) as u32;
-            let modifier = ((lparam.0 >> 16) & 0xFF) as u8;
-            with_window(hwnd, |window| {
-                window.text_key_pressed(hwnd, host, key, modifier)
-            });
-            LRESULT(0)
-        }
-        WM_TEXT_SCROLL => {
-            // 多行编辑框内部滚动了：重新取滚动范围并重画。
-            unsafe {
-                let _ = InvalidateRect(Some(hwnd), None, false);
-            }
-            LRESULT(0)
-        }
-        WM_TEXT_WHEEL => {
-            // 编辑框宿主把滚轮转给窗口（文本区不在主窗口里），这里滚竖向文本。
-            let host = HWND(wparam.0 as *mut _);
-            let delta = lparam.0 as i32;
-            with_window(hwnd, |window| window.text_wheel(hwnd, host, delta));
-            LRESULT(0)
         }
         WM_TRAY_ICON => {
             if let Some(event) = tray::click_event(lparam.0) {
@@ -2387,15 +2992,6 @@ unsafe extern "system" fn wndproc(
             }
             LRESULT(0)
         }
-        WM_MOUSEACTIVATE => {
-            // 工具面板（特殊字符输入器）点按钮时不能把焦点抢走，否则 SendInput 会打进自己这里。
-            let no_activate = with_window_value(hwnd, |window| window.no_activate).unwrap_or(false);
-            if no_activate {
-                LRESULT(MA_NOACTIVATE as isize)
-            } else {
-                unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
-            }
-        }
         WM_CLOSE => {
             unsafe {
                 let _ = DestroyWindow(hwnd);
@@ -2403,23 +2999,24 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_DESTROY => {
-            // 宿主析构会碰 TSF / 焦点，可能重入窗口过程；先摘出来，离开借用后再 drop。
+            with_window(hwnd, |window| window.remember_position(hwnd));
+            // 托盘 / 蒙版析构可能重入窗口过程；先摘出来，离开借用后再 drop。
             let state = WINDOWS
                 .with(|windows| windows.borrow().get(&(hwnd.0 as isize)).cloned())
                 .map(|window| {
                     let mut window = window.borrow_mut();
-                    let mut retired = std::mem::take(&mut window.edits);
-                    retired.append(&mut window.retired);
-                    (retired, window.tray.take(), window.mask_window.take())
+                    (window.tray.take(), window.mask_window.take())
                 });
-            if let Some((retired, tray, mask)) = state {
-                drop(retired);
+            if let Some((tray, mask)) = state {
                 drop(tray);
                 drop(mask);
             }
             LRESULT(0)
         }
         WM_NCDESTROY => {
+            SHADOW_MARGINS.with(|margins| {
+                margins.borrow_mut().remove(&(hwnd.0 as isize));
+            });
             let empty = WINDOWS.with(|windows| {
                 let mut windows = windows.borrow_mut();
                 windows.remove(&(hwnd.0 as isize));
@@ -2477,6 +3074,57 @@ fn shape_bounds(shape: &HitShape) -> Option<(f32, f32, f32, f32)> {
     }
 }
 
+/// 自绘编辑框的 TSF 会话是否在跑；在跑时不再走主窗口的 IMM32 兼容层。
+fn tsf_active(hwnd: HWND) -> bool {
+    with_window_value(hwnd, |window| window.tsf.is_some()).unwrap_or(false)
+}
+
+/// 当前是否有自绘编辑框光标（数字模式 / 未聚焦时不接受 IMM32 组合串）。
+fn ime_caret_ready(hwnd: HWND) -> bool {
+    with_window_value(hwnd, |window| window.ime_caret.is_some()).unwrap_or(false)
+}
+
+fn route_tsf_key(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
+    // 只有自绘编辑框拿到焦点时才把按键交给 TSF，否则普通快捷键会被输入法截走。
+    let (focused, has_tsf, eaten) = with_window_value(hwnd, |window| {
+        let focused = window.ime_caret.is_some();
+        let has_tsf = window.tsf.is_some();
+        let eaten = focused
+            && window
+                .tsf
+                .as_ref()
+                .is_some_and(|tsf| tsf.context.key(message, wparam, lparam));
+        (focused, has_tsf, eaten)
+    })
+    .unwrap_or((false, false, false));
+    crate::text_tsf::debug_log(|| {
+        format!(
+            "route_tsf_key msg={message} vk={} focused={focused} tsf={has_tsf} eaten={eaten}",
+            wparam.0
+        )
+    });
+    if !eaten && message == WM_KEYDOWN {
+        crate::text_tsf::debug_log(|| {
+            format!(
+                "未吃键，当前输入法 {}",
+                crate::text_tsf::tsf::active_profile()
+            )
+        });
+    }
+    if eaten {
+        with_window(hwnd, |window| window.drain_tsf_events(hwnd));
+    }
+    eaten
+}
+
+/// 把新窗口登记到线程本地表；位置 API 同时记一份阴影边距。
+fn register_window(hwnd: HWND, window: Rc<RefCell<AppWindow>>) {
+    let id = hwnd.0 as isize;
+    let margin = window.borrow().shadow_margin;
+    WINDOWS.with(|windows| windows.borrow_mut().insert(id, window));
+    SHADOW_MARGINS.with(|margins| margins.borrow_mut().insert(id, margin));
+}
+
 fn with_window(hwnd: HWND, action: impl FnOnce(&mut AppWindow)) {
     WINDOWS.with(|windows| {
         let window = windows.borrow().get(&(hwnd.0 as isize)).cloned();
@@ -2499,12 +3147,118 @@ fn with_window_value<T>(hwnd: HWND, action: impl FnOnce(&AppWindow) -> T) -> Opt
     })
 }
 
-fn layered(hwnd: HWND) -> bool {
-    with_window_value(hwnd, |window| window.layered).unwrap_or(false)
+/// 本线程 CloudUI 窗口的自绘阴影边距；外部窗口返回 `None`。
+pub(crate) fn cloud_window_margin(hwnd: HWND) -> Option<i32> {
+    SHADOW_MARGINS.with(|margins| margins.borrow().get(&(hwnd.0 as isize)).copied())
 }
 
-fn colorref(color: Color) -> COLORREF {
-    COLORREF(color.r as u32 | ((color.g as u32) << 8) | ((color.b as u32) << 16))
+/// 窗口边缘缩放命中；`None` = 不在缩放边框上。
+///
+/// 四角优先于四边，边框宽度是逻辑点，调用方先按 DPI 换算。
+fn resize_hit_test(x: f32, y: f32, width: f32, height: f32, border: f32) -> Option<u32> {
+    let left = x <= border;
+    let right = x >= width - border;
+    let top = y <= border;
+    let bottom = y >= height - border;
+    match (left, right, top, bottom) {
+        (true, _, true, _) => Some(HTTOPLEFT),
+        (_, true, true, _) => Some(HTTOPRIGHT),
+        (true, _, _, true) => Some(HTBOTTOMLEFT),
+        (_, true, _, true) => Some(HTBOTTOMRIGHT),
+        (true, _, _, _) => Some(HTLEFT),
+        (_, true, _, _) => Some(HTRIGHT),
+        (_, _, true, _) => Some(HTTOP),
+        (_, _, _, true) => Some(HTBOTTOM),
+        _ => None,
+    }
+}
+
+/// 缩放命中码对应的鼠标指针；`None` = 不是缩放边缘。
+fn resize_cursor_kind(hit: u32) -> Option<CursorKind> {
+    match hit {
+        HTLEFT | HTRIGHT => Some(CursorKind::SizeEw),
+        HTTOP | HTBOTTOM => Some(CursorKind::SizeNs),
+        HTTOPLEFT | HTBOTTOMRIGHT => Some(CursorKind::SizeNwse),
+        HTTOPRIGHT | HTBOTTOMLEFT => Some(CursorKind::SizeNesw),
+        _ => None,
+    }
+}
+
+/// 缩放命中码对应的窗口边缘。
+fn resize_edges(hit: u32) -> Option<WindowResizeEdges> {
+    let mut edges = WindowResizeEdges::default();
+    match hit {
+        HTLEFT | HTTOPLEFT | HTBOTTOMLEFT => edges.left = true,
+        _ => {}
+    }
+    match hit {
+        HTRIGHT | HTTOPRIGHT | HTBOTTOMRIGHT => edges.right = true,
+        _ => {}
+    }
+    match hit {
+        HTTOP | HTTOPLEFT | HTTOPRIGHT => edges.top = true,
+        _ => {}
+    }
+    match hit {
+        HTBOTTOM | HTBOTTOMLEFT | HTBOTTOMRIGHT => edges.bottom = true,
+        _ => {}
+    }
+    (edges.left || edges.right || edges.top || edges.bottom).then_some(edges)
+}
+
+/// 按当前指针位置手动调整窗口矩形，并保持缩放光标。
+///
+/// 调用时不能持有 `AppWindow` 的可变借用：`SetWindowPos` 会同步派发 `WM_SIZE`，
+/// 窗口过程要在那里更新布局。
+fn resize_window(hwnd: HWND, drag: &WindowResizeDrag, min: (i32, i32)) {
+    let (min_width, min_height) = min;
+    let mut pointer = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut pointer);
+    }
+    let dx = pointer.x - drag.start_pointer.x;
+    let dy = pointer.y - drag.start_pointer.y;
+    let mut rect = drag.start_rect;
+    if drag.edges.left {
+        rect.left = (drag.start_rect.left + dx).min(drag.start_rect.right - min_width);
+    }
+    if drag.edges.right {
+        rect.right = (drag.start_rect.right + dx).max(drag.start_rect.left + min_width);
+    }
+    if drag.edges.top {
+        rect.top = (drag.start_rect.top + dy).min(drag.start_rect.bottom - min_height);
+    }
+    if drag.edges.bottom {
+        rect.bottom = (drag.start_rect.bottom + dy).max(drag.start_rect.top + min_height);
+    }
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            rect.left,
+            rect.top,
+            (rect.right - rect.left).max(1),
+            (rect.bottom - rect.top).max(1),
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+    set_system_cursor(drag.cursor);
+}
+
+fn set_system_cursor(kind: CursorKind) {
+    let id = match kind {
+        CursorKind::Arrow => IDC_ARROW,
+        CursorKind::SizeNs => IDC_SIZENS,
+        CursorKind::SizeEw => IDC_SIZEWE,
+        CursorKind::SizeNwse => IDC_SIZENWSE,
+        CursorKind::SizeNesw => IDC_SIZENESW,
+        CursorKind::IBeam => IDC_IBEAM,
+    };
+    if let Ok(cursor) = unsafe { LoadCursorW(None, id) } {
+        unsafe {
+            let _ = SetCursor(Some(cursor));
+        }
+    }
 }
 
 fn loword(value: isize) -> i32 {
@@ -2549,6 +3303,32 @@ fn wheel_point(hwnd: HWND, lparam: isize) -> (f32, f32) {
     )
 }
 
+fn key_down(key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool {
+    unsafe { GetKeyState(key.0 as i32) < 0 }
+}
+
+fn composition_string(himc: HIMC, flag: IME_COMPOSITION_STRING) -> Option<String> {
+    let bytes = unsafe { ImmGetCompositionStringW(himc, flag, None, 0) };
+    if bytes <= 1 {
+        return Some(String::new());
+    }
+    let units = bytes as usize / 2;
+    let mut buffer = vec![0u16; units];
+    let copied = unsafe {
+        ImmGetCompositionStringW(
+            himc,
+            flag,
+            Some(buffer.as_mut_ptr().cast()),
+            (units * 2) as u32,
+        )
+    };
+    if copied < 0 {
+        return None;
+    }
+    buffer.truncate(copied as usize / 2);
+    Some(String::from_utf16_lossy(&buffer))
+}
+
 fn is_zoomed(hwnd: HWND) -> bool {
     unsafe { IsZoomed(hwnd).as_bool() }
 }
@@ -2557,6 +3337,15 @@ fn is_zoomed(hwnd: HWND) -> bool {
 fn taskbar_created_message() -> u32 {
     static MESSAGE: OnceLock<u32> = OnceLock::new();
     *MESSAGE.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
+}
+
+fn window_command_for_action(name: &str) -> Option<WindowCommand> {
+    match name {
+        MINIMIZE_ACTION => Some(WindowCommand::Minimize),
+        MAXIMIZE_ACTION => Some(WindowCommand::ToggleMaximize),
+        CLOSE_ACTION => Some(WindowCommand::Close),
+        _ => None,
+    }
 }
 
 fn apply_window_command(hwnd: HWND, command: WindowCommand) {
@@ -2588,18 +3377,6 @@ fn apply_window_command(hwnd: HWND, command: WindowCommand) {
         WindowCommand::Close => unsafe {
             let _ = DestroyWindow(hwnd);
         },
-        WindowCommand::SetNoActivate(no_activate) => {
-            with_window(hwnd, |window| window.no_activate = no_activate);
-            unsafe {
-                let mut style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-                if no_activate {
-                    style |= WS_EX_NOACTIVATE.0;
-                } else {
-                    style &= !WS_EX_NOACTIVATE.0;
-                }
-                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style as isize);
-            }
-        }
     }
 }
 
@@ -2612,9 +3389,15 @@ fn flush_pending_show() {
             continue;
         }
         let hwnd = HWND(id as *mut _);
+        let no_activate = with_window_value(hwnd, |window| window.no_activate).unwrap_or(false);
         unsafe {
-            let _ = ShowWindow(hwnd, SW_SHOW);
-            let _ = SetForegroundWindow(hwnd);
+            if no_activate {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            } else {
+                let _ = ShowWindow(hwnd, SW_SHOW);
+                let _ = SetForegroundWindow(hwnd);
+            }
             let _ = UpdateWindow(hwnd);
         }
     }
@@ -2633,40 +3416,284 @@ fn pump_window(hwnd: HWND) {
     flush_pending_show();
 }
 
-fn blit(hdc: HDC, pixmap: &Pixmap, width: i32, height: i32) {
-    let mut pixels = Vec::with_capacity(pixmap.data().len());
-    for pixel in pixmap.data().chunks_exact(4) {
-        // `RenderSettings` 的独立窗口用不透明背景：丢掉 alpha，换成 GDI 的 BGRA。
-        pixels.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
+impl crate::view::TextShaper for &Context {
+    fn measure(
+        &mut self,
+        text: &str,
+        slot: FontSlot,
+        size: f32,
+        family: Option<&str>,
+        ligatures: bool,
+    ) -> (f32, f32) {
+        (*self).measure_text_family(text, slot, size, family, ligatures)
     }
-    let header = BITMAPINFOHEADER {
-        biSize: core::mem::size_of::<BITMAPINFOHEADER>() as u32,
-        biWidth: pixmap.width() as i32,
-        biHeight: -(pixmap.height() as i32),
-        biPlanes: 1,
-        biBitCount: 32,
-        biCompression: BI_RGB.0,
-        ..Default::default()
-    };
-    let info = BITMAPINFO {
-        bmiHeader: header,
-        ..Default::default()
-    };
-    unsafe {
-        let _ = StretchDIBits(
-            hdc,
-            0,
-            0,
-            width,
-            height,
-            0,
-            0,
-            pixmap.width() as i32,
-            pixmap.height() as i32,
-            Some(pixels.as_ptr().cast()),
-            &info,
-            DIB_RGB_COLORS,
-            SRCCOPY,
+
+    #[allow(clippy::too_many_arguments)]
+    fn shape(
+        &mut self,
+        text: &str,
+        slot: FontSlot,
+        size: f32,
+        family: Option<&str>,
+        ligatures: bool,
+        style: &cloud_ui_text::LayoutStyle,
+    ) -> cloud_ui_text::ShapedText {
+        (*self).shape_text(text, slot, size, family, ligatures, style)
+    }
+
+    fn supports_shaping(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cloud_ui_render::ScrollHandle;
+
+    fn target(
+        name: &str,
+        axis: ScrollAxis,
+        area: (f32, f32, f32, f32),
+        track: (f32, f32, f32, f32),
+    ) -> ScrollTarget {
+        ScrollTarget {
+            name: name.to_owned(),
+            axis,
+            area,
+            track,
+            thumb: track,
+            max: 100.0,
+            step: 20.0,
+            smooth: false,
+            handle: ScrollHandle::new(0.0),
+        }
+    }
+
+    #[test]
+    fn initial_window_origin_uses_explicit_position_or_centers() {
+        let work = RECT {
+            left: 100,
+            top: 50,
+            right: 1100,
+            bottom: 850,
+        };
+        // 显式坐标是可见界面坐标，外框要往左上各扣 16px 阴影。
+        assert_eq!(
+            initial_window_origin(Some((20, -30)), work, 400, 300, 16),
+            (4, -46)
+        );
+        // 居中：外框 432×332 在 1000×800 工作区里的左上角。
+        assert_eq!(initial_window_origin(None, work, 400, 300, 16), (384, 284));
+    }
+
+    #[test]
+    fn user_event_downcasts_owned_and_borrowed() {
+        let mut event = UserEvent::new(7u32);
+        assert_eq!(event.downcast_ref::<u32>(), Some(&7));
+        *event.downcast_mut::<u32>().expect("mutable") = 9;
+        assert_eq!(event.into_inner::<u32>().expect("owned"), 9);
+
+        let event = UserEvent::new("text".to_owned());
+        assert!(event.downcast_ref::<u32>().is_none());
+        assert!(event.into_inner::<u32>().is_err());
+    }
+
+    #[test]
+    fn dispatcher_queues_events_across_threads() {
+        let queue = Arc::new(Mutex::new(VecDeque::new()));
+        let dispatcher = Dispatcher {
+            window: WindowId(0),
+            queue: Arc::downgrade(&queue),
+        };
+        dispatcher.post("first".to_owned());
+        let worker = dispatcher.clone();
+        std::thread::spawn(move || worker.post(42u32))
+            .join()
+            .expect("worker");
+
+        let mut queue = queue.lock().expect("queue");
+        assert_eq!(queue.len(), 2);
+        let first = queue.pop_front().expect("first");
+        assert_eq!(first.into_inner::<String>().expect("string"), "first");
+        let second = queue.pop_front().expect("second");
+        assert_eq!(second.into_inner::<u32>().expect("number"), 42);
+    }
+
+    #[test]
+    fn resize_hit_uses_the_matching_size_cursor() {
+        assert_eq!(resize_cursor_kind(HTLEFT), Some(CursorKind::SizeEw));
+        assert_eq!(resize_cursor_kind(HTRIGHT), Some(CursorKind::SizeEw));
+        assert_eq!(resize_cursor_kind(HTTOP), Some(CursorKind::SizeNs));
+        assert_eq!(resize_cursor_kind(HTBOTTOM), Some(CursorKind::SizeNs));
+        assert_eq!(resize_cursor_kind(HTTOPLEFT), Some(CursorKind::SizeNwse));
+        assert_eq!(
+            resize_cursor_kind(HTBOTTOMRIGHT),
+            Some(CursorKind::SizeNwse)
+        );
+        assert_eq!(resize_cursor_kind(HTTOPRIGHT), Some(CursorKind::SizeNesw));
+        assert_eq!(resize_cursor_kind(HTBOTTOMLEFT), Some(CursorKind::SizeNesw));
+        assert_eq!(resize_cursor_kind(HTCLIENT), None);
+        assert_eq!(resize_cursor_kind(HTCAPTION), None);
+    }
+
+    #[test]
+    fn opacity_is_clamped_and_rounded() {
+        assert_eq!(opacity_byte(-1.0), 0);
+        assert_eq!(opacity_byte(0.0), 0);
+        assert_eq!(opacity_byte(0.5), 128);
+        assert_eq!(opacity_byte(1.0), 255);
+        assert_eq!(opacity_byte(2.0), 255);
+    }
+
+    #[test]
+    fn window_minimum_size_defaults_to_initial_size() {
+        let options = WindowOptions {
+            size: (480.0, 320.0),
+            ..WindowOptions::default()
+        };
+        assert_eq!(options.minimum_size(), (480.0, 320.0));
+        assert_eq!(options.initial_size(), (480.0, 320.0));
+    }
+
+    #[test]
+    fn window_minimum_size_can_be_set_per_axis() {
+        let options = WindowOptions {
+            size: (480.0, 320.0),
+            minimum_width: Some(360.0),
+            minimum_height: None,
+            ..WindowOptions::default()
+        };
+        assert_eq!(options.minimum_size(), (360.0, 320.0));
+        assert_eq!(options.initial_size(), (480.0, 320.0));
+    }
+
+    #[test]
+    fn window_initial_size_is_never_below_minimum() {
+        let options = WindowOptions {
+            size: (300.0, 200.0),
+            minimum_width: Some(540.0),
+            minimum_height: Some(580.0),
+            ..WindowOptions::default()
+        };
+        assert_eq!(options.initial_size(), (540.0, 580.0));
+    }
+
+    #[test]
+    fn resize_hit_maps_to_window_edges() {
+        let top_left = resize_edges(HTTOPLEFT).expect("左上");
+        assert!(top_left.left && top_left.top && !top_left.right && !top_left.bottom);
+        let bottom_right = resize_edges(HTBOTTOMRIGHT).expect("右下");
+        assert!(
+            !bottom_right.left && bottom_right.right && !bottom_right.top && bottom_right.bottom
+        );
+        let left = resize_edges(HTLEFT).expect("左边");
+        assert!(left.left && !left.right && !left.top && !left.bottom);
+        assert!(resize_edges(HTCLIENT).is_none());
+        assert!(resize_edges(HTCAPTION).is_none());
+    }
+
+    #[test]
+    fn resize_hit_test_covers_edges_and_corners() {
+        let (width, height, border) = (800.0, 600.0, 6.0);
+        assert_eq!(
+            resize_hit_test(2.0, 2.0, width, height, border),
+            Some(HTTOPLEFT)
+        );
+        assert_eq!(
+            resize_hit_test(798.0, 2.0, width, height, border),
+            Some(HTTOPRIGHT)
+        );
+        assert_eq!(
+            resize_hit_test(2.0, 598.0, width, height, border),
+            Some(HTBOTTOMLEFT)
+        );
+        assert_eq!(
+            resize_hit_test(798.0, 598.0, width, height, border),
+            Some(HTBOTTOMRIGHT)
+        );
+        assert_eq!(
+            resize_hit_test(2.0, 300.0, width, height, border),
+            Some(HTLEFT)
+        );
+        assert_eq!(
+            resize_hit_test(798.0, 300.0, width, height, border),
+            Some(HTRIGHT)
+        );
+        assert_eq!(
+            resize_hit_test(400.0, 2.0, width, height, border),
+            Some(HTTOP)
+        );
+        assert_eq!(
+            resize_hit_test(400.0, 598.0, width, height, border),
+            Some(HTBOTTOM)
+        );
+        assert_eq!(resize_hit_test(400.0, 300.0, width, height, border), None);
+    }
+
+    #[test]
+    fn wheel_prefers_the_innermost_scrollable_control() {
+        let page = target(
+            "page",
+            ScrollAxis::Vertical,
+            (0.0, 0.0, 800.0, 600.0),
+            (794.0, 2.0, 4.0, 596.0),
+        );
+        let edit = target(
+            "edit",
+            ScrollAxis::Vertical,
+            (100.0, 100.0, 300.0, 200.0),
+            (394.0, 102.0, 4.0, 196.0),
+        );
+        let targets = [page, edit];
+
+        let picked =
+            innermost_scroll_target(targets.iter().rev(), 200.0, 150.0, ScrollAxis::Vertical)
+                .expect("指针在内层控件里");
+        assert_eq!(picked.name, "edit");
+
+        let picked =
+            innermost_scroll_target(targets.iter().rev(), 50.0, 50.0, ScrollAxis::Vertical)
+                .expect("指针只在外层页面里");
+        assert_eq!(picked.name, "page");
+    }
+
+    #[test]
+    fn wheel_over_inner_scrollbar_goes_to_the_inner_control() {
+        let page = target(
+            "page",
+            ScrollAxis::Vertical,
+            (0.0, 0.0, 800.0, 600.0),
+            (794.0, 2.0, 4.0, 596.0),
+        );
+        // 内层滚动条轨道故意放在控件矩形之外，只能靠轨道命中。
+        let edit = target(
+            "edit",
+            ScrollAxis::Vertical,
+            (100.0, 100.0, 300.0, 200.0),
+            (402.0, 102.0, 4.0, 196.0),
+        );
+        let targets = [page, edit];
+
+        let picked =
+            innermost_scroll_target(targets.iter().rev(), 404.0, 150.0, ScrollAxis::Vertical)
+                .expect("指针在内层滚动条上");
+        assert_eq!(picked.name, "edit");
+    }
+
+    #[test]
+    fn wheel_without_matching_axis_is_left_to_the_caller() {
+        let edit = target(
+            "edit",
+            ScrollAxis::Vertical,
+            (100.0, 100.0, 300.0, 200.0),
+            (394.0, 102.0, 4.0, 196.0),
+        );
+        let targets = [edit];
+
+        assert!(
+            innermost_scroll_target(targets.iter().rev(), 200.0, 150.0, ScrollAxis::Horizontal)
+                .is_none()
         );
     }
 }

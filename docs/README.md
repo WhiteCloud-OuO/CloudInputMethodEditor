@@ -20,8 +20,8 @@ README.md 只介绍项目，所有技术内容放在这里，分四类：前三�
 | [design/script.md](design/script.md) | 用户脚本（2026-10-07）：脚本目录（一个脚本一个文件夹）、清单（manifest）与硬规则、没脚本就走老路、有脚本在固定四处跑、调用链路（一次按键走一遍）、能给脚本看到什么 / 改什么，以及出错、稳定性闸门与风险怎么兜；在线获取用的 `index.json` 格式与安装规则 |
 | [design/ui-layout.md](design/ui-layout.md) | 前台 UI 布局文件（2026-10-18）：JSON 控件格式、与 `set_content` 元素表的字段对应、动态控件 / 区域的 `events` 响应、`create{ layout = … }` 与 `load_layout` 接口 |
 | [design/cloud-ui-app.md](design/cloud-ui-app.md) | cloud-ui 独立应用宿主（2026-10-28）：普通窗口 + 消息循环 + Document 渲染，独立 exe 的分层、缺口与阶段 |
-| [design/text-box.md](design/text-box.md) | 多行编辑框 `text_box`（2026-10-18 设计）：背景 / 文本区 / 内部水平与垂直滚动条的组成，自动换行、行距、两遍布局、复用 RichEdit 与文本 API / 事件的规则 |
-| [design/edit-todo.md](design/edit-todo.md) | 自绘文本编辑器待办（暂缓）：去掉 Windowless RichEdit / `EDIT` 的可行性结论、目标架构、TSF composition 风险、分阶段任务和启动条件 |
+| [design/text-box.md](design/text-box.md) | 多行编辑框 `text_box`（2026-10-18 设计，历史记录）：背景 / 文本区 / 内部滚动条、自动换行、行距；当前文本编辑已改为自绘，细节以 crate-notes「文本编辑宿主」为准 |
+| [design/edit-todo.md](design/edit-todo.md) | 自绘文本编辑器（已完成 2026-12-08，历史记录）：去 Windowless RichEdit / `EDIT` 的可行性结论、目标架构、TSF composition 风险与分阶段任务 |
 | [design/online-translate.md](design/online-translate.md) | 在线翻译（2026-10-07）：输入法里**没有**这个功能 —— 它只给 `http_get` / `http_post` 与候选窗底部那一行（`online` 动作），翻什么、按哪个键、怎么签名全由脚本自己实现；随包一份小牛翻译的完整示例 |
 | [design/input-modes.md](design/input-modes.md) | v / u / i 模式（2026-10-19）：进入方式（全拼裸键 / 非全拼 `Ctrl+Alt`）、u 模式六类符号、符号输入窗口与按键、日文假名 Tab、中英混输规则，以及脚本注册 V 模式候选的入口 |
 | [design/v-mode-scripts.md](design/v-mode-scripts.md) | V 模式脚本扩展（2026-11-27）：`cloudime.v_mode.register` 的字段与校验、注册表从脚本层到 Core 的数据流、内置 / 脚本候选的冲突与排序、只对拼音 V 模式生效的边界 |

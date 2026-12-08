@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use cloudime_render::{
+use cloud_ui_render::{
     ButtonColors, ButtonShadow, ButtonShape, ButtonState, ButtonText, Color, DefaultButton,
     Document, Element, FlatSvgButton, FontSlot, HitRect, HitShape, InstanceInfo, Label, LabelRun,
     ListBox, ListBoxAlign, ListBoxHit, ListBoxRow, ListBoxWindow, Panel, PathCommand, Pixmap,
@@ -3320,6 +3320,7 @@ fn parse_self_drawing_panel(
         width,
         height,
         clip: table.get::<Option<bool>>("clip")?.unwrap_or(true),
+        opacity: 255,
         draw,
         children,
         regions,
@@ -3544,6 +3545,8 @@ fn parse_element(
                 text,
                 size,
                 slot,
+                family: None,
+                ligatures: false,
                 color: color(table, "color", false)?.unwrap_or(Color::rgb(0, 0, 0)),
                 italic: table.get::<Option<bool>>("italic")?.unwrap_or(false),
             })
@@ -3960,6 +3963,7 @@ fn parse_list_box(
                 .get::<Option<bool>>("auto_center_selected")?
                 .unwrap_or(false),
         hovered_index: None,
+        checkbox: None,
         region_name: table.get::<Option<String>>("name")?.unwrap_or_default(),
     }))
 }
@@ -4051,6 +4055,8 @@ fn parse_list_box_window(
                 elements,
                 selected_elements,
                 hovered_elements,
+                selected: false,
+                checkbox_progress: 0.0,
                 hits,
                 background: None,
                 selected_background: None,
@@ -4168,13 +4174,13 @@ fn mutate_text_list(
         let visible = visible_items(&entry.items, &entry.query, entry.sort);
         let mut measure = text_list_measure(entry.measure.clone());
         let height = if entry.auto_height {
-            let measured = cloudime_render::text_list_measured_width(
+            let measured = cloud_ui_render::text_list_measured_width(
                 &entry.style,
                 &entry.items,
                 &visible,
                 &mut measure,
             );
-            cloudime_render::text_list_auto_height(
+            cloud_ui_render::text_list_auto_height(
                 &entry.style,
                 visible.len(),
                 entry.width,
@@ -4434,7 +4440,7 @@ fn install_text_list_methods(
 }
 
 /// `text_list`：一组字符串的叶子列表（不是容器）。行内只有文本；模糊查询 / 排序在
-/// [`cloudime_render::visible_items`] 里做，和 `cloud-ui::view` 共用同一套顺序。
+/// [`cloud_ui_render::visible_items`] 里做，和 `cloud-ui::view` 共用同一套顺序。
 fn parse_text_list(table: &mlua::Table) -> mlua::Result<Element> {
     let mut style = TextListStyle {
         width: None,
@@ -4495,8 +4501,8 @@ fn parse_text_list(table: &mlua::Table) -> mlua::Result<Element> {
     let mut measure_text = text_list_measure(measure.clone());
     let height = if auto_height {
         let measured =
-            cloudime_render::text_list_measured_width(&style, &items, &shown, &mut measure_text);
-        cloudime_render::text_list_auto_height(&style, shown.len(), width, measured)
+            cloud_ui_render::text_list_measured_width(&style, &items, &shown, &mut measure_text);
+        cloud_ui_render::text_list_auto_height(&style, shown.len(), width, measured)
     } else {
         height
     };
@@ -4866,6 +4872,9 @@ fn parse_text_block(table: &mlua::Table) -> mlua::Result<Element> {
         y: number(table, "y", 0.0)?,
         size,
         slot: font_slot_or(table, FontSlot::ItemNumber)?,
+        family: None,
+        weight: 400,
+        italic: false,
         line_spacing: number(table, "line_spacing", 2.0)?.clamp(-size * 2.0, size * 4.0),
         color: color(table, "color", false)?.unwrap_or(Color::rgb(0, 0, 0)),
         text,

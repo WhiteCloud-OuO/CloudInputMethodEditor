@@ -30,7 +30,7 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 # 只用它的 system_fonts（DirectWrite 列字族）
-cloudime-render.workspace = true
+cloud-ui-render.workspace = true
 cloudime-learning.workspace = true
 cloudime-core.workspace = true
 cloudime-dictionary.workspace = true

@@ -10,7 +10,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
 
-use cloudime_render::{
+use cloud_ui_render::{
     Document, Element, HitRect, HitShape, Region, TextListStyle, build_text_list,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;

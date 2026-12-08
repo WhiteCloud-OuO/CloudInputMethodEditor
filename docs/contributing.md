@@ -72,12 +72,14 @@
 
 ## CloudUI 同步
 
-- **Cloud UI 的主仓库是 `D:\Programming\RUST\CloudUI`**：`crates/cloud-ui`、`cloud-ui-core`、`cloud-ui-types`、`cloud-ui-render`、`apps/cloud-ui-demo` 与 Cloud UI 设计文档都在那边开发、构建和提交。
+- **Cloud UI 的主仓库是 `D:\Programming\RUST\CloudUI`**：`crates/cloud-ui`、`cloud-ui-core`、`cloud-ui-types`、`cloud-ui-render`、`cloud-ui-text`、`apps/cloud-ui-demo` 与 Cloud UI 设计文档都在那边开发、构建和提交。
 - **输入法 UI 的改动先去 CloudUI 做原型验证**，确认可行后再同步回本仓库的输入法集成；不要在本仓库直接开新控件 / 改主题 / 改渲染行为。`cloud-ui-demo.exe` 只在 CloudUI 构建，本仓库不再保留该示例。
-- 本仓库的 `crates/cloud-ui`、`crates/cloud-ui-core`、`crates/cloud-ui-types`、`crates/cloudime-render` 是输入法运行所需的集成副本（渲染器在 CloudUI 叫 `cloud-ui-render`，本仓库叫 `cloudime-render`），只承载 IME 集成需要的差异（如 `feature = "ime"`）。
-- **改了这些 UI 库 crate 的公共接口、行为或修复，回同步到 CloudUI 的对应 crate / 文档**；本仓库独有的 IME 集成差异（`auxiliary` 的键位映射、`script_window` 等）不回同步。
+- 本仓库的 `crates/cloud-ui`、`crates/cloud-ui-core`、`crates/cloud-ui-types`、`crates/cloud-ui-render`、`crates/cloud-ui-text` 是从 CloudUI 同步的上游副本。
+- IME 专用旧 UI 栈是 `crates/cloudime-ui`（原 `crates/cloud-ui`）：`script_window`、独立窗口宿主、自绘文本宿主、旧控件层只留在这套。
+- 渲染器已统一为 `cloud-ui-render`；`TextBox` / `TextEdit` 元素现在只是文本控件的布局 / 命中 / 滚动条标记，不再是 RichEdit 宿主。
+- **改了上游 UI 库 crate 的公共接口、行为或修复，回同步到 CloudUI 的对应 crate / 文档**；本仓库独有的 IME 集成差异（`cloudime-ui` 的 `auxiliary` 键位映射、`script_window`、`cloud-ui-render` 里临时保留的 `TextBox` 布局元素等）不回同步。
 - 两边分别跑 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace --locked`。
-- 不要整目录复制：两边顶部的模块说明、特性开关与依赖名可能不同（例如 `cloud-ui-render` / `cloudime-render`）；只改等价部分，并保持 CloudUI 仓库自己的写法。
+- 不要整目录复制：两边顶部的模块说明、特性开关与依赖名可能不同（例如本仓库 IME 旧栈 `cloudime-ui`）；只改等价部分，并保持 CloudUI 仓库自己的写法。
 - CloudUI 是独立 Git 仓库，提交信息同样按 Conventional Commits 写，不要混进本仓库的提交。
 
 ## 提交前检查
@@ -101,4 +103,4 @@
   PR 的「怎么验证的」写明系统版本、应用与操作步骤。编译与 CI 通过不算验证。没验过的修复发出去，报 issue 的人升级后还得再报一次。
   复现不了的（没有那个应用或系统）不提修复：把分析写在 issue 里，或者提只加日志、不改行为的 PR。
   不改行为的改动（日志、注释、文档）与有测试 / 回放兜底的 Core 逻辑不受此限。
-- 主题与自绘渲染器（`crates/cloudime-render`、各壳的贴图路径、主题文件）还在测试，这部分暂不接受 PR；稳定一版后再开。
+- 主题与自绘渲染器（`crates/cloud-ui-render`、各壳的贴图路径、主题文件）还在测试，这部分暂不接受 PR；稳定一版后再开。

@@ -6,7 +6,7 @@
 
 mod canvas;
 
-use cloudime_render::Pixmap;
+use cloud_ui_render::Pixmap;
 use windows::Win32::Foundation::{COLORREF, E_INVALIDARG, HWND, POINT, SIZE};
 use windows::Win32::Graphics::Gdi::{AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION, HDC};
 use windows::Win32::UI::WindowsAndMessaging::{ULW_ALPHA, UpdateLayeredWindow};
@@ -61,7 +61,7 @@ pub fn present(hwnd: HWND, pixmap: &Pixmap, win_pos: (i32, i32), alpha: u8) -> R
         let swap_us = started.elapsed().as_micros();
         update(hwnd, canvas.dc(), win_pos, (w, h), alpha)?;
         tracing::debug!(
-            target: "cloudime_timing",
+            target: "cloud_ui_timing",
             canvas_us = canvas_us as u64,
             swap_us = (swap_us - canvas_us) as u64,
             update_us = (started.elapsed().as_micros() - swap_us) as u64,

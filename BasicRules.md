@@ -30,9 +30,12 @@ Windows 输入法（只做 Windows，上游的 macOS / Linux 壳已删除）。C
 - `crates/cloudime-script-store`：在线脚本仓库：读 `index.json` 索引、下载脚本文件并装进安装目录 `Scripts\<脚本文件夹>\`；设置页「在线获取脚本」用它。索引格式与冲突规则见 `docs/design/script.md`。
 - `crates/cloudime-mcp-client`：MCP Client 的 `mcp.toml`、命名管道帧与 sidecar IPC 消息；不含 rmcp，脚本运行时只依赖这层协议。
 - `crates/cloudime-render`：自绘渲染器（spike 中，分支 renderer-spike）：候选窗一帧 + 主题 → 位图，壳只贴图。见 `docs/design/rendering.md`。
-- `crates/cloud-ui-core`：页面树、布局约束与尺寸核心，不依赖 Windows / 脚本运行时。
-- `crates/cloud-ui-types`：`cloud-ui` 与平台共用的轻量 UI 类型（排布、序号样式、主题），不依赖 Windows / 词库。
-- `crates/cloud-ui`：Windows 壳共用的分层窗口 / 资产窗口 / 脚本窗口 / RichEdit 宿主，以及 `app` 独立窗口宿主与 `view` 无 Lua 控件层；共享 `Painter` 与 `RenderSettings`。默认只依赖 `cloud-ui-types` + `cloudime-render`，IME 能力在 `ime` / `script` 特性下。见 `docs/notes/crate-notes.md`「crates/cloud-ui」。
+- `crates/cloud-ui-core`：页面树、布局约束与尺寸核心，不依赖 Windows / 脚本运行时（从 CloudUI 同步）。
+- `crates/cloud-ui-types`：`cloud-ui` 与平台共用的轻量 UI 类型（排布、序号样式、主题），不依赖 Windows / 词库（从 CloudUI 同步）。
+- `crates/cloud-ui`：新 CloudUI 应用库（从 CloudUI 同步）：`AppLayout` JSON 页面、新控件、自绘文本编辑、对话框、独立窗口宿主；设置程序迁移用。
+- `crates/cloud-ui-render`：渲染器（从 CloudUI 同步）；`TextBox` / `TextEdit` 元素是文本控件的布局 / 命中 / 滚动条标记，不再是 RichEdit 宿主。
+- `crates/cloud-ui-text`：新 CloudUI 自绘文本编辑核心（从 CloudUI 同步）。
+- `crates/cloudime-ui`：IME 专用旧 UI 栈（原 `crates/cloud-ui`）：分层窗口 / 资产窗口 / 脚本窗口 / 自绘文本宿主 / 旧控件层；Server、IDS、SSI 用。内置 `TextInputDialog`、脚本窗口与独立窗口的文本编辑都已改为自绘文本（`dialog/text_editor.rs` + `text_edit/self_drawn.rs` + `view/text_edit.rs`），不再依赖 windowless RichEdit。
 - `crates/cloudime-update`：检查更新：读官网的 `releases.json`、验 ed25519 签名、按平台与渠道挑新版本，只提示不安装；发版侧的签名工具是 `tools/release-sign`。见 `docs/design/update.md`。
 - `apps/cli`：Core 的验证工具：查询、逐键计时、输入日志回放、整句评测、常数扫描。排序 / 整句 / 纠错的改动先跑它再合。
 - `apps/mcp`：只读 stdio MCP Server `cloudime-mcp-server`，给外部 AI 客户端查询拼音 / 词库；不依赖 TSF DLL，不接触当前输入会话。见 `docs/plan/mcp-server.md`。
@@ -73,10 +76,11 @@ cargo run -p cloudime-cli -- <拼音>...          # Core 的主要验证方式�
 - **功能与使用体验优先于安装包体积**：不要为了省几 MB 去砍词库、语言模型、候选数量或交互能力；数据变大不是阻塞发版的理由。
   只有用户能感知的启动、内存、输入延迟才需要取舍，并且要用实测或评测数字说明。
 - **Cloud UI 的主仓库是 CloudUI，本仓库只留输入法集成**：控件、主题、渲染层、`apps/cloud-ui-demo` 与 Cloud UI 文档先在
-  `D:\Programming\RUST\CloudUI` 做原型、验证、提交；本仓库的 `crates/cloud-ui`、`crates/cloud-ui-core`、
-  `crates/cloud-ui-types`、`crates/cloudime-render` 是 IME 集成副本，只承载输入法需要的那部分差异。
-  通用改动回同步到 CloudUI；渲染器两边包名不同（本仓库 `cloudime-render`、CloudUI 里 `cloud-ui-render`），不要整目录覆盖。详见
-  `docs/contributing.md`「CloudUI 同步」。
+  `D:\Programming\RUST\CloudUI` 做原型、验证、提交；本仓库的 `crates/cloud-ui-core`、`cloud-ui-types`、
+  `cloud-ui`、`cloud-ui-render`、`cloud-ui-text` 是从 CloudUI 同步的上游副本。
+  IME 专用旧 UI 栈是 `crates/cloudime-ui`（原 `crates/cloud-ui`）：独立窗口、脚本窗口、自绘文本宿主、候选窗 / 状态条渲染等差异只留在这一套。
+  渲染器已统一为 `cloud-ui-render`；`TextBox` / `TextEdit` 现在只是文本控件的布局 / 命中 / 滚动条标记，不再是 RichEdit 宿主。
+  通用改动先回同步到 CloudUI；详见 `docs/contributing.md`「CloudUI 同步」。
 
 @docs/contributing.md
 

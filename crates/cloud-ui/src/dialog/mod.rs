@@ -8,6 +8,7 @@ mod blocking;
 mod layout;
 mod message;
 mod style;
+mod text_editor;
 mod text_input;
 mod text_list;
 

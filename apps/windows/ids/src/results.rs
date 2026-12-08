@@ -1,10 +1,10 @@
 //! 结果列表：复用 `build_text_list`，自己补行命中区域与滚动条目标。
 
-use cloud_ui::{Rect, TextListState, Theme};
-use cloudime_render::{
+use cloud_ui_render::{
     Element, FontSlot, HitRect, HitShape, Region, ScrollAxis, ScrollHandle, ScrollTarget,
     build_text_list,
 };
+use cloudime_ui::{Rect, TextListState, Theme};
 
 /// 结果列表的区域名前缀；行名是 `ids.results#原下标`。
 pub const RESULTS_NAME: &str = "ids.results";
@@ -91,7 +91,7 @@ fn push_scroll_targets(
     targets: &mut Vec<ScrollTarget>,
     name: &str,
     area: (f32, f32, f32, f32),
-    list: &cloudime_render::ListBox,
+    list: &cloud_ui_render::ListBox,
     vertical: Option<(ScrollHandle, f32)>,
     horizontal: Option<(ScrollHandle, f32)>,
 ) {

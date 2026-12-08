@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use cloudime_render::{ButtonState, Color, DefaultButton, Document, Element};
+use cloud_ui_render::{ButtonState, Color, DefaultButton, Document, Element};
 use cloudime_script::{Runtime, WindowRequest, mlua};
 
 fn event(runtime: &Runtime, fields: &[(&str, mlua::Value)]) -> mlua::Table {

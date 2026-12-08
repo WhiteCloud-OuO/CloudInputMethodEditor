@@ -15,7 +15,7 @@
 use std::rc::Rc;
 
 use cloud_ui_core::Rect;
-use cloudime_render::{Color, Element, FontSlot, HitRect, HitShape, Region};
+use cloud_ui_render::{Color, Element, FontSlot, HitRect, HitShape, Region};
 
 /// 存进 `View` 控件的绘制闭包；`Rc` 让 `Widget` 保持可克隆。
 #[derive(Clone)]
@@ -83,6 +83,35 @@ impl SelfDrawingPanelText {
             size,
             slot: FontSlot::Candidate,
             color,
+        }
+    }
+}
+
+/// 自绘面板里的富文本样式：可指定字族、字重、斜体、下划线、删除线。
+#[derive(Debug, Clone)]
+pub struct SelfDrawingPanelStyledText {
+    pub size: f32,
+    pub family: Option<String>,
+    pub color: Color,
+    pub weight: u16,
+    pub italic: bool,
+    pub underline: bool,
+    pub strike: bool,
+    pub gamma: f32,
+}
+
+impl SelfDrawingPanelStyledText {
+    /// 用指定字号 / 颜色建一份常规字重样式。
+    pub fn new(size: f32, color: Color) -> Self {
+        Self {
+            size,
+            family: None,
+            color,
+            weight: 400,
+            italic: false,
+            underline: false,
+            strike: false,
+            gamma: 1.0,
         }
     }
 }
@@ -198,8 +227,34 @@ impl<'a> SelfDrawingPanelContext<'a> {
             text: text.into(),
             size: style.size,
             slot: style.slot,
+            family: None,
+            ligatures: true,
             color: style.color,
             italic: false,
+        });
+    }
+
+    /// 按指定字族 / 字重 / 斜体 / 下划线 / 删除线画一段文字。
+    pub fn styled_text(
+        &mut self,
+        text: impl Into<String>,
+        x: f32,
+        y: f32,
+        style: SelfDrawingPanelStyledText,
+    ) {
+        self.elements.push(Element::StyledText {
+            x,
+            y,
+            text: text.into(),
+            size: style.size,
+            line_height: style.size * 1.25,
+            family: style.family,
+            color: style.color,
+            italic: style.italic,
+            strike: style.strike,
+            underline: style.underline,
+            weight: style.weight,
+            gamma: style.gamma,
         });
     }
 

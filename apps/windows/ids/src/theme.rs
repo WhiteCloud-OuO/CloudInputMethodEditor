@@ -3,9 +3,9 @@
 //! 读 `%APPDATA%\CloudIME\config.toml` 的 `[theme] curr_theme`，在用户 / 随包 `Themes\`
 //! 里找同名 JSON，把候选窗口的颜色映射成工具的界面颜色；找不到就用 `Theme::dark()`。
 
-use cloud_ui::Theme;
+use cloud_ui_render::Color;
 use cloudime_platform::{Config, ThemeColor, ThemeFile, dirs, find_theme, resources};
-use cloudime_render::Color;
+use cloudime_ui::Theme;
 
 /// 读当前输入法主题并映射成工具主题。
 pub fn load() -> Theme {

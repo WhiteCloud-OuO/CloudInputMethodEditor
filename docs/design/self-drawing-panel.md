@@ -142,7 +142,7 @@
 
 ## 5. 渲染模型
 
-`cloudime-render` 增加 `Element::SelfDrawingPanel`：
+`cloud-ui-render` 增加 `Element::SelfDrawingPanel`：
 
 ```text
 SelfDrawingPanel {
@@ -177,7 +177,7 @@ SelfDrawingPanel {
 
 ## 7. 实现顺序
 
-1. `cloudime-render`：元素模型、draw/children 绘制、矩形裁剪、局部 regions 展开。
+1. `cloud-ui-render`：元素模型、draw/children 绘制、矩形裁剪、局部 regions 展开。
 2. `cloudime-script`：JSON 解析、`auto_size` 测量、v2 节点、单元素更新接口。
 3. `cloud-ui`：事件上下文 `event.region`、更新后的 Document 替换。
 4. 测试：固定尺寸 / auto_size、裁剪、region 命中、单元素更新、候选行示例。

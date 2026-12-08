@@ -80,6 +80,7 @@ impl Component for Settings {
             phrases,
             phrase_form: PhraseForm::default(),
             phrase_edit: None,
+            phrase_page: 0,
             phrase_status,
             script_status: String::new(),
             remote_scripts: scripts::RemoteState::Idle,
@@ -415,6 +416,13 @@ impl Component for Settings {
                 }
             }
             Message::PhraseRemove(index) => phrase::remove(self, index),
+            Message::PhrasePagePrev => {
+                self.phrase_page = self.phrase_page.saturating_sub(1);
+            }
+            Message::PhrasePageNext => {
+                let pages = phrase::page_count(self.phrases.len());
+                self.phrase_page = (self.phrase_page + 1).min(pages - 1);
+            }
 
             // 翻译页
             Message::TranslateEnabled(on) => self.save("translate", "enabled", on),

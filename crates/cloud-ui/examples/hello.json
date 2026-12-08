@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "window": {
+    "title": "CloudUI Hello",
+    "size": [720, 260],
+    "caption_height": 36,
+    "corner_radius": 8,
+    "show_close": true,
+    "show_maximize": true,
+    "show_minimize": true,
+    "allow_resize": true
+  },
+  "page": {
+    "layout": { "direction": "column", "gap": 12, "padding": 16 },
+    "children": [
+      { "type": "label", "text": "这是一个直接跑在 cloud-ui 上的独立窗口。", "style": "muted" },
+      { "type": "spacer", "height": 12 },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 12 },
+        "children": [
+          { "type": "text_button", "name": "hello", "text": "消息对话框" },
+          { "type": "text_button", "name": "background", "text": "后台任务" },
+          { "type": "text_button", "name": "move", "text": "移到左上角" },
+          { "type": "text_button", "name": "move_by", "text": "右移 40" },
+          { "type": "text_button", "name": "anchor", "text": "锚定自身" }
+        ]
+      },
+      { "type": "label", "text": "{{message}}", "style": "muted" }
+    ]
+  }
+}

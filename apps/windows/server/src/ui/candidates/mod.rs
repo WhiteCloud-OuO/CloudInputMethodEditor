@@ -1,5 +1,5 @@
 //! 候选窗口：不抢焦点、置顶的分层窗口，跟随光标，画拼音行与候选列表，四周柔和阴影。
-//! 由云朵渲染器出位图再贴（[`cloud_ui::painter`]）；绘制内容在 [`RenderData`]，一行的展示形态在 [`row`]。
+//! 由云朵渲染器出位图再贴（[`cloudime_ui::painter`]）；绘制内容在 [`RenderData`]，一行的展示形态在 [`row`]。
 //!
 //! 方向键只移动高亮时，高亮条从一个格子滑到另一个（见 [`HIGHLIGHT_SLIDE_MS`]）：
 //! 窗口过程收 `WM_TIMER` 按经过时间算进度、原地重贴；纯展示，不改窗口位置大小。
@@ -29,23 +29,23 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, Result, w};
 
+use cloud_ui_render::{HighlightAnimation, HighlightRect, Pixmap, Region, clip_pixmap};
 use cloudime_platform::ItemNumberStyle;
 use cloudime_platform::LayoutMode;
 use cloudime_platform::input_schemes::{KeyMapLayout, KeyMapReference};
 use cloudime_platform::protocol::Frame;
-use cloudime_render::{HighlightAnimation, HighlightRect, Pixmap, Region, clip_pixmap};
 
 pub(crate) use self::render_data::RenderData;
 use super::key_map::KeyMapWindow;
 use super::v_mode::VModeHelpWindow;
 use super::{CandidateEvents, Viewport};
 use crate::dispatch::{CandidateEvent, RenderSettings, VModeScheme};
-use cloud_ui::auxiliary::{Bridge, DesignatedAssetToGetFocus, Host};
-use cloud_ui::independent_window_template::IndependentWindowTemplate;
-use cloud_ui::layered;
-use cloud_ui::monitor;
-use cloud_ui::painter::SharedPainter;
-use cloud_ui::window_class::WindowClass;
+use cloudime_ui::auxiliary::{Bridge, DesignatedAssetToGetFocus, Host};
+use cloudime_ui::independent_window_template::IndependentWindowTemplate;
+use cloudime_ui::layered;
+use cloudime_ui::monitor;
+use cloudime_ui::painter::SharedPainter;
+use cloudime_ui::window_class::WindowClass;
 
 const CLASS_NAME: PCWSTR = w!("CloudIMECandidateWindow");
 static CLASS: WindowClass = WindowClass::new();
@@ -175,7 +175,7 @@ struct Transition {
 /// 候选窗口。内容经 `UpdateLayeredWindow` 一次贴上（**渲染**，不做直接绘制 —— 见
 /// `docs/design/windows.md` §6），窗口过程只额外处理滑动定时器。
 ///
-/// 它是一块**独立窗口**（见 [`cloud_ui::independent_window_template`]）：自己那块窗与**名下的资产**
+/// 它是一块**独立窗口**（见 [`cloudime_ui::independent_window_template`]）：自己那块窗与**名下的资产**
 /// （辅助窗口，眼下是键位映射参考）都交给 [`IndependentWindowTemplate`] 管。
 pub(crate) struct CandidateWindow {
     /// 独立窗口模板：自己那块分层窗 + 名下资产（销毁时先放资产、再销毁窗）。
@@ -227,7 +227,7 @@ pub(crate) struct CandidateWindow {
     hover: Cell<Option<usize>>,
 
     /// 上次**收起态**画出来的候选高亮条有多宽：展开成网格时它当每格的最小宽度
-    /// （见 [`cloudime_render::CandidateView::min_cell_width`]），免得单字候选挤成一小团。
+    /// （见 [`cloud_ui_render::CandidateView::min_cell_width`]），免得单字候选挤成一小团。
     collapsed_width: Cell<f32>,
 
     /// 上一次真正贴出去的内容尺寸（物理像素）。展开过渡的起点按它算，
@@ -308,7 +308,7 @@ impl CandidateWindow {
         template.set_top_most(true);
         let dpi = unsafe { GetDpiForSystem() }.max(96);
         let data = RefCell::new(RenderData::empty());
-        // 资产的寿命在宿主这块窗建好**之后**开始：先有自己，再建名下资产（见 `cloud_ui::auxiliary`）
+        // 资产的寿命在宿主这块窗建好**之后**开始：先有自己，再建名下资产（见 `cloudime_ui::auxiliary`）
         match KeyMapWindow::new(painter.clone(), template.hwnd()) {
             Ok(asset) => template.assets_mut().add(Box::new(asset)),
             Err(error) => tracing::error!(%error, "建键位映射参考窗口失败，将不显示它"),
@@ -464,12 +464,12 @@ impl CandidateWindow {
         self.data.borrow().layout
     }
 
-    /// 是不是展开着（Tab 的「更多候选项」）：展开时名下的资产要让位（见 [`cloud_ui::auxiliary::Asset`]）。
+    /// 是不是展开着（Tab 的「更多候选项」）：展开时名下的资产要让位（见 [`cloudime_ui::auxiliary::Asset`]）。
     pub(crate) fn expanded(&self) -> bool {
         self.data.borrow().columns > 0
     }
 
-    /// 这一组的焦点在不在**自己**身上（缺省在；被指定给名下资产时不在，见 [`cloud_ui::auxiliary::Focus`]）。
+    /// 这一组的焦点在不在**自己**身上（缺省在；被指定给名下资产时不在，见 [`cloudime_ui::auxiliary::Focus`]）。
     /// 不在时窗口过程让位：整块窗鼠标穿透，点不着、滚轮也不是它的；名下有模态资产时也一样。
     pub(crate) fn focused(&self) -> bool {
         self.template.accepts_input()
@@ -681,7 +681,7 @@ impl CandidateWindow {
         view.compact_horizontal = self.compact_candidate_window.get()
             && layout == cloudime_platform::LayoutMode::Horizontal
             && view.columns == 0;
-        let render = |view: &cloudime_render::CandidateView| {
+        let render = |view: &cloud_ui_render::CandidateView| {
             self.painter
                 .borrow_mut()
                 .as_mut()
@@ -1028,7 +1028,7 @@ fn content_hit(margin: (i32, i32), content: (u32, u32), client: (i32, i32)) -> b
 }
 
 /// 候选窗口是名下资产（辅助窗口）的**所有者**：资产要什么只能经这条**桥接**路跟它要
-/// （见 [`cloud_ui::auxiliary`]）—— 它们够不着别的辅助窗口，也够不着别的独立窗口。
+/// （见 [`cloudime_ui::auxiliary`]）—— 它们够不着别的辅助窗口，也够不着别的独立窗口。
 impl Bridge for CandidateWindow {
     fn host(&self) -> Host {
         Host {
@@ -1295,8 +1295,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 mod tests {
     use std::time::{Duration, Instant};
 
+    use cloud_ui_render::{HighlightRect, HitRect, HitShape, Region, Row, TipSegment, Tone};
     use cloudime_platform::LayoutMode;
-    use cloudime_render::{HighlightRect, HitRect, HitShape, Region, Row, TipSegment, Tone};
     use windows::Win32::Foundation::RECT;
 
     use super::{

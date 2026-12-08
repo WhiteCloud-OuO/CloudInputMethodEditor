@@ -13,7 +13,7 @@ use cloud_ui_core::{
     Align, Axis, Constraints, Edges, GridTrack, Insets, Justify, LayoutSpec, Measure, Node, NodeId,
     NodeKind, PageTree, Position, Size, SizeSpec, layout,
 };
-use cloudime_render::{ControlName, InstanceInfo, TextListStyle, visible_items, wrap_text_limited};
+use cloud_ui_render::{ControlName, InstanceInfo, TextListStyle, visible_items, wrap_text_limited};
 use mlua::{Lua, Table, Value as LuaValue};
 use serde_json::{Map, Number, Value};
 
@@ -2817,7 +2817,7 @@ impl Measure for PayloadMeasure<'_> {
                 + style.padding_x * 2.0;
             return Size::new(
                 constraints.max_width,
-                cloudime_render::text_list_auto_height(
+                cloud_ui_render::text_list_auto_height(
                     &style,
                     shown.len(),
                     constraints.max_width,

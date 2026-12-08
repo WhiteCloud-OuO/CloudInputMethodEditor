@@ -5,8 +5,8 @@
 
 pub(crate) mod chrome;
 
-use cloud_ui::{AppEvent, Application, CLOSE_ACTION, Context, MouseButton, Rect, Theme};
-use cloudime_render::{Document, Element, FontSlot, Region};
+use cloud_ui_render::{Document, Element, FontSlot, Region};
+use cloudime_ui::{AppEvent, Application, CLOSE_ACTION, Context, MouseButton, Rect, Theme};
 
 use crate::data::{self, GridBox, Page};
 use crate::fancy;
@@ -755,7 +755,7 @@ mod tests {
 
     #[test]
     fn output_text_applies_the_kana_variant() {
-        let mut app = SsiApp::new(cloud_ui::Theme::dark(), None);
+        let mut app = SsiApp::new(cloudime_ui::Theme::dark(), None);
         app.page = KANA_PAGE;
         assert_eq!(app.output_text("か"), "か");
         app.kana = Variant::Voiced;
@@ -766,7 +766,7 @@ mod tests {
 
     #[test]
     fn display_text_shows_variants_and_hides_the_rest() {
-        let mut app = SsiApp::new(cloud_ui::Theme::dark(), None);
+        let mut app = SsiApp::new(cloudime_ui::Theme::dark(), None);
         app.page = KANA_PAGE;
         assert_eq!(app.display_text("か").as_deref(), Some("か"));
         app.kana = Variant::Voiced;

@@ -13,10 +13,12 @@ members = [
     "crates/cloudime-script",
     "crates/cloudime-script-store",
     "crates/cloudime-neural",
-    "crates/cloudime-render",
     "crates/cloud-ui-core",
     "crates/cloud-ui-types",
+    "crates/cloudime-ui",
     "crates/cloud-ui",
+    "crates/cloud-ui-render",
+    "crates/cloud-ui-text",
     "crates/cloudime-update",
     "crates/cloudime-mcp-client",
     "apps/cli", "apps/mcp", "apps/mcp-client", "apps/windows/server", "apps/windows/tsf", "apps/windows/settings", "apps/windows/ids", "apps/windows/ssi", "tools/dict-convert", "tools/ids-build", "tools/release-sign", "apps/windows/tools/cloudime-wordbank-transformer", "apps/windows/tools/cloudime-uiless-host",
@@ -45,10 +47,12 @@ cloudime-translate = { path = "crates/cloudime-translate" }
 cloudime-script = { path = "crates/cloudime-script" }
 cloudime-script-store = { path = "crates/cloudime-script-store" }
 cloudime-neural = { path = "crates/cloudime-neural" }
-cloudime-render = { path = "crates/cloudime-render" }
 cloud-ui-core = { path = "crates/cloud-ui-core" }
 cloud-ui-types = { path = "crates/cloud-ui-types" }
-cloud-ui = { path = "crates/cloud-ui", default-features = false }
+cloudime-ui = { path = "crates/cloudime-ui", default-features = false }
+cloud-ui = { path = "crates/cloud-ui" }
+cloud-ui-render = { path = "crates/cloud-ui-render" }
+cloud-ui-text = { path = "crates/cloud-ui-text" }
 cloudime-update = { path = "crates/cloudime-update" }
 cloudime-mcp-client = { path = "crates/cloudime-mcp-client" }
 
@@ -102,6 +106,11 @@ base64 = "0.23.1"
 tiny-skia = "0.12.0"
 # 脚本窗口的静态图像：BMP / JPG 解码（PNG 仍走 tiny-skia）；只开解码，不要编码 / 其他格式
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "bmp"] }
+# HEIF / HEIC 解码；qcms 用于 HEIF 内嵌 ICC 色彩空间
+heic-decoder = "0.1.1"
+qcms = { version = "0.3.0", default-features = false, features = ["iccv4-enabled"] }
+# 自绘文本编辑按 grapheme 切分
+unicode-segmentation = "1.13.3"
 # 状态条 SVG 图标栅格化；关默认特性：不扫系统字体（图标里没有文字）、不要 svgz 与光栅图解码
 resvg = { version = "0.48.1", default-features = false }
 # 不开 fontconfig：不扫系统字体库，字体文件由渲染器按清单自己加载

@@ -1,8 +1,8 @@
 //! 候选窗口的一行：[`Candidate`] → 渲染器的 [`Row`]（序号、候选词、annotation 片段）。
 
+use cloud_ui_render::{Auxiliary, Row, Tone};
 use cloudime_core::Candidate;
 use cloudime_platform::ItemNumberStyle;
-use cloudime_render::{Auxiliary, Row, Tone};
 
 /// `position` 是页内下标（从 0 起）；`style` 是配置里的序号写法；
 /// `badge` 是这一行的来源角标（用户短语「短」/ 用户自造词「造」），没有为 `None`；

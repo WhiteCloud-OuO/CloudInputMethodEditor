@@ -3,7 +3,7 @@
 //! 所有内置对话框都是类：`new` 建实例，属性在 `show` 之前改，`show(self)` 吃掉实例。
 //! 颜色和字号只在这里定义一份，消息对话框与文本输入对话框共用。
 
-use cloudime_render::{Color, FontSlot};
+use cloud_ui_render::{Color, FontSlot};
 
 use crate::view::Theme;
 
@@ -66,30 +66,13 @@ impl DialogStyle {
     }
 }
 
-/// 脚本文本与 Rust 实例共用同一组属性；脚本侧 DTO 到这里转一次。
-#[cfg(feature = "script")]
-impl From<&cloudime_script::DialogStyle> for DialogStyle {
-    fn from(style: &cloudime_script::DialogStyle) -> Self {
-        Self {
-            font: style.font,
-            text_size: style.text_size,
-            title_size: style.title_size,
-            background: style.background,
-            title_color: style.title_color,
-            text_color: style.text_color,
-            button_background: style.button_background,
-            button_text_color: style.button_text_color,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn unset_properties_keep_the_theme() {
-        let base = Theme::dark();
+        let base = Theme::default();
         let theme = DialogStyle::default().theme(&base);
         assert_eq!(theme.background, base.background);
         assert_eq!(theme.text, base.text);
@@ -100,7 +83,7 @@ mod tests {
 
     #[test]
     fn set_properties_override_the_theme() {
-        let base = Theme::dark();
+        let base = Theme::default();
         let style = DialogStyle {
             background: Some(Color::rgb(1, 2, 3)),
             text_color: Some(Color::rgb(4, 5, 6)),

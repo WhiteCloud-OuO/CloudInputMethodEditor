@@ -61,7 +61,7 @@
 
 自上而下：
 
-1. **预览**：**用真渲染器出位图** —— 按草稿 + 配置里的字体拼一份 `cloudime_render::Theme`，画候选窗（拼音行、两条候选 + 角标、高亮、译文 Tip、页码、在线那一行）、悬浮工具栏（7 个真 SVG 图标）、状态切换提示（前 4 个图标），三块各自带主题阴影色，`encode_png` 后 1:1 贴出来。与真实窗口同一套渲染器，所以像素一致。
+1. **预览**：**用真渲染器出位图** —— 按草稿 + 配置里的字体拼一份 `cloud_ui_render::Theme`，画候选窗（拼音行、两条候选 + 角标、高亮、译文 Tip、页码、在线那一行）、悬浮工具栏（7 个真 SVG 图标）、状态切换提示（前 4 个图标），三块各自带主题阴影色，`encode_png` 后 1:1 贴出来。与真实窗口同一套渲染器，所以像素一致。
 2. 「新建主题」按钮 + 名字框 + 「确认保存」按钮。
 3. 「选择主题」标签 + 下拉（列两处目录里的主题名）+ 「刷新主题」「应用主题」「导入主题」「导出当前主题」四个按钮。
 4. 21 行「颜色名 + `#AARRGGBB`」。
@@ -85,6 +85,6 @@
 
 ## 相关
 
-- 实现要点：[notes/crate-notes.md](../notes/crate-notes.md) 的 `cloudime-platform`（`theme.rs`）、`cloudime-render`（`Palette` / `svg.rs` / `render_status`）、`apps/windows`（Server 接线与设置页）三节。
+- 实现要点：[notes/crate-notes.md](../notes/crate-notes.md) 的 `cloudime-platform`（`theme.rs`）、`cloud-ui-render`（`Palette` / `svg.rs` / `render_status`）、`apps/windows`（Server 接线与设置页）三节。
 - 自绘渲染器与「显示面自绘、控件面原生」：[rendering.md](rendering.md)。
 - 用户侧：[docs/user/settings/preferences.md](../user/settings/preferences.md#主题)、[数据与日志](../user/help/data-and-logs.md)。

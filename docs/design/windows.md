@@ -260,7 +260,8 @@ let value = dialog.show();             // String
 - **布局**：标题栏（与 demo 主窗口同款，无关闭按钮、无分隔线）/ 内容区（说明 `TextBlock` + 编辑框）/
   按钮组（确定 / 取消）。尺寸与按钮绘制与消息对话框共用 `dialog::layout`。
 - **编辑框**：`allow_multiline = true` 用多行 `text_box`，否则用单行 `text_edit`；背景 / 边框由
-  `Element::TextEdit` / `Element::TextBox` 画，真正的输入由 `TextHostWindow` 盖在 `edit_rect` 上。
+  对话框文档自己画，输入由 `dialog::text_editor::TextEditor` + `view::text_edit::add_self_drawn`
+  直接写成文档元素（不再有独立 RichEdit 宿主窗）。
   打开即把焦点交给编辑框并**全选缺省文本**，直接输入就是替换。
 - **返回**：
   - 确定 → 编辑框当前内容；
@@ -359,7 +360,7 @@ impl Assets {
 
 两类窗口画内容只有这一种方法：**先画进一块内存区域，画完整块贴到窗口上**。云朵渲染器把一整帧（阴影、圆角、
 文字、图标）出成一块**预乘 RGBA 位图**（tiny-skia 画形状 / 路径，cosmic-text + swash 画字，resvg 画 SVG，
-阴影是手写盒式模糊），`cloud_ui::layered` 换通道后 `UpdateLayeredWindow` **整块一次**贴上（`ULW_ALPHA`，逐像素 alpha）。
+阴影是手写盒式模糊），`cloudime_ui::layered` 换通道后 `UpdateLayeredWindow` **整块一次**贴上（`ULW_ALPHA`，逐像素 alpha）。
 落地上：
 
 - 窗口过程**不处理 `WM_PAINT`**（分层窗口本来就不走这条路）；窗口类**不设 `hbrBackground`**、也不调
@@ -377,7 +378,7 @@ impl Assets {
 
 | 元素 | 是什么 | 落在哪儿（实现） |
 |---|---|---|
-| `text` | 文本 | 字形管线：cosmic-text 选字体 / 整形 / 回退，swash 栅格；彩色 emoji 直通 RGBA（`cloudime-render` 的 `text`） |
+| `text` | 文本 | 字形管线：cosmic-text 选字体 / 整形 / 回退，swash 栅格；彩色 emoji 直通 RGBA（`cloud-ui-render` 的 `text`） |
 | `svg` | SVG 图形 | `usvg` 解析 + `resvg` 光栅化成一整张带 alpha 的位图再叠上，可按 alpha 染色（`svg.rs`） |
 | `window_icon` | 窗口字形（最小化 / 最大化 / 还原） | 按当前 DPI 取整图标盒与线宽（`round(1.2×DPI/96)`），同一 DPI 下三个字形线宽一致；不经过 SVG 缩放、不走 AA（`renderer::draw_window_icon`） |
 | `img` | 图像（来自**文件**或**文件句柄**） | PNG 解码成预乘 RGBA 位图（`image::decode_image` / `load_image` / `read_image`），按目标矩形双线性缩放画上（`draw_image`） |
@@ -401,7 +402,7 @@ impl Assets {
 > 状态条的**悬停提示**是系统 tooltip 控件（comctl32 自己画自己擦），不在上表里，不归我们的渲染器；
 > 设置程序走 XAML、特殊字符输入器是另一个 exe，也都不在上表范围。
 
-**实现**：元素各是一条 trait（`elements` 模块），实现是 `Render`（`cloudime-render`：一块离屏 tiny-skia 位图
+**实现**：元素各是一条 trait（`elements` 模块），实现是 `Render`（`cloud-ui-render`：一块离屏 tiny-skia 位图
 + 共享的字形管线）。窗口里只准经这些 trait 画，别在别处再抄一遍原语：
 
 - `TextElement::text` / `measure`、`SvgElement::svg`、`ImageElement::image`、`LineElement::line`、
@@ -432,20 +433,20 @@ impl Assets {
   `Region::contains_region` / `intersects` 用 `i_overlay` 把形状转成多边形做并 / 差 / 交，
   给出内含 / 相交 / 重合 / 相离（只贴一条边不算相交）；脚本侧另有 `region_contains` 查点。
 
-实现：`cloudime_render::Region`（数据：名字 / 形状 / `draggable`）、`cloud_ui::region::hit`（命中）、
+实现：`cloud_ui_render::Region`（数据：名字 / 形状 / `draggable`）、`cloudime_ui::region::hit`（命中）、
 脚本窗口的 `begin_drag` 按命中区域的 `draggable` 决定要不要开始拖窗口。
 
 ## 7. 实现落点
 
-- **独立窗口模板**（`crates/cloud-ui/src/independent_window_template/`）：注册窗口类 + 建一块**分层、不抢焦点**的弹出窗
+- **独立窗口模板**（`crates/cloudime-ui/src/independent_window_template/`）：注册窗口类 + 建一块**分层、不抢焦点**的弹出窗
   （纯展示的再加 `TRANSPARENT` 让鼠标穿透；置顶缺省关，`set_top_most(true)` 才进 topmost band），并**管名下的资产** —— `Assets` 的 `add` / `sync` / `hide` /
   `set_lines` / `retire`，`Drop` 里**先 `retire` 再 `DestroyWindow` 自己**（§1 的寿命规矩由模板保证）。
   候选窗口、悬浮工具栏、状态切换提示与脚本独立窗口都用它建窗（候选 / 脚本窗口再往里挂资产）。
   **焦点**也由它兜着（§4）：焦点状态在资产表里，模板实现 `DesignatedAssetToGetFocus` —— 指定 / 收回时自己
   **失焦 / 聚焦**（`unfocusing` / `focusing`，两边都落到 `sync_input()` 上），并给窗口过程一个 `focused()`：
-  焦点不在自己身上时整块让开，自己那块窗鼠标穿透（`WS_EX_TRANSPARENT`，`cloud_ui::window::set_mouse_transparent`），
+  焦点不在自己身上时整块让开，自己那块窗鼠标穿透（`WS_EX_TRANSPARENT`，`cloudime_ui::window::set_mouse_transparent`），
   窗口过程的 `WM_NCHITTEST` 也按 `focused()` 回 `HTTRANSPARENT`。
-  - **辅助窗口模板**（`crates/cloud-ui/src/auxiliary_window_template/`）：资产用的那块**分层面板**（主题背景 + 圆角 + 阴影
+  - **辅助窗口模板**（`crates/cloudime-ui/src/auxiliary_window_template/`）：资产用的那块**分层面板**（主题背景 + 圆角 + 阴影
     都出一张预乘 RGBA 位图里；宽 / 高 / 间隙三个属性，没设过按宿主形状算默认；`show(宿主内容区矩形, 排布方向)`
     摆位 —— 宿主右边 / 下边放不下就换左边 / 上边；置顶缺省关，`set_top_most` 显式开）。画什么三选一：**空面板** / **键位映射参考** / **脚本文档**
     （`Document`，`set_document`；dialog 目前先用空面板）；出图 `Painter::render_panel` / `render_key_map` / `render_document`，
@@ -458,7 +459,7 @@ impl Assets {
     另一种内置种类是 **dialog**：`AuxiliaryWindowTemplate::dialog(painter, owner, DialogOptions { mask })`，
     `AssetKind::Dialog`、默认可获取焦点、创建即置顶；正文当前先留空（`Content::Empty`），之后按具体种类补。
     `mask = true` 时 `apply_mask` 通过 `Bridge` 记下原蒙版并切到 `WindowMask::dim(0.35)`，`restore_mask` 恢复。
-- **资产这层**（`crates/cloud-ui/src/auxiliary/`）：`Asset`（资产：`name`、`kind`（普通 / dialog）、声明 `able_to_get_focus`、
+- **资产这层**（`crates/cloudime-ui/src/auxiliary/`）：`Asset`（资产：`name`、`kind`（普通 / dialog）、声明 `able_to_get_focus`、
   收 `focusing` / `unfocusing`、`set_modal` / `raise`、生命周期末的 `detach`）、
   `Assets`（宿主名下的资产表 + 这一组的**焦点**与**模态栈**；`add` 普通资产**不动焦点**，§4 规则 8；
   `add` dialog 自动压栈并转移焦点；`retire_named` 放掉指定的一件——脚本 `close` 用；`set_modal(name, modal)`
@@ -468,7 +469,7 @@ impl Assets {
   `Host`（宿主喂给资产的形状：内容区矩形 / 排布方向 / 是不是展开着）、`Focus`（焦点在谁身上，§4）、
   `DesignatedAssetToGetFocus`（指定资产获取焦点）、`IndependentWindowTemplate::set_asset_modal`（所有者一侧的模态开关，
   开 / 关都同步自身的鼠标穿透）。
-- **脚本窗口**（`crates/cloud-ui/src/script_window/`，2026-10-17）：Lua（`cloudime.window.*`）建出来的两类窗口。管理器
+- **脚本窗口**（`crates/cloudime-ui/src/script_window/`，2026-10-17）：Lua（`cloudime.window.*`）建出来的两类窗口。管理器
   `ScriptWindows` 拿脚本请求（`WindowRequest`，经 `UiCommand::ScriptWindow` 从工人线程过来）建 / 改 / 收；
   `ScriptWindow` 用**独立窗口模板**、`ScriptAuxiliary` 用**辅助窗口模板**并作为宿主资产（`Assets::add`）；
   `WindowRequest::CreateDialog` 建内置 dialog，`ScriptAuxiliary` 的 `kind = Dialog`。
@@ -478,7 +479,7 @@ impl Assets {
   线段 / 路径填充）；鼠标、滚轮、拖动（整块窗）、键盘焦点（`key` 载荷带 `window`）都在这层。
   新建脚本窗口默认用 JSON 布局文件描述控件，Lua 只做交互；只有动态整份变化的场景才内联 `set_content`。
   规则（API、限额、事件载荷）在 `docs/design/script.md`「脚本窗口」。
-- **画元素**（`cloudime-render`）：`elements`（六条元素 trait）、`render`（`Render`：一块离屏位图 + 共享的
+- **画元素**（`cloud-ui-render`）：`elements`（六条元素 trait）、`render`（`Render`：一块离屏位图 + 共享的
   字形管线；候选窗 / 状态条 / 状态提示 / 辅助窗口面板 / 脚本窗口全走它）、`document`（脚本内容的元素表 +
   `Renderer::render_document`：面板 + 元素 + 每个元素的命中框）。
 - 现在有两类资产：候选窗口的**键位映射参考**（`apps/windows/server/src/ui/key_map/`，名字 `key_map`；它**没**声明

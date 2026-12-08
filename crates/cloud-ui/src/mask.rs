@@ -1,13 +1,13 @@
 //! 独立窗口蒙版：盖在客户区上的一层逐像素 alpha 分层窗口。
 //!
-//! 蒙版不是控件，也不进 `Document`：它是一块单独的顶层窗口，位于主窗口与其
-//! RichEdit 宿主之上，`WM_NCHITTEST` 回 `HTTRANSPARENT`，鼠标 / 键盘仍落到下面的
-//! 控件。蒙版本身用和窗口背景同一套圆角几何生成位图，再经 `UpdateLayeredWindow`
-//! 贴上去，所以圆角边缘的 alpha 与窗口背景对齐，不会漏出未覆盖的像素。
+//! 蒙版不是控件，也不进 `Document`：它是一块单独的顶层窗口，位于主窗口之上，
+//! `WM_NCHITTEST` 回 `HTTRANSPARENT`，鼠标 / 键盘仍落到下面的控件。蒙版本身用和窗口背景
+//! 同一套圆角几何生成位图，再经 `UpdateLayeredWindow` 贴上去，所以圆角边缘的 alpha 与窗口
+//! 背景对齐，不会漏出未覆盖的像素。
 
 use std::cell::{Cell, RefCell};
 
-use cloudime_render::{Color, Pixmap, rounded_rect_pixmap};
+use cloud_ui_render::{Color, Pixmap, rounded_rect_pixmap};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, HTTRANSPARENT, HWND_TOP, HWND_TOPMOST,
@@ -145,7 +145,7 @@ impl MaskWindow {
         }
     }
 
-    /// 提到同层窗口的最前面（主窗口的 RichEdit 宿主会反复 `HWND_TOP`）。
+    /// 提到同层窗口的最前面。
     pub(crate) fn raise(&self, top_most: bool) {
         unsafe {
             let _ = SetWindowPos(
@@ -187,7 +187,7 @@ unsafe extern "system" fn mask_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match message {
-        // 点击穿到下面的 RichEdit 宿主或主窗口，键盘也永远不会到这块窗口。
+        // 点击穿到下面的主窗口，键盘也永远不会到这块窗口。
         WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },

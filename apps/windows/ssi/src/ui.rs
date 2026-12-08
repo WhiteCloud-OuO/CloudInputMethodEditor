@@ -1,7 +1,7 @@
 //! 小部件：面板、标签、按钮、符号格子。全部直接写 `Document`，不经过 `View`。
 
-use cloud_ui::{LabelStyle, Rect, TextEditStyle, Theme};
-use cloudime_render::{Color, Element, FontSlot, HitShape, Region};
+use cloud_ui_render::{Color, Element, FontSlot, HitShape, Region};
+use cloudime_ui::{LabelStyle, Rect, TextEditStyle, Theme};
 
 /// 按钮配色。
 #[derive(Debug, Clone, Copy)]
@@ -67,6 +67,8 @@ pub fn label(
         text: text.to_owned(),
         size: style.size,
         slot: style.slot,
+        family: None,
+        ligatures: false,
         color: style.color,
         italic: false,
     });
@@ -89,6 +91,8 @@ pub fn centered(
         text: text.to_owned(),
         size,
         slot,
+        family: None,
+        ligatures: false,
         color,
         italic: false,
     });
@@ -204,7 +208,7 @@ pub fn text_edit(
     text: &str,
     style: &TextEditStyle,
 ) {
-    cloud_ui::view::text_edit::build(elements, rect, name, text, style);
+    cloudime_ui::view::text_edit::build(elements, rect, name, text, style);
 }
 
 /// 鼠标是否在矩形里。

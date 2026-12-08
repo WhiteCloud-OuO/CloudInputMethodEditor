@@ -587,14 +587,17 @@ win:set_content{
   完全等于背景形状；`w` / `h` 不写时按 SVG 画板尺寸。`normal` / `hovered` / `pressed` 各给
   `{ background, svg }` 两种颜色，窗口在鼠标移动 / 按下 / 松开时自动改 `ButtonState` 并重画。
   SVG 不做固定：脚本重新 `set_content` 换 `svg` / `svg_path` 即可（按钮状态重新从 normal 开始）。
-  背景在 `cloudime-render::control::FlatSvgButton` 里按 `ButtonShape` 画，命中框由 `hit_shape` 给出；
+  背景在 `cloud-ui-render::control::FlatSvgButton` 里按 `ButtonShape` 画，命中框由 `hit_shape` 给出；
   自动区域在解析内容时加到 `Document.regions`（`drag = false`）。
   **事件**：走 `window` 事件，动作是 `mouse_enter` / `mouse_leave` / `mouse_pressed` /
   `mouse_released` / `mouse_clicked` / `mouse_double_clicked`。`mouse_pressed` 总是派并带
   `ctrl` / `alt` / `shift`；`mouse_clicked` / `mouse_double_clicked` 只在没有修饰键且没拖动时派。
   双击由窗口自己按 `GetDoubleClickTime` + 系统双击距离判：第二次单击先派 `mouse_clicked`、
   再派 `mouse_double_clicked`。
-- **单行编辑框**（`text_edit`）：背景胶囊 / 边框 + 可选 SVG + **windowless RichEdit 宿主窗**。背景、边框
+- **单行编辑框**（`text_edit`）：自绘文本宿主（2026-12-08 起）。
+  > 历史：2026-10 曾用 windowless RichEdit（`Msftedit.dll`）承载编辑，2026-12-08 已删除；
+  > 当前实现见 `docs/notes/crate-notes.md` 的「文本编辑宿主」。下面关于 RichEdit 的消息 / 颜色细节仅作历史记录。
+  背景胶囊 / 边框 + 可选 SVG + **windowless RichEdit 宿主窗**。背景、边框
   （缺省 `#FFC8C8C8`、1 物理像素且不缩放）和 SVG 由渲染器画；文本区由 UI 线程建一个普通顶层宿主窗（owner = 脚本窗），
   里面用 `Msftedit.dll` 的 `CreateTextServices` / `ITextServices` 承载编辑（不是 `EDIT` 控件），
   键盘、鼠标、IME、剪贴板和选区都交给 RichEdit。文本区几何：无 SVG 时 `w - h` 居中；有 SVG 时宽
@@ -605,7 +608,7 @@ win:set_content{
   RichEdit 字体缺省用候选词字体（`font` 可换槽位），字号缺省取主题里该槽位的字号（`size` 可覆盖）；
   宿主窗底色 / 文字色跟随候选窗主题；`selection_background` / `selection_color` / `caret_color` /
   `svg_color` 不写时分别跟主题高亮背景 / 高亮文字 / 正文颜色 / SVG 原色。自动区域与按钮同一套（`drag = false`）。
-  TSF 输入由 `crates/cloud-ui/src/text_edit/tsf.rs` + `text_store.rs` 接管：每个宿主窗建一个 `ITfContext`，
+  TSF 输入由 `crates/cloudime-ui/src/text_edit/tsf.rs` + `text_store.rs` 接管：每个宿主窗建一个 `ITfContext`，
   `ITextStoreACP` 把文本、选区、光标矩形桥到 RichEdit；键盘先给 `ITfKeystrokeMgr`，被输入法吃掉
   就不再交给 RichEdit。CloudIME 的中文组合、候选窗和提交都走这条路。焦点进入时按 windowless
   RichEdit 的约定依次 `OnTxInPlaceActivate` / `OnTxUIActivate`，再以 `wParam = NULL` 发

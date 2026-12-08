@@ -11,9 +11,9 @@ name = "SpecialSymbolsInserter"
 path = "src/main.rs"
 
 [dependencies]
-cloud-ui.workspace = true
+cloudime-ui.workspace = true
 cloudime-platform.workspace = true
-cloudime-render.workspace = true
+cloud-ui-render.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

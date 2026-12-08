@@ -36,7 +36,7 @@ Requirement Ready Check：`ready`。设计已在 [`docs/design/ids-composer.md`]
 
 - 容器：[`crates/cloudime-format`](../../crates/cloudime-format/src/lib.rs)（`Kind`、`Container`、`Writer`、`Text`、`Table`、`hash`）；
 - 独立窗口：CloudUI 仓库的 `apps/cloud-ui-demo`（`run_native` / `Application` / `Document`）；
-- 列表：[`crates/cloud-ui/src/view/text_list.rs`](../../crates/cloud-ui/src/view/text_list.rs)（`build_text_list`、`ScrollHandle`）；
+- 列表：[`crates/cloudime-ui/src/view/text_list.rs`](../../crates/cloudime-ui/src/view/text_list.rs)（`build_text_list`、`ScrollHandle`）；
 - 工具菜单：[`apps/windows/server/src/ui/status/tools.rs`](../../apps/windows/server/src/ui/status/tools.rs)；
 - 冻结命令：`cargo fmt --all`、`cargo clippy --workspace --all-targets -- -D warnings`、`CLOUDIME_UIACCESS=0 cargo test --workspace --locked`；
 - 提交信息 `类型(范围): 中文说明`，代码组织与注释按 `docs/contributing.md`。

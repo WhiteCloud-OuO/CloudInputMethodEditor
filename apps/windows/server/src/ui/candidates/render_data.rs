@@ -1,11 +1,11 @@
 //! 候选窗口一次绘制要用的全部内容，由协议帧换算而来；页面树路径直接用 [`RenderData::candidate_view`]。
 
+use cloud_ui_render::{
+    HighlightAnimation, Preedit, PreeditSegment, PreeditStyle, Row, TipSegment, Tone,
+};
 use cloudime_platform::ItemNumberStyle;
 use cloudime_platform::LayoutMode;
 use cloudime_platform::protocol::{Frame, OnlineState, PreeditKind};
-use cloudime_render::{
-    HighlightAnimation, Preedit, PreeditSegment, PreeditStyle, Row, TipSegment, Tone,
-};
 use cloudime_translate::Sense;
 
 use super::row;
@@ -138,7 +138,7 @@ impl RenderData {
         &self,
         highlight_animation: Option<HighlightAnimation>,
         min_cell_width: f32,
-    ) -> cloudime_render::CandidateView {
+    ) -> cloud_ui_render::CandidateView {
         let preedit = (!self.preedit.is_empty()).then(|| Preedit {
             segments: self
                 .preedit
@@ -154,7 +154,7 @@ impl RenderData {
                 .collect(),
             cursor: self.cursor,
         });
-        cloudime_render::CandidateView {
+        cloud_ui_render::CandidateView {
             preedit,
             rows: self.rows.clone(),
             // 协议里 usize::MAX 表示不高亮。
@@ -315,7 +315,7 @@ mod tests {
         );
         assert_eq!(
             extra[0].tone,
-            cloudime_render::Tone::Online,
+            cloud_ui_render::Tone::Online,
             "提示用额外内容的颜色"
         );
     }

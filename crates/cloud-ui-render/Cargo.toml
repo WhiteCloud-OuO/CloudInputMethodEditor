@@ -1,0 +1,34 @@
+[package]
+name = "cloud-ui-render"
+description = "自绘渲染器：把一帧画成位图，壳只负责贴图"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cloud-ui-core.workspace = true
+cloud-ui-text.workspace = true
+tiny-skia.workspace = true
+image.workspace = true
+heic-decoder.workspace = true
+qcms.workspace = true
+# 状态条 SVG 图标：usvg 解析 + resvg 光栅化（借它和 tiny-skia 同一版本）
+resvg.workspace = true
+cosmic-text.workspace = true
+i_overlay.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# 字体登记走 DirectWrite（按字族名找文件、列字族）
+windows = { version = "0.62.2", features = [
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Gdi",
+] }
+
+[dev-dependencies]
+clap.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

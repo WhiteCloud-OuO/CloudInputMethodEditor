@@ -3,7 +3,7 @@
 use cloudime_platform::input_schemes::{KeyMapLayout, KeyMapReference};
 use cloudime_platform::protocol::{Frame, ScreenRect};
 
-pub use cloud_ui::RenderSettings;
+pub use cloudime_ui::RenderSettings;
 
 /// V 模式说明窗口按哪种输入方案写文案。
 #[derive(Clone, Copy, PartialEq, Eq, Default)]

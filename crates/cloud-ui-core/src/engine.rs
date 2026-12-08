@@ -202,53 +202,62 @@ fn layout_children(
         })
         .collect();
 
-    let used = match &node.layout {
-        LayoutSpec::Linear { gap } => {
-            layout_linear(tree, &flow, origin, content, *gap, rects, measure)
+    let used = {
+        // 滚动容器只放宽**内容主轴**：纵向滚动容器里的列可以长于视口，
+        // 但宽度仍按视口夹紧；绝对定位子节点仍以视口为坐标范围。
+        let flow_content = if node.scroll_vertical {
+            Size::new(content.width, f32::INFINITY)
+        } else {
+            content
+        };
+        match &node.layout {
+            LayoutSpec::Linear { gap } => {
+                layout_linear(tree, &flow, origin, flow_content, *gap, rects, measure)
+            }
+            LayoutSpec::Flex {
+                direction,
+                wrap,
+                justify,
+                align,
+                gap,
+            } => layout_flex(
+                tree,
+                &flow,
+                origin,
+                flow_content,
+                *direction,
+                *wrap,
+                *justify,
+                *align,
+                *gap,
+                cross_definite(node, *direction),
+                rects,
+                measure,
+            ),
+            LayoutSpec::Grid {
+                columns,
+                rows,
+                gap,
+                row_gap,
+                column_gap,
+            } => layout_grid(
+                tree,
+                &flow,
+                origin,
+                flow_content,
+                columns,
+                rows,
+                *gap,
+                *row_gap,
+                *column_gap,
+                rects,
+                measure,
+            ),
+            LayoutSpec::Responsive {
+                gap,
+                min_item_width: _,
+            } => layout_responsive(tree, &flow, origin, flow_content, *gap, rects, measure),
         }
-        LayoutSpec::Flex {
-            direction,
-            wrap,
-            justify,
-            align,
-            gap,
-        } => layout_flex(
-            tree,
-            &flow,
-            origin,
-            content,
-            *direction,
-            *wrap,
-            *justify,
-            *align,
-            *gap,
-            cross_definite(node, *direction),
-            rects,
-            measure,
-        ),
-        LayoutSpec::Grid {
-            columns,
-            rows,
-            gap,
-            row_gap,
-            column_gap,
-        } => layout_grid(
-            tree,
-            &flow,
-            origin,
-            content,
-            columns,
-            rows,
-            *gap,
-            *row_gap,
-            *column_gap,
-            rects,
-            measure,
-        ),
-        LayoutSpec::Responsive {
-            gap,
-            min_item_width: _,
-        } => layout_responsive(tree, &flow, origin, content, *gap, rects, measure),
     };
 
     for child in absolutely_positioned {

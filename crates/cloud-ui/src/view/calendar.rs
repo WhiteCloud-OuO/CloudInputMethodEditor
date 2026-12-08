@@ -35,9 +35,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use cloud_ui_core::{NodeId, Rect};
-use cloudime_render::{Color, FontSlot};
+use cloud_ui_render::{Color, FontSlot};
 
-use crate::app::{AppEvent, Application, Context, Decorations, WindowId, WindowOptions};
+use crate::app::{AppEvent, Application, Context, WindowId, WindowOptions};
 use crate::monitor;
 use crate::render_settings::RenderSettings;
 use crate::view::{
@@ -221,6 +221,11 @@ pub fn format_month_zh(year: i32, month: u32) -> String {
     format!("{year}年{month}月")
 }
 
+/// 月份模式的标题：`2026年`。
+pub fn format_year_zh(year: i32) -> String {
+    format!("{year}年")
+}
+
 /// 日历与按钮的样式。
 #[derive(Debug, Clone)]
 pub struct CalendarStyle {
@@ -272,7 +277,7 @@ pub struct CalendarStyle {
 
 impl Default for CalendarStyle {
     fn default() -> Self {
-        let theme = Theme::dark();
+        let theme = Theme::default();
         Self {
             button: theme.drop_down_button(),
             theme,
@@ -323,10 +328,11 @@ impl CalendarStyle {
 #[derive(Default)]
 struct Shared {
     selected: Option<CalendarDate>,
-    today: Option<CalendarDate>,
     pending: Option<CalendarDate>,
     /// 主窗口转发过来的滚轮增量（窗口壳已归一：1.0 = 一格），由辅助窗口消费。
     wheel: f32,
+    /// 月份模式：`true` 时辅助窗口显示 3 × 4 的月份网格。
+    month_mode: bool,
 }
 
 /// 一个可复用的日期选择框。
@@ -336,8 +342,9 @@ pub struct CalendarBox {
     placeholder: String,
     expanded: bool,
     enabled: bool,
+    /// 月份模式：展开时辅助窗口按这个状态显示日期网格或月份网格。
+    month_mode: bool,
     style: CalendarStyle,
-    today: CalendarDate,
     window: Option<WindowId>,
     shared: Rc<RefCell<Shared>>,
     changed: Option<CalendarDate>,
@@ -354,8 +361,8 @@ impl CalendarBox {
             placeholder: String::new(),
             expanded: false,
             enabled: true,
+            month_mode: false,
             style,
-            today: CalendarDate::today(),
             window: None,
             shared: Rc::new(RefCell::new(Shared::default())),
             changed: None,
@@ -381,6 +388,19 @@ impl CalendarBox {
         self.placeholder = text.into();
     }
 
+    /// 是否处于月份选择模式；缺省 `false`。
+    pub fn month_mode(&self) -> bool {
+        self.month_mode
+    }
+
+    /// 设置月份模式；展开着的辅助窗口同步切换。
+    pub fn set_month_mode(&mut self, month_mode: bool) {
+        self.month_mode = month_mode;
+        // 共享状态始终跟着属性走：窗口没展开时也要让首次 `sync` 读到新值。
+        self.shared.borrow_mut().month_mode = month_mode;
+        self.refresh();
+    }
+
     /// 当前选中的日期。
     pub fn selected(&self) -> Option<CalendarDate> {
         self.selected
@@ -395,11 +415,9 @@ impl CalendarBox {
         self.refresh();
     }
 
-    /// 外部指定「今天」（测试或固定基准日）；只影响日历里今天外围的圆环。
-    pub fn set_today(&mut self, date: CalendarDate) {
-        self.today = date;
-        self.shared.borrow_mut().today = Some(date);
-        self.refresh();
+    /// 今天（只读）：始终取系统当前日期，只影响日历里今天外围的圆环。
+    pub fn today(&self) -> CalendarDate {
+        CalendarDate::today()
     }
 
     /// 按钮上显示的文字（未选中时是 placeholder）。
@@ -491,7 +509,11 @@ impl CalendarBox {
     }
 
     fn sync_pending(&mut self) {
-        let pending = self.shared.borrow_mut().pending.take();
+        let (pending, month_mode) = {
+            let mut shared = self.shared.borrow_mut();
+            (shared.pending.take(), shared.month_mode)
+        };
+        self.month_mode = month_mode;
         if let Some(date) = pending {
             self.selected = Some(date);
             self.changed = Some(date);
@@ -576,13 +598,13 @@ impl CalendarBox {
         let Some(rect) = ctx.region_screen_rect(&self.name) else {
             return;
         };
-        let anchor = self.selected.unwrap_or(self.today);
+        let anchor = self.selected.unwrap_or_else(CalendarDate::today);
         {
             let mut shared = self.shared.borrow_mut();
             shared.selected = self.selected;
-            shared.today = Some(self.today);
             shared.pending = None;
             shared.wheel = 0.0;
+            shared.month_mode = self.month_mode;
         }
         let popup = CalendarPopup {
             name: self.name.clone(),
@@ -591,19 +613,21 @@ impl CalendarBox {
             style: self.style.clone(),
             year: anchor.year,
             month: anchor.month,
+            month_mode: self.month_mode,
             pointer: None,
             wheel_accum: 0.0,
         };
         let options = WindowOptions {
             title: self.name.clone(),
             size: (self.style.width(), self.style.height()),
-            min_size: None,
-            decorations: Decorations::None,
+            minimum_width: None,
+            minimum_height: None,
+            allow_resize: false,
             top_most: true,
             no_activate: true,
             movable: false,
             shadow: true,
-            corner_radius: self.style.radius(),
+            corner_radius: 8.0,
             render_settings: self.style.render_settings.clone(),
             ..WindowOptions::default()
         };
@@ -676,6 +700,7 @@ struct CalendarFace {
     name: String,
     year: i32,
     month: u32,
+    month_mode: bool,
     selected: Option<CalendarDate>,
     today: CalendarDate,
     style: CalendarStyle,
@@ -689,11 +714,32 @@ struct CalendarPopup {
     style: CalendarStyle,
     year: i32,
     month: u32,
+    month_mode: bool,
     pointer: Option<(f32, f32)>,
     wheel_accum: f32,
 }
 
 impl CalendarPopup {
+    /// 前后移动一格：日期模式换月，月份模式换年。
+    fn shift(&mut self, steps: i32) {
+        if self.month_mode {
+            self.year += steps;
+        } else {
+            let (year, month) = shift_month(self.year, self.month, steps);
+            self.year = year;
+            self.month = month;
+        }
+    }
+
+    fn set_month_mode(&mut self, month_mode: bool) {
+        self.month_mode = month_mode;
+        self.shared.borrow_mut().month_mode = month_mode;
+        // 让主窗口也重画一帧，外部状态（例如模式标签）才能跟上。
+        unsafe {
+            let _ = InvalidateRect(Some(self.owner), None, false);
+        }
+    }
+
     fn apply_wheel(&mut self, delta: f32) {
         // 窗口壳已经把原始 120 归一成“一格 = 1.0”，这里按格累计。
         self.wheel_accum += delta;
@@ -702,10 +748,8 @@ impl CalendarPopup {
             return;
         }
         self.wheel_accum -= steps as f32;
-        // 滚轮向上 = 上一月，向下 = 下一月。
-        let (year, month) = shift_month(self.year, self.month, -steps);
-        self.year = year;
-        self.month = month;
+        // 滚轮向上 = 上一格：日期模式上一月，月份模式上一年。
+        self.shift(-steps);
     }
 
     fn close(&self, ctx: &Context) {
@@ -715,40 +759,46 @@ impl CalendarPopup {
         ctx.close();
     }
 
-    /// 处理 `name/prev` / `name/next` / `name/day/YYYY-MM-DD`；返回是否要关闭窗口。
-    fn apply_action(&mut self, ctx: &Context, action: &str) {
-        let Some(suffix) = action.strip_prefix(&format!("{}/", self.name)) else {
-            return;
-        };
+    /// 处理面板动作，返回需要选中的日期（只有日期格会选中并关闭窗口）。
+    fn on_action(&mut self, action: &str) -> Option<CalendarDate> {
+        let suffix = action.strip_prefix(&format!("{}/", self.name))?;
         match suffix {
-            "prev" => {
-                let (year, month) = shift_month(self.year, self.month, -1);
-                self.year = year;
-                self.month = month;
-            }
-            "next" => {
-                let (year, month) = shift_month(self.year, self.month, 1);
-                self.year = year;
-                self.month = month;
-            }
+            "prev" => self.shift(-1),
+            "next" => self.shift(1),
+            "title" => self.set_month_mode(!self.month_mode),
             _ => {
-                let Some(date) = suffix.strip_prefix("day/").and_then(CalendarDate::from_iso)
-                else {
-                    return;
-                };
-                self.shared.borrow_mut().pending = Some(date);
-                self.close(ctx);
+                if let Some(month) = suffix
+                    .strip_prefix("month/")
+                    .and_then(|value| value.parse::<u32>().ok())
+                    && (1..=12).contains(&month)
+                {
+                    self.month = month;
+                    self.set_month_mode(false);
+                    return None;
+                }
+                return suffix.strip_prefix("day/").and_then(CalendarDate::from_iso);
             }
+        }
+        None
+    }
+
+    /// 处理 `name/prev` / `name/next` / `name/title` / `name/month/N` / `name/day/YYYY-MM-DD`。
+    fn apply_action(&mut self, ctx: &Context, action: &str) {
+        if let Some(date) = self.on_action(action) {
+            self.shared.borrow_mut().pending = Some(date);
+            self.close(ctx);
         }
     }
 }
 
 impl Application for CalendarPopup {
     fn update(&mut self, ctx: &mut Context) {
-        let wheel = {
+        let (wheel, month_mode) = {
             let mut shared = self.shared.borrow_mut();
-            std::mem::take(&mut shared.wheel)
+            (std::mem::take(&mut shared.wheel), shared.month_mode)
         };
+        // 主窗口的 `set_month_mode` 也通过共享状态传下来。
+        self.month_mode = month_mode;
         self.apply_wheel(wheel);
         for event in ctx.events() {
             match event {
@@ -762,7 +812,7 @@ impl Application for CalendarPopup {
         }
     }
 
-    fn view(&mut self, ctx: &Context) -> cloudime_render::Document {
+    fn view(&mut self, ctx: &Context) -> cloud_ui_render::Document {
         let (width, height) = ctx.size();
         let mut view = View::new(width, height);
         if let Some((x, y)) = self.pointer {
@@ -773,15 +823,16 @@ impl Application for CalendarPopup {
             name: self.name.clone(),
             year: self.year,
             month: self.month,
+            month_mode: self.month_mode,
             selected: shared.selected,
-            today: shared.today.unwrap_or_else(CalendarDate::today),
+            today: CalendarDate::today(),
             style: self.style.clone(),
         };
         let style = SelfDrawingPanelStyle::filled(self.style.theme.surface, self.style.radius());
         view.self_drawing_panel(self.name.clone(), style, move |panel| {
             draw_calendar(panel, &face);
         });
-        view.build(|text, slot, size| ctx.measure_text(text, slot, size))
+        view.build_with_shaper(ctx)
     }
 }
 
@@ -820,8 +871,16 @@ fn draw_calendar(panel: &mut SelfDrawingPanelContext<'_>, face: &CalendarFace) {
         }
         draw_arrow(panel, rect, right, theme.muted);
     }
+    if panel.contains(title) {
+        panel.rect(title, 8.0, theme.surface_alt);
+    }
+    let header_text = if face.month_mode {
+        format_year_zh(face.year)
+    } else {
+        (style.month_format)(face.year, face.month)
+    };
     panel.text_centered(
-        (style.month_format)(face.year, face.month),
+        header_text,
         title,
         SelfDrawingPanelText {
             size: style.header_size,
@@ -831,6 +890,12 @@ fn draw_calendar(panel: &mut SelfDrawingPanelContext<'_>, face: &CalendarFace) {
     );
     panel.region(format!("{}/prev", face.name), prev);
     panel.region(format!("{}/next", face.name), next);
+    panel.region(format!("{}/title", face.name), title);
+
+    if face.month_mode {
+        draw_months(panel, face, grid_width);
+        return;
+    }
 
     let weekday_top = pad + style.header_height;
     for column in 0..7 {
@@ -926,6 +991,68 @@ fn draw_calendar(panel: &mut SelfDrawingPanelContext<'_>, face: &CalendarFace) {
             }
             panel.region(format!("{}/day/{}", face.name, date.to_iso()), rect);
         }
+    }
+}
+
+/// 月份名称；月份模式下按 3 列 × 4 行显示。
+const MONTH_LABELS: [&str; 12] = [
+    "一月",
+    "二月",
+    "三月",
+    "四月",
+    "五月",
+    "六月",
+    "七月",
+    "八月",
+    "九月",
+    "十月",
+    "十一月",
+    "十二月",
+];
+
+/// 月份模式：月份网格占满日期网格与星期行的位置，当前月份用强调色块标出。
+fn draw_months(panel: &mut SelfDrawingPanelContext<'_>, face: &CalendarFace, grid_width: f32) {
+    let style = &face.style;
+    let theme = style.theme;
+    let top = style.padding + style.header_height;
+    let height = style.weekday_height + style.cell * 6.0;
+    let cell_width = grid_width / 3.0;
+    let cell_height = height / 4.0;
+    for (index, label) in MONTH_LABELS.iter().enumerate() {
+        let row = index / 3;
+        let column = index % 3;
+        let rect = Rect::new(
+            style.padding + column as f32 * cell_width,
+            top + row as f32 * cell_height,
+            cell_width,
+            cell_height,
+        );
+        let highlight = Rect::new(
+            rect.x + 6.0,
+            rect.y + 4.0,
+            (rect.width - 12.0).max(0.0),
+            (rect.height - 8.0).max(0.0),
+        );
+        let current = face.month == index as u32 + 1;
+        if current {
+            panel.rect(highlight, 8.0, theme.accent);
+        } else if panel.contains(rect) {
+            panel.rect(highlight, 8.0, theme.surface_alt);
+        }
+        panel.text_centered(
+            *label,
+            rect,
+            SelfDrawingPanelText {
+                size: style.font_size,
+                slot: style.slot,
+                color: if current {
+                    theme.accent_text
+                } else {
+                    theme.text
+                },
+            },
+        );
+        panel.region(format!("{}/month/{}", face.name, index + 1), rect);
     }
 }
 
@@ -1031,7 +1158,7 @@ mod tests {
         );
         assert!(document.elements.iter().any(|element| matches!(
             element,
-            cloudime_render::Element::Text { text, .. } if text == "2026-11-30"
+            cloud_ui_render::Element::Text { text, .. } if text == "2026-11-30"
         )));
     }
 
@@ -1079,6 +1206,7 @@ mod tests {
             name: "date".to_owned(),
             year: 2026,
             month: 11,
+            month_mode: false,
             selected: CalendarDate::new(2026, 11, 15),
             today: CalendarDate::new(2026, 11, 30).unwrap(),
             style: style.clone(),
@@ -1095,7 +1223,7 @@ mod tests {
             .elements
             .iter()
             .find_map(|element| match element {
-                cloudime_render::Element::SelfDrawingPanel(panel) => Some(panel),
+                cloud_ui_render::Element::SelfDrawingPanel(panel) => Some(panel),
                 _ => None,
             })
             .expect("panel");
@@ -1103,7 +1231,7 @@ mod tests {
             .children
             .iter()
             .filter_map(|element| match element {
-                cloudime_render::Element::Circle {
+                cloud_ui_render::Element::Circle {
                     cx,
                     cy,
                     radius,
@@ -1128,6 +1256,7 @@ mod tests {
             style: CalendarStyle::default(),
             year: 2026,
             month: 11,
+            month_mode: false,
             pointer: None,
             wheel_accum: 0.0,
         };
@@ -1142,12 +1271,130 @@ mod tests {
     }
 
     #[test]
+    fn month_mode_defaults_to_false_and_can_be_set() {
+        let mut calendar = CalendarBox::new("date", CalendarStyle::default());
+        assert!(!calendar.month_mode());
+        calendar.set_month_mode(true);
+        assert!(calendar.month_mode());
+        // 没有窗口时 sync 不能把初始属性冲掉。
+        calendar.sync();
+        assert!(calendar.month_mode());
+    }
+
+    #[test]
+    fn clicking_the_title_toggles_month_mode_and_a_month_returns_to_dates() {
+        let mut popup = CalendarPopup {
+            name: "date".to_owned(),
+            owner: HWND(std::ptr::null_mut()),
+            shared: Rc::new(RefCell::new(Shared::default())),
+            style: CalendarStyle::default(),
+            year: 2026,
+            month: 11,
+            month_mode: false,
+            pointer: None,
+            wheel_accum: 0.0,
+        };
+        popup.on_action("date/title");
+        assert!(popup.month_mode);
+        assert!(popup.shared.borrow().month_mode);
+
+        popup.on_action("date/month/5");
+        assert!(!popup.month_mode);
+        assert!(!popup.shared.borrow().month_mode);
+        assert_eq!((popup.year, popup.month), (2026, 5));
+    }
+
+    #[test]
+    fn month_mode_changes_years_by_wheel_or_arrow() {
+        let mut popup = CalendarPopup {
+            name: "date".to_owned(),
+            owner: HWND(std::ptr::null_mut()),
+            shared: Rc::new(RefCell::new(Shared::default())),
+            style: CalendarStyle::default(),
+            year: 2026,
+            month: 11,
+            month_mode: true,
+            pointer: None,
+            wheel_accum: 0.0,
+        };
+        popup.apply_wheel(1.0);
+        assert_eq!((popup.year, popup.month), (2025, 11));
+        popup.apply_wheel(-1.0);
+        assert_eq!((popup.year, popup.month), (2026, 11));
+        popup.on_action("date/prev");
+        assert_eq!((popup.year, popup.month), (2025, 11));
+        popup.on_action("date/next");
+        assert_eq!((popup.year, popup.month), (2026, 11));
+
+        popup.month_mode = false;
+        popup.on_action("date/next");
+        assert_eq!((popup.year, popup.month), (2026, 12));
+    }
+
+    #[test]
+    fn month_mode_draws_twelve_month_regions_and_the_year_title() {
+        let style = CalendarStyle::default();
+        let face = CalendarFace {
+            name: "date".to_owned(),
+            year: 2026,
+            month: 11,
+            month_mode: true,
+            selected: CalendarDate::new(2026, 11, 15),
+            today: CalendarDate::new(2026, 11, 30).unwrap(),
+            style: style.clone(),
+        };
+        let mut view = View::new(style.width(), style.height());
+        view.self_drawing_panel(
+            "date",
+            SelfDrawingPanelStyle::filled(style.theme.surface, style.radius()),
+            move |panel| draw_calendar(panel, &face),
+        );
+        let document = view.build(measure);
+        let names: Vec<&str> = document
+            .regions
+            .iter()
+            .map(|region| region.name.as_str())
+            .collect();
+        assert!(names.contains(&"date/title"));
+        for month in 1..=12 {
+            let region = format!("date/month/{month}");
+            assert!(names.contains(&region.as_str()));
+        }
+        assert_eq!(
+            names
+                .iter()
+                .filter(|name| name.starts_with("date/month/"))
+                .count(),
+            12
+        );
+        assert!(!names.iter().any(|name| name.starts_with("date/day/")));
+
+        let panel = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                cloud_ui_render::Element::SelfDrawingPanel(panel) => Some(panel),
+                _ => None,
+            })
+            .expect("panel");
+        assert!(panel.children.iter().any(|element| matches!(
+            element,
+            cloud_ui_render::Element::Text { text, .. } if text == "2026年"
+        )));
+        assert!(panel.children.iter().any(|element| matches!(
+            element,
+            cloud_ui_render::Element::Text { text, .. } if text == "十一月"
+        )));
+    }
+
+    #[test]
     fn hovering_a_month_arrow_draws_the_selection_sized_circle() {
         let style = CalendarStyle::default();
         let face = CalendarFace {
             name: "date".to_owned(),
             year: 2026,
             month: 11,
+            month_mode: false,
             selected: CalendarDate::new(2026, 11, 15),
             today: CalendarDate::new(2026, 11, 30).unwrap(),
             style: style.clone(),
@@ -1165,13 +1412,13 @@ mod tests {
             .elements
             .iter()
             .find_map(|element| match element {
-                cloudime_render::Element::SelfDrawingPanel(panel) => Some(panel),
+                cloud_ui_render::Element::SelfDrawingPanel(panel) => Some(panel),
                 _ => None,
             })
             .expect("panel");
         assert!(panel.children.iter().any(|element| matches!(
             element,
-            cloudime_render::Element::Circle { cx, cy, radius, color }
+            cloud_ui_render::Element::Circle { cx, cy, radius, color }
                 if (*cx - 26.0).abs() < 0.01
                     && (*cy - 27.0).abs() < 0.01
                     && (*radius - 14.0).abs() < 0.01
@@ -1186,6 +1433,7 @@ mod tests {
             name: "date".to_owned(),
             year: 2026,
             month: 11,
+            month_mode: false,
             selected: CalendarDate::new(2026, 11, 30),
             today: CalendarDate::new(2026, 11, 30).unwrap(),
             style: style.clone(),
@@ -1215,7 +1463,7 @@ mod tests {
         );
         assert!(document.elements.iter().any(|element| matches!(
             element,
-            cloudime_render::Element::SelfDrawingPanel(panel) if panel.clip
+            cloud_ui_render::Element::SelfDrawingPanel(panel) if panel.clip
         )));
     }
 }

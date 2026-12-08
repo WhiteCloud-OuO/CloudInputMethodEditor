@@ -3,6 +3,13 @@
 > Cloud UI 的主仓库已迁到 `D:\Programming\RUST\CloudUI`：控件、渲染层、`apps/cloud-ui-demo` 与 Cloud UI 文档都在那边开发。
 > 本文出现的 `apps/cloud-ui-demo` 路径、`cargo run -p cloud-ui-demo` 命令均指 CloudUI 仓库里的对应目录。
 > 本文保留输入法集成的视角（`auxiliary` / `script_window` 等 IME 分支）；通用 Cloud UI 设计以 CloudUI 仓库的 `docs/design/cloud-ui-app.md` 为准。
+>
+> 2026-12-08 全量同步后：本文描述的 IME 旧 UI 栈已改名为 `crates/cloudime-ui`（Rust 路径 `cloudime_ui`）；
+> 新 CloudUI（`AppLayout` / 新控件 / 自绘文本编辑）是 `crates/cloud-ui`。本文历史路径里的 `crates/cloud-ui` 指旧 IME UI。
+>
+> 2026-12-08 文本编辑迁移：`text_edit` 的 windowless RichEdit 宿主已删除，`text_edit` / `text_box`
+> 改由 `text_edit::SelfDrawnTextHost` 承载；本文里 “RichEdit 宿主 / `text_edit/` 目录” 的描述是历史记录，
+> 当前实现见 `docs/notes/crate-notes.md` 的「文本编辑宿主」。
 
 目标：把 `cloud-ui` 从「Server 进程内的 IME 悬浮窗壳」扩展成 **Windows 专用的应用 UI 库**，
 让独立 exe 也能复用它，方向类似 egui / gpui，但**不做跨平台**。
@@ -11,7 +18,7 @@
 
 ```text
 cloud-ui-core      页面树、布局、尺寸（无 Windows / 脚本依赖）
-cloudime-render    Document -> 位图（字体、主题、SVG、图片）
+cloud-ui-render    Document -> 位图（字体、主题、SVG、图片）
 cloud-ui           窗口壳、消息循环、Painter、输入、命中、文本宿主
   ├─ app/          普通应用窗口宿主（本次新增）
   ├─ view/         无 Lua 的控件树 + 主题
@@ -26,7 +33,7 @@ LuaJIT / 脚本窗口。
 
 ## 本次落地：普通窗口宿主
 
-`crates/cloud-ui/src/app/`：
+`crates/cloudime-ui/src/app/`：
 
 - `WindowOptions`：标题、初始客户区尺寸（逻辑点）、最小尺寸、`decorations`（`System` / `None`）、
   `top_most`（缺省 false）、`movable`（是否允许用户拖动 / 缩放，缺省 true）、
@@ -69,14 +76,14 @@ cargo run -p cloud-ui-demo
 - `ThemeFile` / `ThemeColor` / `CandidateTheme` / `BarTheme` / `TipTheme` 与读写方法。
 
 `cloudime-platform` 依赖它并 re-export，原有配置代码不用改。
-`cloud-ui` 默认只依赖 `cloud-ui-types` + `cloudime-render`；
+`cloud-ui` 默认只依赖 `cloud-ui-types` + `cloud-ui-render`；
 `auxiliary` / `auxiliary_window_template` / `independent_window_template` 收进 `ime` 特性，
 `cloudime-platform` 变成可选依赖；`script = ["ime", "dep:cloudime-script"]`。
 Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 
 ## 无 Lua 的 view 层
 
-新增 `crates/cloud-ui/src/view/`：
+新增 `crates/cloudime-ui/src/view/`：
 
 - `View::new(width, height)`：根页面铺满窗口；
 - 容器分两类：
@@ -381,7 +388,7 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
   才会得到上面这套整行 / 均匀间隙规则。
 - 滚动条拖拽 / 滚轮是**窗口壳内建**的（列表盒、文本列表、可滚动页面、多行编辑框都一样）：
   `View::build` 把每条滚动条的几何与共享句柄登记到 `Document.scroll_targets`，
-  `cloud_ui::app` 在按下 / 拖动 / 滚轮时直接改偏移并重绘。指针压在控件上时滚轮被壳吃掉，
+  `cloudime_ui::app` 在按下 / 拖动 / 滚轮时直接改偏移并重绘。指针压在控件上时滚轮被壳吃掉，
   应用收不到 `MouseWheel`；**滚轮只作用在竖向滚动条上**，横向只能拖拽。
   应用只管数据与选中，不用自己写鼠标几何。
 
@@ -389,7 +396,7 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 
 `View::text_list(name, items, query, sort, style, state)` 是**叶子控件**（`NodeKind::Control`，
 不是容器）：数据只有一组字符串，没有子页面、没有行内控件。它同样生成 `Element::ListBox`，
-渲染器负责行裁剪与滚动条；过滤 / 排序在 `cloudime_render::visible_items` 里做，与脚本窗口的
+渲染器负责行裁剪与滚动条；过滤 / 排序在 `cloud_ui_render::visible_items` 里做，与脚本窗口的
 `text_list` 共用同一套顺序。
 
 - 高度：`TextListStyle.auto_height` 缺省 true，按可见行数算高度，并让项目到上下边框的间隙
@@ -413,7 +420,7 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 ## 文本编辑
 
 `View::text_edit(name, text, style)` 生成 `Element::TextEdit`，`View::text_box(name, text, style)`
-生成多行 `Element::TextBox`；真正的输入由 `crates/cloud-ui/src/text_edit/` 的 windowless RichEdit
+生成多行 `Element::TextBox`；真正的输入由 `crates/cloudime-ui/src/text_edit/` 的 windowless RichEdit
 宿主负责（与脚本窗口同一份实现）：
 
 - 宿主的 `owner` 是应用窗口，`WS_EX_TOPMOST` 跟随 `WindowOptions::top_most`；
@@ -441,7 +448,7 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 - `decorations: Decorations`：`System`（缺省，系统边框 / 标题栏 / 任务栏项）或 `None`（无边框分层窗口）。
 - `top_most: bool`（缺省 false）：直接加 `WS_EX_TOPMOST`；IME 侧两类窗口模板另有 `set_top_most(bool)`，
   内部用 `SetWindowPos(HWND_TOPMOST / HWND_NOTOPMOST)`，建好之后也能改。
-- `shadow` / `corner_radius`：只在无边框时生效。阴影复用 `cloudime-render` 的 `Shadow::panel()`，
+- `shadow` / `corner_radius`：只在无边框时生效。阴影复用 `cloud-ui-render` 的 `Shadow::panel()`，
   在内容四周留出 `Shadow::panel().margin()` 的透明边；圆角同时写进主题（`Painter::set_corner_radius`），
   可见底板用 `View::background_rounded(color, radius)` 画。
 

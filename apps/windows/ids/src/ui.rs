@@ -1,7 +1,7 @@
 //! 小部件：面板、标签、按钮、文本编辑框。全部直接写 `Document`，不经过 `View`。
 
-use cloud_ui::{LabelStyle, Rect, TextEditStyle, Theme};
-use cloudime_render::{Color, Element, FontSlot, HitShape, Region};
+use cloud_ui_render::{Color, Element, FontSlot, HitShape, Region};
+use cloudime_ui::{LabelStyle, Rect, TextEditStyle, Theme};
 
 use crate::composer::Composer;
 
@@ -80,6 +80,8 @@ pub fn label(
         text: text.to_owned(),
         size: style.size,
         slot: style.slot,
+        family: None,
+        ligatures: false,
         color: style.color,
         italic: false,
     });
@@ -111,6 +113,8 @@ pub fn button(
         text: text.to_owned(),
         size: look.size,
         slot: look.slot,
+        family: None,
+        ligatures: false,
         color: look.text,
         italic: false,
     });
@@ -135,7 +139,7 @@ pub fn text_edit(
     text: &str,
     style: &TextEditStyle,
 ) {
-    cloud_ui::view::text_edit::build(elements, rect, name, text, style);
+    cloudime_ui::view::text_edit::build(elements, rect, name, text, style);
 }
 
 /// IDS 表达式行：完整就显示表达式，否则显示第一条错误。

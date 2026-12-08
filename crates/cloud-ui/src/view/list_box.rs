@@ -1,13 +1,16 @@
 //! 单列列表盒（子页面容器）：`View` 里的行模型与渲染参数。
 //!
-//! 行内容由这里转成 [`cloudime_render::Element`]，选中 / 悬停各带一份样式；
+//! 行内容由这里转成 [`cloud_ui_render::Element`]，选中 / 悬停各带一份样式；
 //! 行滚动、命中与滚动条仍由渲染器的 `Element::ListBox` 负责。
-//! 可点击的行把 `action` 名字写进 [`cloudime_render::Document::regions`]，
+//! 可点击的行把 `action` 名字写进 [`cloud_ui_render::Document::regions`]，
 //! 应用收到的是 `AppEvent::RegionClicked(action)`。
+//!
+//! `list_box.subpage` 行模板只允许静态节点；按钮 / 开关等动态控件由
+//! `app_layout` 在解析期拒绝，行内交互请改用 `table` 或固定行 + `scrollable_page`。
 
-use cloudime_render::{
-    Color, Element, FontSlot, HitRect, HitShape, ListBox, ListBoxAlign, ListBoxRow, Region,
-    RowBackground, ScrollHandle,
+use cloud_ui_render::{
+    CONTROL_RADIUS, Color, Element, FontSlot, HitRect, HitShape, ListBox, ListBoxAlign,
+    ListBoxCheckbox, ListBoxRow, ROW_RADIUS, Region, RowBackground, ScrollHandle,
 };
 
 use super::View;
@@ -80,6 +83,15 @@ pub struct ListBoxStyle {
     /// 行悬停 / 选中底色的圆角。
     pub row_radius: f32,
 
+    /// 复选模式左侧复选框的边长。
+    pub checkbox_size: f32,
+
+    /// 复选框到行内容左边缘的距离。
+    pub checkbox_left: f32,
+
+    /// 复选框与行内容之间的间距。
+    pub checkbox_gap: f32,
+
     pub size: f32,
     pub muted_size: f32,
     pub font: FontSlot,
@@ -97,13 +109,16 @@ impl Default for ListBoxStyle {
             row_height: 30.0,
             gap: 2.0,
             auto_item_gap_averaging: true,
-            radius: 10.0,
+            radius: CONTROL_RADIUS,
             background: Color::rgb(30, 30, 38),
             border: Color::rgb(58, 58, 70),
             border_width: 1.0,
             content_gap: DEFAULT_CONTENT_GAP,
             padding_x: 10.0,
-            row_radius: 6.0,
+            row_radius: ROW_RADIUS,
+            checkbox_size: 16.0,
+            checkbox_left: 4.0,
+            checkbox_gap: 8.0,
             size: 14.0,
             muted_size: 12.0,
             font: FontSlot::Candidate,
@@ -152,8 +167,11 @@ impl ListBoxStyle {
 /// [`View::list_box`]。窗口壳拖动滚动条 / 滚轮时直接写句柄，应用不用自己接鼠标。
 #[derive(Debug, Clone, Default)]
 pub struct ListBoxState {
-    /// 选中行（0 起）；`None` = 没有选中。
-    pub selected: Option<usize>,
+    /// 选中行（0 起）；单选模式最多一个，复选模式可以有多个。
+    pub selected: Vec<usize>,
+
+    /// 是否复选：点击行切换该行，而不是替换整组选择。
+    pub multiple: bool,
 
     /// 滚动偏移句柄（点）；超出内容范围时由 `build` 夹紧。
     pub scroll: ScrollHandle,
@@ -162,10 +180,19 @@ pub struct ListBoxState {
     pub h_scroll: ScrollHandle,
 }
 
+/// 预先排版好的行内容：`list_box.subpage` 行模板用。
+#[derive(Debug, Clone)]
+pub(crate) struct PrebuiltRow {
+    pub elements: Vec<Element>,
+    pub height: f32,
+    pub action: Option<String>,
+}
+
 pub(super) struct ListBoxInput<'a> {
     pub name: &'a str,
     pub items: &'a [ListItem],
     pub style: ListBoxStyle,
+    pub prebuilt: Option<&'a [PrebuiltRow]>,
 }
 
 /// 量宽：列表盒横向铺满父容器，高度固定。
@@ -199,68 +226,147 @@ pub(super) fn build<F>(
     let gap = style.content_gap.max(0.0);
     let viewport = (rect.height - (edge + gap) * 2.0).max(0.0);
     let stride = style.row_height.max(1.0) + style.gap.max(0.0);
-    let content_height = input.items.len() as f32 * stride;
+    let row_count = input.prebuilt.map_or(input.items.len(), |rows| rows.len());
+    let content_height = match input.prebuilt {
+        Some(rows) => {
+            let heights: f32 = rows.iter().map(|row| row.height).sum();
+            heights + style.gap.max(0.0) * rows.len().saturating_sub(1) as f32
+        }
+        None => row_count as f32 * stride,
+    };
     let scrollbar = content_height > viewport + 0.01;
-    let available = (rect.width - (edge + gap) * 2.0 - if scrollbar { 12.0 } else { 0.0 }).max(1.0);
+    let checkbox = state.multiple.then_some(ListBoxCheckbox {
+        left: style.checkbox_left.max(0.0),
+        size: style.checkbox_size.max(1.0),
+        gap: style.checkbox_gap.max(0.0),
+        radius: (style.checkbox_size * 0.22).clamp(2.0, 6.0),
+        border_width: 1.0,
+        border: style.muted,
+        background: style.background,
+        fill: style.selection,
+        check: style.selection_text,
+    });
+    let checkbox_slot = checkbox.map_or(0.0, ListBoxCheckbox::slot);
+    let available =
+        (rect.width - (edge + gap) * 2.0 - if scrollbar { 12.0 } else { 0.0 } - checkbox_slot)
+            .max(1.0);
 
     // 行内容超宽时给底部水平滚动条：宽度按标题 + 右侧说明 + 左右留白量一遍。
     let mut content_width: f32 = 0.0;
-    for item in input.items {
-        let (title_width, _) = measure(&item.title, style.font, style.size);
-        let detail_width = item.detail.as_deref().map_or(0.0, |detail| {
-            measure(detail, style.font, style.muted_size).0
-        });
-        let width = style.padding_x * 2.0
-            + title_width
-            + if detail_width > 0.0 {
-                16.0 + detail_width
-            } else {
-                0.0
-            };
-        content_width = content_width.max(width);
+    if input.prebuilt.is_none() {
+        for item in input.items {
+            let (title_width, _) = measure(&item.title, style.font, style.size);
+            let detail_width = item.detail.as_deref().map_or(0.0, |detail| {
+                measure(detail, style.font, style.muted_size).0
+            });
+            let width = style.padding_x * 2.0
+                + title_width
+                + if detail_width > 0.0 {
+                    16.0 + detail_width
+                } else {
+                    0.0
+                };
+            content_width = content_width.max(width);
+        }
     }
     let row_width = available.max(content_width);
 
-    let selected = state.selected.filter(|index| *index < input.items.len());
+    let selected: Vec<usize> = state
+        .selected
+        .iter()
+        .copied()
+        .filter(|index| *index < row_count)
+        .collect();
     let scroll_offset = state.scroll.get();
 
-    let mut rows = Vec::with_capacity(input.items.len());
-    for (index, item) in input.items.iter().enumerate() {
-        let normal = row_elements(&style, item, row_width, style.text, style.muted, measure);
-        let selected_elements = if selected == Some(index) {
-            row_elements(
-                &style,
-                item,
-                row_width,
-                style.selection_text,
-                style.selection_text,
-                measure,
-            )
-        } else {
-            Vec::new()
-        };
-        let hovered_elements =
-            row_elements(&style, item, row_width, style.text, style.muted, measure);
-        rows.push(ListBoxRow {
-            index,
-            top: index as f32 * stride,
-            height: style.row_height,
-            width: row_width,
-            key: None,
-            elements: normal,
-            selected_elements,
-            hovered_elements,
-            hits: Vec::new(),
-            background: None,
-            selected_background: Some(RowBackground {
-                color: style.selection,
-                radius: style.row_radius,
-            }),
-            hovered_background: Some(RowBackground {
-                color: style.hover,
-                radius: style.row_radius,
-            }),
-        });
+    let mut rows = Vec::with_capacity(row_count);
+    if let Some(prebuilt) = input.prebuilt {
+        let mut top = 0.0_f32;
+        for (index, row) in prebuilt.iter().enumerate() {
+            let is_selected = selected.contains(&index);
+            let checkbox_progress = if state.multiple {
+                super::check_progress(&format!("{}#{index}/checkbox", input.name), is_selected)
+            } else {
+                0.0
+            };
+            rows.push(ListBoxRow {
+                index,
+                top,
+                height: row.height.max(1.0),
+                width: row_width,
+                key: None,
+                elements: row.elements.clone(),
+                selected_elements: Vec::new(),
+                hovered_elements: row.elements.clone(),
+                selected: is_selected,
+                checkbox_progress,
+                hits: Vec::new(),
+                background: None,
+                selected_background: if state.multiple {
+                    None
+                } else {
+                    Some(RowBackground {
+                        color: style.selection,
+                        radius: style.row_radius,
+                    })
+                },
+                hovered_background: Some(RowBackground {
+                    color: style.hover,
+                    radius: style.row_radius,
+                }),
+            });
+            top += row.height.max(1.0) + style.gap.max(0.0);
+        }
+    } else {
+        for (index, item) in input.items.iter().enumerate() {
+            let normal = row_elements(&style, item, row_width, style.text, style.muted, measure);
+            let is_selected = selected.contains(&index);
+            let selected_elements = if is_selected && !state.multiple {
+                row_elements(
+                    &style,
+                    item,
+                    row_width,
+                    style.selection_text,
+                    style.selection_text,
+                    measure,
+                )
+            } else {
+                Vec::new()
+            };
+            let hovered_elements =
+                row_elements(&style, item, row_width, style.text, style.muted, measure);
+            let checkbox_progress = if state.multiple {
+                super::check_progress(&format!("{}#{index}/checkbox", input.name), is_selected)
+            } else {
+                0.0
+            };
+            rows.push(ListBoxRow {
+                index,
+                top: index as f32 * stride,
+                height: style.row_height,
+                width: row_width,
+                key: None,
+                elements: normal,
+                selected_elements,
+                hovered_elements,
+                selected: is_selected,
+                checkbox_progress,
+                hits: Vec::new(),
+                background: None,
+                selected_background: if state.multiple {
+                    None
+                } else {
+                    Some(RowBackground {
+                        color: style.selection,
+                        radius: style.row_radius,
+                    })
+                },
+                hovered_background: Some(RowBackground {
+                    color: style.hover,
+                    radius: style.row_radius,
+                }),
+            });
+        }
     }
 
     let mut list = ListBox {
@@ -277,15 +383,20 @@ pub(super) fn build<F>(
         auto_item_gap_averaging: style.auto_item_gap_averaging,
         align: ListBoxAlign::Left,
         rows,
-        row_count: input.items.len(),
+        row_count,
         scroll_offset,
-        content_width,
+        content_width: content_width + checkbox_slot,
         h_scroll_offset: state.h_scroll.get(),
         content_height,
         allow_select: true,
-        selected_index: selected.map_or(-1, |index| index as i32),
+        selected_index: if state.multiple {
+            -1
+        } else {
+            selected.first().map_or(-1, |index| *index as i32)
+        },
         auto_center_selected: false,
         hovered_index: None,
+        checkbox,
         region_name: input.name.to_owned(),
     };
 
@@ -307,11 +418,16 @@ pub(super) fn build<F>(
     }
 
     for row in &list.rows {
-        let Some(action) = input
-            .items
-            .get(row.index)
-            .and_then(|item| item.action.as_deref())
-        else {
+        let action = input.prebuilt.map_or_else(
+            || {
+                input
+                    .items
+                    .get(row.index)
+                    .and_then(|item| item.action.as_deref())
+            },
+            |rows| rows.get(row.index).and_then(|row| row.action.as_deref()),
+        );
+        let Some(action) = action else {
             continue;
         };
         let Some(view_top) = list.row_view_top(row) else {
@@ -361,6 +477,8 @@ where
         text: item.title.clone(),
         size: style.size,
         slot: style.font,
+        family: None,
+        ligatures: true,
         color: text,
         italic: false,
     });
@@ -372,6 +490,8 @@ where
             text: detail.clone(),
             size: style.muted_size,
             slot: style.font,
+            family: None,
+            ligatures: true,
             color: muted,
             italic: false,
         });
@@ -402,6 +522,30 @@ impl View {
                 items: items.to_vec(),
                 style,
                 state,
+                prebuilt: None,
+            },
+        )
+    }
+
+    /// 与 [`View::list_box`] 相同，但行内容已经由行模板预排版好。
+    pub(crate) fn list_box_rows(
+        &mut self,
+        name: impl Into<String>,
+        style: ListBoxStyle,
+        state: ListBoxState,
+        rows: Vec<PrebuiltRow>,
+    ) -> cloud_ui_core::NodeId {
+        let mut node = cloud_ui_core::Node::new(cloud_ui_core::NodeKind::ListBox);
+        node.width = cloud_ui_core::SizeSpec::Auto;
+        node.height = cloud_ui_core::SizeSpec::Fixed(style.height);
+        self.push(
+            node,
+            super::Widget::ListBox {
+                name: name.into(),
+                items: Vec::new(),
+                style,
+                state,
+                prebuilt: Some(rows),
             },
         )
     }

@@ -26,8 +26,8 @@ cloudime-neural = { workspace = true, features = ["zhiyi", "directml"] }
 cloudime-plate.workspace = true
 cloudime-platform.workspace = true
 cloudime-mcp-client.workspace = true
-cloudime-render.workspace = true
-cloud-ui = { workspace = true, features = ["script"] }
+cloud-ui-render.workspace = true
+cloudime-ui = { workspace = true, features = ["script"] }
 cloudime-script.workspace = true
 cloudime-translate.workspace = true
 cloudime-update.workspace = true

@@ -84,6 +84,9 @@ pub(crate) struct Settings {
     /// 正在编辑第几条短语（`None` 是新增）。
     phrase_edit: Option<usize>,
 
+    /// 短语表格当前页（0 开始）。
+    phrase_page: usize,
+
     /// 最近一次短语操作的结果，显示在短语页。
     phrase_status: String,
 

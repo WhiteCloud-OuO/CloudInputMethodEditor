@@ -43,7 +43,7 @@
 
 | 壳 | 贴位图的方式 | 改动 |
 |---|---|---|
-| Windows | 分层窗口 `UpdateLayeredWindow` 本来就吃位图，`crates/cloud-ui/src/layered/` 的合成器换成贴渲染器输出 | 比 D2D 改动更小 |
+| Windows | 分层窗口 `UpdateLayeredWindow` 本来就吃位图，`crates/cloudime-ui/src/layered/` 的合成器换成贴渲染器输出 | 比 D2D 改动更小 |
 
 技术选型：
 
@@ -66,7 +66,7 @@
 
 调研期手上只有 macOS 真机，以下结果都在它上面取；它们约束的是渲染器本体（字体、字距、gamma），壳侧接线见下节。
 
-代码：`crates/cloudime-render`（渲染器）、`examples/preview.rs`（离线出 PNG + 量宽度）。对比方法：原生应用里敲 `nihao` 抓真实候选窗截图；同一帧人工抄进样例，渲染成 PNG 并排；再装进壳抓真机。
+代码：`crates/cloud-ui-render`（渲染器）、`examples/preview.rs`（离线出 PNG + 量宽度）。对比方法：原生应用里敲 `nihao` 抓真实候选窗截图；同一帧人工抄进样例，渲染成 PNG 并排；再装进壳抓真机。
 
 | 验收 | 结果 |
 | --- | --- |
@@ -98,10 +98,10 @@
 
 ## Windows 落地（2026-09-15，真机已验）
 
-- **壳**：`crates/cloud-ui/src/painter/`，候选窗口与悬浮状态条共用一份渲染器（字体库与字形缓存一份）；`cloud_ui::layered::present` 把渲染器出的预乘 RGBA 位图换成 BGRA 后 `UpdateLayeredWindow` 贴上，阴影由渲染器画（`Shadow::mac_panel()`，分层窗口没有系统阴影）。倍数取 DPI / 96。
+- **壳**：`crates/cloudime-ui/src/painter/`，候选窗口与悬浮状态条共用一份渲染器（字体库与字形缓存一份）；`cloudime_ui::layered::present` 把渲染器出的预乘 RGBA 位图换成 BGRA 后 `UpdateLayeredWindow` 贴上，阴影由渲染器画（`Shadow::mac_panel()`，分层窗口没有系统阴影）。倍数取 DPI / 96。
   两个窗口只有这一条绘制路径；字体库加载失败（渲染器建不起来）时都不绘制、不显示，并记日志。
 - **状态条**：`render_status` 画一排 `StatusCell::Icon`：整份 `<svg>` 源码交给 `svg.rs`（resvg 解析 + 光栅化成 `BUTTON_SIZE` = 20 pt 方按钮，按 SVG 宽高比等比缩放居中），按钮之间与四周各留 `BUTTON_GAP` = 6 pt，没有文字格也没有分隔线；返回位图与各按钮右边界供点击命中。按钮的顺序、显隐与图标来自 exe 旁 `data\icons-arrangement.cfg`（Server 侧 `ui/status/arrangement.rs` 解析，`pos=-1` 不显示）。resvg 关掉默认特性：图标里没有文字，不引入系统字体扫描、svgz 解压与光栅图解码（usvg 因此一个可选特性都没开）；源码解析不了就让整帧渲染报 `RenderError::InvalidSvg`。
-- **配置**：`[general] font` 经 `CandidateSink::configure` 送到 UI 线程，装上时与热加载变了时各送一次；字族名按 DirectWrite 的系统字体集合找文件（`cloudime_render::system_fonts`），设置程序的「字体」框也从它列字族。
+- **配置**：`[general] font` 经 `CandidateSink::configure` 送到 UI 线程，装上时与热加载变了时各送一次；字族名按 DirectWrite 的系统字体集合找文件（`cloud_ui_render::system_fonts`），设置程序的「字体」框也从它列字族。
 - **候选行类型**：壳直接用渲染器的 `Row` / `Tone`，不再有自己的一份。
 - **高亮条移动动画**：展示模型（`Frame::highlight_animation`：起点矩形 + 缓动进度）让渲染器在旧 / 新两行（矩阵里是两格）的矩形之间逐边插值，三种布局都先把各行 / 各格的高亮矩形量好、画在文字之前，并把这份矩形放进 `Rendered::highlight_rects` 交给壳；壳按当前视觉位置续滑、按约 16 ms 的 `WM_TIMER` 重算进度原地重贴，约 150 ms 的 ease-out 后收尾；高亮没变的新帧不打断动画，翻页 / 新查询 / 隐藏直接画或取消。纯展示，不涉及协议，不改窗口位置大小。
 

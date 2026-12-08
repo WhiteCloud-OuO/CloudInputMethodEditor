@@ -4,12 +4,12 @@ mod chrome;
 
 use std::collections::{HashMap, HashSet};
 
-use cloud_ui::{
+use cloud_ui_render::{Document, Element, FontSlot};
+use cloudime_ids::{IdsDatabase, IdsMatch, IdsOp, source_label};
+use cloudime_ui::{
     AppEvent, Application, CLOSE_ACTION, Context, LabelStyle, MAXIMIZE_ACTION, MINIMIZE_ACTION,
     Rect, TextListState, Theme,
 };
-use cloudime_ids::{IdsDatabase, IdsMatch, IdsOp, source_label};
-use cloudime_render::{Document, Element, FontSlot};
 
 use crate::canvas::{self, FallbackGlyph};
 use crate::clipboard;
@@ -523,8 +523,8 @@ fn finish(
     width: f32,
     height: f32,
     elements: Vec<Element>,
-    regions: Vec<cloudime_render::Region>,
-    scroll_targets: Vec<cloudime_render::ScrollTarget>,
+    regions: Vec<cloud_ui_render::Region>,
+    scroll_targets: Vec<cloud_ui_render::ScrollTarget>,
 ) -> Document {
     let mut document = Document::empty(width, height);
     document.elements = elements;

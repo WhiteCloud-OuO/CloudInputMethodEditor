@@ -1,6 +1,6 @@
 //! `list_box` 的页面树展开：一个模板按数据重复，行宽高进入 `Element::ListBox`。
 
-use cloudime_render::{Color, Document, Element};
+use cloud_ui_render::{Color, Document, Element};
 use cloudime_script::{Runtime, WindowRequest, mlua};
 use serde_json::json;
 

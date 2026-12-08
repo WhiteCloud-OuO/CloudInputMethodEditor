@@ -1,9 +1,13 @@
 # 多行编辑框 `text_box`
 
+> 2026-12-08 更新：文本编辑已改为自绘宿主（`cloudime-ui` 的 `text_edit::SelfDrawnTextHost` +
+> `cloud-ui-text::Editor`），不再使用 windowless RichEdit。本文下面关于 RichEdit / `TxGet*` 的
+> 细节是当时的设计记录，当前实现见 `docs/notes/crate-notes.md` 的「文本编辑宿主」。
+
 2026-10-18 设计并实现。目标是在已有单行编辑框 `text_edit` 的基础上，复用同一套 Windowless RichEdit、
 脚本文本缓存和字体 / 颜色模型，增加多行显示、自动换行和内部滚动条。
 
-实现落在 `cloudime-render` 的 `TextBox` 控件、`cloudime-script` 的 `parse_text_box` / 文本 API，
+实现落在 `cloud-ui-render` 的 `TextBox` 控件、`cloudime-script` 的 `parse_text_box` / 文本 API，
 以及 Server `script_window` 的宿主窗和内部滚动条交互层。
 
 ## 组成与几何
@@ -115,7 +119,7 @@ win:clear("editor")
 
 ## 宿主与数据流
 
-- `cloudime-render` 新增 `TextBox` 控件和 `Element::TextBox`；它保存背景、文本、字体、颜色、
+- `cloud-ui-render` 新增 `TextBox` 控件和 `Element::TextBox`；它保存背景、文本、字体、颜色、
   `auto_line_wrap`、`line_spacing` 和运行时滚动条状态（`h_scroll` / `v_scroll`）。
 - `cloudime-script` 的 `parse_text_box` 复用 `text_edit` 的属性解析，去掉 SVG / passkey，
   加 `auto_line_wrap` / `line_spacing`；文本缓存仍用 `(窗口编号, 控件名)`，`get_text` /
@@ -139,12 +143,12 @@ win:clear("editor")
 
 | 位置 | 内容 |
 |---|---|
-| `crates/cloudime-render/src/control.rs` | `TextBox` 控件、内部滚动条几何、绘制 / 命中形状 |
-| `crates/cloudime-render/src/document.rs` | `Element::TextBox` 与运行时滚动条状态 |
-| `crates/cloudime-render/src/renderer/mod.rs` | 多行背景和滚动条绘制 |
+| `crates/cloud-ui-render/src/control.rs` | `TextBox` 控件、内部滚动条几何、绘制 / 命中形状 |
+| `crates/cloud-ui-render/src/document.rs` | `Element::TextBox` 与运行时滚动条状态 |
+| `crates/cloud-ui-render/src/renderer/mod.rs` | 多行背景和滚动条绘制 |
 | `crates/cloudime-script/src/window.rs` | `parse_text_box`、`Element::TextBox`、文本 API 缓存 |
-| `crates/cloud-ui/src/text_edit/mod.rs` | 多行 RichEdit 模式、`TxDraw`、滚动查询 / 回写、行距 |
-| `crates/cloud-ui/src/script_window/mod.rs` | 文本宿主统一收集、内部滚动条状态 / 拖动 / 滚轮 / 事件 |
+| `crates/cloudime-ui/src/text_edit/mod.rs` | 多行 RichEdit 模式、`TxDraw`、滚动查询 / 回写、行距 |
+| `crates/cloudime-ui/src/script_window/mod.rs` | 文本宿主统一收集、内部滚动条状态 / 拖动 / 滚轮 / 事件 |
 | `lua.md` / `docs/design/script.md` / `docs/notes/crate-notes.md` | 对外属性、方法、事件和实现说明 |
 
 实现状态：已完成。多行文本由 RichEdit 的 `TxDraw` 绘制；建宿主后先 `OnTxInPlaceActivate`

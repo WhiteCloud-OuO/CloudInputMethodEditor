@@ -3,7 +3,7 @@
 //! 所有对话框都是同一套三段式：标题栏 / 内容区 / 按钮组。尺寸与排版只在这里定义一份，
 //! 具体对话框只描述内容区里放什么。
 
-use cloudime_render::{Color, Element, FontSlot, HitShape, Region, TextBlock};
+use cloud_ui_render::{Color, Element, FontSlot, HitShape, Region, TextBlock};
 
 use crate::painter::Painter;
 use crate::view::{ButtonStyle, TitleBarStyle};
@@ -43,6 +43,8 @@ pub(super) fn title(
         text: text.to_owned(),
         size,
         slot: font,
+        family: None,
+        ligatures: true,
         color: style.title_color,
         italic: false,
     }
@@ -70,6 +72,9 @@ pub(super) fn body(
         y,
         size,
         slot: font,
+        family: None,
+        weight: 400,
+        italic: false,
         line_spacing: LINE_SPACING,
         color,
         text: lines.join("\n"),
@@ -133,6 +138,8 @@ pub(super) fn push_button(
         text: label.to_owned(),
         size: style.size,
         slot: font,
+        family: None,
+        ligatures: true,
         color: style.color,
         italic: false,
     });

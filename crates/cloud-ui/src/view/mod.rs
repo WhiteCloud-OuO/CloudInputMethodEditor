@@ -1,8 +1,8 @@
 //! 无 Lua 的 view / widget / 布局构建层。
 //!
 //! 这是独立 exe 的“应用 UI”入口：用 `View` 搭一棵简单的控件树，`build` 时先走
-//! [`cloud_ui_core`] 的 measure-arrange，再转成 [`cloudime_render::Document`]。
-//! 现有 IME 路径继续用 `cloudime-script` 的页面树 JSON，两者共用同一个布局核心与渲染器。
+//! [`cloud_ui_core`] 的 measure-arrange，再转成 [`cloud_ui_render::Document`]。
+//! 调用方也可以自己搭 [`PageTree`] 直接交给布局核心，两者共用同一个布局核心与渲染器。
 //!
 //! ```ignore
 //! let mut view = View::new(width, height);
@@ -15,42 +15,62 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
 use std::thread::LocalKey;
 use std::time::{Duration, Instant};
 
 use cloud_ui_core::{
     Align, Axis, Constraints, Edges, GridTrack, Justify, LayoutResult, LayoutSpec, Measure, Node,
-    NodeId, NodeKind, PageTree, Rect, Size, SizeSpec, layout,
+    NodeId, NodeKind, PageTree, Position, Rect, Size, SizeSpec, layout,
 };
-use cloudime_render::{
-    Color, Document, Element, FontSlot, HitShape, ListBox, PathCommand, Region, ScrollAxis,
-    ScrollHandle, ScrollTarget, WindowGlyph,
+use cloud_ui_render::{
+    CONTROL_RADIUS, Color, Document, Element, FontSlot, HitRect, HitShape, ListBox, PathCommand,
+    Pixmap, Region, ScrollAxis, ScrollHandle, ScrollTarget, StaticImage, WindowGlyph,
 };
+use cloud_ui_text::TextType;
 
+mod active_panel;
+mod button_slide_rail;
 mod calendar;
 mod combo;
 mod list_box;
+mod quick_color_box;
+mod quick_font_box;
 mod scrollable_page;
 mod self_drawing_panel;
+mod shaper;
 pub mod text_edit;
 mod text_list;
 mod theme;
 mod title_bar;
 
+pub use active_panel::{
+    ActivePanelStyle, COLLAPSE_BUTTON, COLLAPSED_HEIGHT, COLLAPSED_RADIUS, COLLAPSED_WIDTH,
+    DRAG_THRESHOLD, HEADER_HEIGHT, RESIZE_BORDER, RESIZE_CORNER,
+};
+pub use button_slide_rail::ButtonSlideRailStyle;
 pub use calendar::{
     CalendarBox, CalendarDate, CalendarStyle, Weekday, format_date_iso, format_month_zh,
+    format_year_zh,
 };
 pub use combo::{ComboBox, ComboBoxStyle};
+pub(crate) use list_box::PrebuiltRow;
 pub use list_box::{ListBoxState, ListBoxStyle, ListItem};
+pub use quick_color_box::{QuickColorBox, Rgba};
+pub use quick_font_box::{FontSelection, QuickFontBox};
 pub use scrollable_page::{ScrollablePageMetrics, ScrollablePageState, ScrollablePageStyle};
 pub use self_drawing_panel::{
-    SelfDrawingPanelContext, SelfDrawingPanelStyle, SelfDrawingPanelText,
+    SelfDrawingPanelContext, SelfDrawingPanelStyle, SelfDrawingPanelStyledText,
+    SelfDrawingPanelText,
 };
-pub use text_edit::TextEditStyle;
+pub use shaper::{MeasureShaper, PainterShaper, TextShaper};
+pub use text_edit::{TextAccessibility, TextEditStyle};
 pub use text_list::TextListState;
 pub use theme::Theme;
 pub use title_bar::{
-    CLOSE_ACTION, IconButtonStyle, MAXIMIZE_ACTION, MINIMIZE_ACTION, TitleBarIcons, TitleBarStyle,
+    CLOSE_ACTION, IconButtonStyle, MAXIMIZE_ACTION, MINIMIZE_ACTION, TitleBarButtons,
+    TitleBarIcons, TitleBarStyle,
 };
 
 /// 标签样式。
@@ -59,6 +79,12 @@ pub struct LabelStyle {
     pub size: f32,
     pub slot: FontSlot,
     pub color: Color,
+    /// 字族覆盖；`None` = 跟随 `slot`。
+    pub family: Option<String>,
+    /// 字重 100–900。
+    pub weight: u16,
+    /// 是否斜体。
+    pub italic: bool,
 }
 
 impl Default for LabelStyle {
@@ -67,6 +93,9 @@ impl Default for LabelStyle {
             size: 16.0,
             slot: FontSlot::Candidate,
             color: Color::rgb(236, 236, 242),
+            family: None,
+            weight: 400,
+            italic: false,
         }
     }
 }
@@ -95,6 +124,12 @@ impl LabelStyle {
 pub struct TextBlockStyle {
     pub size: f32,
     pub slot: FontSlot,
+    /// 字族覆盖；`None` 用 `slot` 的默认字族。
+    pub family: Option<String>,
+    /// 字重（100–900）。
+    pub weight: u16,
+    /// 是否斜体。
+    pub italic: bool,
     pub color: Color,
     /// 行与行之间额外留多少（点，可为负）。
     pub line_spacing: f32,
@@ -111,6 +146,9 @@ impl Default for TextBlockStyle {
         Self {
             size: 14.0,
             slot: FontSlot::Candidate,
+            family: None,
+            weight: 400,
+            italic: false,
             color: Color::rgb(236, 236, 242),
             line_spacing: 2.0,
             auto_text_wrapping: false,
@@ -143,6 +181,8 @@ pub struct ButtonStyle {
     pub padding_x: f32,
     /// 按钮高度（点）。
     pub height: f32,
+    /// 是否可点击；`false` 时颜色转灰并屏蔽鼠标 / 键盘。
+    pub enabled: bool,
 }
 
 impl Default for ButtonStyle {
@@ -152,9 +192,10 @@ impl Default for ButtonStyle {
             slot: FontSlot::Candidate,
             color: Color::rgb(255, 255, 255),
             background: Color::rgb(48, 108, 220),
-            radius: 8.0,
+            radius: CONTROL_RADIUS,
             padding_x: 16.0,
             height: 34.0,
+            enabled: true,
         }
     }
 }
@@ -272,9 +313,6 @@ pub struct SwitchStyle {
     /// 关闭时圆形滑块的颜色；缺省与 `border_color` 一致。
     pub off_slider_color: Color,
 
-    /// 轨道宽度（物理像素），缺省 45。
-    pub width: f32,
-
     /// 轨道高度（物理像素），缺省 18。
     pub height: f32,
 }
@@ -290,11 +328,15 @@ impl SwitchStyle {
             fill_color: border_color,
             on_slider_color: back_color,
             off_slider_color: border_color,
-            width: 45.0,
             height: 18.0,
         };
         style.sync_colors();
         style
+    }
+
+    /// 轨道宽度（物理像素）= 高度 × 2 + 2。
+    pub fn width(&self) -> f32 {
+        self.height.max(1.0) * 2.0 + 2.0
     }
 
     /// 把填充色 / 两种滑块色重新同步到边框色和背景色的缺省关系：
@@ -323,6 +365,32 @@ const SLIDE_RAIL_THUMB_SIZE: f32 = 18.0;
 
 /// 禁用态数值滑轨的圆形滑块颜色（0xff888888）。
 const DISABLED_SLIDE_RAIL_THUMB: Color = Color::rgb(0x88, 0x88, 0x88);
+
+thread_local! {
+    /// 正在拖拽的数值滑轨：(窗口句柄, 控件名) → 连续位置（0–1）。
+    static NUMERIC_SLIDE_RAIL_DRAGS: RefCell<HashMap<(isize, String), f32>> = RefCell::new(HashMap::new());
+}
+
+/// 窗口壳拖拽数值滑轨时写入连续位置；`None` 表示结束拖拽，回到整数值位置。
+pub(crate) fn set_numeric_slide_rail_drag(window: isize, name: &str, fraction: Option<f32>) {
+    NUMERIC_SLIDE_RAIL_DRAGS.with(|drags| {
+        let mut drags = drags.borrow_mut();
+        let key = (window, name.to_owned());
+        match fraction {
+            Some(fraction) => {
+                drags.insert(key, fraction.clamp(0.0, 1.0));
+            }
+            None => {
+                drags.remove(&key);
+            }
+        }
+    });
+}
+
+fn numeric_slide_rail_drag(name: &str) -> Option<f32> {
+    let window = crate::current::get()?.hwnd.0 as isize;
+    NUMERIC_SLIDE_RAIL_DRAGS.with(|drags| drags.borrow().get(&(window, name.to_owned())).copied())
+}
 
 /// 数值滑轨样式：底层胶囊滑槽 + 顶层圆形滑块。
 ///
@@ -423,7 +491,7 @@ impl Default for DropDownButtonStyle {
             expanded: false,
             width: 220.0,
             height: 32.0,
-            radius: 8.0,
+            radius: CONTROL_RADIUS,
             background: Color::rgb(40, 40, 50),
             text_color: Color::rgb(236, 236, 242),
             chevron_color: Color::rgb(150, 150, 162),
@@ -479,7 +547,7 @@ fn radio_progress(name: &str, value: bool) -> f32 {
 }
 
 /// 算这个复选框这一帧的填充进度（0–1），并推进 / 结束动画。
-fn check_progress(name: &str, value: bool) -> f32 {
+pub(crate) fn check_progress(name: &str, value: bool) -> f32 {
     fill_progress(&CHECK_ANIMATIONS, name, value)
 }
 
@@ -615,14 +683,21 @@ pub struct PanelStyle {
     pub background: Color,
     pub radius: f32,
     pub padding: Edges,
-}
 
+    /// 边框宽度（点）；0 = 不画边框。
+    pub border_width: f32,
+
+    /// 边框颜色；`border_width > 0` 时生效。
+    pub border_color: Color,
+}
 impl Default for PanelStyle {
     fn default() -> Self {
         Self {
             background: Color::rgb(32, 32, 40),
-            radius: 12.0,
+            radius: CONTROL_RADIUS,
             padding: Edges::all(16.0),
+            border_width: 0.0,
+            border_color: Color::rgba(0, 0, 0, 0),
         }
     }
 }
@@ -744,6 +819,7 @@ impl Table<'_> {
                 background: Color::rgba(0, 0, 0, 0),
                 radius: 0.0,
                 padding: self.cell_padding,
+                ..PanelStyle::default()
             },
             add,
         );
@@ -767,6 +843,7 @@ impl Table<'_> {
                 background: self.separator_color,
                 radius: 0.0,
                 padding: Edges::default(),
+                ..PanelStyle::default()
             },
             |_| {},
         );
@@ -831,6 +908,7 @@ impl TableRow<'_> {
                 background,
                 radius: 0.0,
                 padding: self.cell_padding,
+                ..PanelStyle::default()
             },
             add,
         );
@@ -875,6 +953,10 @@ enum Widget {
         text: String,
         style: TextBlockStyle,
     },
+    /// 静态位图；尺寸由布局决定，缺省按像素自然尺寸（按 DPI 折算成点）。
+    Image {
+        image: Arc<Pixmap>,
+    },
     Button {
         name: String,
         text: String,
@@ -900,9 +982,20 @@ enum Widget {
         name: String,
         style: NumericSlideRailStyle,
     },
+    ButtonSlideRail {
+        name: String,
+        style: ButtonSlideRailStyle,
+        /// 动画中的滑块位置，单位是项目下标，可为小数。
+        position: f32,
+    },
     DropDownButton {
         name: String,
         style: DropDownButtonStyle,
+        /// 可编辑模式下的自绘编辑器；`None` 时只画普通标签。
+        editor: Option<Rc<RefCell<cloud_ui_text::Editor>>>,
+        geometry: Option<Rc<text_edit::TextGeometry>>,
+        focused: bool,
+        caret_visible: bool,
     },
     Panel {
         style: PanelStyle,
@@ -922,24 +1015,26 @@ enum Widget {
         items: Vec<ListItem>,
         style: ListBoxStyle,
         state: ListBoxState,
+        /// `list_box.subpage` 行模板预排版结果；`None` = 普通文本行。
+        prebuilt: Option<Vec<list_box::PrebuiltRow>>,
     },
     TextList {
         name: String,
         items: Vec<String>,
         query: String,
         sort: bool,
-        style: cloudime_render::TextListStyle,
+        style: cloud_ui_render::TextListStyle,
         state: TextListState,
     },
-    TextEdit {
+    /// 自绘文本输入：文字、选区和光标全部走文档元素。
+    SelfDrawnTextEdit {
         name: String,
-        text: String,
+        editor: Rc<RefCell<cloud_ui_text::Editor>>,
+        geometry: Rc<text_edit::TextGeometry>,
         style: TextEditStyle,
-    },
-    TextBox {
-        name: String,
-        text: String,
-        style: TextEditStyle,
+        multiline: bool,
+        focused: bool,
+        caret_visible: bool,
     },
     TitleBar {
         style: TitleBarStyle,
@@ -952,6 +1047,18 @@ enum Widget {
     },
     Container,
     Spacer,
+    /// 无滚动、无绘制的裁剪容器：只把子元素的可见区域 / 文本宿主 clip 收进来。
+    Clip {
+        /// 内容所属的 ActivePanel 序号；`None` 是普通裁剪容器。
+        panel: Option<usize>,
+        /// 合成整层内容时的不透明度；`255` = 完全不透明。
+        opacity: u8,
+    },
+    /// 只登记一块命中区域、不绘制；用于挡住下层控件的面板表面。
+    HitSurface {
+        name: String,
+        handlers: Vec<(String, String)>,
+    },
 }
 
 /// 一棵可布局的控件树。
@@ -967,8 +1074,17 @@ pub struct View {
     /// 当前窗口的 DPI 缩放（96 = 1.0）；单选按钮的物理像素尺寸按它换算成点。
     scale: f32,
 
+    /// 已登记的 ActivePanel 数量；作为面板层级序号。
+    panel_count: usize,
+
+    /// 当前正在构建的覆盖层坐标原点（绝对文档坐标）；根覆盖层为 (0, 0)。
+    overlay_origin: (f32, f32),
+
     /// 本次构建里按 group 收集的单选按钮：`(index, value, node)`。
     radio_groups: HashMap<String, Vec<(u64, bool, NodeId)>>,
+
+    /// 上一次 `build_with_shaper` 的布局结果；子页面 / 行模板按节点取尺寸用。
+    last_layout: Option<LayoutResult>,
 }
 
 /// 一次 emit 的目标容器。
@@ -983,6 +1099,12 @@ struct Target<'a> {
 
     /// 当前可见区域（绝对坐标）；滚动容器里生成的区域按它裁剪。
     clip: Option<Rect>,
+
+    /// 当前子树所在的面板序号；`None` 表示普通页面内容。
+    panel: Option<usize>,
+
+    /// 当前子树处于淡入层：文本宿主先不发射，等淡入结束再出现。
+    suppress_text_hosts: bool,
 }
 
 impl View {
@@ -1010,14 +1132,27 @@ impl View {
             pointer: None,
             pages: HashMap::new(),
             scale: system_scale(),
+            panel_count: 0,
+            overlay_origin: (0.0, 0.0),
             radio_groups: HashMap::new(),
+            last_layout: None,
         }
+    }
+
+    /// 当前窗口内容区尺寸（点）。
+    pub fn size(&self) -> (f32, f32) {
+        (self.width, self.height)
     }
 
     /// 设置窗口 DPI（96 = 100%）。单选按钮的 `diameter` 按物理像素解释，
     /// 边框固定 1 物理像素、填充圆固定比边框小 6 物理像素；不设置时按系统 DPI。
     pub fn set_dpi(&mut self, dpi: u32) {
         self.scale = (dpi.max(48) as f32) / 96.0;
+    }
+
+    /// 当前 DPI 缩放（96 DPI = 1.0）；按物理像素定尺寸的控件用。
+    pub fn scale(&self) -> f32 {
+        self.scale
     }
 
     /// 当前指针位置（点）；列表盒用它算行悬停。
@@ -1035,19 +1170,14 @@ impl View {
         self.background = Some((color, radius.max(0.0)));
     }
 
-    /// 纵向排列。
+    /// 纵向排列；子项宽度按各自尺寸测量，不自动拉伸到父宽。
     pub fn column(&mut self, style: StackStyle, add: impl FnOnce(&mut Self)) -> NodeId {
-        self.container(
-            NodeKind::Stem,
-            LayoutSpec::Flex {
-                direction: Axis::Column,
-                wrap: false,
-                justify: Justify::Start,
-                align: Align::Start,
-                gap: style.gap,
-            },
-            style.padding,
-            Widget::Container,
+        self.flex(
+            Axis::Column,
+            false,
+            Justify::Start,
+            Align::Start,
+            style,
             add,
         )
     }
@@ -1057,18 +1187,119 @@ impl View {
     /// 单行 flex：**不换行、不压缩子项、也不裁剪**。子项按固有宽度排，总宽超过父容器时会画到容器外；
     /// 内容可能超宽时请拆成多行，或把长文本放进 `TextBlock` / 可滚动页面。
     pub fn row(&mut self, style: StackStyle, add: impl FnOnce(&mut Self)) -> NodeId {
+        self.flex(Axis::Row, false, Justify::Start, Align::Center, style, add)
+    }
+
+    /// 通用 flex 容器：方向、换行、主轴 / 交叉轴对齐都可指定。
+    ///
+    /// `row` / `column` 是它的固定参数快捷方式；响应式布局用 `wrap = true`
+    /// 让子项按自身宽度自动换行。
+    pub fn flex(
+        &mut self,
+        direction: Axis,
+        wrap: bool,
+        justify: Justify,
+        align: Align,
+        style: StackStyle,
+        add: impl FnOnce(&mut Self),
+    ) -> NodeId {
         self.container(
             NodeKind::Stem,
             LayoutSpec::Flex {
-                direction: Axis::Row,
-                wrap: false,
-                justify: Justify::Start,
-                align: Align::Center,
+                direction,
+                wrap,
+                justify,
+                align,
                 gap: style.gap,
             },
             style.padding,
             Widget::Container,
             add,
+        )
+    }
+
+    /// 根级覆盖层：挂在 `View` 根页面（不是当前容器）下，铺满整个窗口，最后绘制。
+    ///
+    /// 覆盖层自身透明、不产生命中区域；子节点可用 [`View::set_position_absolute`]
+    /// 放到窗口内容坐标里的任意位置。用于 ActivePanel 这类必须盖住页面内容的浮层。
+    pub fn overlay_layer(&mut self, add: impl FnOnce(&mut Self)) -> NodeId {
+        self.overlay_layer_at(0, add)
+    }
+
+    /// 在当前容器内建一层绝对定位、铺满父级的透明覆盖层；用于子页面里的嵌套面板。
+    pub(crate) fn local_overlay_layer(&mut self, add: impl FnOnce(&mut Self)) -> NodeId {
+        let parent = self.current;
+        self.overlay_layer_at(parent, add)
+    }
+
+    fn overlay_layer_at(&mut self, parent: NodeId, add: impl FnOnce(&mut Self)) -> NodeId {
+        let mut node = Node::new(NodeKind::Container);
+        node.position = Position::Absolute;
+        node.insets.left = Some(0.0);
+        node.insets.top = Some(0.0);
+        node.width = SizeSpec::Percent(1.0);
+        node.height = SizeSpec::Percent(1.0);
+        let previous = self.current;
+        self.current = parent;
+        let id = self.push(node, Widget::Container);
+        self.current = id;
+        add(self);
+        self.current = previous;
+        id
+    }
+
+    /// 设置当前覆盖层的绝对坐标原点，返回上一份。
+    pub(crate) fn set_overlay_origin(&mut self, origin: (f32, f32)) -> (f32, f32) {
+        std::mem::replace(&mut self.overlay_origin, origin)
+    }
+
+    /// 无滚动的裁剪容器：子内容超出自身矩形时裁掉，不画滚动条、不响应滚轮。
+    pub fn clipped_container(&mut self, add: impl FnOnce(&mut Self)) -> NodeId {
+        self.clip_container(None, 255, add)
+    }
+
+    /// 裁剪容器；`panel` 标出内容属于第几个浮层，`opacity` 控制整层内容的淡入。
+    pub(crate) fn clip_container(
+        &mut self,
+        panel: Option<usize>,
+        opacity: u8,
+        add: impl FnOnce(&mut Self),
+    ) -> NodeId {
+        self.container(
+            NodeKind::Container,
+            LayoutSpec::Flex {
+                direction: Axis::Column,
+                wrap: false,
+                justify: Justify::Start,
+                align: Align::Start,
+                gap: 0.0,
+            },
+            Edges::default(),
+            Widget::Clip { panel, opacity },
+            add,
+        )
+    }
+
+    /// 只登记一块矩形命中区域，不绘制；用来挡住下层控件。
+    pub fn hit_surface(&mut self, name: impl Into<String>) -> NodeId {
+        self.hit_surface_with_handlers(name, Vec::new())
+    }
+
+    /// 同 [`View::hit_surface`]，但命中后带上事件处理器（给复合控件用）。
+    pub fn hit_surface_with_handlers(
+        &mut self,
+        name: impl Into<String>,
+        handlers: Vec<(String, String)>,
+    ) -> NodeId {
+        let mut node = Node::new(NodeKind::Control);
+        node.width = SizeSpec::Percent(1.0);
+        node.height = SizeSpec::Percent(1.0);
+        self.push(
+            node,
+            Widget::HitSurface {
+                name: name.into(),
+                handlers,
+            },
         )
     }
 
@@ -1224,6 +1455,7 @@ impl View {
         node.padding = scrollable_page::content_padding(&style);
         node.width = SizeSpec::Percent(1.0);
         node.height = SizeSpec::Fixed(style.height);
+        node.scroll_vertical = true;
         let id = self.push(
             node,
             Widget::ScrollablePage {
@@ -1268,6 +1500,15 @@ impl View {
                 style,
             },
         )
+    }
+
+    /// 一张静态位图；缺省按位图像素尺寸（按 DPI 折算成点）占位，可用
+    /// `set_width` / `set_height` / `set_width_percent` 等覆盖。位图会被拉伸到节点矩形。
+    pub fn image(&mut self, image: Arc<Pixmap>) -> NodeId {
+        let mut node = Node::new(NodeKind::Control);
+        node.width = SizeSpec::Auto;
+        node.height = SizeSpec::Auto;
+        self.push(node, Widget::Image { image })
     }
 
     /// 一个可点击按钮；`name` 会出现在 `AppEvent::RegionClicked` 里。
@@ -1407,7 +1648,7 @@ impl View {
         let name = name.into();
         let (progress, position) = switch_progress(&name, style.value);
         let mut node = Node::new(NodeKind::Control);
-        node.width = SizeSpec::Fixed(style.width / self.scale);
+        node.width = SizeSpec::Fixed(style.width() / self.scale);
         node.height = SizeSpec::Fixed(style.height / self.scale);
         self.push(
             node,
@@ -1418,6 +1659,122 @@ impl View {
                 position,
             },
         )
+    }
+
+    /// 复选框 + 静态文字标签；整行可点击切换，标签本身不产生事件。
+    pub fn check_box_with_label(
+        &mut self,
+        name: impl Into<String>,
+        style: CheckBoxStyle,
+        label: impl Into<String>,
+        label_style: LabelStyle,
+        gap: f32,
+    ) -> NodeId {
+        let name = name.into();
+        let label = label.into();
+        let handlers = if style.enabled {
+            vec![("check_box_value".to_owned(), style.value.to_string())]
+        } else {
+            vec![("disabled".to_owned(), String::new())]
+        };
+        let label_style = disabled_label_style(style.enabled, label_style);
+        let label_name = name.clone();
+        self.control_with_label(
+            gap,
+            move |ui| {
+                ui.check_box(name.clone(), style);
+            },
+            &label_name,
+            label,
+            label_style,
+            handlers,
+        )
+    }
+
+    /// 单选按钮 + 静态文字标签；整行可点击选中，标签本身不产生事件。
+    pub fn radio_button_with_label(
+        &mut self,
+        name: impl Into<String>,
+        style: RadioButtonStyle,
+        label: impl Into<String>,
+        label_style: LabelStyle,
+        gap: f32,
+    ) -> NodeId {
+        let name = name.into();
+        let label = label.into();
+        let handlers = if style.enabled {
+            vec![
+                ("radio_changed".to_owned(), style.group.clone()),
+                ("radio_value".to_owned(), style.value.to_string()),
+            ]
+        } else {
+            vec![("disabled".to_owned(), String::new())]
+        };
+        let label_style = disabled_label_style(style.enabled, label_style);
+        let label_name = name.clone();
+        self.control_with_label(
+            gap,
+            move |ui| {
+                ui.radio_button(name.clone(), style);
+            },
+            &label_name,
+            label,
+            label_style,
+            handlers,
+        )
+    }
+
+    /// 开关 + 静态文字标签；整行可点击切换，标签本身不产生事件。
+    pub fn switch_with_label(
+        &mut self,
+        name: impl Into<String>,
+        style: SwitchStyle,
+        label: impl Into<String>,
+        label_style: LabelStyle,
+        gap: f32,
+    ) -> NodeId {
+        let name = name.into();
+        let label = label.into();
+        let handlers = if style.enabled {
+            vec![("switch_value".to_owned(), style.value.to_string())]
+        } else {
+            vec![("disabled".to_owned(), String::new())]
+        };
+        let label_style = disabled_label_style(style.enabled, label_style);
+        let label_name = name.clone();
+        self.control_with_label(
+            gap,
+            move |ui| {
+                ui.switch(name.clone(), style);
+            },
+            &label_name,
+            label,
+            label_style,
+            handlers,
+        )
+    }
+
+    /// 复合控件公共部分：横向一行「控件 + 静态文字」，再盖一层整行命中区域。
+    fn control_with_label(
+        &mut self,
+        gap: f32,
+        add_control: impl FnOnce(&mut Self),
+        name: &str,
+        label: String,
+        label_style: LabelStyle,
+        handlers: Vec<(String, String)>,
+    ) -> NodeId {
+        let row = self.row(StackStyle::gap(gap), |ui| {
+            add_control(ui);
+            ui.label(label, label_style);
+        });
+        let previous = self.current;
+        self.current = row;
+        self.local_overlay_layer(|ui| {
+            ui.hit_surface_with_handlers(name, handlers);
+        });
+        self.current = previous;
+        row
     }
 
     /// 一个数值滑轨；只有圆形滑块写命中区域，拖动时派
@@ -1439,11 +1796,24 @@ impl View {
         )
     }
 
-    /// 一个下拉式按钮；点击窗口less edit 之外的区域切换展开状态。
+    /// 一个下拉式按钮；点击 windowless edit 之外的区域切换展开状态。
     pub fn drop_down_button(
         &mut self,
         name: impl Into<String>,
         style: DropDownButtonStyle,
+    ) -> NodeId {
+        self.drop_down_button_edit(name, style, None, None, false, false)
+    }
+
+    /// 可编辑下拉按钮：文字区由自绘编辑器提供，背景和箭头仍画成按钮。
+    pub(crate) fn drop_down_button_edit(
+        &mut self,
+        name: impl Into<String>,
+        style: DropDownButtonStyle,
+        editor: Option<Rc<RefCell<cloud_ui_text::Editor>>>,
+        geometry: Option<Rc<text_edit::TextGeometry>>,
+        focused: bool,
+        caret_visible: bool,
     ) -> NodeId {
         let mut node = Node::new(NodeKind::Control);
         node.width = SizeSpec::Fixed(style.width / self.scale);
@@ -1453,6 +1823,10 @@ impl View {
             Widget::DropDownButton {
                 name: name.into(),
                 style,
+                editor,
+                geometry,
+                focused,
+                caret_visible,
             },
         )
     }
@@ -1480,6 +1854,12 @@ impl View {
         self
     }
 
+    /// 宽度恢复为由内容 / 父布局决定。
+    pub fn set_width_auto(&mut self, id: NodeId) -> &mut Self {
+        self.node_mut(id).width = SizeSpec::Auto;
+        self
+    }
+
     /// 固定高度（点）；负数按 0 处理。
     pub fn set_height(&mut self, id: NodeId, height: f32) -> &mut Self {
         self.node_mut(id).height = SizeSpec::Fixed(height.max(0.0));
@@ -1489,6 +1869,12 @@ impl View {
     /// 高度占父容器内容高度的比例（0–1），超出范围夹到 0 / 1。
     pub fn set_height_percent(&mut self, id: NodeId, ratio: f32) -> &mut Self {
         self.node_mut(id).height = SizeSpec::Percent(ratio.clamp(0.0, 1.0));
+        self
+    }
+
+    /// 高度恢复为由内容 / 父布局决定。
+    pub fn set_height_auto(&mut self, id: NodeId) -> &mut Self {
+        self.node_mut(id).height = SizeSpec::Auto;
         self
     }
 
@@ -1534,6 +1920,15 @@ impl View {
         self
     }
 
+    /// 把节点改成绝对定位；`x` / `y` 相对父节点 padding box。
+    pub fn set_position_absolute(&mut self, id: NodeId, x: f32, y: f32) -> &mut Self {
+        let node = self.node_mut(id);
+        node.position = Position::Absolute;
+        node.insets.left = Some(x);
+        node.insets.top = Some(y);
+        self
+    }
+
     /// 放在网格的第几列（0 起）；不设置时按自动流。
     pub fn set_grid_column(&mut self, id: NodeId, column: usize) -> &mut Self {
         self.node_mut(id).grid_column = Some(column);
@@ -1569,10 +1964,20 @@ impl View {
     }
 
     /// 量文字并生成 Document。`measure` 一般传 `Painter::measure_text` 的闭包。
-    pub fn build<F>(&mut self, mut measure: F) -> Document
+    pub fn build<F>(&mut self, measure: F) -> Document
     where
         F: FnMut(&str, FontSlot, f32) -> (f32, f32),
     {
+        self.build_with_shaper(MeasureShaper::new(measure))
+    }
+
+    /// 用带整形能力的 shaper 生成 Document；需要连字 / 字形簇时走这里。
+    /// 上一次 `build` 后某个节点的布局矩形（点）。
+    pub fn node_rect(&self, id: NodeId) -> Option<Rect> {
+        self.last_layout.as_ref()?.rect(id)
+    }
+
+    pub fn build_with_shaper<S: TextShaper>(&mut self, mut shaper: S) -> Document {
         self.pages.clear();
         let constraints = Constraints {
             min_width: 0.0,
@@ -1584,11 +1989,12 @@ impl View {
             let mut adapter = MeasureAdapter {
                 widgets: &self.widgets,
                 tree: &self.tree,
-                measure: &mut measure,
+                shaper: &mut shaper,
                 scale: self.scale,
             };
             layout(&self.tree, constraints, &mut adapter)
         };
+        self.last_layout = Some(result.clone());
 
         let mut document = Document::empty(self.width, self.height);
         if let Some((color, radius)) = self.background {
@@ -1608,6 +2014,8 @@ impl View {
                 origin: (0.0, 0.0),
                 drawn: (0.0, 0.0),
                 clip: None,
+                panel: None,
+                suppress_text_hosts: false,
             };
             self.emit(
                 0,
@@ -1615,7 +2023,7 @@ impl View {
                 &mut target,
                 &mut document.regions,
                 &mut document.scroll_targets,
-                &mut measure,
+                &mut shaper,
                 &mut pages,
             );
         }
@@ -1653,18 +2061,16 @@ impl View {
 
     /// 递归生成元素；可滚动页面会另起一层坐标并把子元素塞进裁剪面板。
     #[allow(clippy::too_many_arguments)]
-    fn emit<F>(
+    fn emit(
         &self,
         id: NodeId,
         result: &LayoutResult,
         target: &mut Target<'_>,
         regions: &mut Vec<Region>,
         scroll_targets: &mut Vec<ScrollTarget>,
-        measure: &mut F,
+        shaper: &mut dyn TextShaper,
         pages: &mut HashMap<String, ScrollablePageMetrics>,
-    ) where
-        F: FnMut(&str, FontSlot, f32) -> (f32, f32),
-    {
+    ) {
         let Some(rect) = result.rect(id) else {
             return;
         };
@@ -1708,6 +2114,33 @@ impl View {
                     client.height,
                 );
                 let client_clip = intersect_rect(clip, client_clip);
+                // 外层页面的滚动目标先登记：子控件（text_box / 列表）后登记，
+                // 指针在子控件上时滚轮 / 滑块优先给子控件。
+                if metrics.max_scroll() > 0.5 {
+                    let origin = (drawn.0 + local.x, drawn.1 + local.y);
+                    let rects = scrollable_page::scrollbar_rects(
+                        style,
+                        local.width,
+                        local.height,
+                        metrics,
+                        offset,
+                    );
+                    let (track, thumb) = rects
+                        .map_or(((0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0)), |rects| {
+                            (rects.track, rects.thumb)
+                        });
+                    scroll_targets.push(ScrollTarget {
+                        name: name.clone(),
+                        axis: ScrollAxis::Vertical,
+                        area: origin_add(origin, (0.0, 0.0, local.width, local.height)),
+                        track: origin_add(origin, track),
+                        thumb: origin_add(origin, thumb),
+                        max: metrics.max_scroll(),
+                        step: (metrics.max_scroll() * scrollable_page::WHEEL_STEP_RATIO).max(1.0),
+                        smooth: true,
+                        handle: state.offset.clone(),
+                    });
+                }
                 let mut client_panel = scrollable_page::client_panel(client);
                 {
                     let mut child_target = Target {
@@ -1715,6 +2148,8 @@ impl View {
                         origin: (rect.x + client.x, rect.y + client.y + offset),
                         drawn: (drawn.0 + local.x + client.x, drawn.1 + local.y + client.y),
                         clip: client_clip,
+                        panel: target.panel,
+                        suppress_text_hosts: target.suppress_text_hosts,
                     };
                     for child in &self.tree.nodes[id].children {
                         self.emit(
@@ -1723,33 +2158,13 @@ impl View {
                             &mut child_target,
                             regions,
                             scroll_targets,
-                            measure,
+                            shaper,
                             pages,
                         );
                     }
                 }
                 panel.children.push(Element::SelfDrawingPanel(client_panel));
                 scrollable_page::push_scrollbar(&mut panel, style, metrics, offset);
-                if let Some(rects) = scrollable_page::scrollbar_rects(
-                    style,
-                    local.width,
-                    local.height,
-                    metrics,
-                    offset,
-                ) {
-                    let origin = (drawn.0 + local.x, drawn.1 + local.y);
-                    scroll_targets.push(ScrollTarget {
-                        name: name.clone(),
-                        axis: ScrollAxis::Vertical,
-                        area: origin_add(origin, (0.0, 0.0, local.width, local.height)),
-                        track: origin_add(origin, rects.track),
-                        thumb: origin_add(origin, rects.thumb),
-                        max: metrics.max_scroll(),
-                        step: (metrics.max_scroll() * scrollable_page::WHEEL_STEP_RATIO).max(1.0),
-                        smooth: true,
-                        handle: state.offset.clone(),
-                    });
-                }
                 target.elements.push(Element::SelfDrawingPanel(panel));
                 pages.insert(name.clone(), metrics);
                 return;
@@ -1766,11 +2181,20 @@ impl View {
                 draw,
                 self.pointer,
                 self.scale,
-                measure,
+                &mut |text, slot, size| shaper.measure(text, slot, size, None, true),
             ),
             Some(Widget::Label { text, style }) => add_label(target.elements, local, text, style),
             Some(Widget::TextBlock { text, style }) => {
                 add_text_block(target.elements, local, text, style)
+            }
+            Some(Widget::Image { image }) => {
+                target.elements.push(Element::StaticImage(StaticImage {
+                    x: local.x,
+                    y: local.y,
+                    width: local.width,
+                    height: local.height,
+                    image: Arc::clone(image),
+                }));
             }
             Some(Widget::Button { name, text, style }) => add_button(
                 target.elements,
@@ -1781,7 +2205,7 @@ impl View {
                 name,
                 text,
                 style,
-                measure,
+                &mut |text, slot, size| shaper.measure(text, slot, size, None, true),
             ),
             Some(Widget::RadioButton {
                 name,
@@ -1840,7 +2264,11 @@ impl View {
                 style,
                 self.scale,
             ),
-            Some(Widget::DropDownButton { name, style }) => add_drop_down_button(
+            Some(Widget::ButtonSlideRail {
+                name,
+                style,
+                position,
+            }) => button_slide_rail::add(
                 target.elements,
                 regions,
                 local,
@@ -1848,7 +2276,29 @@ impl View {
                 clip,
                 name,
                 style,
-                measure,
+                *position,
+                &mut |text, slot, size| shaper.measure(text, slot, size, None, true),
+            ),
+            Some(Widget::DropDownButton {
+                name,
+                style,
+                editor,
+                geometry,
+                focused,
+                caret_visible,
+            }) => add_drop_down_button(
+                target.elements,
+                regions,
+                local,
+                drawn,
+                clip,
+                name,
+                style,
+                editor.as_ref(),
+                geometry.as_ref(),
+                *focused,
+                *caret_visible,
+                shaper,
                 self.scale,
             ),
             Some(Widget::ListBox {
@@ -1856,6 +2306,7 @@ impl View {
                 items,
                 style,
                 state,
+                prebuilt,
             }) => {
                 let box_drawn = (drawn.0 + local.x, drawn.1 + local.y);
                 let pointer = self
@@ -1871,10 +2322,11 @@ impl View {
                         name,
                         items,
                         style: *style,
+                        prebuilt: prebuilt.as_deref(),
                     },
                     pointer,
                     state.clone(),
-                    measure,
+                    &mut |text, slot, size| shaper.measure(text, slot, size, None, true),
                 );
                 if let Some(Element::ListBox(list)) = target.elements.last() {
                     push_scroll_targets(
@@ -1908,7 +2360,7 @@ impl View {
                     drawn,
                     clip,
                     self.pointer,
-                    measure,
+                    &mut |text, slot, size| shaper.measure(text, slot, size, None, true),
                 );
                 if let Some(Element::ListBox(list)) = target.elements.last() {
                     let area = (
@@ -1927,11 +2379,44 @@ impl View {
                     );
                 }
             }
-            Some(Widget::TextEdit { name, text, style }) => {
-                text_edit::build(target.elements, local, name, text, style)
-            }
-            Some(Widget::TextBox { name, text, style }) => {
-                text_edit::build_box(target.elements, local, name, text, style)
+            Some(Widget::SelfDrawnTextEdit {
+                name,
+                editor,
+                geometry,
+                style,
+                multiline,
+                focused,
+                caret_visible,
+            }) => {
+                // `rect` 是布局坐标（滚动容器里是内容坐标）；几何 / 命中 / 滚动条
+                // 都要用窗口坐标，否则滚过外层页面后点击和滑块都会错位。
+                let screen = Rect::new(
+                    drawn.0 + local.x,
+                    drawn.1 + local.y,
+                    local.width,
+                    local.height,
+                );
+                text_edit::add_self_drawn(
+                    target.elements,
+                    screen,
+                    local,
+                    editor,
+                    geometry,
+                    style,
+                    *multiline,
+                    *focused,
+                    *caret_visible,
+                    self.scale,
+                    shaper,
+                );
+                text_edit::push_scroll_target(scroll_targets, name, screen, geometry, *multiline);
+                push_region(
+                    regions,
+                    name,
+                    HitShape::Rect(HitRect::new(local.x, local.y, local.width, local.height)),
+                    drawn,
+                    clip,
+                );
             }
             Some(Widget::TitleBar { style }) => {
                 title_bar::add_background(target.elements, local, style)
@@ -1953,6 +2438,60 @@ impl View {
                 style,
                 self.pointer,
             ),
+            Some(Widget::HitSurface { name, handlers }) => {
+                let shape =
+                    HitShape::Rect(HitRect::new(local.x, local.y, local.width, local.height));
+                let shape = shift_shape(shape, drawn);
+                if let Some(shape) = clip_shape(shape, clip) {
+                    let mut region = Region::new(name, shape, false);
+                    region.handlers.extend(handlers.iter().cloned());
+                    regions.push(region);
+                }
+            }
+            Some(Widget::Clip { panel, opacity }) => {
+                let content_clip =
+                    intersect_rect(clip, Rect::new(rect.x, rect.y, rect.width, rect.height));
+                // 完全落在裁剪区外时不能退化成“不裁剪”，否则子元素会整片漏出来。
+                let Some(content_clip) = content_clip else {
+                    return;
+                };
+                let panel_index = panel.or(target.panel);
+                // 自绘面板是文档里唯一能把子元素挡在矩形内的结构，文本宿主也靠它拿 clip。
+                let mut clip_panel = cloud_ui_render::SelfDrawingPanel {
+                    x: local.x,
+                    y: local.y,
+                    width: rect.width,
+                    height: rect.height,
+                    clip: true,
+                    opacity: *opacity,
+                    draw: Vec::new(),
+                    children: Vec::new(),
+                    regions: Vec::new(),
+                };
+                {
+                    let mut child_target = Target {
+                        elements: &mut clip_panel.children,
+                        origin: (rect.x, rect.y),
+                        drawn: (drawn.0 + local.x, drawn.1 + local.y),
+                        clip: Some(content_clip),
+                        panel: panel_index,
+                        suppress_text_hosts: target.suppress_text_hosts || *opacity < 255,
+                    };
+                    for child in &self.tree.nodes[id].children {
+                        self.emit(
+                            *child,
+                            result,
+                            &mut child_target,
+                            regions,
+                            scroll_targets,
+                            shaper,
+                            pages,
+                        );
+                    }
+                }
+                target.elements.push(Element::SelfDrawingPanel(clip_panel));
+                return;
+            }
             Some(Widget::Container | Widget::Spacer) | None => {}
         }
 
@@ -1963,7 +2502,7 @@ impl View {
                 target,
                 regions,
                 scroll_targets,
-                measure,
+                shaper,
                 pages,
             );
         }
@@ -2031,24 +2570,27 @@ fn push_scroll_targets(
     }
 }
 
-struct MeasureAdapter<'a, F> {
+struct MeasureAdapter<'a> {
     widgets: &'a HashMap<NodeId, Widget>,
     tree: &'a PageTree,
-    measure: &'a mut F,
+    shaper: &'a mut dyn TextShaper,
     scale: f32,
 }
 
-impl<F> Measure for MeasureAdapter<'_, F>
-where
-    F: FnMut(&str, FontSlot, f32) -> (f32, f32),
-{
+impl Measure for MeasureAdapter<'_> {
     fn measure(&mut self, node: NodeId, constraints: Constraints) -> Size {
         let Some(widget) = self.widgets.get(&node) else {
             return Size::ZERO;
         };
         match widget {
             Widget::Label { text, style } => {
-                let (width, height) = (self.measure)(text, style.slot, style.size);
+                let (width, height) = self.shaper.measure(
+                    text,
+                    style.slot,
+                    style.size,
+                    style.family.as_deref(),
+                    true,
+                );
                 Size::new(
                     width.min(constraints.max_width),
                     height.min(constraints.max_height),
@@ -2056,7 +2598,13 @@ where
             }
             Widget::TextBlock { text, style } => {
                 if !style.auto_text_wrapping && style.max_lines == 0 {
-                    let (width, height) = (self.measure)(text, style.slot, style.size);
+                    let (width, height) = self.shaper.measure(
+                        text,
+                        style.slot,
+                        style.size,
+                        style.family.as_deref(),
+                        true,
+                    );
                     return Size::new(
                         width.min(constraints.max_width),
                         height.min(constraints.max_height),
@@ -2072,9 +2620,19 @@ where
                 } else {
                     f32::INFINITY
                 };
-                let (_, line_height) = (self.measure)("国", style.slot, style.size);
-                let mut measure_line = |line: &str| (self.measure)(line, style.slot, style.size).0;
-                let lines = cloudime_render::wrap_text_limited(
+                let (_, line_height) = self.shaper.measure(
+                    "国",
+                    style.slot,
+                    style.size,
+                    style.family.as_deref(),
+                    true,
+                );
+                let mut measure_line = |line: &str| {
+                    self.shaper
+                        .measure(line, style.slot, style.size, style.family.as_deref(), true)
+                        .0
+                };
+                let lines = cloud_ui_render::wrap_text_limited(
                     text,
                     wrap_width,
                     style.max_lines,
@@ -2087,8 +2645,11 @@ where
                 let width = if style.auto_text_wrapping && wrap_width.is_finite() {
                     wrap_width
                 } else {
-                    let mut measure_line =
-                        |line: &str| (self.measure)(line, style.slot, style.size).0;
+                    let mut measure_line = |line: &str| {
+                        self.shaper
+                            .measure(line, style.slot, style.size, None, true)
+                            .0
+                    };
                     lines
                         .iter()
                         .map(|line| measure_line(line))
@@ -2100,7 +2661,9 @@ where
                 )
             }
             Widget::Button { text, style, .. } => {
-                let (width, height) = (self.measure)(text, style.slot, style.size);
+                let (width, height) = self
+                    .shaper
+                    .measure(text, style.slot, style.size, None, true);
                 Size::new(
                     (width + style.padding_x * 2.0).min(constraints.max_width),
                     style.height.min(constraints.max_height).max(height),
@@ -2121,16 +2684,24 @@ where
                 )
             }
             Widget::Switch { style, .. } => Size::new(
-                (style.width / self.scale).min(constraints.max_width),
+                (style.width() / self.scale).min(constraints.max_width),
                 (style.height / self.scale).min(constraints.max_height),
             ),
             Widget::NumericSlideRail { style, .. } => Size::new(
                 (style.width / self.scale).min(constraints.max_width),
                 (SLIDE_RAIL_THUMB_SIZE / self.scale).min(constraints.max_height),
             ),
+            Widget::ButtonSlideRail { style, .. } => Size::new(
+                style.width.min(constraints.max_width),
+                style.height.min(constraints.max_height),
+            ),
             Widget::DropDownButton { style, .. } => Size::new(
                 (style.width / self.scale).min(constraints.max_width),
                 (style.height / self.scale).min(constraints.max_height),
+            ),
+            Widget::Image { image } => Size::new(
+                (image.width() as f32 / self.scale).min(constraints.max_width),
+                (image.height() as f32 / self.scale).min(constraints.max_height),
             ),
             Widget::ListBox { style, .. } => list_box::measure(style, constraints),
             Widget::TextList {
@@ -2139,19 +2710,28 @@ where
                 sort,
                 style,
                 ..
-            } => text_list::measure(items, query, *sort, style, constraints, self.measure),
-            Widget::TextEdit { style, .. } | Widget::TextBox { style, .. } => {
-                text_edit::measure(style, constraints)
-            }
+            } => text_list::measure(
+                items,
+                query,
+                *sort,
+                style,
+                constraints,
+                &mut |text, slot, size| self.shaper.measure(text, slot, size, None, true),
+            ),
+            Widget::SelfDrawnTextEdit {
+                style, multiline, ..
+            } => text_edit::measure(style, constraints, *multiline, self.shaper),
             Widget::IconButton { style, .. } => title_bar::measure_icon(style, constraints),
             Widget::ScrollablePage { style, .. } => Size::new(
                 constraints.max_width,
                 style.height.min(constraints.max_height),
             ),
-            Widget::TitleBar { .. } | Widget::Panel { .. } | Widget::Container | Widget::Spacer => {
-                Size::ZERO
-            }
-            Widget::SelfDrawingPanel { .. } => {
+            Widget::TitleBar { .. }
+            | Widget::Panel { .. }
+            | Widget::Container
+            | Widget::Clip { .. }
+            | Widget::Spacer => Size::ZERO,
+            Widget::HitSurface { .. } | Widget::SelfDrawingPanel { .. } => {
                 Size::new(constraints.max_width, constraints.max_height)
             }
         }
@@ -2179,6 +2759,22 @@ fn add_panel(elements: &mut Vec<Element>, rect: Rect, style: &PanelStyle) {
         radius: style.radius,
         color: style.background,
     });
+    if style.border_width > 0.0 {
+        let commands = ring_path(
+            rect.x,
+            rect.y,
+            rect.width,
+            rect.height,
+            style.radius,
+            style.border_width,
+        );
+        if !commands.is_empty() {
+            elements.push(Element::Path {
+                commands,
+                color: style.border_color,
+            });
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2215,12 +2811,13 @@ fn add_self_drawing_panel<F>(
         draw.call(&mut panel);
     }
 
-    let mut panel = cloudime_render::SelfDrawingPanel {
+    let mut panel = cloud_ui_render::SelfDrawingPanel {
         x: rect.x,
         y: rect.y,
         width: rect.width,
         height: rect.height,
         clip: true,
+        opacity: 255,
         draw: Vec::new(),
         children,
         regions: Vec::new(),
@@ -2257,23 +2854,45 @@ fn add_self_drawing_panel<F>(
 }
 
 fn add_label(elements: &mut Vec<Element>, rect: Rect, text: &str, style: &LabelStyle) {
+    if style.weight != 400 {
+        elements.push(Element::StyledText {
+            x: rect.x,
+            y: rect.y,
+            text: text.to_owned(),
+            size: style.size,
+            line_height: style.size * 1.25,
+            family: style.family.clone(),
+            color: style.color,
+            italic: style.italic,
+            strike: false,
+            underline: false,
+            weight: style.weight,
+            gamma: 1.0,
+        });
+        return;
+    }
     elements.push(Element::Text {
         x: rect.x,
         y: rect.y,
         text: text.to_owned(),
         size: style.size,
         slot: style.slot,
+        family: style.family.clone(),
+        ligatures: true,
         color: style.color,
-        italic: false,
+        italic: style.italic,
     });
 }
 
 fn add_text_block(elements: &mut Vec<Element>, rect: Rect, text: &str, style: &TextBlockStyle) {
-    elements.push(Element::TextBlock(cloudime_render::TextBlock {
+    elements.push(Element::TextBlock(cloud_ui_render::TextBlock {
         x: rect.x,
         y: rect.y,
         size: style.size,
         slot: style.slot,
+        family: style.family.clone(),
+        weight: style.weight,
+        italic: style.italic,
         line_spacing: style.line_spacing,
         color: style.color,
         text: text.to_owned(),
@@ -2298,13 +2917,23 @@ fn add_button<F>(
 ) where
     F: FnMut(&str, FontSlot, f32) -> (f32, f32),
 {
+    let background = if style.enabled {
+        style.background
+    } else {
+        disabled_color(style.background)
+    };
+    let color = if style.enabled {
+        style.color
+    } else {
+        disabled_color(style.color)
+    };
     elements.push(Element::Rect {
         x: rect.x,
         y: rect.y,
         width: rect.width,
         height: rect.height,
         radius: style.radius,
-        color: style.background,
+        color: background,
     });
     let (text_width, text_height) = measure(text, style.slot, style.size);
     elements.push(Element::Text {
@@ -2313,11 +2942,12 @@ fn add_button<F>(
         text: text.to_owned(),
         size: style.size,
         slot: style.slot,
-        color: style.color,
+        family: None,
+        ligatures: true,
+        color,
         italic: false,
     });
-    push_region(
-        regions,
+    let mut region = Region::new(
         name,
         HitShape::RoundRect {
             x: rect.x,
@@ -2326,9 +2956,16 @@ fn add_button<F>(
             height: rect.height,
             radius: style.radius,
         },
-        drawn,
-        clip,
+        false,
     );
+    if !style.enabled {
+        region.handlers.push(("disabled".to_owned(), String::new()));
+    }
+    let shape = shift_shape(region.shape, drawn);
+    if let Some(shape) = clip_shape(shape, clip) {
+        region.shape = shape;
+        regions.push(region);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2520,7 +3157,7 @@ fn add_switch(
     scale: f32,
 ) {
     // 尺寸、边框、滑块内边距都是物理像素；先吸附到设备像素网格，避免 1px 边框发虚。
-    let width = snap_length((style.width / scale).max(2.0 / scale), scale);
+    let width = snap_length((style.width() / scale).max(2.0 / scale), scale);
     let height = snap_length((style.height / scale).max(2.0 / scale), scale);
     let x = snap_local(rect.x, drawn.0, scale);
     let y = snap_local(rect.y, drawn.1, scale);
@@ -2670,6 +3307,8 @@ fn add_numeric_slide_rail(
     } else {
         ((value as f64 - minimum as f64) / (maximum as f64 - minimum as f64)) as f32
     };
+    // 拖动期间用窗口壳给的连续位置，滑块跟手而不是按整数值跳动。
+    let fraction = numeric_slide_rail_drag(name).unwrap_or(fraction);
     let center_x = left + (right - left) * fraction;
     let slot_color = if style.enabled {
         style.sliding_slot_color
@@ -2730,7 +3369,7 @@ fn add_numeric_slide_rail(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn add_drop_down_button<F>(
+fn add_drop_down_button(
     elements: &mut Vec<Element>,
     regions: &mut Vec<Region>,
     rect: Rect,
@@ -2738,11 +3377,13 @@ fn add_drop_down_button<F>(
     clip: Option<Rect>,
     name: &str,
     style: &DropDownButtonStyle,
-    measure: &mut F,
+    editor: Option<&Rc<RefCell<cloud_ui_text::Editor>>>,
+    geometry: Option<&Rc<text_edit::TextGeometry>>,
+    focused: bool,
+    caret_visible: bool,
+    shaper: &mut dyn TextShaper,
     scale: f32,
-) where
-    F: FnMut(&str, FontSlot, f32) -> (f32, f32),
-{
+) {
     let width = snap_length((style.width / scale).max(2.0 / scale), scale);
     let height = snap_length((style.height / scale).max(2.0 / scale), scale);
     let x = snap_local(rect.x, drawn.0, scale);
@@ -2780,39 +3421,56 @@ fn add_drop_down_button<F>(
         caret_color: None,
         size: style.size,
         font: FontSlot::Candidate,
-        read_only: false,
-        numeric_mode: false,
+        family: None,
+        ligature: false,
+        accessibility: text_edit::TextAccessibility::Full,
+        placeholder: String::new(),
+        max_length: None,
+        text_type: TextType::PureText,
+        integer_range: None,
         auto_line_wrap: false,
+        line_spacing: 6,
+        keep_selection_on_blur: false,
+        opacity: 255,
     };
-    // TextEdit 的文本区是元素内部左右各留 height/2 的矩形；标签也与它左对齐。
+    // 自绘文字区在按钮内部左右各留 height/2 的矩形；标签也与它左对齐。
     let text_left = edit_left + edit_height * 0.5;
     let text_width = (text_right - text_left).max(0.0);
     let mut edit_area = None;
-    if style.editable {
-        let element_width = (text_width + edit_height).max(edit_height);
-        let edit_name = format!("{name}/edit");
-        text_edit::build(
+    if let (true, Some(editor), Some(geometry)) = (style.editable, editor, geometry) {
+        // 自绘编辑：背景和箭头仍由按钮画，只把文字 / 选区 / 光标叠到文字区。
+        let area = Rect::new(text_left, y, text_width, edit_height);
+        let absolute = Rect::new(drawn.0 + text_left, drawn.1 + y, text_width, edit_height);
+        text_edit::add_self_drawn_content(
             elements,
-            Rect::new(edit_left, y, element_width, edit_height),
-            &edit_name,
-            &style.text,
+            absolute,
+            area,
+            editor,
+            geometry,
             &edit_style,
+            false,
+            focused,
+            caret_visible,
+            scale,
+            shaper,
         );
-        edit_area = Some(cloudime_render::HitRect::new(
+        edit_area = Some(cloud_ui_render::HitRect::new(
             text_left,
             y,
             text_width,
             edit_height,
         ));
     } else {
-        let label = ellipsize(&style.text, text_width, style.size, measure);
-        let (_, text_height) = measure(&label, FontSlot::Candidate, style.size);
+        let label = ellipsize(&style.text, text_width, style.size, shaper);
+        let (_, text_height) = shaper.measure(&label, FontSlot::Candidate, style.size, None, true);
         elements.push(Element::Text {
             x: text_left,
             y: y + (edit_height - text_height).max(0.0) * 0.5,
             text: label,
             size: style.size,
             slot: FontSlot::Candidate,
+            family: None,
+            ligatures: true,
             color: style.text_color,
             italic: false,
         });
@@ -2865,20 +3523,21 @@ fn add_drop_down_button<F>(
 }
 
 /// 按可用宽度截断文本，末尾补省略号。
-fn ellipsize<F>(text: &str, max_width: f32, size: f32, measure: &mut F) -> String
-where
-    F: FnMut(&str, FontSlot, f32) -> (f32, f32),
-{
-    let width = |text: &str, measure: &mut F| measure(text, FontSlot::Candidate, size).0;
-    if width(text, measure) <= max_width {
+fn ellipsize(text: &str, max_width: f32, size: f32, shaper: &mut dyn TextShaper) -> String {
+    let width = |text: &str, shaper: &mut dyn TextShaper| {
+        shaper
+            .measure(text, FontSlot::Candidate, size, None, true)
+            .0
+    };
+    if width(text, shaper) <= max_width {
         return text.to_owned();
     }
     let ellipsis = "…";
-    let ellipsis_width = width(ellipsis, measure);
+    let ellipsis_width = width(ellipsis, shaper);
     let mut result = String::new();
     for ch in text.chars() {
         result.push(ch);
-        if width(&result, measure) + ellipsis_width > max_width {
+        if width(&result, shaper) + ellipsis_width > max_width {
             result.pop();
             break;
         }
@@ -2911,6 +3570,17 @@ fn disabled_color(color: Color) -> Color {
     Color::rgba(gray, gray, gray, alpha)
 }
 
+fn disabled_label_style(enabled: bool, style: LabelStyle) -> LabelStyle {
+    if enabled {
+        style
+    } else {
+        LabelStyle {
+            color: disabled_color(style.color),
+            ..style
+        }
+    }
+}
+
 /// 按进度淡化颜色（保留原 alpha）。
 fn fade(color: Color, progress: f32) -> Color {
     let alpha = (color.a as f32 * progress.clamp(0.0, 1.0)).round() as u8;
@@ -2938,6 +3608,52 @@ fn mix_color(from: Color, to: Color, progress: f32) -> Color {
 /// `radius` 是**视觉圆角**：45° 处的切角与半径相同的圆弧一致。超椭圆在同样角区里比圆弧
 /// 更“鼓”，所以实际角区沿直边延伸到 `radius × 1.84`，再靠连续曲率把直边揉进角里；
 /// 直接把角区取成 `radius` 会让 3px 的角只裁掉不到 1 个像素，看起来仍是个方块。
+/// 圆角矩形描边：外圈 + 反向内圈，非零填充下得到一圈线。
+pub(crate) fn ring_path(
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    radius: f32,
+    thickness: f32,
+) -> Vec<PathCommand> {
+    let thickness = thickness.max(0.0).min(width.min(height) * 0.5);
+    if thickness <= f32::EPSILON || width <= 0.0 || height <= 0.0 {
+        return Vec::new();
+    }
+    let mut commands = squircle_path(x, y, width, height, radius);
+    commands.extend(reverse_path(squircle_path(
+        x + thickness,
+        y + thickness,
+        (width - thickness * 2.0).max(0.0),
+        (height - thickness * 2.0).max(0.0),
+        (radius - thickness).max(0.0),
+    )));
+    commands
+}
+
+/// 把只含 `MoveTo` / `LineTo` / `Close` 的多边形反向，用来挖出边框内孔。
+pub(crate) fn reverse_path(mut commands: Vec<PathCommand>) -> Vec<PathCommand> {
+    let _ = commands.pop();
+    let mut points = Vec::with_capacity(commands.len());
+    for command in commands {
+        match command {
+            PathCommand::MoveTo(x, y) | PathCommand::LineTo(x, y) => points.push((x, y)),
+            _ => {}
+        }
+    }
+    let Some(&(x, y)) = points.last() else {
+        return Vec::new();
+    };
+    let mut reversed = Vec::with_capacity(points.len() + 1);
+    reversed.push(PathCommand::MoveTo(x, y));
+    for &(x, y) in points.iter().rev().skip(1) {
+        reversed.push(PathCommand::LineTo(x, y));
+    }
+    reversed.push(PathCommand::Close);
+    reversed
+}
+
 fn squircle_path(x: f32, y: f32, width: f32, height: f32, radius: f32) -> Vec<PathCommand> {
     let extent = (radius.max(0.0) * squircle_extent_scale()).min(width.min(height) * 0.5);
     let mut commands = Vec::with_capacity(SQUIRCLE_SEGMENTS * 4 + 6);
@@ -3126,7 +3842,7 @@ fn push_region(
 
 fn shift_shape(shape: HitShape, (dx, dy): (f32, f32)) -> HitShape {
     match shape {
-        HitShape::Rect(rect) => HitShape::Rect(cloudime_render::HitRect::new(
+        HitShape::Rect(rect) => HitShape::Rect(cloud_ui_render::HitRect::new(
             rect.x + dx,
             rect.y + dy,
             rect.width,
@@ -3179,7 +3895,7 @@ fn clip_shape(shape: HitShape, clip: Option<Rect>) -> Option<HitShape> {
             let right = (rect.x + rect.width).min(clip.right());
             let bottom = (rect.y + rect.height).min(clip.bottom());
             (right > x && bottom > y)
-                .then(|| HitShape::Rect(cloudime_render::HitRect::new(x, y, right - x, bottom - y)))
+                .then(|| HitShape::Rect(cloud_ui_render::HitRect::new(x, y, right - x, bottom - y)))
         }
         HitShape::RoundRect {
             x,
@@ -3250,6 +3966,38 @@ mod tests {
         assert_eq!(text, "标题");
         assert!((*x - 16.0).abs() < 0.01);
         assert!((*y - 16.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn image_uses_natural_size_and_explicit_size() {
+        let mut view = View::new(200.0, 100.0);
+        view.set_dpi(96);
+        view.image(Arc::new(Pixmap::new(4, 2).expect("pixmap")));
+        let document = view.build(measure);
+        let image = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::StaticImage(image) => Some(image),
+                _ => None,
+            })
+            .expect("应产生 StaticImage");
+        assert_eq!((image.width, image.height), (4.0, 2.0));
+
+        let mut view = View::new(200.0, 100.0);
+        view.set_dpi(96);
+        let id = view.image(Arc::new(Pixmap::new(4, 2).expect("pixmap")));
+        view.set_width(id, 20.0).set_height(id, 10.0);
+        let document = view.build(measure);
+        let image = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::StaticImage(image) => Some(image),
+                _ => None,
+            })
+            .expect("应产生 StaticImage");
+        assert_eq!((image.width, image.height), (20.0, 10.0));
     }
 
     /// 文档里某段文字的左边界；用来验证布局位移。
@@ -3429,14 +4177,16 @@ mod tests {
         view.set_width(grid, 100.0);
 
         let document = view.build(measure);
-        let (next_x, next_y) = document
+        let next_x = text_x(&document, "next");
+        let next_y = document
             .elements
             .iter()
             .find_map(|element| match element {
                 Element::Text { x, y, text, .. } if text == "next" => Some((*x, *y)),
                 _ => None,
             })
-            .expect("应有 next 文字");
+            .map(|(_, y)| y)
+            .unwrap();
         assert!((next_x - 0.0).abs() < 0.01, "next.x={next_x}");
         assert!(next_y > 0.0, "next.y={next_y}");
     }
@@ -3585,7 +4335,7 @@ mod tests {
         });
 
         let document = view.build(measure);
-        let height = measure("a\nb", FontSlot::Candidate, 14.0).1;
+        let line_height = measure("国", FontSlot::Candidate, 14.0).1;
         let tail = document
             .elements
             .iter()
@@ -3594,11 +4344,13 @@ mod tests {
                 _ => None,
             })
             .expect("应有 tail 文字");
-        // 不自动换行时宽度不影响高度；按 measure 的整段高度算。
+        // 不自动换行时宽度不影响高度；两行文本按 measure 的整段高度算。
+        let height = measure("a\nb", FontSlot::Candidate, 14.0).1;
         assert!(
             (tail - height).abs() < 0.01,
             "tail.y={tail} expected={height}"
         );
+        assert!(line_height > 0.0);
     }
 
     #[test]
@@ -4167,19 +4919,19 @@ mod tests {
         assert_eq!(rects.len(), 4, "关闭：外框 + 背景；打开：外框 + 填充");
         let (x, y, width, height, radius, color) = rects[0];
         assert!((x - 0.0).abs() < 0.01 && (y - 0.0).abs() < 0.01);
-        assert!((width - 45.0).abs() < 0.01 && (height - 18.0).abs() < 0.01);
+        assert!((width - 38.0).abs() < 0.01 && (height - 18.0).abs() < 0.01);
         assert!((radius - 9.0).abs() < 0.01);
         assert_eq!(color, Color::rgb(1, 2, 3));
         let (x, y, width, height, radius, color) = rects[1];
         assert!((x - 1.0).abs() < 0.01 && (y - 1.0).abs() < 0.01);
-        assert!((width - 43.0).abs() < 0.01 && (height - 16.0).abs() < 0.01);
+        assert!((width - 36.0).abs() < 0.01 && (height - 16.0).abs() < 0.01);
         assert!((radius - 8.0).abs() < 0.01);
         assert_eq!(color, Color::rgb(4, 5, 6));
         assert!((rects[2].1 - 26.0).abs() < 0.01);
         assert_eq!(rects[2].5, Color::rgb(1, 2, 3));
         let (x, y, width, height, radius, color) = rects[3];
         assert!((x - 1.0).abs() < 0.01 && (y - 27.0).abs() < 0.01);
-        assert!((width - 43.0).abs() < 0.01 && (height - 16.0).abs() < 0.01);
+        assert!((width - 36.0).abs() < 0.01 && (height - 16.0).abs() < 0.01);
         assert!((radius - 8.0).abs() < 0.01);
         assert_eq!(color, Color::rgb(10, 11, 12));
 
@@ -4202,7 +4954,7 @@ mod tests {
         assert!((cy - 9.0).abs() < 0.01 && (radius - 6.0).abs() < 0.01);
         assert_eq!(color, Color::rgb(16, 17, 18));
         let (cx, cy, _, color) = circles[1];
-        assert!((cx - 36.0).abs() < 0.01, "打开时滑块在右：{cx}");
+        assert!((cx - 29.0).abs() < 0.01, "打开时滑块在右：{cx}");
         assert!((cy - 35.0).abs() < 0.01);
         assert_eq!(color, Color::rgb(13, 14, 15));
 
@@ -4216,7 +4968,7 @@ mod tests {
         else {
             panic!("开关命中区应是胶囊");
         };
-        assert!((*width - 45.0).abs() < 0.01);
+        assert!((*width - 38.0).abs() < 0.01);
         assert!((*height - 18.0).abs() < 0.01);
         assert!((*radius - 9.0).abs() < 0.01);
         assert_eq!(
@@ -4323,7 +5075,7 @@ mod tests {
         let done = view.build(measure);
         assert!(!done.animating, "240ms 后动画结束");
         let (cx, _, color) = circle(&done);
-        assert!((cx - 36.0).abs() < 0.01, "结束时滑块在右边：{cx}");
+        assert!((cx - 29.0).abs() < 0.01, "结束时滑块在右边：{cx}");
         assert_eq!(color, Color::rgb(13, 14, 15));
         assert_eq!(
             rect_colors(&done),
@@ -4338,7 +5090,7 @@ mod tests {
         let shrinking = view.build(measure);
         assert!(shrinking.animating, "true → false 已开始");
         let (cx, _, color) = circle(&shrinking);
-        assert!((cx - 36.0).abs() < 0.01);
+        assert!((cx - 29.0).abs() < 0.01);
         assert_eq!(color, Color::rgb(13, 14, 15));
         assert_eq!(
             rect_colors(&shrinking),
@@ -4502,11 +5254,11 @@ mod tests {
             .collect();
         let (x, y, width, height, radius) = rects[0];
         assert!((x - 0.0).abs() < 0.01 && (y - 0.0).abs() < 0.01);
-        assert!((width - 30.0).abs() < 0.01, "45 物理像素 = 30 点");
+        assert!((width - 38.0 / 1.5).abs() < 0.01, "38 物理像素 = 25.33 点");
         assert!((height - 12.0).abs() < 0.01, "18 物理像素 = 12 点");
         assert!((radius - 6.0).abs() < 0.01);
         let (_, _, inner_width, _, inner_radius) = rects[1];
-        assert!((inner_width - (30.0 - 2.0 / 1.5)).abs() < 0.01);
+        assert!((inner_width - (38.0 / 1.5 - 2.0 / 1.5)).abs() < 0.01);
         assert!((inner_radius - 8.0 / 1.5).abs() < 0.01);
 
         let thumb_radius = document
@@ -4525,7 +5277,7 @@ mod tests {
         let HitShape::RoundRect { width, height, .. } = &document.regions[0].shape else {
             panic!("开关命中区应是胶囊");
         };
-        assert!((*width - 30.0).abs() < 0.01);
+        assert!((*width - 38.0 / 1.5).abs() < 0.01);
         assert!((*height - 12.0).abs() < 0.01);
     }
 
@@ -4714,16 +5466,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(labels, ["标签"]);
-        let edits: Vec<(&str, &str)> = document
-            .elements
-            .iter()
-            .filter_map(|element| match element {
-                Element::TextEdit(edit) => Some((edit.text.as_str(), edit.region_name.as_str())),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(edits, [("编辑", "dropdown-edit/edit")]);
+        assert_eq!(labels, ["标签", "编辑"]);
 
         let lines: Vec<LineGeometry> = document
             .elements
@@ -4761,10 +5504,9 @@ mod tests {
 
         assert_eq!(document.regions.len(), 2);
         assert!(document.regions[0].pruned.is_empty(), "标签模式不裁剪");
-        assert_eq!(
-            document.regions[1].pruned.len(),
-            1,
-            "编辑模式裁掉 edit 区域"
+        assert!(
+            document.regions[1].pruned.is_empty(),
+            "没有编辑器状态时文字区不裁剪"
         );
         assert_eq!(
             document.regions[0].handlers,
@@ -5001,6 +5743,36 @@ mod tests {
     }
 
     #[test]
+    fn panel_border_draws_a_ring_after_the_background() {
+        let border = Color::rgb(0x11, 0x22, 0x33);
+        let mut view = View::new(200.0, 120.0);
+        view.panel(
+            PanelStyle {
+                border_width: 2.0,
+                border_color: border,
+                ..PanelStyle::default()
+            },
+            |_| {},
+        );
+        let document = view.build(measure);
+        assert!(matches!(document.elements[0], Element::Rect { .. }));
+        let Element::Path { commands, color } = &document.elements[1] else {
+            panic!("边框应画成 Path");
+        };
+        assert_eq!(*color, border);
+        assert!(!commands.is_empty());
+    }
+
+    #[test]
+    fn panel_without_border_draws_only_the_background() {
+        let mut view = View::new(200.0, 120.0);
+        view.panel(PanelStyle::default(), |_| {});
+        let document = view.build(measure);
+        assert_eq!(document.elements.len(), 1);
+        assert!(matches!(document.elements[0], Element::Rect { .. }));
+    }
+
+    #[test]
     fn list_box_emits_rows_and_row_regions() {
         let mut view = View::new(300.0, 200.0);
         let items = [
@@ -5012,9 +5784,8 @@ mod tests {
             &items,
             ListBoxStyle::with_height(120.0),
             ListBoxState {
-                selected: Some(1),
-                scroll: ScrollHandle::default(),
-                h_scroll: ScrollHandle::default(),
+                selected: vec![1],
+                ..ListBoxState::default()
             },
         );
         let document = view.build(measure);
@@ -5037,13 +5808,54 @@ mod tests {
     }
 
     #[test]
+    fn list_box_multiple_selection_marks_each_selected_row() {
+        let mut view = View::new(300.0, 200.0);
+        let items = [ListItem::new("a"), ListItem::new("b"), ListItem::new("c")];
+        view.list_box(
+            "list",
+            &items,
+            ListBoxStyle::with_height(120.0),
+            ListBoxState {
+                selected: vec![0, 2],
+                multiple: true,
+                ..ListBoxState::default()
+            },
+        );
+        let document = view.build(measure);
+        let Some(Element::ListBox(list)) = document
+            .elements
+            .iter()
+            .find(|element| matches!(element, Element::ListBox(_)))
+        else {
+            panic!("应生成列表盒元素");
+        };
+        assert_eq!(list.selected_index, -1, "复选不用单选下标");
+        assert!(list.checkbox.is_some(), "复选模式应显示左侧复选框");
+        assert!(list.rows[0].selected);
+        assert!(!list.rows[1].selected);
+        assert!(list.rows[2].selected);
+        assert!(
+            list.rows[0].selected_elements.is_empty(),
+            "复选不改变文字高亮"
+        );
+        assert!(
+            list.rows[0].selected_background.is_none(),
+            "复选不画选中底色"
+        );
+        assert!(list.rows[0].checkbox_progress >= 1.0);
+        assert!(list.rows[1].selected_elements.is_empty());
+        assert!(list.rows[1].selected_background.is_none());
+        assert!(list.rows[1].checkbox_progress <= 0.0);
+    }
+
+    #[test]
     fn text_list_filters_and_emits_row_regions() {
         let mut view = View::new(300.0, 200.0);
         let items: Vec<String> = ["张伟", "李娜", "张伟明"]
             .iter()
             .map(|text| (*text).to_owned())
             .collect();
-        let style = Theme::dark().text_list();
+        let style = Theme::default().text_list();
         view.text_list(
             "names",
             &items,
@@ -5083,7 +5895,7 @@ mod tests {
     fn text_list_fixed_height_keeps_a_scrollbar() {
         let mut view = View::new(300.0, 200.0);
         let items: Vec<String> = (0..10).map(|index| format!("第 {index} 项")).collect();
-        let mut style = Theme::dark().text_list();
+        let mut style = Theme::default().text_list();
         style.auto_height = false;
         style.height = Some(60.0);
         style.row_height = 20.0;
@@ -5124,7 +5936,7 @@ mod tests {
                 }
             })
             .collect();
-        let mut style = Theme::dark().text_list();
+        let mut style = Theme::default().text_list();
         style.auto_height = false;
         style.height = Some(60.0);
         style.row_height = 20.0;
@@ -5171,9 +5983,9 @@ mod tests {
         let items = vec![
             "很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长".to_owned(),
         ];
-        let style = cloudime_render::TextListStyle {
+        let style = cloud_ui_render::TextListStyle {
             allow_text_wrapping: false,
-            ..Theme::dark().text_list()
+            ..Theme::default().text_list()
         };
         view.text_list("long", &items, "", false, style, TextListState::default());
         let document = view.build(measure);
@@ -5187,7 +5999,7 @@ mod tests {
         assert!(list.h_scrollbar_visible(), "长文本 + 不截断要出水平条");
         assert!(!list.scrollbar_visible(), "自动高度已经给水平条留了位置");
         assert!(
-            (list.height - (style.auto_height(1) + 12.0)).abs() < 0.01,
+            (list.height - (style.auto_height(1) + 8.0)).abs() < 0.01,
             "{}",
             list.height
         );
@@ -5234,9 +6046,10 @@ mod tests {
             &items,
             ListBoxStyle::with_height(120.0),
             ListBoxState {
-                selected: None,
+                selected: Vec::new(),
                 scroll: ScrollHandle::default(),
                 h_scroll: ScrollHandle::default(),
+                ..ListBoxState::default()
             },
         );
         view.pointer(10.0, 60.0);
@@ -5261,9 +6074,10 @@ mod tests {
             &items,
             ListBoxStyle::with_height(120.0),
             ListBoxState {
-                selected: None,
+                selected: Vec::new(),
                 scroll: ScrollHandle::default(),
                 h_scroll: ScrollHandle::default(),
+                ..ListBoxState::default()
             },
         );
         view.pointer(10.0, 200.0);
@@ -5279,24 +6093,8 @@ mod tests {
     }
 
     #[test]
-    fn text_edit_carries_name_and_text() {
-        let mut view = View::new(300.0, 100.0);
-        view.text_edit("input", "hi", TextEditStyle::default());
-        let document = view.build(measure);
-        let Some(Element::TextEdit(edit)) = document
-            .elements
-            .iter()
-            .find(|element| matches!(element, Element::TextEdit(_)))
-        else {
-            panic!("应生成文本编辑元素");
-        };
-        assert_eq!(edit.region_name, "input");
-        assert_eq!(edit.text, "hi");
-    }
-
-    #[test]
     fn theme_styles_share_colors() {
-        let theme = Theme::light();
+        let theme = Theme::default();
         assert_eq!(theme.text_edit().fill, Some(theme.surface));
         assert_eq!(theme.button().background, theme.accent);
         assert_eq!(theme.list_box(100.0).selection, theme.accent);
@@ -5350,7 +6148,7 @@ mod tests {
         assert!(target.contains(target.track.0, target.track.1));
         let metrics = view.scrollable_page_metrics("log").expect("应记录滚动范围");
         assert_eq!(metrics.viewport_height, 42.0);
-        assert_eq!(metrics.rect, Rect::new(4.0, 4.0, 186.0, 42.0));
+        assert_eq!(metrics.rect, Rect::new(4.0, 4.0, 184.0, 42.0));
         assert!(metrics.content_height > metrics.viewport_height);
         assert!(metrics.max_scroll() > 0.0);
         assert!(
@@ -5428,9 +6226,9 @@ mod tests {
             &items,
             ListBoxStyle::with_height(110.0),
             ListBoxState {
-                selected: None,
+                selected: Vec::new(),
                 scroll: ScrollHandle::new(40.0),
-                h_scroll: ScrollHandle::default(),
+                ..ListBoxState::default()
             },
         );
         let document = view.build(measure);
@@ -5458,9 +6256,37 @@ mod tests {
     }
 
     #[test]
+    fn a_row_with_flex_spacer_keeps_its_height() {
+        let mut view = View::new(400.0, 400.0);
+        view.column(StackStyle::gap(10.0), |ui| {
+            ui.row(StackStyle::gap(4.0), |row| {
+                row.label("a", LabelStyle::default());
+                row.flex_spacer();
+                row.label("b", LabelStyle::default());
+            });
+            ui.label("after", LabelStyle::default());
+        });
+        let document = view.build(measure);
+        let after = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::Text { text, y, .. } if text == "after" => Some(*y),
+                _ => None,
+            })
+            .expect("after");
+        assert!(after < 80.0, "after y={after}");
+    }
+
+    #[test]
     fn title_bar_buttons_are_regions() {
         let mut view = View::new(410.0, 100.0);
-        view.title_bar("t", TitleBarStyle::default(), false);
+        view.title_bar(
+            "t",
+            TitleBarStyle::default(),
+            false,
+            TitleBarButtons::default(),
+        );
         let document = view.build(measure);
         let names: Vec<&str> = document
             .regions
@@ -5477,9 +6303,49 @@ mod tests {
     }
 
     #[test]
+    fn title_bar_buttons_can_be_hidden() {
+        let mut view = View::new(410.0, 100.0);
+        view.title_bar(
+            "t",
+            TitleBarStyle::default(),
+            false,
+            TitleBarButtons {
+                show_minimize: false,
+                show_maximize: false,
+                show_close: false,
+            },
+        );
+        assert!(view.build(measure).regions.is_empty());
+
+        let mut view = View::new(410.0, 100.0);
+        view.title_bar(
+            "t",
+            TitleBarStyle::default(),
+            false,
+            TitleBarButtons {
+                show_minimize: false,
+                show_maximize: false,
+                show_close: true,
+            },
+        );
+        let document = view.build(measure);
+        let names: Vec<&str> = document
+            .regions
+            .iter()
+            .map(|region| region.name.as_str())
+            .collect();
+        assert_eq!(names, [CLOSE_ACTION]);
+    }
+
+    #[test]
     fn title_bar_uses_pixel_glyphs_and_svg_close() {
         let mut view = View::new(410.0, 100.0);
-        view.title_bar("t", TitleBarStyle::default(), false);
+        view.title_bar(
+            "t",
+            TitleBarStyle::default(),
+            false,
+            TitleBarButtons::default(),
+        );
         let document = view.build(measure);
         let mut glyphs = Vec::new();
         let mut svgs = Vec::new();
@@ -5502,7 +6368,12 @@ mod tests {
         assert!(tint.is_none());
 
         let mut view = View::new(410.0, 100.0);
-        view.title_bar("t", TitleBarStyle::default(), true);
+        view.title_bar(
+            "t",
+            TitleBarStyle::default(),
+            true,
+            TitleBarButtons::default(),
+        );
         let document = view.build(measure);
         let glyphs: Vec<WindowGlyph> = document
             .elements
@@ -5522,7 +6393,7 @@ mod tests {
             ..TitleBarStyle::default()
         };
         let mut view = View::new(410.0, 100.0);
-        view.title_bar("t", style, false);
+        view.title_bar("t", style, false, TitleBarButtons::default());
         let document = view.build(measure);
         let icons: Vec<(&str, Option<Color>)> = document
             .elements
@@ -5547,7 +6418,7 @@ mod tests {
     fn title_bar_icon_color_follows_theme() {
         let icon_color = |style: TitleBarStyle| {
             let mut view = View::new(410.0, 100.0);
-            view.title_bar("t", style, false);
+            view.title_bar("t", style, false, TitleBarButtons::default());
             let document = view.build(measure);
             document
                 .elements
@@ -5558,9 +6429,194 @@ mod tests {
                 })
                 .unwrap()
         };
-        assert_ne!(
-            icon_color(Theme::light().title_bar()),
-            icon_color(Theme::dark().title_bar())
+        let style = Theme::default().title_bar();
+        assert_eq!(icon_color(style), style.icon.icon);
+    }
+
+    #[test]
+    fn title_bar_hover_colors_are_per_button() {
+        let style = TitleBarStyle {
+            minimize_hover_background: Color::rgb(1, 2, 3),
+            minimize_hover_icon: Color::rgb(4, 5, 6),
+            maximize_hover_background: Color::rgb(7, 8, 9),
+            maximize_hover_icon: Color::rgb(10, 11, 12),
+            close_hover_background: Color::rgb(13, 14, 15),
+            close_hover_icon: Color::rgb(16, 17, 18),
+            ..TitleBarStyle::default()
+        };
+        let build = |pointer: Option<(f32, f32)>| {
+            let mut view = View::new(410.0, 100.0);
+            view.title_bar("t", style, false, TitleBarButtons::default());
+            if let Some((x, y)) = pointer {
+                view.pointer(x, y);
+            }
+            view.build(measure)
+        };
+        let regions = build(None).regions;
+        let center = |name: &str| {
+            let region = regions.iter().find(|region| region.name == name).unwrap();
+            match region.shape {
+                HitShape::RoundRect {
+                    x,
+                    y,
+                    width,
+                    height,
+                    ..
+                } => (x + width * 0.5, y + height * 0.5),
+                _ => panic!("标题栏按钮应是圆角矩形"),
+            }
+        };
+
+        let document = build(Some(center(MINIMIZE_ACTION)));
+        assert!(document.elements.iter().any(|element| matches!(
+            element,
+            Element::Rect { color, .. } if *color == style.minimize_hover_background
+        )));
+        assert!(document.elements.iter().any(|element| matches!(
+            element,
+            Element::WindowIcon {
+                color,
+                glyph: WindowGlyph::Minimize,
+                ..
+            } if *color == style.minimize_hover_icon
+        )));
+
+        let document = build(Some(center(MAXIMIZE_ACTION)));
+        assert!(document.elements.iter().any(|element| matches!(
+            element,
+            Element::Rect { color, .. } if *color == style.maximize_hover_background
+        )));
+        assert!(document.elements.iter().any(|element| matches!(
+            element,
+            Element::WindowIcon {
+                color,
+                glyph: WindowGlyph::Maximize,
+                ..
+            } if *color == style.maximize_hover_icon
+        )));
+
+        let document = build(Some(center(CLOSE_ACTION)));
+        assert!(document.elements.iter().any(|element| matches!(
+            element,
+            Element::Rect { color, .. } if *color == style.close_hover_background
+        )));
+        // 关闭按钮用 SVG，悬停色写进根节点的 `color`。
+        assert!(document.elements.iter().any(|element| matches!(
+            element,
+            Element::Svg { source, .. } if source.contains("#101112")
+        )));
+    }
+
+    #[test]
+    fn hit_surface_regions_come_after_page_controls() {
+        let mut view = View::new(200.0, 200.0);
+        view.button("under", "下", ButtonStyle::default());
+        let overlay = view.overlay_layer(|ui| {
+            let surface = ui.hit_surface("surface");
+            ui.set_position_absolute(surface, 10.0, 20.0);
+            ui.set_width(surface, 80.0);
+            ui.set_height(surface, 30.0);
+        });
+        let _ = overlay;
+        let document = view.build(measure);
+
+        let names: Vec<&str> = document
+            .regions
+            .iter()
+            .map(|region| region.name.as_str())
+            .collect();
+        let under = names
+            .iter()
+            .position(|name| *name == "under")
+            .expect("普通按钮");
+        let surface = names
+            .iter()
+            .position(|name| *name == "surface")
+            .expect("面板表面");
+        assert!(surface > under, "表面必须后登记才能盖住下层");
+
+        let region = &document.regions[surface];
+        let HitShape::Rect(rect) = region.shape else {
+            panic!("表面应是矩形");
+        };
+        assert_eq!(
+            (rect.x, rect.y, rect.width, rect.height),
+            (10.0, 20.0, 80.0, 30.0)
+        );
+    }
+
+    #[test]
+    fn collapsed_active_panel_is_a_capsule() {
+        let mut view = View::new(300.0, 200.0);
+        view.active_panel(
+            "p",
+            ActivePanelStyle::from_theme(&Theme::default(), "标题"),
+            Rect::new(20.0, 30.0, 200.0, 100.0),
+            true,
+            ScrollablePageState::default(),
+            1.0,
+            |_| {},
+        );
+        let document = view.build(measure);
+        let panel = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::SelfDrawingPanel(panel)
+                    if (panel.x, panel.y, panel.width, panel.height)
+                        == (20.0, 30.0, COLLAPSED_WIDTH, COLLAPSED_HEIGHT) =>
+                {
+                    Some(panel)
+                }
+                _ => None,
+            })
+            .expect("胶囊");
+        assert_eq!(panel.x, 20.0);
+        assert_eq!(panel.y, 30.0);
+        assert_eq!(panel.width, COLLAPSED_WIDTH);
+        assert_eq!(panel.height, COLLAPSED_HEIGHT);
+        assert!(
+            document
+                .regions
+                .iter()
+                .any(|region| region.name == "p/__surface")
+        );
+    }
+
+    #[test]
+    fn expanded_active_panel_draws_a_full_border() {
+        let mut view = View::new(300.0, 200.0);
+        view.active_panel(
+            "p",
+            ActivePanelStyle::from_theme(&Theme::default(), "面板"),
+            Rect::new(20.0, 30.0, 200.0, 100.0),
+            false,
+            ScrollablePageState::default(),
+            1.0,
+            |ui| {
+                ui.label("内容", LabelStyle::default());
+            },
+        );
+        let document = view.build(measure);
+        let border = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::SelfDrawingPanel(panel)
+                    if (panel.x, panel.y, panel.width, panel.height)
+                        == (20.0, 30.0, 200.0, 100.0) =>
+                {
+                    Some(panel)
+                }
+                _ => None,
+            })
+            .expect("展开面板应有整圈边框");
+        assert!(
+            border
+                .children
+                .iter()
+                .any(|element| matches!(element, Element::Path { .. })),
+            "边框应是一条圆角环"
         );
     }
 }

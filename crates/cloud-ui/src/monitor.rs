@@ -2,8 +2,8 @@
 
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITOR_FROM_FLAGS,
-    MONITORINFO, MonitorFromPoint, MonitorFromRect, MonitorFromWindow,
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY,
+    MONITOR_FROM_FLAGS, MONITORINFO, MonitorFromPoint, MonitorFromRect, MonitorFromWindow,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 
@@ -33,6 +33,20 @@ pub fn work_area_near_rect(rect: RECT) -> RECT {
 /// 主显示器的工作区。
 pub fn primary_work_area() -> RECT {
     work_area(POINT::default(), MONITOR_DEFAULTTOPRIMARY)
+}
+
+/// `position` 是否落在某台显示器上（窗口左上角可见）；位置记忆恢复时用。
+pub fn position_on_monitor(position: (i32, i32)) -> bool {
+    let monitor = unsafe {
+        MonitorFromPoint(
+            POINT {
+                x: position.0,
+                y: position.1,
+            },
+            MONITOR_DEFAULTTONULL,
+        )
+    };
+    !monitor.is_invalid()
 }
 
 /// 窗口所在显示器的工作区（最大化用）。

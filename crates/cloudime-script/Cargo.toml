@@ -12,7 +12,7 @@ workspace = true
 [dependencies]
 cloud-ui-core.workspace = true
 cloudime-mcp-client.workspace = true
-cloudime-render.workspace = true
+cloud-ui-render.workspace = true
 jiff.workspace = true
 mlua.workspace = true
 reqwest = { workspace = true, features = ["native-tls", "system-proxy"] }

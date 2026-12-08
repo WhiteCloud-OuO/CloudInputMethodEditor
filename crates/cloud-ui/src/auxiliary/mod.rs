@@ -10,7 +10,7 @@
 //!   就是 [`Bridge`]：所有权在宿主手里，每次驱动资产时把 `&dyn Bridge` 借给它用一下。
 //! - **生命周期始终绑定**到宿主：宿主创建**之后**才有它，宿主销毁**之前**先放掉它
 //!   （所以宿主 `Drop` 的第一件事是 [`Assets::retire`]，之后才 `DestroyWindow` 自己那块窗）；
-//! - 内容也由宿主转达（Server 送来的东西经宿主落到资产上，[`Asset::set_key_map`]）。
+//! - 内容也由宿主转达（宿主要换资产的内容 / 版面，都经 [`Asset`] 的接口落到资产上）。
 //! - **焦点**（[`Focus`]）属于**一组**（所有者 + 它名下的资产），一组里**任何时刻恰好一个**持有者：
 //!   缺省在所有者身上（独立窗口创建并显示后总是具备焦点）；所有者可以把它**指定**给某件声明了
 //!   [`Asset::able_to_get_focus`] 的资产（[`DesignatedAssetToGetFocus`]）—— 那之后由那件资产
@@ -21,11 +21,11 @@
 //!   **聚焦**（focusing）—— 资产收 [`Asset::focusing`] / [`Asset::unfocusing`]，所有者收
 //!   [`DesignatedAssetToGetFocus::focusing`] / [`DesignatedAssetToGetFocus::unfocusing`]。
 //!
-//! 眼下使用这套机制的是候选窗口的「键位映射参考」与脚本辅助窗口 —— 前者**没**声明
-//! `able_to_get_focus`，所以眼下整组一直由候选窗口持有焦点。
+//! 眼下使用这套机制的是挂在独立窗口上的普通辅助窗口与内置对话框 —— 前者缺省**没**声明
+//! `able_to_get_focus`，所以整组一直由所有者持有焦点。
 //!
 //! ⚠️ 「**资产克隆**」与「**资产窃取**」（别的独立窗口来克隆本窗口的资产、克隆完把原件销毁）也写在
-//! `docs/design/windows.md` §5 —— **本输入法暂时用不上**，先把规则定下来（将来要加的是一个
+//! `docs/design/windows.md` §5 —— **暂时用不上**，先把规则定下来（将来要加的是一个
 //! 「可克隆」trait，比如 `Clonable: Asset`）。
 
 use std::cell::{Cell, RefCell};
@@ -33,7 +33,6 @@ use std::cell::{Cell, RefCell};
 use windows::Win32::Foundation::RECT;
 
 use cloud_ui_types::LayoutMode;
-use cloudime_platform::input_schemes::KeyMapLayout;
 
 /// 宿主独立窗口喂给资产的那点信息：宿主的**内容区**屏幕矩形、排布方向、是不是展开着（Tab）。
 #[derive(Debug, Clone, Copy, Default)]
@@ -170,12 +169,6 @@ pub trait Asset {
     /// 收起（宿主收起、或销毁之前）。
     fn hide(&self);
 
-    /// 换「文字 / 版面类资产」的内容（键位映射参考的键盘版面）。
-    fn set_key_map(&self, _layout: KeyMapLayout) {}
-
-    /// u 模式符号窗口：四排固定大小的符号格子。
-    fn set_symbol_key_map(&self, _layout: KeyMapLayout) {}
-
     /// **模态**（modal）：把这件辅助窗口设为 / 取消模态（`set_modal(true/false)`）。
     ///
     /// 模态只属于辅助窗口：设为模态后，它的**所有者**暂时不再接受鼠标 / 键盘（事件响应被屏蔽），
@@ -185,7 +178,7 @@ pub trait Asset {
     /// 它先确认没有别的模态资产，再调到这里。
     fn set_modal(&self, _modal: bool) {}
 
-    /// 把模态窗口提到最前（所有者可能又显示 / 抬起了别的窗口，比如脚本的 RichEdit 宿主）。
+    /// 把模态窗口提到最前（所有者可能又显示 / 抬起了别的窗口）。
     fn raise(&self) {}
 
     /// 这件资产**允许被别的独立窗口克隆**时返回自己（实现 [`Clonable`] 的资产覆盖它）。
@@ -223,8 +216,8 @@ pub trait Clonable: Asset {
 /// 一个独立窗口名下的全部资产 + 这一组的**焦点**。
 ///
 /// **所有权**：资产由宿主创建、存这里，**不移交也不借出去** —— 这个类型只有「收进来」（[`Self::add`]）
-/// 与「放掉」（[`Self::retire`]），没有「取出来」的口子；宿主跟资产之间只有 [`Self::sync`] /
-/// [`Self::set_key_map`] 这条**桥接**路（[`Self::sync`] 把自己作为 [`Bridge`] 借给它们用一下）。
+/// 与「放掉」（[`Self::retire`]），没有「取出来」的口子；宿主跟资产之间只有 [`Self::sync`]
+/// 这条**桥接**路（[`Self::sync`] 把自己作为 [`Bridge`] 借给它们用一下）。
 ///
 /// **顺序**：宿主先建好自己那块窗，再 [`Self::add`]；销毁时 `Drop` 的第一件事是
 /// [`Self::retire`]（在 `DestroyWindow` 自己之前）—— 资产的寿命就落在这段区间里。
@@ -547,20 +540,6 @@ impl Assets {
         self.return_focus_to_owner();
         for asset in &self.items {
             asset.hide();
-        }
-    }
-
-    /// 换全部资产的版面内容。
-    pub fn set_key_map(&self, layout: KeyMapLayout) {
-        for asset in &self.items {
-            asset.set_key_map(layout.clone());
-        }
-    }
-
-    /// u 模式符号窗口：四排固定大小的符号格子。
-    pub fn set_symbol_key_map(&self, layout: KeyMapLayout) {
-        for asset in &self.items {
-            asset.set_symbol_key_map(layout.clone());
         }
     }
 

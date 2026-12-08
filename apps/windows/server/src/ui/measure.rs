@@ -9,11 +9,11 @@
 //! - **不参与缩放**：返回的是**点**（100% 缩放下 1 点 = 1 像素）。窗口渲染时会整体乘 DPI × 缩放，
 //!   所以量出来的这个数直接喂 `cloudime.candidate.set_min_width` 就装得下。
 
-use cloudime_render::{FontLibrary, FontSpec, Renderer, Theme, UiFont, system_fonts};
+use cloud_ui_render::{FontLibrary, FontSpec, Renderer, Theme, UiFont, system_fonts};
 use cloudime_script::MeasureFont;
 
 use crate::dispatch::RenderSettings;
-use cloud_ui::painter::LOCALE;
+use cloudime_ui::painter::LOCALE;
 
 /// 量尺：一个自己的渲染器 + 建它时用的字体设置。
 pub(crate) struct Measurer {

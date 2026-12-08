@@ -4,11 +4,11 @@
 //! 与真实窗口同源：同一个 `cloudime-render`、同一套 `Theme`（字体来自「候选」页的配置、颜色来自草稿），
 //! 所以预览里看到的和候选窗 / 悬浮工具栏 / 状态切换提示上看到的是同一份渲染结果。
 
-use cloudime_platform::{CandidateConfig, ThemeColor, ThemeFile};
-use cloudime_render::{
+use cloud_ui_render::{
     Auxiliary, Color, FontLibrary, Frame, Layout, Preedit, Renderer, Row, Shadow, StatusCell,
     Theme, TipSegment, Tone, UiFont, system_fonts,
 };
+use cloudime_platform::{CandidateConfig, ThemeColor, ThemeFile};
 use windows_reactor::*;
 
 use crate::panel::controls::note;
@@ -101,7 +101,7 @@ pub(super) fn view(file: &ThemeFile, config: &CandidateConfig) -> View {
 }
 
 /// 位图 → `Image`：编码成 PNG 交给 `EncodedImage`，`Stretch::None` 按原始像素 1:1 贴出来。
-fn image(pixmap: &cloudime_render::Pixmap) -> View {
+fn image(pixmap: &cloud_ui_render::Pixmap) -> View {
     match pixmap.encode_png() {
         Ok(png) => Image::new()
             .source_data(EncodedImage::new(png))

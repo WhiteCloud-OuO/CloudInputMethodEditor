@@ -1,26 +1,26 @@
 //! 文本输入对话框：同步、模态、返回字符串。
 //!
 //! 布局与消息对话框同一套三段式：标题栏 / 内容区（说明文本 + 编辑框）/ 按钮组（确定 / 取消）。
-//! 编辑框由 [`TextHostWindow`] 承载：对话框模板只画背景 / 边框，真正的 RichEdit 宿主盖在
-//! `TextEdit::edit_rect` / `TextBox::edit_rect` 上。
+//! 编辑框是自绘控件：`text_editor::TextEditor` 负责键鼠 / IME / 光标闪烁 / 重绘。
 //!
 //! 对话框是类：`new` 建实例，字体 / 颜色等属性在 `show` 之前改。
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
-use windows::Win32::Foundation::{COLORREF, RECT};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 
-use cloudime_render::{Color, Document, Element};
+use cloud_ui_render::{Document, Element};
+use cloud_ui_text::Editor;
 
 use super::blocking::{self, BlockingPanel};
 use super::layout;
 use super::style::DialogStyle;
+use super::text_editor::{self, TextEditor};
 use crate::current;
 use crate::painter::Painter;
-use crate::text_edit::TextHostWindow;
-use crate::view::{TextEditStyle, Theme};
+use crate::view::text_edit::TextGeometry;
+use crate::view::{PainterShaper, TextEditStyle, Theme};
 
 /// 多行编辑框高度（点）。
 const MULTILINE_HEIGHT: f32 = 110.0;
@@ -42,6 +42,12 @@ pub struct TextInputDialog {
     /// 打开时编辑框里的文本；取消时也返回它。
     pub default_text: String,
 
+    /// 编辑框字族；`None` = 跟随主题。
+    pub font_family: Option<String>,
+
+    /// 是否启用连字。
+    pub ligature: bool,
+
     /// 字体 / 颜色等可见属性。
     pub style: DialogStyle,
 }
@@ -59,6 +65,8 @@ impl TextInputDialog {
             text: text.into(),
             allow_multiline,
             default_text: default_text.into(),
+            font_family: None,
+            ligature: false,
             style: DialogStyle::default(),
         }
     }
@@ -73,12 +81,18 @@ impl TextInputDialog {
             text,
             allow_multiline,
             default_text,
+            font_family,
+            ligature,
             style,
         } = self;
         let Some(current) = current::get() else {
             blocking::abort_with("TextInputDialog: 没有当前独立窗口（必须在 UI 回调里调用）");
         };
         let theme = style.theme(&blocking::theme());
+        let scale = unsafe { GetDpiForWindow(current.hwnd) }.max(96) as f32 / 96.0;
+        let shown = shown_text(&default_text, allow_multiline);
+        let editor = Rc::new(RefCell::new(Editor::new(shown.as_str())));
+        let geometry = Rc::new(TextGeometry::default());
         let content = {
             let mut painter = current.painter.borrow_mut();
             let Some(painter) = painter.as_mut() else {
@@ -91,7 +105,12 @@ impl TextInputDialog {
                 &title,
                 &text,
                 allow_multiline,
-                &default_text,
+                &editor,
+                &geometry,
+                &font_family,
+                ligature,
+                true,
+                scale,
             )
         };
         let panel = match BlockingPanel::open(&current, content.document, button_index) {
@@ -101,47 +120,72 @@ impl TextInputDialog {
                 return default_text;
             }
         };
-        let host = if panel.is_visible() {
-            input_host(
-                panel.template(),
-                current.top_most,
-                &content.style,
-                content.family.as_deref(),
-                content.input,
-                allow_multiline,
-                shown_text(&default_text, allow_multiline),
-            )
-        } else {
-            None
-        };
-        if let Some(host) = &host {
-            // 对话框自己的编辑框也是独立窗口：拖动 dialog 时一起走。
-            panel.template().follow_edit_host(host.clone());
+        if !panel.is_visible() {
+            return default_text;
         }
-        let value = panel.pump();
-
+        let rebuild = {
+            let painter = Rc::clone(&current.painter);
+            let style = style.clone();
+            let title = title.clone();
+            let text = text.clone();
+            let font_family = font_family.clone();
+            let geometry = Rc::clone(&geometry);
+            move |editor: &Rc<RefCell<Editor>>, _focused: bool, caret: bool| -> Document {
+                let mut painter = painter.borrow_mut();
+                let Some(painter) = painter.as_mut() else {
+                    return empty_document();
+                };
+                build_layout(
+                    painter,
+                    &theme,
+                    &style,
+                    &title,
+                    &text,
+                    allow_multiline,
+                    editor,
+                    &geometry,
+                    &font_family,
+                    ligature,
+                    caret,
+                    scale,
+                )
+                .document
+            }
+        };
+        let input = TextEditor::new(
+            Rc::clone(panel.template()),
+            current.hwnd,
+            content.input,
+            content.style.clone(),
+            allow_multiline,
+            &shown,
+            Rc::clone(&geometry),
+            Box::new(rebuild),
+        );
+        let filter = Rc::clone(&input);
+        panel.set_filter(Box::new(move |message| filter.borrow_mut().handle(message)));
+        let value = panel.pump_value();
         let output = if value == 0 {
-            host.as_ref()
-                .map(|host| normalize_text(&host.text_string()))
-                .unwrap_or_else(|| default_text.clone())
+            normalize_text(&input.borrow().text())
         } else {
             default_text
         };
-
-        // `host` 后声明、先析构：先收起编辑框，再让 `panel` 恢复所有者。
-        drop(host);
+        // 先收编辑器（清 TSF 焦点 / 解除阻塞），再让面板恢复所有者焦点；
+        // 否则面板刚把焦点还给主窗口，编辑器析构又会把 TSF 文档焦点清掉。
+        panel.clear_filter();
+        drop(input);
         output
     }
 }
 
 struct Content {
     document: Document,
-    /// 编辑框宿主在内容区里的矩形（点）。
+    /// 输入区在对话框文档里的矩形（点）。
     input: (f32, f32, f32, f32),
     style: TextEditStyle,
-    family: Option<String>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_layout(
     painter: &mut Painter,
     theme: &Theme,
@@ -149,7 +193,12 @@ fn build_layout(
     title: &str,
     text: &str,
     allow_multiline: bool,
-    default_text: &str,
+    editor: &Rc<RefCell<Editor>>,
+    geometry: &Rc<TextGeometry>,
+    font_family: &Option<String>,
+    ligature: bool,
+    caret_visible: bool,
+    scale: f32,
 ) -> Content {
     let font = dialog_style.font;
     let text_size = dialog_style.text_size();
@@ -164,7 +213,15 @@ fn build_layout(
     };
     style.font = font;
     style.size = text_size;
-    let family = painter.text_font(font).0;
+    style.family = font_family.clone();
+    style.ligature = ligature;
+    if !allow_multiline {
+        // 单行高度跟随所选字体：字体行高 + 上下各一份「边框 + 圆角」间隙。
+        let line_height = painter
+            .measure_text_family("国", font, text_size, font_family.as_deref(), ligature)
+            .1;
+        style.height = line_height + (style.border_width.max(0.0) + style.radius.max(0.0)) * 2.0;
+    }
     let content_top = title_bar.height + layout::PADDING;
     let (body, desc_height) = layout::body(
         painter,
@@ -198,24 +255,26 @@ fn build_layout(
         layout::WIDTH - layout::PADDING * 2.0,
         style.height,
     );
-    let text = shown_text(default_text, allow_multiline);
-    if allow_multiline {
-        crate::view::text_edit::build_box(
+    {
+        let mut shaper = PainterShaper { painter };
+        text_editor::push_elements(
             &mut elements,
             input_rect,
-            "text_input.value",
-            &text,
+            editor,
+            geometry,
             &style,
+            allow_multiline,
+            caret_visible,
+            scale,
+            &mut shaper,
         );
-    } else {
-        crate::view::text_edit::build(&mut elements, input_rect, "text_input.value", &text, &style);
     }
-    let edit = match elements.last() {
-        Some(Element::TextEdit(edit)) => edit.edit_rect(),
-        Some(Element::TextBox(edit)) => edit.edit_rect(),
-        _ => (0.0, 0.0, input_rect.width, input_rect.height),
-    };
-    let input = (input_rect.x + edit.0, input_rect.y + edit.1, edit.2, edit.3);
+    let input = (
+        input_rect.x,
+        input_rect.y,
+        input_rect.width,
+        input_rect.height,
+    );
 
     let labels = ["确定", "取消"];
     let widths: Vec<f32> = labels
@@ -259,73 +318,20 @@ fn build_layout(
         },
         input,
         style,
-        family,
     }
 }
 
-fn input_host(
-    template: &crate::auxiliary_window_template::AuxiliaryWindowTemplate,
-    top_most: bool,
-    style: &TextEditStyle,
-    family: Option<&str>,
-    input: (f32, f32, f32, f32),
-    multiline: bool,
-    text: String,
-) -> Option<Rc<TextHostWindow>> {
-    let mut window = RECT::default();
-    unsafe {
-        let _ = GetWindowRect(template.hwnd(), &mut window);
+fn empty_document() -> Document {
+    Document {
+        width: layout::WIDTH,
+        height: layout::BUTTON_HEIGHT,
+        regions: Vec::new(),
+        control_names: Vec::new(),
+        instances: Default::default(),
+        scroll_targets: Vec::new(),
+        animating: false,
+        elements: Vec::new(),
     }
-    let margin = template.margin();
-    let dpi = unsafe { GetDpiForWindow(template.hwnd()) }.max(96);
-    let scale = dpi as f32 / 96.0;
-    let x = window.left + margin + (input.0 * scale).round() as i32;
-    let y = window.top + margin + (input.1 * scale).round() as i32;
-    let width = (input.2 * scale).round().max(1.0) as i32;
-    let height = (input.3 * scale).round().max(1.0) as i32;
-    let text_color = style.text_color.unwrap_or(Color::rgb(236, 236, 242));
-    let host = TextHostWindow::create(
-        template.hwnd(),
-        &text,
-        family,
-        style.size,
-        colorref(style.fill.unwrap_or(Color::rgb(24, 24, 30))),
-        colorref(text_color),
-        colorref(
-            style
-                .selection_background
-                .unwrap_or(Color::rgb(0, 120, 212)),
-        ),
-        colorref(style.selection_color.unwrap_or(Color::rgb(255, 255, 255))),
-        colorref(style.caret_color.unwrap_or(text_color)),
-        0,
-        false,
-        true,
-        false,
-        false,
-        multiline,
-        false,
-        multiline,
-        0,
-        top_most,
-        dpi,
-    )
-    .inspect_err(|error: &windows::core::Error| {
-        tracing::warn!(%error, "TextInputDialog: 创建编辑框宿主失败");
-    })
-    .ok()?;
-    if !host.set_bounds(x, y, width, height, true) {
-        tracing::debug!("TextInputDialog: 编辑框宿主位置没变");
-    }
-    host.show(true);
-    if multiline {
-        host.ensure_layout();
-    }
-    // 打开即全选缺省文本：直接输入就是替换，点确定则原样返回。
-    host.select_all(true);
-    // 把插入符放进编辑框，省得用户先点一下。
-    host.focus();
-    Some(host)
 }
 
 fn button_index(region: &str) -> Option<u8> {
@@ -334,10 +340,6 @@ fn button_index(region: &str) -> Option<u8> {
         "text_input.cancel" => Some(1),
         _ => None,
     }
-}
-
-fn colorref(color: Color) -> COLORREF {
-    COLORREF(u32::from(color.r) | (u32::from(color.g) << 8) | (u32::from(color.b) << 16))
 }
 
 /// 编辑框里显示的初始文本：单行模式把真实换行转成字面量 `\n`。

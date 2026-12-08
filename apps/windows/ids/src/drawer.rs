@@ -2,11 +2,11 @@
 
 use std::collections::HashMap;
 
-use cloud_ui::{Rect, TextEditStyle, Theme};
-use cloudime_ids::{Component, ComponentRole, IdsDatabase, IdsNode, parse};
-use cloudime_render::{
+use cloud_ui_render::{
     Element, FontSlot, HitShape, Region, ScrollAxis, ScrollHandle, ScrollTarget, SelfDrawingPanel,
 };
+use cloudime_ids::{Component, ComponentRole, IdsDatabase, IdsNode, parse};
+use cloudime_ui::{Rect, TextEditStyle, Theme};
 
 use crate::config::Config;
 use crate::glyph::GlyphProbe;
@@ -471,6 +471,7 @@ impl Drawer {
             width: grid.width,
             height: grid.height,
             clip: true,
+            opacity: 255,
             draw: tiles,
             children: Vec::new(),
             regions: Vec::new(),
@@ -739,6 +740,8 @@ fn paint_glyph(
             text: character.to_string(),
             size,
             slot: font,
+            family: None,
+            ligatures: false,
             color: theme.text,
             italic: false,
         });
@@ -755,6 +758,8 @@ fn paint_glyph(
         text,
         size,
         slot: font,
+        family: None,
+        ligatures: false,
         color: theme.muted,
         italic: false,
     });

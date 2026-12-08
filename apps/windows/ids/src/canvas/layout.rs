@@ -3,8 +3,8 @@
 //! 切分只为「看得懂、点得到」，不追求与字形完全一致：包围结构把子槽往内缩，
 //! 重叠按左右分栏显示（设计文档 7.2）。
 
-use cloud_ui::Rect;
 use cloudime_ids::IdsOp;
+use cloudime_ui::Rect;
 
 use crate::composer::Node;
 

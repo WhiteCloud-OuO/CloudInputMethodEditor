@@ -2,13 +2,17 @@
 //!
 //! 容器分两类：**控件容器**（如 `panel`、本控件）与**子页面容器**；`scrollable_page`
 //! 属于控件容器，里面放任意子控件。`View` 把它们摆进一块
-//! [`cloudime_render::SelfDrawingPanel`]（`clip = true`），渲染器先画到独立画布再合成，
+//! [`cloud_ui_render::SelfDrawingPanel`]（`clip = true`），渲染器先画到独立画布再合成，
 //! 超出视口的部分自然被裁掉。行列表请用 `list_box`，那里有整行 / 均匀间隙规则。
 //! 滚动偏移是共享句柄（[`ScrollablePageState`]），拖动滚动条 / 滚轮由窗口壳直接写；
 //! 内容高度 / 可滚范围从 [`ScrollablePageMetrics`] 读。
 
 use cloud_ui_core::{Edges, Rect};
-use cloudime_render::{Color, Element, ScrollHandle, SelfDrawingPanel};
+use cloud_ui_render::{
+    CONTROL_RADIUS, Color, Element, SCROLLBAR_INSET, SCROLLBAR_MIN_THUMB_RATIO,
+    SCROLLBAR_THICKNESS, SCROLLBAR_THUMB_COLOR, SCROLLBAR_TRACK_COLOR, ScrollHandle,
+    SelfDrawingPanel, scrollbar_max_length,
+};
 
 /// 滚轮一格对应最大滚动范围的比例（10%）：按滚动条百分比滚，而不是按可见行 / 控件滚。
 pub(super) const WHEEL_STEP_RATIO: f32 = 0.1;
@@ -55,11 +59,11 @@ impl Default for ScrollablePageStyle {
             padding: Edges::default(),
             gap: 8.0,
             background: None,
-            radius: 0.0,
+            radius: CONTROL_RADIUS,
             scrollbar: true,
-            scrollbar_width: 6.0,
-            track: Color::rgba(120, 120, 130, 60),
-            thumb: Color::rgba(160, 160, 175, 160),
+            scrollbar_width: SCROLLBAR_THICKNESS,
+            track: SCROLLBAR_TRACK_COLOR,
+            thumb: SCROLLBAR_THUMB_COLOR,
         }
     }
 }
@@ -128,7 +132,7 @@ pub(super) fn content_padding(style: &ScrollablePageStyle) -> Edges {
     padding.bottom += gap;
     padding.left += gap;
     if style.scrollbar {
-        padding.right += style.scrollbar_width.max(1.0);
+        padding.right += style.scrollbar_width.max(1.0) + SCROLLBAR_INSET;
     }
     padding
 }
@@ -138,7 +142,7 @@ pub(super) fn client_rect(style: &ScrollablePageStyle, width: f32, height: f32) 
     let gap = style.client_gap.max(0.0);
     let right = gap
         + if style.scrollbar {
-            style.scrollbar_width.max(1.0)
+            style.scrollbar_width.max(1.0) + SCROLLBAR_INSET
         } else {
             0.0
         };
@@ -158,6 +162,7 @@ pub(super) fn client_panel(rect: Rect) -> SelfDrawingPanel {
         width: rect.width,
         height: rect.height,
         clip: true,
+        opacity: 255,
         draw: Vec::new(),
         children: Vec::new(),
         regions: Vec::new(),
@@ -183,6 +188,7 @@ pub(super) fn panel(style: &ScrollablePageStyle, rect: Rect) -> SelfDrawingPanel
         width: rect.width,
         height: rect.height,
         clip: true,
+        opacity: 255,
         draw,
         children: Vec::new(),
         regions: Vec::new(),
@@ -211,11 +217,11 @@ pub(super) fn scrollbar_rects(
         return None;
     }
     let bar_width = style.scrollbar_width.max(1.0);
-    let track_x = width - bar_width - 2.0;
-    let track_y = 2.0;
-    let track_height = (height - 4.0).max(1.0);
+    let track_x = width - bar_width - SCROLLBAR_INSET;
+    let track_y = SCROLLBAR_INSET + style.radius.max(0.0);
+    let track_height = scrollbar_max_length(height, style.radius);
     let thumb_height = (track_height * metrics.viewport_height / metrics.content_height.max(1.0))
-        .max(16.0)
+        .max(bar_width * SCROLLBAR_MIN_THUMB_RATIO)
         .min(track_height);
     let travel = (track_height - thumb_height).max(0.0);
     let ratio = (offset / metrics.max_scroll().max(1.0)).clamp(0.0, 1.0);
@@ -269,7 +275,7 @@ mod tests {
             scrollbar_width: 6.0,
             ..ScrollablePageStyle::default()
         };
-        assert_eq!(content_padding(&style).right, 14.0);
+        assert_eq!(content_padding(&style).right, 16.0);
 
         let style = ScrollablePageStyle {
             scrollbar: false,
@@ -278,13 +284,50 @@ mod tests {
         assert_eq!(content_padding(&style).right, 8.0);
     }
 
+    /// 滑块最短高度 = 滚动条宽度 × 1.5。
+    #[test]
+    fn scrollbar_thumb_keeps_one_and_a_half_bar_width() {
+        let style = ScrollablePageStyle {
+            scrollbar_width: 6.0,
+            ..ScrollablePageStyle::with_height(100.0)
+        };
+        let metrics = ScrollablePageMetrics {
+            rect: Rect::new(0.0, 0.0, 200.0, 100.0),
+            content_height: 100_000.0,
+            viewport_height: 100.0,
+        };
+        let rects = scrollbar_rects(&style, 200.0, 100.0, metrics, 0.0).expect("需要滚动条");
+        assert_eq!(rects.thumb.2, 6.0, "滑块宽度 = 滚动条宽度");
+        assert_eq!(
+            rects.thumb.3,
+            6.0 * SCROLLBAR_MIN_THUMB_RATIO,
+            "滑块最短高度 = 滚动条宽度 × 1.5"
+        );
+    }
+
+    #[test]
+    fn scrollbar_track_leaves_room_for_rounded_corners() {
+        let style = ScrollablePageStyle {
+            radius: 8.0,
+            ..ScrollablePageStyle::with_height(100.0)
+        };
+        let metrics = ScrollablePageMetrics {
+            rect: Rect::new(0.0, 0.0, 200.0, 100.0),
+            content_height: 100_000.0,
+            viewport_height: 100.0,
+        };
+        let rects = scrollbar_rects(&style, 200.0, 100.0, metrics, 0.0).expect("需要滚动条");
+        assert_eq!(rects.track.1, 10.0, "顶部 = 内缩 2 + 圆角 8");
+        assert_eq!(rects.track.3, 100.0 - 4.0 - 16.0, "高度扣掉圆角 × 2");
+    }
+
     #[test]
     fn client_area_leaves_the_default_gap_and_the_scrollbar() {
         let style = ScrollablePageStyle::with_height(100.0);
         let client = client_rect(&style, 200.0, 100.0);
         assert_eq!(client.x, 4.0);
         assert_eq!(client.y, 4.0);
-        assert_eq!(client.width, 200.0 - 4.0 - 4.0 - 6.0);
+        assert_eq!(client.width, 200.0 - 4.0 - 4.0 - 6.0 - 2.0);
         assert_eq!(client.height, 100.0 - 8.0);
 
         let hidden = ScrollablePageStyle {
