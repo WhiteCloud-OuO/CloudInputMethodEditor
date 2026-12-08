@@ -295,6 +295,35 @@ impl Painter {
         )
     }
 
+    /// 带字重 / 斜体的整形（`font_flag` 的编辑框用）；其余参数同 `shape_text`。
+    #[allow(clippy::too_many_arguments)]
+    pub fn shape_text_styled(
+        &mut self,
+        text: &str,
+        slot: FontSlot,
+        size: f32,
+        family: Option<&str>,
+        ligatures: bool,
+        weight: u16,
+        italic: bool,
+        layout: &cloud_ui_text::LayoutStyle,
+    ) -> cloud_ui_text::ShapedText {
+        let (slot_family, _) = self.text_font(slot);
+        let family = family.map(str::to_owned).or(slot_family);
+        let font = FontSpec::new(size, layout.line_height);
+        self.renderer.shape_text_styled(
+            text,
+            &font,
+            family.as_ref(),
+            ligatures,
+            weight,
+            italic,
+            Some(layout.width),
+            layout.wrap,
+            layout.line_gap,
+        )
+    }
+
     /// 改窗口 / 面板的圆角半径（点）；无边框窗口用。
     pub fn set_corner_radius(&mut self, radius: f32) {
         self.theme.corner_radius = radius.max(0.0);

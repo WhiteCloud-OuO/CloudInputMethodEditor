@@ -2792,6 +2792,7 @@ fn add_drop_down_button<F>(
         font: FontSlot::Candidate,
         family: None,
         ligature: false,
+        font_flag: 0,
         placeholder: String::new(),
         line_spacing: 0,
         opacity: 255,

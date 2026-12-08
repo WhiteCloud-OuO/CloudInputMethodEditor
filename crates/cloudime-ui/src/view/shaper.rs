@@ -34,6 +34,22 @@ pub trait TextShaper {
     fn supports_shaping(&self) -> bool {
         false
     }
+
+    /// 带字重 / 斜体的整形；不支持时退回普通整形（只影响 `font_flag` 的编辑框）。
+    #[allow(clippy::too_many_arguments)]
+    fn shape_styled(
+        &mut self,
+        text: &str,
+        slot: FontSlot,
+        size: f32,
+        family: Option<&str>,
+        ligatures: bool,
+        _weight: u16,
+        _italic: bool,
+        style: &LayoutStyle,
+    ) -> ShapedText {
+        self.shape(text, slot, size, family, ligatures, style)
+    }
 }
 
 /// 只有测量能力时的兼容实现：逐 grapheme 生成字形簇，不产生连字。
@@ -105,6 +121,21 @@ impl TextShaper for PainterShaper<'_> {
     ) -> ShapedText {
         self.painter
             .shape_text(text, slot, size, family, ligatures, style)
+    }
+
+    fn shape_styled(
+        &mut self,
+        text: &str,
+        slot: FontSlot,
+        size: f32,
+        family: Option<&str>,
+        ligatures: bool,
+        weight: u16,
+        italic: bool,
+        style: &LayoutStyle,
+    ) -> ShapedText {
+        self.painter
+            .shape_text_styled(text, slot, size, family, ligatures, weight, italic, style)
     }
 
     fn supports_shaping(&self) -> bool {

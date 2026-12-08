@@ -689,7 +689,6 @@ impl Renderer {
 
     /// 整形一段文字（可多行），返回每行的字形簇；`max_width` / `wrap` 与编辑器布局一致。
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     pub fn shape_text(
         &self,
         text: &str,
@@ -700,9 +699,30 @@ impl Renderer {
         wrap: bool,
         line_gap: f32,
     ) -> ShapedText {
+        self.shape_text_styled(
+            text, font, family, ligatures, 400, false, max_width, wrap, line_gap,
+        )
+    }
+
+    /// 带字重 / 斜体的整形：字宽与字形位置按真实字面计算，供 `font_flag` 的文本编辑使用。
+    #[allow(clippy::too_many_arguments)]
+    pub fn shape_text_styled(
+        &self,
+        text: &str,
+        font: &FontSpec,
+        family: Option<&String>,
+        ligatures: bool,
+        weight: u16,
+        italic: bool,
+        max_width: Option<f32>,
+        wrap: bool,
+        line_gap: f32,
+    ) -> ShapedText {
         let style = TextStyle::new(*font, font.size, Color::rgb(0, 0, 0), 1.0)
             .with_family(family)
-            .with_ligatures(ligatures);
+            .with_ligatures(ligatures)
+            .with_weight(weight);
+        let style = if italic { style.italic() } else { style };
         self.text
             .borrow_mut()
             .shape_lines(text, &style, max_width, wrap, line_gap)
@@ -1193,6 +1213,10 @@ fn draw_element(
             family,
             ligatures,
             color,
+            weight,
+            italic,
+            underline,
+            strike,
             spans,
         } => {
             let font = FontSpec::new(*size, *line_height).scaled(scale);
@@ -1201,6 +1225,10 @@ fn draw_element(
                 .clone()
                 .or_else(|| document::family_for(m.theme, *slot).cloned());
             style.ligatures = *ligatures;
+            style.weight = (*weight).clamp(100, 900);
+            style.italic = *italic;
+            style.underline = *underline;
+            style.strike = *strike;
             let width = render.text_spans(text, &style, x_at(*x), y_at(*y), spans) / scale;
             Some(HitShape::Rect(HitRect::new(*x, *y, width, *line_height)))
         }

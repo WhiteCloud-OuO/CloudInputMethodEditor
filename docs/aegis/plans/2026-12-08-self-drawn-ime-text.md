@@ -123,8 +123,7 @@ Lua / 旧 cloudime-ui / 脚本窗口
 - `text_edit::EditHost` 抽出一层最小公共接口（`set_input_blocked` / `move_by`），
   `CurrentWindow::edit_hosts`、对话框模态屏蔽、dialog 拖拽跟随同时支持 RichEdit 与自绘宿主。
 - 保留 Lua 请求 / 事件语义：文本变化、选区、焦点、`set_selection_background`、数字 / 密码模式。
-- 已知差异：渲染器目前没有字重 / 斜体 / 下划线 / 删除线，`font_flag` 在自绘文本里暂时不生效；
-  `passkey` 只接受 ASCII 字母 / 数字 / 半角标点并关闭输入法（旧宿主是任意文本 + 显示掩码）。
+- 已知差异：`passkey` 只接受 ASCII 字母 / 数字 / 半角标点并关闭输入法（旧宿主是任意文本 + 显示掩码）。
 - 评审加固（2026-12-08）：TSF 文本存储改为按控件名取事件、每条消息 / `WM_PAINT` / 计时器都收；
   输入法写入按差异区间回写编辑框（保留撤销历史），类型校验拒绝时强制同步镜像；输入法 profile 切换
   重建 TSF / IMM32 后端；宿主销毁只在仍持有焦点时清全局 TSF 状态；粘贴 / 赋值统一换行，
@@ -139,8 +138,7 @@ Lua / 旧 cloudime-ui / 脚本窗口
 - 删除 `crates/cloudime-ui/src/text_edit` 里整个 windowless RichEdit 实现（`mod.rs` 的
   `ITextServices` / `ITextHost` / TSF 适配、`text_store.rs`、`tsf.rs`），只保留 `numeric.rs`
   与自绘宿主；`EditHost` 公共 trait 也随之折叠为具体的 `SelfDrawnTextHost`。
-- `CurrenWindow::edit_hosts`、对话框模态屏蔽、dialog 拖拽跟随直接收集 `Rc<SelfDrawnTextHost>`。
-- 已知差异：渲染器没有字重 / 斜体 / 下划线 / 删除线，Lua `font_flag` 暂不生效。
+- `CurrentWindow::edit_hosts`、对话框模态屏蔽、dialog 拖拽跟随直接收集 `Rc<SelfDrawnTextHost>`。
 
 ### 阶段 4：cloudime-script
 

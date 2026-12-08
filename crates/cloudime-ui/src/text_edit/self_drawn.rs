@@ -80,6 +80,8 @@ pub(crate) struct SelfDrawnTextOptions {
     pub family: Option<String>,
     /// 字号（点）。
     pub size: f32,
+    /// 字体样式位：1 加粗 / 2 斜体 / 4 下划线 / 8 删除线（Lua `font_flag`）。
+    pub font_flag: u8,
     /// 正文颜色。
     pub text_color: Color,
     /// 选区背景。
@@ -207,6 +209,7 @@ impl SelfDrawnTextHost {
             font: options.slot,
             family: options.family,
             ligature: false,
+            font_flag: options.font_flag,
             placeholder: String::new(),
             line_spacing: options.line_spacing,
             opacity: 255,
@@ -1746,6 +1749,7 @@ mod tests {
             slot: FontSlot::Candidate,
             family: None,
             size: 16.0,
+            font_flag: 0,
             text_color: Color::rgb(20, 20, 20),
             selection_background: Color::rgba(80, 120, 220, 140),
             selection_color: Color::rgb(255, 255, 255),

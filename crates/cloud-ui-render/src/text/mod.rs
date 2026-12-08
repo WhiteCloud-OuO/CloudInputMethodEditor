@@ -208,7 +208,9 @@ impl TextPainter {
     ) -> f32 {
         self.shape(text, style);
         let mut width = 0.0_f32;
+        let mut underline: Option<(f32, f32)> = None;
         for run in self.buffer.layout_runs() {
+            let baseline = y + run.line_y;
             let mut tracked = 0.0_f32;
             for glyph in run.glyphs {
                 let physical = glyph.physical((x + tracked, y), 1.0);
@@ -237,6 +239,15 @@ impl TextPainter {
                 }
             }
             width = width.max(run.line_w + tracked);
+            if style.strike {
+                underline = Some((baseline - style.size * 0.3, run.line_w + tracked));
+            } else if style.underline {
+                underline = Some((baseline + style.size * 0.12, run.line_w + tracked));
+            }
+        }
+        if let Some((line_y, line_w)) = underline {
+            let thickness = (style.size / 14.0).max(1.0);
+            canvas.fill_rect(x, line_y, line_w, thickness, style.color);
         }
         width
     }

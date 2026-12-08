@@ -995,6 +995,14 @@ pub enum Element {
         family: Option<String>,
         ligatures: bool,
         color: Color,
+        /// 字重（100–900）；`400` = 常规。
+        weight: u16,
+        /// 斜体。
+        italic: bool,
+        /// 下划线。
+        underline: bool,
+        /// 删除线。
+        strike: bool,
         /// 选中文字的字节范围（相对 `text`）与文字颜色。
         spans: Vec<(Range<usize>, Color)>,
     },
@@ -1570,6 +1578,10 @@ impl std::fmt::Debug for Element {
                 family,
                 ligatures,
                 color,
+                weight,
+                italic,
+                underline,
+                strike,
                 spans,
             } => f
                 .debug_struct("ShapedText")
@@ -1582,6 +1594,10 @@ impl std::fmt::Debug for Element {
                 .field("family", family)
                 .field("ligatures", ligatures)
                 .field("color", color)
+                .field("weight", weight)
+                .field("italic", italic)
+                .field("underline", underline)
+                .field("strike", strike)
                 .field("spans", spans)
                 .finish(),
             Self::StyledText {

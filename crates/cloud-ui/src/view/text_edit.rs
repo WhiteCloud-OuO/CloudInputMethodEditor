@@ -624,6 +624,10 @@ fn add_self_drawn_impl(
             family: style.family.clone(),
             ligatures,
             color: text_color,
+            weight: 400,
+            italic: false,
+            underline: false,
+            strike: false,
             spans,
         });
     }
@@ -652,6 +656,10 @@ fn add_self_drawn_impl(
             family: style.family.clone(),
             ligatures,
             color: text_color,
+            weight: 400,
+            italic: false,
+            underline: false,
+            strike: false,
             spans: Vec::new(),
         });
         children.push(Element::Line {

@@ -2059,7 +2059,8 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
   `read_only` / `deselect_on_blur` / `numeric_mode`（不支持输入法）保持原语义；
   `passkey` 仍显示 `*`，但 `cloud-ui-text` 的密码类型只接受 ASCII 字母 / 数字 / 半角标点并关闭输入法
   （旧宿主是“任意文本 + 显示掩码”）；普通文本用 `RichText`，接受任意 Unicode（含 emoji / 符号）。
-  `font_name` / `font_size` 生效；`font_flag`（加粗 / 斜体 / 下划线 / 删除线）渲染器暂不支持。
+  `font_name` / `font_size` 生效；`font_flag`（1 加粗 / 2 斜体 / 4 下划线 / 8 删除线）也已支持：
+  整形按真实字重 / 斜体选字面（`Renderer::shape_text_styled`），下划线 / 删除线由 `draw_spans` 画。
   事件契约不变：`WM_TEXT_CHANGED` / `WM_TEXT_KEY` / `WM_TEXT_FOCUS` / `WM_TEXT_SCROLL` /
   `WM_TEXT_WHEEL` / `WM_TEXT_TRIPLE_CLICK` 由脚本窗转成 Lua 事件；同一文本的重复通知用 `last_text` 去重。
   宿主也响应 `WM_GETTEXT` / `WM_GETTEXTLENGTH`，外部工具 / 自动化仍能读到当前文本。
@@ -2553,6 +2554,6 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 
 - 这三个 crate 从 `D:\Programming\RUST\CloudUI` 整层同步；`crates/cloud-ui-core` / `cloud-ui-types` 也按上游更新。
 - 旧 IME UI 栈在 `crates/cloudime-ui`（原 `crates/cloud-ui`），承载 `script_window` / 独立窗口 / 自绘文本宿主等输入法差异；渲染器已统一到 `crates/cloud-ui-render`。
-- 自绘文本宿主（`cloudime-ui` 的 `text_edit::SelfDrawnTextHost`）没有字重 / 斜体 / 下划线 / 删除线；Lua `font_flag` 暂时不生效。
+- 自绘文本宿主（`cloudime-ui` 的 `text_edit::SelfDrawnTextHost`）支持 Lua `font_flag`：字重 / 斜体参与整形，下划线 / 删除线在绘制层补线。
 - 同步 `crates/cloud-ui` 时，图片测试 fixture 在本仓库放在 `crates/cloud-ui/tests/fixtures/cloud-ui-demo-256.png`，测试路径已改；不要改回 `apps/cloud-ui-demo/resources/`。
 - 新 `cloud-ui` 的 `Cargo.toml` 额外依赖 `cloud-ui-render` / `cloud-ui-text`；根 `Cargo.toml` 已加入 `heic-decoder` / `qcms` / `unicode-segmentation`。

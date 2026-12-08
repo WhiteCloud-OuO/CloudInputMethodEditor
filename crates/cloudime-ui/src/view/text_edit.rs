@@ -55,6 +55,9 @@ pub struct TextEditStyle {
     /// `Element::TextEdit` / `TextBox` 不携带这个字段。
     pub ligature: bool,
 
+    /// 字体样式位：1 加粗 / 2 斜体 / 4 下划线 / 8 删除线，对应 Lua 的 `font_flag`。
+    pub font_flag: u8,
+
     /// 空文本时显示的提示文字；空串 = 不显示。
     ///
     /// 只对对话框 / 自绘宿主生效。
@@ -95,6 +98,7 @@ impl Default for TextEditStyle {
             font: FontSlot::Candidate,
             family: None,
             ligature: false,
+            font_flag: 0,
             placeholder: String::new(),
             line_spacing: 0,
             opacity: 255,
@@ -155,7 +159,7 @@ pub fn build(
         deselect_on_blur: true,
         passkey: false,
         font_name: style.family.clone(),
-        font_flag: 0,
+        font_flag: style.font_flag,
         handlers: Vec::new(),
         text: text.to_owned(),
         font: style.font,
@@ -191,7 +195,7 @@ pub(crate) fn build_box(
         auto_line_wrap: style.auto_line_wrap,
         line_spacing: style.line_spacing,
         font_name: style.family.clone(),
-        font_flag: 0,
+        font_flag: style.font_flag,
         handlers: Vec::new(),
         text: text.to_owned(),
         font: style.font,
@@ -332,6 +336,7 @@ fn layout_cache_key(
     style.size.to_bits().hash(&mut hasher);
     style.line_spacing.hash(&mut hasher);
     style.ligature.hash(&mut hasher);
+    style.font_flag.hash(&mut hasher);
     line_height.to_bits().hash(&mut hasher);
     line_gap.to_bits().hash(&mut hasher);
     style.family.as_deref().hash(&mut hasher);
@@ -483,6 +488,10 @@ fn add_self_drawn_impl(
     };
     // 行间距单位是物理像素，换成点再交给布局。
     let line_gap = style.line_spacing as f32 / scale.max(f32::EPSILON);
+    let weight = if style.font_flag & 1 != 0 { 700 } else { 400 };
+    let italic = style.font_flag & 2 != 0;
+    let underline = style.font_flag & 4 != 0;
+    let strike = style.font_flag & 8 != 0;
     let mut build_layout = |width: f32, wrap: bool| {
         let key = layout_cache_key(
             &editor,
@@ -505,12 +514,14 @@ fn add_self_drawn_impl(
                 line_gap,
             },
             |text, layout_style| {
-                shaper.shape(
+                shaper.shape_styled(
                     text,
                     style.font,
                     style.size,
                     style.family.as_deref(),
                     ligatures,
+                    weight,
+                    italic,
                     layout_style,
                 )
             },
@@ -605,7 +616,7 @@ fn add_self_drawn_impl(
             family: style.family.clone(),
             ligatures,
             color: Color::rgba(text_color.r, text_color.g, text_color.b, 128),
-            italic: false,
+            italic,
         });
     }
     for rect in &layout.selection {
@@ -644,6 +655,10 @@ fn add_self_drawn_impl(
             family: style.family.clone(),
             ligatures,
             color: text_color,
+            weight,
+            italic,
+            underline,
+            strike,
             spans,
         });
     }
@@ -672,6 +687,10 @@ fn add_self_drawn_impl(
             family: style.family.clone(),
             ligatures,
             color: text_color,
+            weight,
+            italic,
+            underline,
+            strike,
             spans: Vec::new(),
         });
         children.push(Element::Line {
@@ -700,7 +719,7 @@ fn add_self_drawn_impl(
         width: content.width,
         height: content.height,
         clip: true,
-        opacity: 255,
+        opacity: style.opacity,
         draw: Vec::new(),
         children,
         regions: Vec::new(),
@@ -1127,6 +1146,56 @@ mod tests {
             &mut shaper,
         );
         assert_eq!(geometry.scroll.get(), 0.0);
+    }
+
+    #[test]
+    fn font_flag_reaches_shaped_text_style() {
+        let editor = Rc::new(RefCell::new(Editor::new("ab")));
+        let geometry = TextGeometry::default();
+        let style = TextEditStyle {
+            font_flag: 0b1111,
+            border_width: 0.0,
+            radius: 0.0,
+            ..TextEditStyle::default()
+        };
+        let mut shaper = super::super::MeasureShaper::new(measure);
+        let mut elements = Vec::new();
+        add_self_drawn_content(
+            &mut elements,
+            Rect::new(0.0, 0.0, 200.0, 40.0),
+            &editor,
+            &geometry,
+            &style,
+            false,
+            true,
+            true,
+            1.0,
+            &mut shaper,
+        );
+        let panel = elements
+            .iter()
+            .find_map(|element| match element {
+                Element::SelfDrawingPanel(panel) => Some(panel),
+                _ => None,
+            })
+            .expect("自绘内容面板");
+        let content = content_panel(panel);
+        let shaped = content
+            .children
+            .iter()
+            .find_map(|element| match element {
+                Element::ShapedText {
+                    text,
+                    weight,
+                    italic,
+                    underline,
+                    strike,
+                    ..
+                } if text == "ab" => Some((*weight, *italic, *underline, *strike)),
+                _ => None,
+            })
+            .expect("正文 ShapedText");
+        assert_eq!(shaped, (700, true, true, true));
     }
 
     #[test]
