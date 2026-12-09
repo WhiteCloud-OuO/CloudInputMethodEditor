@@ -405,12 +405,12 @@ P0 / P1 / P2 已清零。
 - 窄窗口（最小 680×580）不溢出；125% / 150% / 200% 缩放下文字与控件不错位；
 - 键盘能完成主要操作（若 P1 焦点项已做）。
 
-### 6.4 阶段 3：收尾
+### 6.4 阶段 3：收尾（已完成 2026-12-09）
 
-- 删 `windows-reactor`、`rfd`、`color_dialog`、`font_dialog` 的 WinUI 版本（颜色 / 字体逻辑由 `QuickColorBox` / `QuickFontBox` 接管）；
-- `build.rs` 改成 `embed-manifest`，嵌 PerMonitorV2 + comctl32 v6；
-- 删 `windows` feature 里不再需要的项（保留 `Win32_UI_Controls_Dialogs` / `Win32_Graphics_Gdi` / `Win32_System_Com` / `Win32_Storage_FileSystem` 等实际用到的）；
-- 安装包只换 exe，注册表与 TSF 部分不动。
+- 已删 `windows-reactor`、`rfd`、`color_dialog`、`font_dialog` 的 WinUI 版本（颜色 / 字体由 `QuickColorBox` / `QuickFontBox` 接管）；
+- `build.rs` 只保留图标嵌入与版本 / 构建标识；**没有**再嵌自定义 manifest —— CloudUI 在 `run_native` 里调 `SetProcessDpiAwarenessContext(PerMonitorV2)`，启动失败提示的 `MessageBoxW` 用系统默认外观；
+- `windows` feature 已收窄到实际用到的项（Foundation / Security / System_Com / System_Threading / UI_Shell / UI_Shell_Common / UI_WindowsAndMessaging）；
+- 安装包只换 exe，注册表与 TSF 部分不动；release 构建已验证，Inno Setup 打包待发版时执行。
 
 ## 7. 验证矩阵
 
@@ -436,6 +436,25 @@ P0 / P1 / P2 已清零。
 - 最小窗口 + 高 DPI + 多显示器（窗口在副屏时字体 / 颜色弹窗不跑到屏外）；
 - 单实例：重复启动激活已有窗口；
 - 启动失败（故意缺运行库）仍能弹出提示。
+
+### 7.1 迁移验收记录（2026-12-09）
+
+已覆盖：
+
+- 8 页全部接真实数据：输入 / 候选 / 词库 / 短语 / 翻译 / 主题 / 脚本 / 调试；写回 `config.toml` 保留注释。
+- 壳：680×580 最小客户区页面不溢出；单实例第二次启动只保留一个进程；几何写回 `settings-window.json`。
+- 文件对话框：打开（多选）/ 另存、取消与失败分开返回。
+- 主题：三块真渲染预览随颜色草稿变化；应用写 `[theme] curr_theme` 并重启服务（“应用主题”按钮未在真机点，避免重启用户正在用的服务）。
+- 脚本：在线列表获取成功（3 个）；删除确认框可取消；开关写 `[script] disabled`。
+- 测试 29 个；两个仓库 `fmt` / `clippy` / `test` 全绿。
+- `cargo-build.ps1` release 构建成功，产出 `target\release\cloudime-settings.exe` 等；release 版启动、页面与主题预览正常。
+
+未覆盖 / 需真机补：
+
+- 150% / 200% DPI 与多显示器（本机 100%）。
+- Server 正在运行时改配置的热加载（本次只验证写盘）。
+- 脚本在线安装（避免向仓库 `Scripts\` 下载文件）、断网 / 空列表状态。
+- 主题“应用主题”与脚本“重启输入法服务”对正在使用的服务的影响。
 
 ## 8. 风险与开放问题
 
