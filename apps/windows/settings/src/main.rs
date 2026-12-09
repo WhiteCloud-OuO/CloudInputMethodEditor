@@ -13,6 +13,9 @@ mod bank;
 /// 配置读写：统一 `config.toml` 路径与失败日志。
 #[cfg(windows)]
 mod config;
+/// 调试页：输入统计、开关与日志 / 数据目录入口。
+#[cfg(windows)]
+mod debug;
 #[cfg(windows)]
 mod file_dialog;
 #[cfg(windows)]

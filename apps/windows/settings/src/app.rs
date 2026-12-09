@@ -8,6 +8,7 @@ use cloud_ui_render::Document;
 
 use crate::bank::{self, BankRow};
 use crate::config;
+use crate::debug::DebugPage;
 use crate::file_dialog::{OpenFile, Outcome};
 use crate::geometry::Geometry;
 use crate::log;
@@ -33,6 +34,8 @@ pub(crate) struct SettingsApp {
     translate: TranslatePage,
     /// 翻译页下拉是否已经把配置里的选中项同步到控件。
     translate_combo_seeded: bool,
+    /// 调试页状态。
+    debug: DebugPage,
     /// 最近一次操作的结果，显示在对应页底部。
     status: String,
     /// 最近一帧的正常窗口几何；关闭时写盘（最大化 / 最小化期间不更新）。
@@ -47,6 +50,7 @@ impl SettingsApp {
         let rare_items = config::load().word_bank.rare_items;
         let word_banks = bank::rows(&bank::bank());
         let translate = TranslatePage::load();
+        let debug = DebugPage::load();
         Self {
             layout,
             page: 0,
@@ -55,6 +59,7 @@ impl SettingsApp {
             word_banks,
             translate,
             translate_combo_seeded: false,
+            debug,
             status: String::new(),
             last_geometry: None,
         }
@@ -100,6 +105,20 @@ impl SettingsApp {
             "translate_dictionary_missing": self.translate.missing(),
             "translate_dictionary_has_items": !self.translate.missing(),
             "translate_notice": self.translate.notice,
+            "auto_disable": self.debug.auto_disable,
+            "show_bar": self.debug.show_bar,
+            "auto_hide_bar": self.debug.auto_hide_bar,
+            "prefer_gpu": self.debug.prefer_gpu,
+            "zhiyi_threads": self.debug.zhiyi_threads,
+            "zhiyi_threads_text": self.debug.zhiyi_threads.to_string(),
+            "verbose_log": self.debug.verbose_log,
+            "learning": self.debug.learning,
+            "input_log": self.debug.input_log,
+            "debug_usage_rows": self.debug.usage_rows,
+            "debug_since": self.debug.since,
+            "debug_vocabulary": self.debug.vocabulary,
+            "debug_data_text": self.debug.data_text,
+            "debug_status": self.debug.notice,
         })
     }
 
@@ -117,6 +136,7 @@ impl SettingsApp {
             LayoutEvent::SwitchChanged { name, value } if name == "translate-enabled" => {
                 self.translate.set_enabled(value);
             }
+            LayoutEvent::SwitchChanged { name, value } => self.set_debug_switch(&name, value),
             LayoutEvent::ComboChanged { name, index } if name == "translate-dictionary" => {
                 self.translate.select(index);
             }
@@ -124,6 +144,9 @@ impl SettingsApp {
                 if name == "translate-need-times" =>
             {
                 self.translate.set_need_times(value);
+            }
+            LayoutEvent::NumericSlideRailChanged { name, value } if name == "zhiyi-threads" => {
+                self.debug.set_threads(value);
             }
             LayoutEvent::ButtonClicked { name } => {
                 if let Some(index) = row_action(&name, "remove") {
@@ -133,6 +156,13 @@ impl SettingsApp {
                 match name.as_str() {
                     "import-word-bank" => self.import_word_bank(ctx.hwnd()),
                     "translate-reset" => self.translate.reset_learning(),
+                    "open-data-dir" => self.debug.open_data_dir(),
+                    "open-log-dir" => self.debug.open_log_dir(),
+                    "export-logs" => self.debug.export_logs(),
+                    "clear-log" => self.debug.clear_input_log(),
+                    "open-github" => self.debug.open_repository(),
+                    "open-manual" => self.debug.open_manual(),
+                    "open-thanks" => self.debug.open_thanks(),
                     _ => {}
                 }
             }
@@ -148,6 +178,19 @@ impl SettingsApp {
                 self.status = "已保存，输入法将自动加载。".to_owned();
             }
             Err(error) => self.status = error,
+        }
+    }
+
+    fn set_debug_switch(&mut self, name: &str, value: bool) {
+        match name {
+            "auto-disable" => self.debug.set_auto_disable(value),
+            "show-bar" => self.debug.set_show_bar(value),
+            "auto-hide-bar" => self.debug.set_auto_hide_bar(value),
+            "prefer-gpu" => self.debug.set_prefer_gpu(value),
+            "verbose-log" => self.debug.set_verbose_log(value),
+            "learning" => self.debug.set_learning(value),
+            "input-log" => self.debug.set_input_log(value),
+            _ => {}
         }
     }
 

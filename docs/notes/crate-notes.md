@@ -1462,6 +1462,10 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
 - 翻译页（`src/translate.rs`）：开关 / 词典 / 学习次数写 `[translate]`；词典下拉来自
   `Manifest::load(<root>/LocalDictionary)`（显示名 → 文件名）；「重置学习内容」只把 `reset_counter` 加 1，
   Server 看到值变了才清学习记录。`combo_box.selected` 只能写常量，首帧构建后用 `set_combo_selected` 同步配置值。
+- 调试页（`src/debug.rs`）：统计读数据目录的 `usage.tsv` / `user-vocab.tsv`；7 个开关分别写
+  `[debugging]` / `[status_bar]` / `[general]`，线程数写 `[candidate] zhiyi_threads`；日志打包写临时
+  PowerShell 脚本调 `Compress-Archive`，zip 放桌面并在资源管理器里选中；帮助 / 致谢用 `AssocQueryStringW`
+  判断默认打开方式，没有就退回记事本。
 - 单实例仍按窗口标题「云朵输入法 设置」找已开窗口。
 
 配置是这些页面背后的唯一通路：设置程序与 Server 都只读写 `config.toml`，Server 激活期间每秒看一次 mtime，变了就 `apply_config` 热加载。
