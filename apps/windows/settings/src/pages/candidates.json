@@ -8,7 +8,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "本地模型", "width": 190 },
+          { "type": "label", "text": "本地模型"},
           {
             "type": "hint_box",
             "name": "hint-local-model",
@@ -37,7 +37,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "候选项排布方向", "width": 190 },
+          { "type": "label", "text": "候选项排布方向"},
           {
             "type": "hint_box",
             "name": "hint-arrangement",
@@ -56,7 +56,7 @@
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "visible": "{{candidate_arr_v}}",
         "children": [
-          { "type": "label", "text": "自动使用反向排列", "width": 190 },
+          { "type": "label", "text": "自动使用反向排列"},
           {
             "type": "hint_box",
             "name": "hint-reverse",
@@ -72,7 +72,7 @@
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "visible": "{{candidate_arr_h}}",
         "children": [
-          { "type": "label", "text": "使用更紧凑的候选窗口", "width": 190 },
+          { "type": "label", "text": "使用更紧凑的候选窗口"},
           {
             "type": "hint_box",
             "name": "hint-compact",
@@ -105,7 +105,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "联想候选项目上限", "width": 190 },
+          { "type": "label", "text": "联想候选项目上限"},
           {
             "type": "hint_box",
             "name": "hint-association",
@@ -128,7 +128,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "停键时再整句", "width": 190 },
+          { "type": "label", "text": "停键时再整句"},
           {
             "type": "hint_box",
             "name": "hint-sentence-delay",
@@ -217,7 +217,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "符号补充字体", "width": 190 },
+          { "type": "label", "text": "符号补充字体"},
           {
             "type": "hint_box",
             "name": "hint-symbol-font",
@@ -238,7 +238,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "日文补充字体", "width": 190 },
+          { "type": "label", "text": "日文补充字体"},
           {
             "type": "hint_box",
             "name": "hint-japanese-font",
@@ -276,7 +276,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "候选框最小宽度", "width": 190 },
+          { "type": "label", "text": "候选框最小宽度"},
           {
             "type": "hint_box",
             "name": "hint-min-width",
@@ -297,7 +297,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "展示更多候选项", "width": 190 },
+          { "type": "label", "text": "展示更多候选项"},
           {
             "type": "hint_box",
             "name": "hint-show-more",
@@ -317,7 +317,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "使用鼠标选词", "width": 190 },
+          { "type": "label", "text": "使用鼠标选词"},
           {
             "type": "hint_box",
             "name": "hint-mouse-word",
@@ -340,7 +340,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "展开后每个候选项的最大宽度", "width": 260 },
+          { "type": "label", "text": "展开后每个候选项的最大宽度"},
           {
             "type": "hint_box",
             "name": "hint-item-max-width",
@@ -362,7 +362,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "拼音显示位置", "width": 190 },
+          { "type": "label", "text": "拼音显示位置"},
           {
             "type": "hint_box",
             "name": "hint-preedit",

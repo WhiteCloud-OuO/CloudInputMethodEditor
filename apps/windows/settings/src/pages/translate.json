@@ -8,7 +8,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "启用翻译 Tip", "width": 170 },
+          { "type": "label", "text": "启用翻译 Tip"},
           {
             "type": "hint_box",
             "name": "hint-translate-enabled",
@@ -23,7 +23,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "本地词典", "width": 170 },
+          { "type": "label", "text": "本地词典"},
           {
             "type": "hint_box",
             "name": "hint-translate-dictionary",
@@ -52,7 +52,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "学会所需上屏次数", "width": 170 },
+          { "type": "label", "text": "学会所需上屏次数"},
           {
             "type": "hint_box",
             "name": "hint-translate-need-times",

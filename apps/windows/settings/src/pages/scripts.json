@@ -101,7 +101,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "为脚本提供全局热键", "width": 190 },
+          { "type": "label", "text": "为脚本提供全局热键"},
           {
             "type": "hint_box",
             "name": "hint-script-hotkeys",

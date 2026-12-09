@@ -14,7 +14,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "启用软件自带短语", "width": 190 },
+          { "type": "label", "text": "启用软件自带短语"},
           {
             "type": "hint_box",
             "name": "hint-default-phrases",

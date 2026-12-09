@@ -13,7 +13,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "从词库中查询生僻项条目", "width": 220 },
+          { "type": "label", "text": "从词库中查询生僻项条目"},
           {
             "type": "hint_box",
             "name": "hint-rare-items",

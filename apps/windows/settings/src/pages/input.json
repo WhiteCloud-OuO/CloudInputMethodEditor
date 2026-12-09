@@ -8,7 +8,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "输入方案", "width": 200 },
+          { "type": "label", "text": "输入方案"},
           {
             "type": "hint_box",
             "name": "hint-input-scheme",
@@ -41,7 +41,7 @@
             "width": "100%",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
             "children": [
-              { "type": "label", "text": "使用简拼", "width": 190 },
+              { "type": "label", "text": "使用简拼"},
               {
                 "type": "hint_box",
                 "name": "hint-jian-pin",
@@ -56,7 +56,7 @@
             "width": "100%",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
             "children": [
-              { "type": "label", "text": "模糊音", "width": 190 },
+              { "type": "label", "text": "模糊音"},
               {
                 "type": "hint_box",
                 "name": "hint-fuzzy",
@@ -88,7 +88,7 @@
             "width": "100%",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
             "children": [
-              { "type": "label", "text": "中英文混合输入", "width": 190 },
+              { "type": "label", "text": "中英文混合输入"},
               {
                 "type": "hint_box",
                 "name": "hint-full-mixture",
@@ -103,7 +103,7 @@
             "width": "100%",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
             "children": [
-              { "type": "label", "text": "英文纠错", "width": 190 },
+              { "type": "label", "text": "英文纠错"},
               {
                 "type": "hint_box",
                 "name": "hint-english-correction",
@@ -136,7 +136,7 @@
             "width": "100%",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
             "children": [
-              { "type": "label", "text": "方案", "width": 190 },
+              { "type": "label", "text": "方案"},
               {
                 "type": "hint_box",
                 "name": "hint-dual-scheme",
@@ -171,7 +171,7 @@
             "width": "100%",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
             "children": [
-              { "type": "label", "text": "显示原始输入按键", "width": 190 },
+              { "type": "label", "text": "显示原始输入按键"},
               {
                 "type": "hint_box",
                 "name": "hint-raw-input",
@@ -186,7 +186,7 @@
             "width": "100%",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
             "children": [
-              { "type": "label", "text": "中英文混合输入", "width": 190 },
+              { "type": "label", "text": "中英文混合输入"},
               {
                 "type": "hint_box",
                 "name": "hint-dual-mixture",
@@ -201,7 +201,7 @@
             "width": "100%",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
             "children": [
-              { "type": "label", "text": "使用辅助码", "width": 190 },
+              { "type": "label", "text": "使用辅助码"},
               {
                 "type": "hint_box",
                 "name": "hint-aux-using",
@@ -216,7 +216,7 @@
             "width": "100%",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
             "children": [
-              { "type": "label", "text": "辅助码方案", "width": 190 },
+              { "type": "label", "text": "辅助码方案"},
               {
                 "type": "hint_box",
                 "name": "hint-aux-file",
@@ -253,7 +253,7 @@
             "width": "100%",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
             "children": [
-              { "type": "label", "text": "在候选项显示辅助码", "width": 190 },
+              { "type": "label", "text": "在候选项显示辅助码"},
               {
                 "type": "hint_box",
                 "name": "hint-candidate-aux",
@@ -268,7 +268,7 @@
             "width": "100%",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
             "children": [
-              { "type": "label", "text": "键位映射参考", "width": 190 },
+              { "type": "label", "text": "键位映射参考"},
               {
                 "type": "hint_box",
                 "name": "hint-dual-key-map",
@@ -290,7 +290,7 @@
             "width": "100%",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
             "children": [
-              { "type": "label", "text": "键位映射参考组合键", "width": 190 },
+              { "type": "label", "text": "键位映射参考组合键"},
               {
                 "type": "hint_box",
                 "name": "hint-dual-hotkey",
@@ -343,7 +343,7 @@
             "width": "100%",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
             "children": [
-              { "type": "label", "text": "方案", "width": 190 },
+              { "type": "label", "text": "方案"},
               {
                 "type": "hint_box",
                 "name": "hint-shape-scheme",
@@ -378,7 +378,7 @@
             "width": "100%",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
             "children": [
-              { "type": "label", "text": "英文混输", "width": 190 },
+              { "type": "label", "text": "英文混输"},
               {
                 "type": "hint_box",
                 "name": "hint-shape-mixture",
@@ -393,7 +393,7 @@
             "width": "100%",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
             "children": [
-              { "type": "label", "text": "四码唯一时自动上屏", "width": 190 },
+              { "type": "label", "text": "四码唯一时自动上屏"},
               {
                 "type": "hint_box",
                 "name": "hint-shape-unique",
@@ -408,7 +408,7 @@
             "width": "100%",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
             "children": [
-              { "type": "label", "text": "第五码顶字上屏", "width": 190 },
+              { "type": "label", "text": "第五码顶字上屏"},
               {
                 "type": "hint_box",
                 "name": "hint-shape-fifth",
@@ -423,7 +423,7 @@
             "width": "100%",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
             "children": [
-              { "type": "label", "text": "键位映射参考", "width": 190 },
+              { "type": "label", "text": "键位映射参考"},
               {
                 "type": "hint_box",
                 "name": "hint-shape-key-map",
@@ -445,7 +445,7 @@
             "width": "100%",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
             "children": [
-              { "type": "label", "text": "键位映射参考组合键", "width": 190 },
+              { "type": "label", "text": "键位映射参考组合键"},
               {
                 "type": "hint_box",
                 "name": "hint-shape-hotkey",
@@ -518,7 +518,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "智能符号（空格）", "width": 200 },
+          { "type": "label", "text": "智能符号（空格）"},
           {
             "type": "hint_box",
             "name": "hint-smart-symbols",
@@ -534,7 +534,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "中文模式下符号映射", "width": 200 },
+          { "type": "label", "text": "中文模式下符号映射"},
           {
             "type": "hint_box",
             "name": "hint-mapping",
@@ -559,7 +559,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "符号成对补全", "width": 200 },
+          { "type": "label", "text": "符号成对补全"},
           {
             "type": "hint_box",
             "name": "hint-pairwise",
@@ -589,7 +589,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "数字后标点符号使用半角", "width": 200 },
+          { "type": "label", "text": "数字后标点符号使用半角"},
           {
             "type": "hint_box",
             "name": "hint-half-wide",
@@ -604,7 +604,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "特殊输入模式时造词", "width": 200 },
+          { "type": "label", "text": "特殊输入模式时造词"},
           {
             "type": "hint_box",
             "name": "hint-special-word",
@@ -619,7 +619,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "状态切换提示", "width": 200 },
+          { "type": "label", "text": "状态切换提示"},
           {
             "type": "hint_box",
             "name": "hint-status-tip",
@@ -639,7 +639,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "候选窗口显示时大写锁定键重映射退格", "width": 300 },
+          { "type": "label", "text": "候选窗口显示时大写锁定键重映射退格"},
           {
             "type": "hint_box",
             "name": "hint-caps-backspace",
@@ -654,7 +654,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "V 模式的时间显示秒数", "width": 200 },
+          { "type": "label", "text": "V 模式的时间显示秒数"},
           {
             "type": "hint_box",
             "name": "hint-v-seconds",

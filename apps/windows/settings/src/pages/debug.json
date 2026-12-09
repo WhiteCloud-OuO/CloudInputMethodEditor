@@ -42,7 +42,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "不处于输入状态时自动禁用输入法（实验性功能）", "width": 360 },
+          { "type": "label", "text": "不处于输入状态时自动禁用输入法（实验性功能）"},
           {
             "type": "hint_box",
             "name": "hint-auto-disable",
@@ -57,7 +57,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "在屏幕上显示悬浮工具栏", "width": 360 },
+          { "type": "label", "text": "在屏幕上显示悬浮工具栏"},
           {
             "type": "hint_box",
             "name": "hint-show-bar",
@@ -72,7 +72,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "自动隐藏悬浮工具栏（实验性功能）", "width": 360 },
+          { "type": "label", "text": "自动隐藏悬浮工具栏（实验性功能）"},
           {
             "type": "hint_box",
             "name": "hint-auto-hide-bar",
@@ -87,7 +87,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "模型优先使用图形处理器加载（实验性功能）", "width": 360 },
+          { "type": "label", "text": "模型优先使用图形处理器加载（实验性功能）"},
           {
             "type": "hint_box",
             "name": "hint-prefer-gpu",
@@ -102,7 +102,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "知意模型最大允许线程数", "width": 360 },
+          { "type": "label", "text": "知意模型最大允许线程数"},
           {
             "type": "hint_box",
             "name": "hint-threads",
@@ -146,7 +146,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "启用详细日志", "width": 360 },
+          { "type": "label", "text": "启用详细日志"},
           {
             "type": "hint_box",
             "name": "hint-verbose-log",
@@ -161,7 +161,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "记忆输入习惯", "width": 360 },
+          { "type": "label", "text": "记忆输入习惯"},
           {
             "type": "hint_box",
             "name": "hint-learning",
@@ -176,7 +176,7 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "记录输入日志", "width": 360 },
+          { "type": "label", "text": "记录输入日志"},
           {
             "type": "hint_box",
             "name": "hint-input-log",
