@@ -168,11 +168,15 @@ impl SettingsApp {
         let mut remote_idle = false;
         let mut remote_loading = false;
         let mut remote_loaded = false;
+        let mut remote_empty = false;
         let mut remote_failed = false;
         let mut remote_error = String::new();
         match &self.scripts.remote {
             RemoteState::Idle => remote_idle = true,
             RemoteState::Loading => remote_loading = true,
+            RemoteState::Loaded(catalog) if catalog.scripts.is_empty() => {
+                remote_empty = true;
+            }
             RemoteState::Loaded(catalog) => {
                 remote_loaded = true;
                 remote_rows = catalog
@@ -325,6 +329,7 @@ impl SettingsApp {
             "remote_idle": remote_idle,
             "remote_loading": remote_loading,
             "remote_loaded": remote_loaded,
+            "remote_empty": remote_empty,
             "remote_failed": remote_failed,
             "remote_rows": remote_rows,
             "remote_error": remote_error,

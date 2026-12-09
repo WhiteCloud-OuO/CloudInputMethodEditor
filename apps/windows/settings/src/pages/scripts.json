@@ -77,6 +77,12 @@
         "visible": "{{remote_failed}}"
       },
       {
+        "type": "label",
+        "text": "线上仓库暂时没有脚本。",
+        "style": "muted",
+        "visible": "{{remote_empty}}"
+      },
+      {
         "type": "table",
         "visible": "{{remote_loaded}}",
         "columns": [200, "1fr", 100],
