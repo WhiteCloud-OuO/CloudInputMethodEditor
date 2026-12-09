@@ -18,6 +18,7 @@
           {
             "type": "combo_box",
             "name": "local-model",
+            "max_visible_items": 8,
             "items": ["关闭", "基本（含章）", "增强（知意）", "混合（含章+知意）"],
             "selected": 0,
             "width": 260
@@ -263,6 +264,7 @@
           {
             "type": "combo_box",
             "name": "item-number-style",
+            "max_visible_items": 8,
             "items": ["1.~9.", "①~⑨", "Ⅰ~Ⅸ", "❶~❾", "⑴~⑼"],
             "selected": 0,
             "width": 200
@@ -325,6 +327,7 @@
           {
             "type": "combo_box",
             "name": "mouse-word",
+            "max_visible_items": 8,
             "items": ["关闭", "仅更多候选项时", "全部开启"],
             "selected": 0,
             "enabled": "{{candidate_full_pinyin}}",
@@ -369,6 +372,7 @@
           {
             "type": "combo_box",
             "name": "preedit",
+            "max_visible_items": 8,
             "items": ["跟随光标 + 候选窗口", "只跟随光标", "只在候选窗口"],
             "selected": 0,
             "width": 220

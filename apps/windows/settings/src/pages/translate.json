@@ -39,6 +39,7 @@
           {
             "type": "combo_box",
             "name": "translate-dictionary",
+            "max_visible_items": 10,
             "items": "{{translate_dictionary_names}}",
             "selected": 0,
             "width": 260,

@@ -18,6 +18,7 @@
           {
             "type": "combo_box",
             "name": "input-scheme",
+            "max_visible_items": 8,
             "items": ["全键拼音", "双键拼音", "形码输入"],
             "selected": 0,
             "width": 260
@@ -151,6 +152,7 @@
               {
                 "type": "combo_box",
                 "name": "dual-scheme",
+                "max_visible_items": 10,
                 "items": "{{dual_names}}",
                 "selected": 0,
                 "width": 260,
@@ -230,6 +232,7 @@
               {
                 "type": "combo_box",
                 "name": "aux-file",
+                "max_visible_items": 10,
                 "items": "{{aux_names}}",
                 "selected": 0,
                 "width": 180,
@@ -238,6 +241,7 @@
               {
                 "type": "combo_box",
                 "name": "aux-mode",
+                "max_visible_items": 8,
                 "items": "{{aux_mode_names}}",
                 "selected": 0,
                 "width": 200
@@ -274,6 +278,7 @@
               {
                 "type": "combo_box",
                 "name": "dual-key-map",
+                "max_visible_items": 8,
                 "items": ["关闭", "按下组合键时", "始终跟随候选窗口"],
                 "selected": 0,
                 "width": 200
@@ -295,6 +300,7 @@
               {
                 "type": "combo_box",
                 "name": "dual-key-map-mod",
+                "max_visible_items": 8,
                 "items": ["Ctrl", "Ctrl+Alt", "Ctrl+Shift", "Alt+Shift"],
                 "selected": 0,
                 "width": 140
@@ -303,6 +309,7 @@
               {
                 "type": "combo_box",
                 "name": "dual-key-map-key",
+                "max_visible_items": 12,
                 "items": ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"],
                 "selected": 0,
                 "width": 100
@@ -352,6 +359,7 @@
               {
                 "type": "combo_box",
                 "name": "shape-scheme",
+                "max_visible_items": 10,
                 "items": "{{shape_names}}",
                 "selected": 0,
                 "width": 260,
@@ -425,6 +433,7 @@
               {
                 "type": "combo_box",
                 "name": "shape-key-map",
+                "max_visible_items": 8,
                 "items": ["关闭", "按下组合键时", "始终跟随候选窗口"],
                 "selected": 0,
                 "width": 200
@@ -446,6 +455,7 @@
               {
                 "type": "combo_box",
                 "name": "shape-key-map-mod",
+                "max_visible_items": 8,
                 "items": ["Ctrl", "Ctrl+Alt", "Ctrl+Shift", "Alt+Shift"],
                 "selected": 0,
                 "width": 140
@@ -454,6 +464,7 @@
               {
                 "type": "combo_box",
                 "name": "shape-key-map-key",
+                "max_visible_items": 12,
                 "items": ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"],
                 "selected": 0,
                 "width": 100
@@ -495,6 +506,7 @@
           {
             "type": "combo_box",
             "name": "full-half",
+            "max_visible_items": 8,
             "items": ["跟随中文 / 英文模式", "强制全角", "强制半角"],
             "selected": 0,
             "width": 220
