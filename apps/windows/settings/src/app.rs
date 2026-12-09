@@ -1,13 +1,18 @@
-//! 设置页外壳：顶部导航、页面切换、窗口几何记忆，以及阶段 1 的文件对话框入口。
+﻿//! 设置页外壳：顶部导航、页面切换、窗口几何记忆，以及各页的事件路由。
 //!
-//! 页面本体在 `app.json` + `pages/*.json`；这里只维护当前页、演示状态与事件路由。
-//! 逐页迁移会把 `pages/` 里的占位页换成真实表单，Rust 侧再接配置读写。
+//! 页面本体在 `app.json` + `pages/*.json`；这里只维护当前页状态与事件，
+//! 配置 / 词库等数据读写放在 `bank` 这类小模块里。逐页迁移会把占位页换成真实表单。
+
+use std::path::PathBuf;
 
 use cloud_ui::{AppEvent, AppLayout, Application, Context, LayoutEvent, Theme, View};
 use cloud_ui_render::Document;
+use cloudime_platform::Config;
 
-use crate::file_dialog::{OpenFile, Outcome, SaveFile};
+use crate::bank::{self, BankRow};
+use crate::file_dialog::{OpenFile, Outcome};
 use crate::geometry::Geometry;
+use crate::log;
 
 /// 与 `app.json` 的 8 个可滚动页面、按钮滑轨项目数一致。
 const PAGE_COUNT: usize = 8;
@@ -21,9 +26,11 @@ pub(crate) struct SettingsApp {
     layout: AppLayout,
     page: usize,
     pointer: Option<(f32, f32)>,
-    /// 词库页的演示开关；真实配置读写随该页迁移接入。
+    /// `[word_bank] rare_items`。
     rare_items: bool,
-    /// 最近一次操作的结果，显示在词库页底部。
+    /// 词库页的第三方词库列表。
+    word_banks: Vec<BankRow>,
+    /// 最近一次操作的结果，显示在对应页底部。
     status: String,
     /// 最近一帧的正常窗口几何；关闭时写盘（最大化 / 最小化期间不更新）。
     last_geometry: Option<Geometry>,
@@ -31,11 +38,24 @@ pub(crate) struct SettingsApp {
 
 impl SettingsApp {
     pub(crate) fn new(layout: AppLayout) -> Self {
+        let path = config_path();
+        if let Err(error) = Config::write_template_if_missing(&path) {
+            log::warn(format!("初始化 config.toml 失败：{error}"));
+        }
+        let rare_items = match Config::load(&path) {
+            Ok(config) => config.word_bank.rare_items,
+            Err(error) => {
+                log::warn(format!("读取 config.toml 失败：{error}"));
+                false
+            }
+        };
+        let word_banks = bank::rows(&bank::bank());
         Self {
             layout,
             page: 0,
             pointer: None,
-            rare_items: true,
+            rare_items,
+            word_banks,
             status: String::new(),
             last_geometry: None,
         }
@@ -56,10 +76,23 @@ impl SettingsApp {
     fn data(&self, page_height: f32) -> serde_json::Value {
         let mut visible = [false; PAGE_COUNT];
         visible[self.page.min(PAGE_COUNT - 1)] = true;
+        let word_banks: Vec<serde_json::Value> = self
+            .word_banks
+            .iter()
+            .map(|row| {
+                serde_json::json!({
+                    "title": row.title,
+                    "detail": row.detail,
+                })
+            })
+            .collect();
         serde_json::json!({
             "page_visible": visible,
             "page_height": page_height,
             "rare_items": self.rare_items,
+            "word_banks": word_banks,
+            "word_bank_has_rows": !self.word_banks.is_empty(),
+            "word_bank_empty": self.word_banks.is_empty(),
             "dictionary_status": self.status,
         })
     }
@@ -73,32 +106,69 @@ impl SettingsApp {
                 self.page = usize::from(selected_index).min(PAGE_COUNT - 1);
             }
             LayoutEvent::SwitchChanged { name, value } if name == "rare-items" => {
-                self.rare_items = value;
+                self.save_rare_items(value);
             }
-            LayoutEvent::ButtonClicked { name } => match name.as_str() {
-                "import-dictionary" => {
-                    self.status = describe(
-                        "导入词库",
-                        OpenFile::new("导入词库")
-                            .filter("词库文件（.db）", &["db"])
-                            .multiple()
-                            .show(ctx.hwnd()),
-                    );
+            LayoutEvent::ButtonClicked { name } => {
+                if let Some(index) = row_action(&name, "remove") {
+                    self.remove_word_bank(index);
+                    return;
                 }
-                "export-dictionary" => {
-                    self.status = describe(
-                        "导出词库列表",
-                        SaveFile::new("导出词库列表")
-                            .filter("文本文件（.txt）", &["txt"])
-                            .default_name("词库列表.txt")
-                            .default_extension("txt")
-                            .show(ctx.hwnd()),
-                    );
+                if name == "import-word-bank" {
+                    self.import_word_bank(ctx.hwnd());
                 }
-                _ => {}
-            },
+            }
             _ => {}
         }
+    }
+
+    /// `[word_bank] rare_items`：写入 `config.toml`（保留注释），Server 看 mtime 热加载。
+    fn save_rare_items(&mut self, value: bool) {
+        let path = config_path();
+        match Config::set_value(&path, "word_bank", "rare_items", value) {
+            Ok(()) => {
+                self.rare_items = value;
+                self.status = "已保存，输入法将自动加载。".to_owned();
+            }
+            Err(error) => {
+                log::warn(format!("保存 [word_bank] rare_items 失败：{error}"));
+                self.status = format!("保存失败：{error}");
+            }
+        }
+    }
+
+    fn import_word_bank(&mut self, owner: windows::Win32::Foundation::HWND) {
+        match OpenFile::new("导入词库")
+            .filter("词库文件（.db）", &["db"])
+            .multiple()
+            .show(owner)
+        {
+            Outcome::Selected(paths) if paths.is_empty() => {
+                self.status = "导入词库：没有选择文件。".to_owned();
+            }
+            Outcome::Selected(paths) => {
+                self.status = bank::import(&bank::bank(), &paths);
+                self.refresh_word_banks();
+            }
+            Outcome::Cancelled => self.status = "导入词库：已取消。".to_owned(),
+            Outcome::Failed(error) => self.status = format!("导入词库：{error}"),
+        }
+    }
+
+    fn remove_word_bank(&mut self, index: usize) {
+        let Some(row) = self.word_banks.get(index) else {
+            return;
+        };
+        match bank::remove(&bank::bank(), &row.file) {
+            Ok(message) => {
+                self.status = message;
+                self.refresh_word_banks();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    fn refresh_word_banks(&mut self) {
+        self.word_banks = bank::rows(&bank::bank());
     }
 
     /// 记住正常状态下的客户区几何；最大化 / 最小化时不覆盖上次的正常值。
@@ -130,28 +200,17 @@ impl Drop for SettingsApp {
     }
 }
 
-/// 把对话框结果变成一行给用户看的话。
-fn describe(prefix: &str, outcome: Outcome) -> String {
-    match outcome {
-        Outcome::Selected(paths) if paths.is_empty() => format!("{prefix}：没有选择文件。"),
-        Outcome::Selected(paths) => {
-            let names: Vec<String> = paths
-                .iter()
-                .map(|path| {
-                    path.file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| path.display().to_string())
-                })
-                .collect();
-            format!(
-                "{prefix}：已选择 {} 个文件（{}）。",
-                paths.len(),
-                names.join("、")
-            )
-        }
-        Outcome::Cancelled => format!("{prefix}：已取消。"),
-        Outcome::Failed(error) => format!("{prefix}：{error}"),
-    }
+/// `%APPDATA%\CloudIME\config.toml`；取不到 `APPDATA` 退回工作目录。
+fn config_path() -> PathBuf {
+    cloudime_platform::dirs::config_path().unwrap_or_else(|| PathBuf::from("config.toml"))
+}
+
+/// 识别 `table.rows[12][2]/remove` 这类带行号的控件名。
+fn row_action(name: &str, action: &str) -> Option<usize> {
+    let rest = name.strip_prefix("table.rows[")?;
+    let (index, rest) = rest.split_once(']')?;
+    let (_, tail) = rest.split_once("]/")?;
+    (tail == action).then(|| index.parse().ok()).flatten()
 }
 
 impl Application for SettingsApp {

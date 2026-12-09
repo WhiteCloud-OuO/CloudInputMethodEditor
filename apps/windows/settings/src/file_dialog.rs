@@ -128,7 +128,8 @@ impl OpenFile {
     }
 }
 
-/// 「另存为」对话框。
+/// 「另存为」对话框；主题 / 日志页迁移后使用。
+#[allow(dead_code)]
 pub(crate) struct SaveFile {
     title: String,
     filters: Vec<Filter>,
@@ -136,6 +137,7 @@ pub(crate) struct SaveFile {
     default_extension: Option<String>,
 }
 
+#[allow(dead_code)]
 impl SaveFile {
     pub(crate) fn new(title: impl Into<String>) -> Self {
         Self {

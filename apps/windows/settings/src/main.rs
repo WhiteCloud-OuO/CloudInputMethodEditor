@@ -7,6 +7,9 @@
 
 #[cfg(windows)]
 mod app;
+/// 词库页的数据来源：列表、移除与导入。
+#[cfg(windows)]
+mod bank;
 #[cfg(windows)]
 mod file_dialog;
 #[cfg(windows)]
