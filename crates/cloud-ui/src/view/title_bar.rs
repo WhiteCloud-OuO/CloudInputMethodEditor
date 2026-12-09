@@ -350,6 +350,7 @@ pub(super) fn add_icon_button(
     elements: &mut Vec<Element>,
     regions: &mut Vec<cloud_ui_render::Region>,
     rect: Rect,
+    scale: f32,
     drawn: (f32, f32),
     clip: Option<Rect>,
     name: &str,
@@ -369,13 +370,14 @@ pub(super) fn add_icon_button(
     } else {
         0.0
     };
+    let (outer, inner) = super::button_aligned_rects(rect, scale);
     let background = lerp_color(style.background, style.hover_background, progress);
     if background.a > 0 {
         elements.push(Element::Rect {
-            x: rect.x,
-            y: rect.y,
-            width: rect.width,
-            height: rect.height,
+            x: outer.x,
+            y: outer.y,
+            width: outer.width,
+            height: outer.height,
             radius: style.radius,
             color: background,
         });
@@ -383,19 +385,19 @@ pub(super) fn add_icon_button(
     let border = lerp_color(style.border, style.hover_border, progress);
     if border.a > 0 {
         elements.push(Element::Rect {
-            x: rect.x,
-            y: rect.y,
-            width: rect.width,
-            height: rect.height,
+            x: outer.x,
+            y: outer.y,
+            width: outer.width,
+            height: outer.height,
             radius: style.radius,
             color: border,
         });
-        let inset = 1.0f32.min(rect.width / 2.0).clamp(0.0, rect.height / 2.0);
+        let inset = inner.x - outer.x;
         elements.push(Element::Rect {
-            x: rect.x + inset,
-            y: rect.y + inset,
-            width: (rect.width - inset * 2.0).max(0.0),
-            height: (rect.height - inset * 2.0).max(0.0),
+            x: inner.x,
+            y: inner.y,
+            width: inner.width,
+            height: inner.height,
             radius: (style.radius - inset).max(0.0),
             color: background,
         });

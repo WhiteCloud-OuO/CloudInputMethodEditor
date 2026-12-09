@@ -2245,6 +2245,7 @@ impl View {
                     target.elements,
                     regions,
                     local,
+                    self.scale,
                     drawn,
                     clip,
                     hovered,
@@ -2477,6 +2478,7 @@ impl View {
                 target.elements,
                 regions,
                 local,
+                self.scale,
                 drawn,
                 clip,
                 name,
@@ -2950,11 +2952,31 @@ fn add_text_block(elements: &mut Vec<Element>, rect: Rect, text: &str, style: &T
     }));
 }
 
+/// 把按钮矩形对齐到物理像素，并返回内缩 1pt 的填充框；边框粗细因此保持一致。
+fn button_aligned_rects(rect: Rect, scale: f32) -> (Rect, Rect) {
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    let snap = |value: f32| (value * scale).round() / scale;
+    let left = snap(rect.x);
+    let top = snap(rect.y);
+    let right = snap(rect.x + rect.width);
+    let bottom = snap(rect.y + rect.height);
+    let outer = Rect::new(left, top, (right - left).max(0.0), (bottom - top).max(0.0));
+    let inset = scale.round().max(1.0) / scale;
+    let inner = Rect::new(
+        outer.x + inset,
+        outer.y + inset,
+        (outer.width - inset * 2.0).max(0.0),
+        (outer.height - inset * 2.0).max(0.0),
+    );
+    (outer, inner)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn add_button<F>(
     elements: &mut Vec<Element>,
     regions: &mut Vec<Region>,
     rect: Rect,
+    scale: f32,
     drawn: (f32, f32),
     clip: Option<Rect>,
     hovered: bool,
@@ -2965,9 +2987,6 @@ fn add_button<F>(
 ) where
     F: FnMut(&str, FontSlot, f32) -> (f32, f32),
 {
-    /// 按钮边框宽度（点）。
-    const BORDER_WIDTH: f32 = 1.0;
-
     let progress = if style.enabled {
         hover_progress(name, hovered)
     } else {
@@ -2986,33 +3005,32 @@ fn add_button<F>(
             disabled_color(style.border_color),
         )
     };
+    let (outer, inner) = button_aligned_rects(rect, scale);
     if border.a > 0 {
         // 先铺边框色，再叠一层内缩的填充；透明填充也能只留一圈边。
         elements.push(Element::Rect {
-            x: rect.x,
-            y: rect.y,
-            width: rect.width,
-            height: rect.height,
+            x: outer.x,
+            y: outer.y,
+            width: outer.width,
+            height: outer.height,
             radius: style.radius,
             color: border,
         });
-        let inset = BORDER_WIDTH
-            .min(rect.width / 2.0)
-            .clamp(0.0, rect.height / 2.0);
+        let inset = inner.x - outer.x;
         elements.push(Element::Rect {
-            x: rect.x + inset,
-            y: rect.y + inset,
-            width: (rect.width - inset * 2.0).max(0.0),
-            height: (rect.height - inset * 2.0).max(0.0),
+            x: inner.x,
+            y: inner.y,
+            width: inner.width,
+            height: inner.height,
             radius: (style.radius - inset).max(0.0),
             color: background,
         });
     } else {
         elements.push(Element::Rect {
-            x: rect.x,
-            y: rect.y,
-            width: rect.width,
-            height: rect.height,
+            x: outer.x,
+            y: outer.y,
+            width: outer.width,
+            height: outer.height,
             radius: style.radius,
             color: background,
         });
