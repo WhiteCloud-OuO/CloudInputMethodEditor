@@ -40,12 +40,17 @@ where
     F: FnMut(&str, FontSlot, f32) -> (f32, f32),
 {
     let shown = visible_items(items, query, sort);
+    // 有 `max_visible_items` 就按「最多这么多行」算：项目少时缩短，项目多时固定视口并滚动。
+    let rows = match style.max_visible_items {
+        0 => shown.len(),
+        max => shown.len().min(max),
+    };
     let mut auto = || {
         let width = cloud_ui_render::text_list_measured_width(style, items, &shown, measure);
-        cloud_ui_render::text_list_auto_height(style, shown.len(), constraints.max_width, width)
+        cloud_ui_render::text_list_auto_height(style, rows, constraints.max_width, width)
     };
     let height = match style.height {
-        Some(height) if !style.auto_height => height,
+        Some(height) if !style.auto_height && style.max_visible_items == 0 => height,
         _ => auto(),
     };
     Size::new(
@@ -167,7 +172,7 @@ impl View {
             Some(width) => cloud_ui_core::SizeSpec::Fixed(width),
             None => cloud_ui_core::SizeSpec::Auto,
         };
-        node.height = if style.auto_height {
+        node.height = if style.auto_height || style.max_visible_items > 0 {
             cloud_ui_core::SizeSpec::Auto
         } else {
             match style.height {

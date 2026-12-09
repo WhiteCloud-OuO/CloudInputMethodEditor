@@ -651,6 +651,9 @@ impl ComboBox {
         list_style.width = Some(width);
         list_style.height = Some(height);
         list_style.auto_height = false;
+        // 窗口高度已经按 `max_visible_items` / `max_list_height` 算好；列表本体铺满固定视口即可，
+        // 否则过滤后行数变少时列表会缩在窗口上半截。
+        list_style.max_visible_items = 0;
 
         let list = ComboList {
             name: self.name.clone(),
@@ -787,6 +790,14 @@ fn list_metrics(
     // 窗口高度要连边框和内边距一起算：只算内容会差一两个像素，列表因此多出滚动条，
     // `auto_item_gap_averaging` 再把可见行摊开，最后一行就被挤出视口 —— 看起来像少了选项。
     let chrome = (style.edge() + style.content_gap.max(0.0)) * 2.0;
+    // `max_visible_items` 优先：高度按行数算，不再看 `max_list_height`。
+    // 下拉里的列表窗口固定 `auto_height = false`，内衬按 `content_gap` 算，这里保持一致。
+    if style.max_visible_items > 0 {
+        let shown = rows.min(style.max_visible_items);
+        let content =
+            shown as f32 * style.row_height + shown.saturating_sub(1) as f32 * style.gap + chrome;
+        return (rows, content);
+    }
     let content =
         rows as f32 * style.row_height + rows.saturating_sub(1) as f32 * style.gap + chrome;
     let height = content.min(max_height).max(style.row_height + chrome);
@@ -1038,6 +1049,22 @@ mod tests {
         let (rows, height) = list_metrics(&items[..2], "", &style, 100.0);
         assert_eq!(rows, 2);
         assert_eq!(height, 52.0);
+    }
+
+    /// `max_visible_items` 非 0 时高度只看行数：项目少就缩短，超过上限就固定这些行。
+    #[test]
+    fn list_metrics_cap_at_max_visible_items() {
+        let items: Vec<String> = (0..10).map(|index| index.to_string()).collect();
+        let style = TextListStyle {
+            row_height: 30.0,
+            gap: 2.0,
+            content_gap: 4.0,
+            max_visible_items: 3,
+            ..TextListStyle::default()
+        };
+        // 3 行 + 2 个行距 + 边框 / 内衬（4 + 1）×2。
+        assert_eq!(list_metrics(&items, "", &style, 240.0), (10, 104.0));
+        assert_eq!(list_metrics(&items[..2], "", &style, 240.0), (2, 72.0));
     }
 
     /// 下拉列表的窗口高度要连边框一起算：少算边框会多出滚动条，滚动时

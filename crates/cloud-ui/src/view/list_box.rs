@@ -57,8 +57,11 @@ pub(super) const DEFAULT_CONTENT_GAP: f32 = 4.0;
 /// 列表盒的绘制参数（点）。
 #[derive(Debug, Clone, Copy)]
 pub struct ListBoxStyle {
-    /// 视口高度。
+    /// 视口高度；`max_visible_items` 为 0 时直接用它。
     pub height: f32,
+
+    /// 最多显示多少项；`0`（缺省）沿用 `height`，非 0 时按 `min(行数, 这个值)` 算高度。
+    pub max_visible_items: usize,
 
     /// 每行高度。
     pub row_height: f32,
@@ -106,6 +109,7 @@ impl Default for ListBoxStyle {
     fn default() -> Self {
         Self {
             height: 200.0,
+            max_visible_items: 0,
             row_height: 30.0,
             gap: 2.0,
             auto_item_gap_averaging: true,
@@ -158,6 +162,31 @@ impl ListBoxStyle {
     /// `rows` 行时滚轮最多能滚多远。
     pub fn max_scroll(&self, rows: usize) -> f32 {
         (self.content_height(rows) - self.viewport_height()).max(0.0)
+    }
+
+    /// `max_visible_items` 生效时按行数算出的视口高度；为 0 时沿用 `height`。
+    pub fn height_for_rows(&self, rows: usize) -> f32 {
+        if self.max_visible_items == 0 {
+            return self.height;
+        }
+        let shown = rows.min(self.max_visible_items);
+        shown as f32 * self.row_stride()
+            + (self.border_width.max(0.0) + self.content_gap.max(0.0)) * 2.0
+    }
+
+    /// 行高不固定（`list_box.subpage` 行模板）时按前几行的高度算视口高度。
+    pub fn height_for_row_heights(&self, heights: impl Iterator<Item = f32>) -> f32 {
+        if self.max_visible_items == 0 {
+            return self.height;
+        }
+        let mut content = 0.0;
+        for (index, height) in heights.take(self.max_visible_items).enumerate() {
+            if index > 0 {
+                content += self.gap.max(0.0);
+            }
+            content += height.max(1.0);
+        }
+        content + (self.border_width.max(0.0) + self.content_gap.max(0.0)) * 2.0
     }
 }
 
@@ -509,9 +538,10 @@ impl View {
         &mut self,
         name: impl Into<String>,
         items: &[ListItem],
-        style: ListBoxStyle,
+        mut style: ListBoxStyle,
         state: ListBoxState,
     ) -> cloud_ui_core::NodeId {
+        style.height = style.height_for_rows(items.len());
         let mut node = cloud_ui_core::Node::new(cloud_ui_core::NodeKind::ListBox);
         node.width = cloud_ui_core::SizeSpec::Auto;
         node.height = cloud_ui_core::SizeSpec::Fixed(style.height);
@@ -531,10 +561,11 @@ impl View {
     pub(crate) fn list_box_rows(
         &mut self,
         name: impl Into<String>,
-        style: ListBoxStyle,
+        mut style: ListBoxStyle,
         state: ListBoxState,
         rows: Vec<PrebuiltRow>,
     ) -> cloud_ui_core::NodeId {
+        style.height = style.height_for_row_heights(rows.iter().map(|row| row.height));
         let mut node = cloud_ui_core::Node::new(cloud_ui_core::NodeKind::ListBox);
         node.width = cloud_ui_core::SizeSpec::Auto;
         node.height = cloud_ui_core::SizeSpec::Fixed(style.height);
@@ -548,5 +579,38 @@ impl View {
                 prebuilt: Some(rows),
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ListBoxStyle;
+
+    #[test]
+    fn max_visible_items_decides_the_box_height() {
+        let style = ListBoxStyle {
+            height: 200.0,
+            max_visible_items: 3,
+            row_height: 30.0,
+            gap: 2.0,
+            content_gap: 4.0,
+            border_width: 1.0,
+            ..ListBoxStyle::default()
+        };
+        // 没有行时只剩边框 / 内衬；项目少时按行缩短；超过上限固定三行。
+        assert_eq!(style.height_for_rows(0), 10.0);
+        assert_eq!(style.height_for_rows(2), 2.0 * 32.0 + 10.0);
+        assert_eq!(style.height_for_rows(9), 3.0 * 32.0 + 10.0);
+        // 行模板的高度不固定，按前几行实际高度累加。
+        assert_eq!(
+            style.height_for_row_heights([20.0, 40.0, 60.0, 80.0].into_iter()),
+            20.0 + 2.0 + 40.0 + 2.0 + 60.0 + 10.0
+        );
+        // 0 = 沿用固定高度。
+        let fixed = ListBoxStyle {
+            max_visible_items: 0,
+            ..style
+        };
+        assert_eq!(fixed.height_for_rows(9), 200.0);
     }
 }

@@ -246,6 +246,7 @@ impl Theme {
             width: None,
             height: None,
             auto_height: true,
+            max_visible_items: 0,
             row_height: self.row_height,
             gap: 2.0,
             content_gap: 4.0,

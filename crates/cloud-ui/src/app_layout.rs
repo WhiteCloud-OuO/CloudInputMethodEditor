@@ -1265,6 +1265,8 @@ enum Node {
     ListBox {
         name: String,
         height: f32,
+        /// 最多显示多少项；0 = 沿用 `height`，非 0 时高度按 `min(行数, 这个值)` 算。
+        max_visible_items: usize,
         items: BindingList<ListItemSpec>,
         /// 初始选中行；单选最多一个，复选可以是多个。
         selected: Vec<usize>,
@@ -1305,6 +1307,8 @@ enum Node {
         editable: bool,
         enabled: BoolSpec,
         max_list_height: f32,
+        /// 最多显示多少项；0 = 沿用 `max_list_height`，非 0 时下拉高度按行数算。
+        max_visible_items: usize,
     },
     CalendarBox {
         name: String,
@@ -5541,12 +5545,14 @@ fn build_node(
         Node::ListBox {
             name,
             height,
+            max_visible_items,
             items,
             multiple,
             row_template,
             ..
         } => {
-            let style = theme.list_box(*height);
+            let mut style = theme.list_box(*height);
+            style.max_visible_items = *max_visible_items;
             let list_state = state.lists.entry(name.clone()).or_default().clone();
             let resolved_items = list_items_from_data(items, data);
             let checkbox_slot = if *multiple {
@@ -5659,6 +5665,7 @@ fn build_node(
             editable,
             enabled,
             max_list_height,
+            max_visible_items,
         } => {
             let resolved_items = combo_items_from_data(items, data);
             let resolved: Vec<String> = resolved_items
@@ -5669,9 +5676,11 @@ fn build_node(
             let focused = state.focused_text.as_deref() == Some(edit_name.as_str());
             let caret_visible = state.caret_visible(&edit_name);
             let combo = state.combos.entry(name.clone()).or_insert_with(|| {
+                let mut list = theme.text_list();
+                list.max_visible_items = *max_visible_items;
                 let mut style = ComboBoxStyle {
                     button: theme.drop_down_button(),
-                    list: theme.text_list(),
+                    list,
                     theme: *theme,
                     max_list_height: *max_list_height,
                     ..ComboBoxStyle::default()
@@ -5688,6 +5697,7 @@ fn build_node(
             style.button.width = *width;
             style.button.editable = *editable;
             style.list = theme.text_list();
+            style.list.max_visible_items = *max_visible_items;
             style.theme = *theme;
             style.max_list_height = *max_list_height;
             let enabled = enabled.resolve(data);
@@ -7247,7 +7257,14 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
             "tab_key_function",
         ]),
         "list_box" => Some(&[
-            "type", "name", "height", "items", "selected", "multiple", "subpage",
+            "type",
+            "name",
+            "height",
+            "max_visible_items",
+            "items",
+            "selected",
+            "multiple",
+            "subpage",
         ]),
         "scrollable_page" => Some(&[
             "type",
@@ -7270,6 +7287,7 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
             "editable",
             "enabled",
             "max_list_height",
+            "max_visible_items",
         ]),
         "calendar_box" | "calendar" => Some(&[
             "type",
@@ -7693,6 +7711,7 @@ fn parse_color_token(value: &Value, field: &str) -> Result<ColorToken, LayoutErr
 fn parse_list_box(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
     let name = required_name(object)?;
     let height = optional_number(object, "height")?.unwrap_or(160.0);
+    let max_visible_items = optional_index(object, "max_visible_items")?.unwrap_or(0);
     let items = parse_binding_list(
         object,
         "items",
@@ -7719,6 +7738,7 @@ fn parse_list_box(object: &serde_json::Map<String, Value>) -> Result<Node, Layou
     Ok(Node::ListBox {
         name,
         height,
+        max_visible_items,
         items,
         selected,
         multiple,
@@ -7849,6 +7869,7 @@ fn parse_combo_box(object: &serde_json::Map<String, Value>) -> Result<Node, Layo
         .unwrap_or(false);
     let enabled = bool_spec_or(object, "enabled", true)?;
     let max_list_height = optional_number(object, "max_list_height")?.unwrap_or(240.0);
+    let max_visible_items = optional_index(object, "max_visible_items")?.unwrap_or(0);
     Ok(Node::ComboBox {
         name,
         items,
@@ -7858,6 +7879,7 @@ fn parse_combo_box(object: &serde_json::Map<String, Value>) -> Result<Node, Layo
         editable,
         enabled,
         max_list_height,
+        max_visible_items,
     })
 }
 
@@ -12618,6 +12640,49 @@ mod tests {
         let combo = &layout.state.combos["options"];
         assert_eq!(combo.items(), ["一", "二", "三"]);
         assert_eq!(combo.selected(), Some(1));
+    }
+
+    #[test]
+    fn list_and_combo_accept_max_visible_items() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "scroll": false, "children": [
+                    {
+                        "type": "list_box",
+                        "name": "list",
+                        "max_visible_items": 3,
+                        "items": ["A", "B", "C", "D"]
+                    },
+                    {
+                        "type": "combo_box",
+                        "name": "options",
+                        "max_visible_items": 2,
+                        "items": ["一", "二", "三"]
+                    }
+                ] }
+            }"#,
+        )
+        .expect("max_visible_items 应可解析");
+        let data = serde_json::json!({});
+        layout.validate_data(&data).expect("数据应通过");
+        let document = build_document_with_data(&mut layout, &data, 400.0, 300.0);
+        // 4 项只显示 3 行：3 × 32 + 边框 / 内衬 10。
+        let list = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                cloud_ui_render::Element::ListBox(list) => Some(list),
+                _ => None,
+            })
+            .expect("list_box 应画出来");
+        assert!((list.height - 106.0).abs() < 0.01, "height={}", list.height);
+        assert_eq!(
+            layout.state.combos["options"]
+                .style()
+                .list
+                .max_visible_items,
+            2
+        );
     }
 
     #[test]

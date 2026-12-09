@@ -26,6 +26,11 @@ pub struct TextListStyle {
     /// 自动调节高度（缺省 true）：按可见行数算高度，并让项目到边框的间隙等于项目间隙。
     pub auto_height: bool,
 
+    /// 最多显示多少项；`0`（缺省）不限制，沿用 `height` / `auto_height` 的高度设置。
+    ///
+    /// 非 0 时高度按 `min(项目数, 这个值)` 行算：项目少时缩短，项目多时固定这些行并滚动。
+    pub max_visible_items: usize,
+
     /// 每行高度。
     pub row_height: f32,
 
@@ -66,6 +71,7 @@ impl Default for TextListStyle {
             width: None,
             height: None,
             auto_height: true,
+            max_visible_items: 0,
             row_height: 26.0,
             gap: 2.0,
             content_gap: 4.0,
@@ -124,6 +130,11 @@ impl TextListStyle {
     /// `rows` 行时控件应有的总高度（含边框与内间隙），自动高度用它。
     pub fn auto_height(&self, rows: usize) -> f32 {
         self.content_height(rows) + (self.edge() + self.content_inset()) * 2.0
+    }
+
+    /// `max_visible_items` 生效时按行数算出的高度；为 `0` 时返回 `None`，由调用方沿用固定高度。
+    pub fn capped_height(&self, rows: usize) -> Option<f32> {
+        (self.max_visible_items > 0).then(|| self.auto_height(rows.min(self.max_visible_items)))
     }
 }
 

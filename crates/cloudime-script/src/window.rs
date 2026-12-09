@@ -4450,6 +4450,7 @@ fn parse_text_list(table: &mlua::Table) -> mlua::Result<Element> {
             .max(1.0),
         height: None,
         auto_height: true,
+        max_visible_items: 0,
         gap: number(table, "gap", 2.0)?.max(0.0),
         content_gap: number(table, "the_gap_between_border_and_content", 4.0)?.max(0.0),
         radius: number(table, "radius", 6.0)?.max(0.0),

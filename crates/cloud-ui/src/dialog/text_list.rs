@@ -43,8 +43,11 @@ pub struct TextListDialog {
     /// 可选项。
     pub items: Vec<String>,
 
-    /// 列表视口高度（点）。
+    /// 列表视口高度（点）；`max_visible_items` 为 0 时使用。
     pub list_height: f32,
+
+    /// 最多显示多少项；0（缺省）用 `list_height`，非 0 时按项目数算高度（最多这么多行）。
+    pub max_visible_items: usize,
 
     /// 字体 / 颜色等可见属性。
     pub style: DialogStyle,
@@ -63,6 +66,7 @@ impl TextListDialog {
             text: text.into(),
             items,
             list_height: LIST_HEIGHT,
+            max_visible_items: 0,
             style: DialogStyle::default(),
         }
     }
@@ -77,6 +81,7 @@ impl TextListDialog {
             text,
             items,
             list_height,
+            max_visible_items,
             style,
         } = self;
         let selected = None;
@@ -84,7 +89,9 @@ impl TextListDialog {
             blocking::abort_with("TextListDialog: 没有当前独立窗口（必须在 UI 回调里调用）");
         };
         let theme = style.theme(&blocking::theme());
-        let list_style = list_style(&theme, &style, list_height);
+        let mut list_style = list_style(&theme, &style, list_height);
+        let list_height = resolve_height(&list_style, items.len(), max_visible_items, list_height);
+        list_style.height = Some(list_height);
         let document = {
             let mut borrowed = current.painter.borrow_mut();
             let Some(painter) = borrowed.as_mut() else {
@@ -228,6 +235,20 @@ fn list_style(theme: &Theme, style: &DialogStyle, list_height: f32) -> TextListS
     list.font = style.font;
     list.size = style.text_size();
     list
+}
+
+/// 生效的列表高度：`max_visible_items` 非 0 时按 `min(项目数, 上限)` 行算，否则用给定高度。
+fn resolve_height(
+    style: &TextListStyle,
+    items: usize,
+    max_visible_items: usize,
+    fallback: f32,
+) -> f32 {
+    if max_visible_items == 0 {
+        fallback
+    } else {
+        style.auto_height(items.min(max_visible_items))
+    }
 }
 
 fn max_scroll(style: &TextListStyle, items: usize, list_height: f32) -> f32 {
@@ -413,5 +434,22 @@ mod tests {
         };
         assert!(max_scroll(&style, 10, 100.0) > 0.0);
         assert_eq!(max_scroll(&style, 1, 100.0), 0.0);
+    }
+
+    #[test]
+    fn max_visible_items_decides_the_list_height() {
+        let style = TextListStyle {
+            auto_height: false,
+            height: Some(180.0),
+            ..TextListStyle::default()
+        };
+        // 0 = 用给定的固定高度。
+        assert_eq!(resolve_height(&style, 10, 0, 180.0), 180.0);
+        // 项目少时缩短，项目多时按上限行数固定。
+        let two = resolve_height(&style, 2, 5, 180.0);
+        let five = resolve_height(&style, 10, 5, 180.0);
+        assert!(two < five);
+        assert_eq!(five, style.auto_height(5));
+        assert_eq!(resolve_height(&style, 10, 3, 180.0), style.auto_height(3));
     }
 }
