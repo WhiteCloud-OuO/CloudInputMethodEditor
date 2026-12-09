@@ -784,12 +784,12 @@ fn list_metrics(
     max_height: f32,
 ) -> (usize, f32) {
     let rows = visible_items(items, query, false).len().max(1);
-    let content = rows as f32 * style.row_height
-        + rows.saturating_sub(1) as f32 * style.gap
-        + style.content_gap * 2.0;
-    let height = content
-        .min(max_height)
-        .max(style.row_height + style.content_gap * 2.0);
+    // 窗口高度要连边框和内边距一起算：只算内容会差一两个像素，列表因此多出滚动条，
+    // `auto_item_gap_averaging` 再把可见行摊开，最后一行就被挤出视口 —— 看起来像少了选项。
+    let chrome = (style.edge() + style.content_gap.max(0.0)) * 2.0;
+    let content =
+        rows as f32 * style.row_height + rows.saturating_sub(1) as f32 * style.gap + chrome;
+    let height = content.min(max_height).max(style.row_height + chrome);
     (rows, height)
 }
 
@@ -1037,7 +1037,27 @@ mod tests {
 
         let (rows, height) = list_metrics(&items[..2], "", &style, 100.0);
         assert_eq!(rows, 2);
-        assert_eq!(height, 50.0);
+        assert_eq!(height, 52.0);
+    }
+
+    /// 下拉列表的窗口高度要连边框一起算：少算边框会多出滚动条，滚动时
+    /// `auto_item_gap_averaging` 又把可见行摊开，最后一行被挤出视口 —— 看起来像少了选项。
+    #[test]
+    fn list_height_fits_every_row_when_under_the_cap() {
+        let style = TextListStyle {
+            row_height: 30.0,
+            gap: 2.0,
+            content_gap: 4.0,
+            ..TextListStyle::default()
+        };
+        let items: Vec<String> = (0..3).map(|index| index.to_string()).collect();
+        let (rows, height) = list_metrics(&items, "", &style, 240.0);
+        assert_eq!(rows, 3);
+        let viewport = height - (style.edge() + style.content_gap) * 2.0;
+        assert!(
+            viewport + 0.01 >= style.content_height(rows),
+            "视口 {viewport} 装不下 {rows} 行（列表高 {height}）"
+        );
     }
 
     #[test]
