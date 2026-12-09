@@ -10,6 +10,13 @@
 - 字体 / 颜色优先复用 CloudUI 的 `QuickColorBox` / `QuickFontBox` 复合控件（自绘辅助窗口、系统字体枚举、HSV + RGBA 选色）；comdlg32（`ChooseFontW` / `ChooseColorW`）只作备选；打印不做。
 - 界面按 CloudUI `BasicRules.md` 的规则写成 JSON：窗口、页面、容器、控件、静态文字与 `{{...}}` 绑定放在 `app.json` + `pages/*.json`；Rust 只保留状态、事件处理、数据来源，以及暂时无法用 JSON 表达的动态内容。
 
+视觉 / 交互决策（2026-12-09 已定）：
+
+- **导航**：顶部横向 `button_slide_rail`，保留现有 8 个分节顺序；最小客户区 540×580 下 8 项偏紧但可用，默认 960 宽正常。
+- **图标**：导航文字前加 emoji（`⌨️输入`、`🔤候选`……），不做 8 个 SVG 分类图标，也不做图标+文字按钮；窗口 / 任务栏图标继续用 `cloudime.ico`。
+- **主题**：固定浅色，不跟随系统深色，也不做 `Theme::dark`；系统强调色 / 高对比度映射后续单独评估。
+- **标题栏**：用 CloudUI 自绘标题栏（拖动、双击最大化、边缘缩放、贴边吸附、任务栏图标都有）；暂不补 Win11 Snap Layouts 弹层与标题栏右键系统菜单。
+
 CloudUI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\CloudUI`，验证后再同步回本仓库。本计划里的文件路径默认指本仓库，CloudUI 仓库路径用 `CloudUI/…` 标注。
 
 ## 0. 复核摘要（2026-12-07）
