@@ -6,6 +6,7 @@
 //! 列表 / 下拉的行高用这里的 `ROW_HEIGHT`，字号改了它也跟着调。
 
 use cloud_ui::Theme;
+use cloud_ui_render::Color;
 
 /// 正文 / 标签字号（点）。
 const FONT_SIZE: f32 = 14.0;
@@ -19,6 +20,12 @@ const TITLE_SIZE: f32 = 14.0;
 /// 列表 / 下拉的行高（点）；`text_list` / `list_box` / `combo_box` 共用。
 const ROW_HEIGHT: f32 = 30.0;
 
+/// 文本按钮填充色。
+const BUTTON_BACKGROUND: Color = Color::rgb(10, 102, 216);
+
+/// 文本按钮边框色；`a == 0` 时不画边框。
+const BUTTON_BORDER: Color = Color::rgba(0, 0, 0, 0);
+
 /// 设置程序的界面主题。
 pub(crate) fn theme() -> Theme {
     Theme {
@@ -26,6 +33,8 @@ pub(crate) fn theme() -> Theme {
         muted_size: MUTED_SIZE,
         title_size: TITLE_SIZE,
         row_height: ROW_HEIGHT,
+        button_background: BUTTON_BACKGROUND,
+        button_border: BUTTON_BORDER,
         ..Theme::default()
     }
 }
@@ -46,5 +55,7 @@ mod tests {
         assert_eq!(theme.muted_size, MUTED_SIZE);
         assert_eq!(theme.title_size, TITLE_SIZE);
         assert_eq!(theme.row_height, ROW_HEIGHT);
+        assert_eq!(theme.button_background, BUTTON_BACKGROUND);
+        assert_eq!(theme.button_border, BUTTON_BORDER);
     }
 }
