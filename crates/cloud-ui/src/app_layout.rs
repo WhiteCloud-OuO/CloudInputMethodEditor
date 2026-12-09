@@ -1247,6 +1247,7 @@ enum Node {
         slider_color: Option<Color>,
         selected_item_color: Option<Color>,
         normal_item_color: Option<Color>,
+        text_size: Option<f32>,
         enabled: BoolSpec,
     },
     DropDownButton {
@@ -5433,6 +5434,7 @@ fn build_node(
             slider_color,
             selected_item_color,
             normal_item_color,
+            text_size,
             enabled,
         } => {
             let selected = state
@@ -5441,6 +5443,9 @@ fn build_node(
                 .map_or(*selected, |rail| rail.selected)
                 .min(list.len().saturating_sub(1));
             let mut style = theme.button_slide_rail();
+            if let Some(size) = text_size {
+                style.text_size = *size;
+            }
             style.enabled = enabled.resolve(data);
             style.list = list.clone();
             style.selected = selected;
@@ -7375,6 +7380,7 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
             "slider_color",
             "selected_item_color",
             "normal_item_color",
+            "text_size",
             "enabled",
         ]),
         "hint_box" => Some(&[
@@ -8632,6 +8638,10 @@ fn parse_button_slide_rail(object: &serde_json::Map<String, Value>) -> Result<No
         items.push(text.to_owned());
     }
     let selected = optional_index(object, "selected")?.unwrap_or(0);
+    let text_size = optional_number(object, "text_size")?;
+    if text_size.is_some_and(|size| size <= 0.0) {
+        return Err(LayoutError::new("button_slide_rail.text_size 必须大于 0"));
+    }
     Ok(Node::ButtonSlideRail {
         name,
         list: items,
@@ -8641,6 +8651,7 @@ fn parse_button_slide_rail(object: &serde_json::Map<String, Value>) -> Result<No
         slider_color: color_attr(object, "slider_color")?,
         selected_item_color: color_attr(object, "selected_item_color")?,
         normal_item_color: color_attr(object, "normal_item_color")?,
+        text_size,
         enabled: bool_spec_or(object, "enabled", true)?,
     })
 }
@@ -10139,7 +10150,8 @@ mod tests {
                         "back_color": "#445566",
                         "slider_color": "#778899",
                         "selected_item_color": "#aabbcc",
-                        "normal_item_color": "#ddeeff"
+                        "normal_item_color": "#ddeeff",
+                        "text_size": 11
                     }]
                 }
             }"##,
@@ -10175,6 +10187,20 @@ mod tests {
         };
         assert_eq!(text_color("甲"), Color::rgb(0xaa, 0xbb, 0xcc));
         assert_eq!(text_color("乙"), Color::rgb(0xdd, 0xee, 0xff));
+        let text_size = |needle: &str| {
+            document
+                .elements
+                .iter()
+                .find_map(|element| match element {
+                    cloud_ui_render::Element::Text { text, size, .. } if text == needle => {
+                        Some(*size)
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert_eq!(text_size("甲"), 11.0);
+        assert_eq!(text_size("乙"), 11.0);
     }
 
     #[test]
