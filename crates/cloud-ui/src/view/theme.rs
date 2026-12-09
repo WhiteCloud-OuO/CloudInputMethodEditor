@@ -50,6 +50,9 @@ pub struct Theme {
     /// 文本按钮文字色。
     pub button_text_color: Color,
 
+    /// 文本按钮悬停时的文字色。
+    pub button_text_color_hovered: Color,
+
     /// 错误 / 危险色。
     pub danger: Color,
 
@@ -96,6 +99,7 @@ impl Default for Theme {
             button_background_color: Color::rgb(10, 102, 216),
             button_border: Color::rgba(0, 0, 0, 0),
             button_text_color: Color::rgb(255, 255, 255),
+            button_text_color_hovered: Color::rgb(255, 255, 255),
             danger: Color::rgb(198, 40, 40),
             warning: Color::rgb(178, 106, 0),
             card: Color::rgb(250, 250, 252),
@@ -147,7 +151,9 @@ impl Theme {
             size: 14.0,
             slot: FontSlot::Candidate,
             color: self.button_text_color,
+            hover_color: self.button_text_color_hovered,
             background: self.button_background_color,
+            hover_background: self.accent,
             border_color: self.button_border,
             radius: CONTROL_RADIUS,
             padding_x: 16.0,

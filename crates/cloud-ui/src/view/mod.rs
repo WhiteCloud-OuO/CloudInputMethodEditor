@@ -175,7 +175,11 @@ pub struct ButtonStyle {
     pub size: f32,
     pub slot: FontSlot,
     pub color: Color,
+    /// 悬停时的文字色。
+    pub hover_color: Color,
     pub background: Color,
+    /// 悬停时的填充色。
+    pub hover_background: Color,
     /// 边框色；`a == 0` 时不画边框。
     pub border_color: Color,
     pub radius: f32,
@@ -193,7 +197,9 @@ impl Default for ButtonStyle {
             size: 14.0,
             slot: FontSlot::Candidate,
             color: Color::rgb(255, 255, 255),
+            hover_color: Color::rgb(255, 255, 255),
             background: Color::rgb(48, 108, 220),
+            hover_background: Color::rgb(48, 108, 220),
             border_color: Color::rgba(0, 0, 0, 0),
             radius: CONTROL_RADIUS,
             padding_x: 16.0,
@@ -2199,17 +2205,34 @@ impl View {
                     image: Arc::clone(image),
                 }));
             }
-            Some(Widget::Button { name, text, style }) => add_button(
-                target.elements,
-                regions,
-                local,
-                drawn,
-                clip,
-                name,
-                text,
-                style,
-                &mut |text, slot, size| shaper.measure(text, slot, size, None, true),
-            ),
+            Some(Widget::Button { name, text, style }) => {
+                let hovered = self.pointer.is_some_and(|(x, y)| {
+                    let left = drawn.0 + local.x;
+                    let top = drawn.1 + local.y;
+                    x >= left
+                        && x < left + local.width
+                        && y >= top
+                        && y < top + local.height
+                        && clip.is_none_or(|clip| {
+                            x >= clip.x
+                                && x < clip.x + clip.width
+                                && y >= clip.y
+                                && y < clip.y + clip.height
+                        })
+                });
+                add_button(
+                    target.elements,
+                    regions,
+                    local,
+                    drawn,
+                    clip,
+                    hovered,
+                    name,
+                    text,
+                    style,
+                    &mut |text, slot, size| shaper.measure(text, slot, size, None, true),
+                )
+            }
             Some(Widget::RadioButton {
                 name,
                 style,
@@ -2913,6 +2936,7 @@ fn add_button<F>(
     rect: Rect,
     drawn: (f32, f32),
     clip: Option<Rect>,
+    hovered: bool,
     name: &str,
     text: &str,
     style: &ButtonStyle,
@@ -2923,15 +2947,15 @@ fn add_button<F>(
     /// 按钮边框宽度（点）。
     const BORDER_WIDTH: f32 = 1.0;
 
-    let background = if style.enabled {
-        style.background
+    let (background, color) = if !style.enabled {
+        (
+            disabled_color(style.background),
+            disabled_color(style.color),
+        )
+    } else if hovered {
+        (style.hover_background, style.hover_color)
     } else {
-        disabled_color(style.background)
-    };
-    let color = if style.enabled {
-        style.color
-    } else {
-        disabled_color(style.color)
+        (style.background, style.color)
     };
     let border = if style.enabled {
         style.border_color
@@ -2950,8 +2974,7 @@ fn add_button<F>(
         });
         let inset = BORDER_WIDTH
             .min(rect.width / 2.0)
-            .min(rect.height / 2.0)
-            .max(0.0);
+            .clamp(0.0, rect.height / 2.0);
         elements.push(Element::Rect {
             x: rect.x + inset,
             y: rect.y + inset,
@@ -4026,6 +4049,40 @@ mod tests {
             [Color::rgb(10, 102, 216), Color::rgb(255, 255, 255)],
             "边框色先铺，填充色内缩盖在上面"
         );
+    }
+
+    #[test]
+    fn a_hovered_button_swaps_fill_and_text_but_keeps_the_border() {
+        let style = ButtonStyle {
+            background: Color::rgb(245, 245, 247),
+            border_color: Color::rgb(1, 2, 3),
+            color: Color::rgb(0, 0, 0),
+            hover_background: Color::rgb(4, 5, 6),
+            hover_color: Color::rgb(255, 255, 255),
+            ..ButtonStyle::default()
+        };
+        let mut view = View::new(200.0, 60.0);
+        view.pointer(10.0, 10.0);
+        view.button("b", "OK", style);
+        let document = view.build(measure);
+        let rects: Vec<Color> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                Element::Rect { color, .. } => Some(*color),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            rects,
+            [Color::rgb(1, 2, 3), Color::rgb(4, 5, 6)],
+            "悬停只换填充，边框色不变"
+        );
+        let text = document.elements.iter().find_map(|element| match element {
+            Element::Text { color, .. } => Some(*color),
+            _ => None,
+        });
+        assert_eq!(text, Some(Color::rgb(255, 255, 255)));
     }
 
     #[test]

@@ -36,6 +36,9 @@ pub struct DialogStyle {
 
     /// 按钮文字颜色；`None` = 主题强调文字色。
     pub button_text_color: Option<Color>,
+
+    /// 按钮边框颜色；`None` = 主题按钮边框（默认透明，不画）。
+    pub button_border: Option<Color>,
 }
 
 impl DialogStyle {
@@ -62,6 +65,9 @@ impl DialogStyle {
         if let Some(color) = self.button_text_color {
             theme.button_text_color = color;
         }
+        if let Some(color) = self.button_border {
+            theme.button_border = color;
+        }
         theme
     }
 }
@@ -81,6 +87,7 @@ mod tests {
         assert_eq!(theme.accent_text, base.accent_text);
         assert_eq!(theme.button_background_color, base.button_background_color);
         assert_eq!(theme.button_text_color, base.button_text_color);
+        assert_eq!(theme.button_border, base.button_border);
     }
 
     #[test]
@@ -92,6 +99,7 @@ mod tests {
             title_color: Some(Color::rgb(7, 8, 9)),
             button_background: Some(Color::rgb(10, 11, 12)),
             button_text_color: Some(Color::rgb(13, 14, 15)),
+            button_border: Some(Color::rgb(16, 17, 18)),
             ..Default::default()
         };
         let theme = style.theme(&base);
@@ -102,5 +110,6 @@ mod tests {
         assert_eq!(theme.accent_text, base.accent_text);
         assert_eq!(theme.button_background_color, Color::rgb(10, 11, 12));
         assert_eq!(theme.button_text_color, Color::rgb(13, 14, 15));
+        assert_eq!(theme.button_border, Color::rgb(16, 17, 18));
     }
 }

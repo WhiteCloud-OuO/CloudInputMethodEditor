@@ -124,14 +124,34 @@ pub(super) fn push_button(
     font: FontSlot,
 ) -> Region {
     let (text_width, text_height) = painter.measure_text(label, font, style.size);
-    elements.push(Element::Rect {
-        x,
-        y,
-        width,
-        height: BUTTON_HEIGHT,
-        radius: style.radius,
-        color: style.background,
-    });
+    if style.border_color.a > 0 {
+        elements.push(Element::Rect {
+            x,
+            y,
+            width,
+            height: BUTTON_HEIGHT,
+            radius: style.radius,
+            color: style.border_color,
+        });
+        let inset = 1.0f32.min(width / 2.0).clamp(0.0, BUTTON_HEIGHT / 2.0);
+        elements.push(Element::Rect {
+            x: x + inset,
+            y: y + inset,
+            width: (width - inset * 2.0).max(0.0),
+            height: (BUTTON_HEIGHT - inset * 2.0).max(0.0),
+            radius: (style.radius - inset).max(0.0),
+            color: style.background,
+        });
+    } else {
+        elements.push(Element::Rect {
+            x,
+            y,
+            width,
+            height: BUTTON_HEIGHT,
+            radius: style.radius,
+            color: style.background,
+        });
+    }
     elements.push(Element::Text {
         x: x + (width - text_width).max(0.0) / 2.0,
         y: y + (BUTTON_HEIGHT - text_height).max(0.0) / 2.0,
