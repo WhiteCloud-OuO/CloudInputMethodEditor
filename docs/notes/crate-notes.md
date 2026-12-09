@@ -1481,6 +1481,10 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
   「确认保存」写 `%APPDATA%\CloudIME\Themes\<名字>.json`，「应用主题」写 `[theme] curr_theme` 并重启服务；
   预览复用 `cloud-ui-render` 的 `Renderer`，字体取 `[candidate]` 四项配置，渲染器与字体库缓存复用。
   预览的工具栏 / 提示图标直接 `include_str!` 自 `apps/windows/server/src/ui/status/icons/`。
+- 脚本页（`src/scripts.rs`）：列 `Scripts\<id>\`（根部正好一个 .lua，扫 `name` / `description`）；开关写
+  `[script] disabled`，删除先 `MessageDialog` 确认再删目录并从名单里清掉，编辑用记事本打开入口。
+  在线列表 `fetch_catalog` 与安装 `Catalog::install` 放在后台线程，结果用 `Dispatcher` 投回 UI 线程；
+  `ScriptEvent` 走 `Context::take_user_events` + `into_inner`。全局热键写 `[script] global_hotkeys`。
 - 单实例仍按窗口标题「云朵输入法 设置」找已开窗口。
 
 配置是这些页面背后的唯一通路：设置程序与 Server 都只读写 `config.toml`，Server 激活期间每秒看一次 mtime，变了就 `apply_config` 热加载。

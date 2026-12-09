@@ -5,10 +5,107 @@
     "children": [
       {
         "type": "text_block",
-        "text": "这一页正在迁移到 Cloud UI，当前只保留导航与窗口壳；表单与配置读写会在后续提交里接入。",
+        "text": "声明：云朵输入法提供 lua 脚本的执行，但不对 lua 脚本安全性负责。一切由 lua 运行导致的负面后果由用户个人自行承担。",
+        "color": "danger",
+        "weight": 700,
+        "auto_wrap": true
+      },
+      {
+        "type": "text_block",
+        "text": "脚本放 {{script_dir}}，一个脚本一个文件夹（文件夹名就是脚本名）：入口 .lua 直接放文件夹根部、只能有一个；共享 Lua 放 shared，JSON 布局放 layouts，动态链接库放 dlls，脚本数据用 cloudime.saved_path 放到 saved。删除 / 开关都写在这里或配置的 [script] disabled，重启输入法服务后生效。",
         "style": "muted",
         "auto_wrap": true
-      }
+      },
+      { "type": "spacer", "height": 6 },
+
+      {
+        "type": "table",
+        "columns": [200, "1fr", 300],
+        "header": ["脚本", "介绍", "启用 / 操作"],
+        "row_template": [
+          { "type": "label", "text": "{{name}}", "weight": 600 },
+          { "type": "text_block", "text": "{{description}}", "auto_wrap": true },
+          {
+            "type": "stem",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "switch", "name": "script-enabled", "value": "{{enabled}}" },
+              { "type": "text_button", "name": "script-remove", "text": "删除此脚本" },
+              { "type": "text_button", "name": "script-edit", "text": "编辑此脚本" }
+            ]
+          }
+        ],
+        "rows": "{{script_rows}}"
+      },
+
+      { "type": "spacer", "height": 6 },
+      { "type": "label", "text": "在线脚本", "weight": 600 },
+      {
+        "type": "text_block",
+        "text": "列表来自官方脚本仓库，每个脚本装进 Scripts\\<脚本文件夹>\\（入口 .lua 与 shared、layouts、dlls 子目录）。已存在且内容不同的文件不会被覆盖；获取后点「重启输入法服务」生效。",
+        "style": "muted",
+        "auto_wrap": true
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "text_button", "name": "script-refresh-online", "text": "在线获取脚本" },
+          { "type": "text_button", "name": "script-open-dir", "text": "打开脚本目录" },
+          { "type": "text_button", "name": "script-restart", "text": "重启输入法服务" },
+          { "type": "flex_spacer" }
+        ]
+      },
+      {
+        "type": "label",
+        "text": "点「在线获取脚本」从官方仓库拉取列表。",
+        "style": "muted",
+        "visible": "{{remote_idle}}"
+      },
+      {
+        "type": "label",
+        "text": "正在获取在线脚本列表…",
+        "style": "muted",
+        "visible": "{{remote_loading}}"
+      },
+      {
+        "type": "text_block",
+        "text": "{{remote_error}}",
+        "color": "danger",
+        "auto_wrap": true,
+        "visible": "{{remote_failed}}"
+      },
+      {
+        "type": "table",
+        "visible": "{{remote_loaded}}",
+        "columns": [200, "1fr", 100],
+        "header": ["脚本", "介绍", "操作"],
+        "row_template": [
+          { "type": "label", "text": "{{name}}", "weight": 600 },
+          { "type": "text_block", "text": "{{description}}", "auto_wrap": true },
+          { "type": "text_button", "name": "script-install", "text": "获取" }
+        ],
+        "rows": "{{remote_rows}}"
+      },
+
+      { "type": "spacer", "height": 6 },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "为脚本提供全局热键", "width": 190 },
+          {
+            "type": "hint_box",
+            "name": "hint-script-hotkeys",
+            "hint_text": "通过 TSF 把脚本声明的组合快捷键注册为全局热键，只在中文输入状态抢占；英文或禁用输入时放行按键，不吞键。修改后重启输入法服务生效。"
+          },
+          { "type": "flex_spacer" },
+          { "type": "switch", "name": "script-global-hotkeys", "value": "{{script_hotkeys}}" }
+        ]
+      },
+      { "type": "label", "text": "{{script_status}}", "style": "muted" }
     ]
   }
 }

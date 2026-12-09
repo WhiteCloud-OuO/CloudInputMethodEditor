@@ -17,6 +17,7 @@ use crate::geometry::Geometry;
 use crate::input::InputPage;
 use crate::log;
 use crate::phrase::{PAGE_SIZE as PHRASE_PAGE_SIZE, PhrasePage};
+use crate::scripts::{RemoteState, ScriptEvent, ScriptsPage};
 use crate::theme::{ThemePage, preview_images};
 use crate::translate::TranslatePage;
 
@@ -56,6 +57,8 @@ pub(crate) struct SettingsApp {
     theme: ThemePage,
     /// 主题页下拉是否已经把配置里的选中项同步到控件。
     theme_combo_seeded: bool,
+    /// 脚本页状态。
+    scripts: ScriptsPage,
     /// 最近一次操作的结果，显示在对应页底部。
     status: String,
     /// 最近一帧的正常窗口几何；关闭时写盘（最大化 / 最小化期间不更新）。
@@ -75,6 +78,7 @@ impl SettingsApp {
         let candidate = CandidatePage::load();
         let input = InputPage::load();
         let theme = ThemePage::load();
+        let scripts = ScriptsPage::load();
         Self {
             layout,
             page: 0,
@@ -91,6 +95,7 @@ impl SettingsApp {
             input_seeded: HashSet::new(),
             theme,
             theme_combo_seeded: false,
+            scripts,
             status: String::new(),
             last_geometry: None,
         }
@@ -147,6 +152,45 @@ impl SettingsApp {
             .map(|font| font.family.as_str())
             .collect();
         let candidate_size: Vec<u32> = self.candidate.fonts.iter().map(|font| font.size).collect();
+        let script_rows: Vec<serde_json::Value> = self
+            .scripts
+            .rows
+            .iter()
+            .map(|script| {
+                serde_json::json!({
+                    "name": script.name,
+                    "description": script.description,
+                    "enabled": script.enabled,
+                })
+            })
+            .collect();
+        let mut remote_rows = Vec::new();
+        let mut remote_idle = false;
+        let mut remote_loading = false;
+        let mut remote_loaded = false;
+        let mut remote_failed = false;
+        let mut remote_error = String::new();
+        match &self.scripts.remote {
+            RemoteState::Idle => remote_idle = true,
+            RemoteState::Loading => remote_loading = true,
+            RemoteState::Loaded(catalog) => {
+                remote_loaded = true;
+                remote_rows = catalog
+                    .scripts
+                    .iter()
+                    .map(|script| {
+                        serde_json::json!({
+                            "name": script.name,
+                            "description": script.description,
+                        })
+                    })
+                    .collect();
+            }
+            RemoteState::Failed(error) => {
+                remote_failed = true;
+                remote_error = error.clone();
+            }
+        }
         serde_json::json!({
             "page_visible": visible,
             "page_height": page_height,
@@ -274,6 +318,16 @@ impl SettingsApp {
             "theme_colors": self.theme.colors,
             "theme_new_name": self.theme.new_name,
             "theme_status": self.theme.status,
+            "script_dir": self.scripts.directory().display().to_string(),
+            "script_rows": script_rows,
+            "script_hotkeys": self.scripts.global_hotkeys,
+            "script_status": self.scripts.status,
+            "remote_idle": remote_idle,
+            "remote_loading": remote_loading,
+            "remote_loaded": remote_loaded,
+            "remote_failed": remote_failed,
+            "remote_rows": remote_rows,
+            "remote_error": remote_error,
         })
     }
 
@@ -302,6 +356,16 @@ impl SettingsApp {
             }
             LayoutEvent::SwitchChanged { name, value } if name == "candidate-show-more" => {
                 self.candidate.set_show_more(value);
+            }
+            LayoutEvent::SwitchChanged { name, value } if name == "script-global-hotkeys" => {
+                self.scripts.set_global_hotkeys(value);
+            }
+            LayoutEvent::SwitchChanged { name, value }
+                if row_action(&name, "script-enabled").is_some() =>
+            {
+                if let Some(index) = row_action(&name, "script-enabled") {
+                    self.scripts.toggle(index, value);
+                }
             }
             LayoutEvent::SwitchChanged { name, value } => self.set_switch(&name, value),
             LayoutEvent::CheckBoxChanged { name, value } => self.set_input_check(&name, value),
@@ -389,6 +453,18 @@ impl SettingsApp {
                 }
             }
             LayoutEvent::ButtonClicked { name } => {
+                if let Some(index) = row_action(&name, "script-remove") {
+                    self.scripts.remove(index);
+                    return;
+                }
+                if let Some(index) = row_action(&name, "script-edit") {
+                    self.scripts.edit(index);
+                    return;
+                }
+                if let Some(index) = row_action(&name, "script-install") {
+                    self.scripts.install_online(index, ctx);
+                    return;
+                }
                 if let Some(index) = row_action(&name, "program-remove") {
                     self.candidate.remove_program(index);
                     return;
@@ -428,6 +504,9 @@ impl SettingsApp {
                     "theme-apply" => self.theme.apply(),
                     "theme-import" => self.theme.import(ctx.hwnd()),
                     "theme-export" => self.theme.export(ctx.hwnd()),
+                    "script-refresh-online" => self.scripts.fetch_online(ctx),
+                    "script-open-dir" => self.scripts.open_dir(),
+                    "script-restart" => self.scripts.restart(),
                     "open-data-dir" => self.debug.open_data_dir(),
                     "open-log-dir" => self.debug.open_log_dir(),
                     "export-logs" => self.debug.export_logs(),
@@ -620,6 +699,11 @@ impl Application for SettingsApp {
         }
         for event in self.layout.update(ctx) {
             self.handle(event, ctx);
+        }
+        for event in ctx.take_user_events() {
+            if let Ok(event) = event.into_inner::<ScriptEvent>() {
+                self.scripts.handle_event(event);
+            }
         }
     }
 
