@@ -22,6 +22,9 @@ mod file_dialog;
 mod geometry;
 #[cfg(windows)]
 mod log;
+/// 短语页：短语库 CRUD 与分页。
+#[cfg(windows)]
+mod phrase;
 /// 脚本页迁移后才会调「重启输入法服务」。
 #[cfg(windows)]
 #[allow(dead_code)]

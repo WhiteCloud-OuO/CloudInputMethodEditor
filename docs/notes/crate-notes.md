@@ -1466,6 +1466,9 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
   `[debugging]` / `[status_bar]` / `[general]`，线程数写 `[candidate] zhiyi_threads`；日志打包写临时
   PowerShell 脚本调 `Compress-Archive`，zip 放桌面并在资源管理器里选中；帮助 / 致谢用 `AssocQueryStringW`
   判断默认打开方式，没有就退回记事本。
+- 短语页（`src/phrase.rs`）：读 / 写 `PhraseStore`（`Phrases\Phrase.db` 的 `user` 表），每页 50 条；
+  增删改都调 `save_user`，失败保留表单；`启用软件自带短语` 写 `[phrase] use_default_phrases`；
+  测试用临时目录跑完整的保存 / 删除回环与非法输入码拒绝。
 - 单实例仍按窗口标题「云朵输入法 设置」找已开窗口。
 
 配置是这些页面背后的唯一通路：设置程序与 Server 都只读写 `config.toml`，Server 激活期间每秒看一次 mtime，变了就 `apply_config` 热加载。

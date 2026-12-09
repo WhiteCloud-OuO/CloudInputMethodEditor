@@ -1,4 +1,4 @@
-﻿//! 设置页外壳：顶部导航、页面切换、窗口几何记忆，以及各页的事件路由。
+//! 设置页外壳：顶部导航、页面切换、窗口几何记忆，以及各页的事件路由。
 //!
 //! 页面本体在 `app.json` + `pages/*.json`；这里只维护当前页状态与事件，
 //! 配置 / 词库等数据读写放在 `bank` 这类小模块里。逐页迁移会把占位页换成真实表单。
@@ -12,6 +12,7 @@ use crate::debug::DebugPage;
 use crate::file_dialog::{OpenFile, Outcome};
 use crate::geometry::Geometry;
 use crate::log;
+use crate::phrase::{PAGE_SIZE as PHRASE_PAGE_SIZE, PhrasePage};
 use crate::translate::TranslatePage;
 
 /// 与 `app.json` 的 8 个可滚动页面、按钮滑轨项目数一致。
@@ -36,6 +37,8 @@ pub(crate) struct SettingsApp {
     translate_combo_seeded: bool,
     /// 调试页状态。
     debug: DebugPage,
+    /// 短语页状态。
+    phrase: PhrasePage,
     /// 最近一次操作的结果，显示在对应页底部。
     status: String,
     /// 最近一帧的正常窗口几何；关闭时写盘（最大化 / 最小化期间不更新）。
@@ -51,6 +54,7 @@ impl SettingsApp {
         let word_banks = bank::rows(&bank::bank());
         let translate = TranslatePage::load();
         let debug = DebugPage::load();
+        let phrase = PhrasePage::load();
         Self {
             layout,
             page: 0,
@@ -60,6 +64,7 @@ impl SettingsApp {
             translate,
             translate_combo_seeded: false,
             debug,
+            phrase,
             status: String::new(),
             last_geometry: None,
         }
@@ -87,6 +92,19 @@ impl SettingsApp {
                 serde_json::json!({
                     "title": row.title,
                     "detail": row.detail,
+                })
+            })
+            .collect();
+        let phrase_rows: Vec<serde_json::Value> = self
+            .phrase
+            .rows()
+            .iter()
+            .map(|row| {
+                serde_json::json!({
+                    "content": row.content,
+                    "title": row.title,
+                    "code": row.code,
+                    "position": row.position,
                 })
             })
             .collect();
@@ -119,6 +137,23 @@ impl SettingsApp {
             "debug_vocabulary": self.debug.vocabulary,
             "debug_data_text": self.debug.data_text,
             "debug_status": self.debug.notice,
+            "use_default_phrases": self.phrase.use_default_phrases,
+            "phrase_store_path": self.phrase.store_path().display().to_string(),
+            "phrase_rows": phrase_rows,
+            "phrase_page_label": self.phrase.page_label(),
+            "phrase_prev_enabled": self.phrase.prev_enabled(),
+            "phrase_next_enabled": self.phrase.next_enabled(),
+            "phrase_text": self.phrase.form.text,
+            "phrase_title": self.phrase.form.title,
+            "phrase_code": self.phrase.form.code,
+            "phrase_position": self.phrase.form.position,
+            "phrase_save_label": if self.phrase.editing.is_some() {
+                "保存修改"
+            } else {
+                "添加短语"
+            },
+            "phrase_editing": self.phrase.editing.is_some(),
+            "phrase_status": self.phrase.status,
         })
     }
 
@@ -136,6 +171,9 @@ impl SettingsApp {
             LayoutEvent::SwitchChanged { name, value } if name == "translate-enabled" => {
                 self.translate.set_enabled(value);
             }
+            LayoutEvent::SwitchChanged { name, value } if name == "use-default-phrases" => {
+                self.phrase.set_use_default(value);
+            }
             LayoutEvent::SwitchChanged { name, value } => self.set_debug_switch(&name, value),
             LayoutEvent::ComboChanged { name, index } if name == "translate-dictionary" => {
                 self.translate.select(index);
@@ -148,7 +186,24 @@ impl SettingsApp {
             LayoutEvent::NumericSlideRailChanged { name, value } if name == "zhiyi-threads" => {
                 self.debug.set_threads(value);
             }
+            LayoutEvent::TextChanged { name, text } => match name.as_str() {
+                "phrase-text" => self.phrase.form.text = text,
+                "phrase-title" => self.phrase.form.title = text,
+                "phrase-code" => self.phrase.form.code = text,
+                "phrase-position" => self.phrase.form.position = text,
+                _ => {}
+            },
             LayoutEvent::ButtonClicked { name } => {
+                if let Some(index) = row_action(&name, "phrase-edit") {
+                    self.phrase
+                        .edit(self.phrase.page * PHRASE_PAGE_SIZE + index);
+                    return;
+                }
+                if let Some(index) = row_action(&name, "phrase-remove") {
+                    self.phrase
+                        .remove(self.phrase.page * PHRASE_PAGE_SIZE + index);
+                    return;
+                }
                 if let Some(index) = row_action(&name, "remove") {
                     self.remove_word_bank(index);
                     return;
@@ -156,6 +211,10 @@ impl SettingsApp {
                 match name.as_str() {
                     "import-word-bank" => self.import_word_bank(ctx.hwnd()),
                     "translate-reset" => self.translate.reset_learning(),
+                    "phrase-prev" => self.phrase.prev(),
+                    "phrase-next" => self.phrase.next(),
+                    "phrase-save" => self.phrase.save(),
+                    "phrase-cancel" => self.phrase.cancel(),
                     "open-data-dir" => self.debug.open_data_dir(),
                     "open-log-dir" => self.debug.open_log_dir(),
                     "export-logs" => self.debug.export_logs(),
