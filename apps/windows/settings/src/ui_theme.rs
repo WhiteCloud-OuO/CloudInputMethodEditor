@@ -1,5 +1,5 @@
 //! 设置程序自己的界面主题：颜色 / 圆角仍用 CloudUI 默认浅色主题，
-//! 只在这里覆盖字号与列表行高，避免为了设置页去改共享的 `cloud_ui::Theme::default()`。
+//! 只在这里覆盖字号、行高与按钮配色，避免为了设置页去改共享的 `cloud_ui::Theme::default()`。
 //!
 //! 字号影响 `pages/*.json` 里没写 `size` 的 `label` / `text` / `text_block`；
 //! 单个控件仍可在页面 JSON 里用 `"size": 14` 覆盖。
@@ -20,11 +20,17 @@ const TITLE_SIZE: f32 = 14.0;
 /// 列表 / 下拉的行高（点）；`text_list` / `list_box` / `combo_box` 共用。
 const ROW_HEIGHT: f32 = 30.0;
 
+/// 强调色：开关 / 单选 / 复选 / 选中行 / 输入框焦点等。
+const ACCENT: Color = Color::rgb(51, 153, 255);
+
 /// 文本按钮填充色。
-const BUTTON_BACKGROUND: Color = Color::rgb(10, 102, 216);
+const BUTTON_BACKGROUND_COLOR: Color = Color::rgb(245, 245, 247);
 
 /// 文本按钮边框色；`a == 0` 时不画边框。
-const BUTTON_BORDER: Color = Color::rgba(0, 0, 0, 0);
+const BUTTON_BORDER: Color = Color::rgb(51, 153, 255);
+
+/// 文本按钮文字色。
+const BUTTON_TEXT_COLOR: Color = Color::rgb(0, 0, 0);
 
 /// 设置程序的界面主题。
 pub(crate) fn theme() -> Theme {
@@ -33,8 +39,10 @@ pub(crate) fn theme() -> Theme {
         muted_size: MUTED_SIZE,
         title_size: TITLE_SIZE,
         row_height: ROW_HEIGHT,
-        button_background: BUTTON_BACKGROUND,
+        accent: ACCENT,
+        button_background_color: BUTTON_BACKGROUND_COLOR,
         button_border: BUTTON_BORDER,
+        button_text_color: BUTTON_TEXT_COLOR,
         ..Theme::default()
     }
 }
@@ -44,18 +52,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_fonts_and_row_height_are_overridden() {
+    fn only_fonts_and_colors_are_overridden() {
         let base = Theme::default();
         let theme = theme();
         assert_eq!(theme.background, base.background);
         assert_eq!(theme.surface, base.surface);
-        assert_eq!(theme.accent, base.accent);
         assert_eq!(theme.button_height, base.button_height);
         assert_eq!(theme.font_size, FONT_SIZE);
         assert_eq!(theme.muted_size, MUTED_SIZE);
         assert_eq!(theme.title_size, TITLE_SIZE);
         assert_eq!(theme.row_height, ROW_HEIGHT);
-        assert_eq!(theme.button_background, BUTTON_BACKGROUND);
+        assert_eq!(theme.accent, ACCENT);
+        assert_eq!(theme.button_background_color, BUTTON_BACKGROUND_COLOR);
         assert_eq!(theme.button_border, BUTTON_BORDER);
+        assert_eq!(theme.button_text_color, BUTTON_TEXT_COLOR);
     }
 }

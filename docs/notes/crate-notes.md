@@ -1457,9 +1457,9 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
 - 文件对话框：`src/file_dialog.rs` 封装 `IFileOpenDialog` / `IFileSaveDialog`，owner 是 `Context::hwnd()`；
   `Outcome::{Selected, Cancelled, Failed}` 把取消与失败分开，过滤器按扩展名生成。
 - 界面字号：`src/ui_theme.rs` 在 `Theme::default()` 上只覆盖 `font_size` / `muted_size` / `title_size`
-  （当前 14 / 11 / 14）、`row_height`（30）与文本按钮的 `button_background` / `button_border`
-  （边框 `a == 0` 时不画），颜色、圆角仍用共享主题；调设置页字号 / 行高 / 按钮只改这个文件，
-  单个控件仍可用页面 JSON 的 `size` 覆盖。
+  （当前 14 / 11 / 14）、`row_height`（30）、`accent`（#3399FF）与文本按钮的
+  `button_background_color`（#F5F5F7）/ `button_border`（#3399FF）/ `button_text_color`（#000000），
+  其余颜色、圆角仍用共享主题；调设置页字号 / 行高 / 按钮只改这个文件，单个控件仍可用页面 JSON 的 `size` 覆盖。
 - 词库页（`src/bank.rs`）：`[word_bank] rare_items` 用 `Config::set_value` 写回（保留注释），列表来自
   `WordBank::imported()`；移除把文件挪进 `WordBank\removed\`，导入走 `cloudime_core::dictionary::import`，
   跳过非 `.db` 与内置同名文件。内置 `Dict.db` / `UserWordBank.db` 不列。
