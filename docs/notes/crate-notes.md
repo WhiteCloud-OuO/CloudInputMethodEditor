@@ -1459,6 +1459,9 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
 - 词库页（`src/bank.rs`）：`[word_bank] rare_items` 用 `Config::set_value` 写回（保留注释），列表来自
   `WordBank::imported()`；移除把文件挪进 `WordBank\removed\`，导入走 `cloudime_core::dictionary::import`，
   跳过非 `.db` 与内置同名文件。内置 `Dict.db` / `UserWordBank.db` 不列。
+- 翻译页（`src/translate.rs`）：开关 / 词典 / 学习次数写 `[translate]`；词典下拉来自
+  `Manifest::load(<root>/LocalDictionary)`（显示名 → 文件名）；「重置学习内容」只把 `reset_counter` 加 1，
+  Server 看到值变了才清学习记录。`combo_box.selected` 只能写常量，首帧构建后用 `set_combo_selected` 同步配置值。
 - 单实例仍按窗口标题「云朵输入法 设置」找已开窗口。
 
 配置是这些页面背后的唯一通路：设置程序与 Server 都只读写 `config.toml`，Server 激活期间每秒看一次 mtime，变了就 `apply_config` 热加载。

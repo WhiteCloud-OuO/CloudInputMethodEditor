@@ -10,6 +10,9 @@ mod app;
 /// 词库页的数据来源：列表、移除与导入。
 #[cfg(windows)]
 mod bank;
+/// 配置读写：统一 `config.toml` 路径与失败日志。
+#[cfg(windows)]
+mod config;
 #[cfg(windows)]
 mod file_dialog;
 #[cfg(windows)]
@@ -22,6 +25,9 @@ mod log;
 mod server;
 #[cfg(windows)]
 mod single_instance;
+/// 翻译页的数据来源：`[translate]` 配置与本地词典清单。
+#[cfg(windows)]
+mod translate;
 
 /// 8 个子页面（相对 `app.json`）；内嵌进 exe，不依赖运行目录。
 #[cfg(windows)]

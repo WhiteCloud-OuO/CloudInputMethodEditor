@@ -3,16 +3,15 @@
 //! 页面本体在 `app.json` + `pages/*.json`；这里只维护当前页状态与事件，
 //! 配置 / 词库等数据读写放在 `bank` 这类小模块里。逐页迁移会把占位页换成真实表单。
 
-use std::path::PathBuf;
-
 use cloud_ui::{AppEvent, AppLayout, Application, Context, LayoutEvent, Theme, View};
 use cloud_ui_render::Document;
-use cloudime_platform::Config;
 
 use crate::bank::{self, BankRow};
+use crate::config;
 use crate::file_dialog::{OpenFile, Outcome};
 use crate::geometry::Geometry;
 use crate::log;
+use crate::translate::TranslatePage;
 
 /// 与 `app.json` 的 8 个可滚动页面、按钮滑轨项目数一致。
 const PAGE_COUNT: usize = 8;
@@ -30,6 +29,10 @@ pub(crate) struct SettingsApp {
     rare_items: bool,
     /// 词库页的第三方词库列表。
     word_banks: Vec<BankRow>,
+    /// 翻译页状态。
+    translate: TranslatePage,
+    /// 翻译页下拉是否已经把配置里的选中项同步到控件。
+    translate_combo_seeded: bool,
     /// 最近一次操作的结果，显示在对应页底部。
     status: String,
     /// 最近一帧的正常窗口几何；关闭时写盘（最大化 / 最小化期间不更新）。
@@ -38,24 +41,20 @@ pub(crate) struct SettingsApp {
 
 impl SettingsApp {
     pub(crate) fn new(layout: AppLayout) -> Self {
-        let path = config_path();
-        if let Err(error) = Config::write_template_if_missing(&path) {
+        if let Err(error) = cloudime_platform::Config::write_template_if_missing(&config::path()) {
             log::warn(format!("初始化 config.toml 失败：{error}"));
         }
-        let rare_items = match Config::load(&path) {
-            Ok(config) => config.word_bank.rare_items,
-            Err(error) => {
-                log::warn(format!("读取 config.toml 失败：{error}"));
-                false
-            }
-        };
+        let rare_items = config::load().word_bank.rare_items;
         let word_banks = bank::rows(&bank::bank());
+        let translate = TranslatePage::load();
         Self {
             layout,
             page: 0,
             pointer: None,
             rare_items,
             word_banks,
+            translate,
+            translate_combo_seeded: false,
             status: String::new(),
             last_geometry: None,
         }
@@ -94,6 +93,13 @@ impl SettingsApp {
             "word_bank_has_rows": !self.word_banks.is_empty(),
             "word_bank_empty": self.word_banks.is_empty(),
             "dictionary_status": self.status,
+            "translate_enabled": self.translate.enabled,
+            "translate_need_times": self.translate.need_times,
+            "translate_need_times_text": self.translate.need_times.to_string(),
+            "translate_dictionary_names": self.translate.names,
+            "translate_dictionary_missing": self.translate.missing(),
+            "translate_dictionary_has_items": !self.translate.missing(),
+            "translate_notice": self.translate.notice,
         })
     }
 
@@ -108,13 +114,26 @@ impl SettingsApp {
             LayoutEvent::SwitchChanged { name, value } if name == "rare-items" => {
                 self.save_rare_items(value);
             }
+            LayoutEvent::SwitchChanged { name, value } if name == "translate-enabled" => {
+                self.translate.set_enabled(value);
+            }
+            LayoutEvent::ComboChanged { name, index } if name == "translate-dictionary" => {
+                self.translate.select(index);
+            }
+            LayoutEvent::NumericSlideRailChanged { name, value }
+                if name == "translate-need-times" =>
+            {
+                self.translate.set_need_times(value);
+            }
             LayoutEvent::ButtonClicked { name } => {
                 if let Some(index) = row_action(&name, "remove") {
                     self.remove_word_bank(index);
                     return;
                 }
-                if name == "import-word-bank" {
-                    self.import_word_bank(ctx.hwnd());
+                match name.as_str() {
+                    "import-word-bank" => self.import_word_bank(ctx.hwnd()),
+                    "translate-reset" => self.translate.reset_learning(),
+                    _ => {}
                 }
             }
             _ => {}
@@ -123,16 +142,12 @@ impl SettingsApp {
 
     /// `[word_bank] rare_items`：写入 `config.toml`（保留注释），Server 看 mtime 热加载。
     fn save_rare_items(&mut self, value: bool) {
-        let path = config_path();
-        match Config::set_value(&path, "word_bank", "rare_items", value) {
+        match config::set_value("word_bank", "rare_items", value) {
             Ok(()) => {
                 self.rare_items = value;
                 self.status = "已保存，输入法将自动加载。".to_owned();
             }
-            Err(error) => {
-                log::warn(format!("保存 [word_bank] rare_items 失败：{error}"));
-                self.status = format!("保存失败：{error}");
-            }
+            Err(error) => self.status = error,
         }
     }
 
@@ -200,11 +215,6 @@ impl Drop for SettingsApp {
     }
 }
 
-/// `%APPDATA%\CloudIME\config.toml`；取不到 `APPDATA` 退回工作目录。
-fn config_path() -> PathBuf {
-    cloudime_platform::dirs::config_path().unwrap_or_else(|| PathBuf::from("config.toml"))
-}
-
 /// 识别 `table.rows[12][2]/remove` 这类带行号的控件名。
 fn row_action(name: &str, action: &str) -> Option<usize> {
     let rest = name.strip_prefix("table.rows[")?;
@@ -250,6 +260,18 @@ impl Application for SettingsApp {
         }
         self.layout
             .build(&mut view, &theme, &data, ctx.is_maximized());
+        // JSON 的 `selected` 只能写常量：首帧构建后把配置里的词典同步到下拉，再请求一帧重画。
+        if !self.translate_combo_seeded {
+            if self
+                .layout
+                .set_combo_selected("translate-dictionary", self.translate.selected)
+            {
+                self.translate_combo_seeded = true;
+                ctx.request_redraw();
+            } else if self.translate.missing() {
+                self.translate_combo_seeded = true;
+            }
+        }
         let document = view.build_with_shaper(ctx);
         self.remember(ctx);
         document
