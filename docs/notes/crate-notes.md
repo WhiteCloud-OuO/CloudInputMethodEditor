@@ -1443,7 +1443,21 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
 ## apps/windows
 
 一个产品两个 package：`server`（Server 进程：IPC 分派 + Engine + 命名管道 + 自绘候选窗与悬浮状态条）与 `tsf`（TSF 文本服务 DLL，lib 名固定 `cloudime_tsf`），
-外加 `settings`（WinUI 3 设置程序）与 `installer`（Inno Setup）。
+外加 `settings`（设置程序：正在从 WinUI 3 迁到 CloudUI）与 `installer`（Inno Setup）。
+
+**设置程序正在迁到 CloudUI（2026-12-09 起）**：入口已换成 `cloud_ui::run_native` + `app.json` / `pages/*.json`，
+顶部横向 `button_slide_rail` 导航（文字 + emoji），页面逐页迁移。当前 8 页里只有词库页是阶段 1 的
+表单零件 / 文件对话框示例，其余是占位页；下面关于面板 / WinUI 的段落描述的是迁移前的实现，
+逐页迁移完成后会陆续替换。
+
+- 窗口图标：`build.rs` 把 `tsf/resources/cloudime.ico` 嵌成资源 ID 1，`WindowOptions::icon = Resource(1)`；
+  不再部署 Windows App Runtime，也不再往 manifest 补 comctl32 v6（启动失败提示 `MessageBoxW` 用系统默认外观）。
+- 窗口几何：`%LOCALAPPDATA%\CloudIME\settings-window.json`，`x` / `y` 是客户区（不含阴影白边）左上角物理像素、
+  `width` / `height` 是客户区 DIP；旧 `settings-window.toml` 不再读取。启动用 `WindowOptions::size` / `position`，
+  关闭时在 `Drop` 里写回（最大化 / 最小化期间不覆盖正常几何）。位置恢复走 `cloud_ui::placement::restore`。
+- 文件对话框：`src/file_dialog.rs` 封装 `IFileOpenDialog` / `IFileSaveDialog`，owner 是 `Context::hwnd()`；
+  `Outcome::{Selected, Cancelled, Failed}` 把取消与失败分开，过滤器按扩展名生成。
+- 单实例仍按窗口标题「云朵输入法 设置」找已开窗口。
 
 配置是这些页面背后的唯一通路：设置程序与 Server 都只读写 `config.toml`，Server 激活期间每秒看一次 mtime，变了就 `apply_config` 热加载。
 词库在随包根的 `WordBank\` 下，主词库是 `Dict.db`（7 张表：中文普通组 / 稀有组 + 英文，`DictDb` 按语言与稀有度分流；稀有组由 `[word_bank] rare_items` 控制、缺省关闭），用户导入的附加词库也在同目录、都加载。

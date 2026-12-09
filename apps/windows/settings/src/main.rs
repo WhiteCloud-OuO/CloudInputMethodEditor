@@ -1,38 +1,102 @@
-//! 云朵 Windows 设置界面入口：左侧导航栏 + 各分节表单，读写 `%APPDATA%\CloudIME\config.toml`。
-//! UI 用 Windows Reactor；非 Windows 编成空壳，让工作区能整体编译。
+//! 云朵输入法 Windows 设置界面入口：CloudUI 自绘窗口 + JSON 页面。
+//!
+//! 窗口、导航和页面结构在 `app.json` / `pages/*.json`；Rust 只负责启动、单实例、
+//! 窗口几何记忆与事件路由。非 Windows 编成空壳，让工作区能整体编译。
+
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
-mod color_dialog;
+mod app;
+#[cfg(windows)]
+mod file_dialog;
+#[cfg(windows)]
+mod geometry;
 #[cfg(windows)]
 mod log;
+/// 脚本页迁移后才会调「重启输入法服务」。
 #[cfg(windows)]
-mod panel;
-#[cfg(windows)]
+#[allow(dead_code)]
 mod server;
 #[cfg(windows)]
 mod single_instance;
+
+/// 8 个子页面（相对 `app.json`）；内嵌进 exe，不依赖运行目录。
+#[cfg(windows)]
+const PAGES: &[(&str, &str)] = &[
+    ("pages/input.json", include_str!("pages/input.json")),
+    (
+        "pages/candidates.json",
+        include_str!("pages/candidates.json"),
+    ),
+    (
+        "pages/dictionary.json",
+        include_str!("pages/dictionary.json"),
+    ),
+    ("pages/phrases.json", include_str!("pages/phrases.json")),
+    ("pages/translate.json", include_str!("pages/translate.json")),
+    ("pages/theme.json", include_str!("pages/theme.json")),
+    ("pages/scripts.json", include_str!("pages/scripts.json")),
+    ("pages/debug.json", include_str!("pages/debug.json")),
+];
 
 #[cfg(windows)]
 fn main() {
     if !single_instance::acquire() {
         return;
     }
-    if let Err(error) = windows_reactor::App::run_component::<panel::Settings>(()) {
-        // GUI 子系统没有控制台：记文件日志，再弹个框让用户知道发生了什么（最常见是运行库文件缺失）。
+    if let Err(error) = run() {
+        // GUI 子系统没有控制台：记文件日志，再弹个框让用户知道发生了什么（最常见是文件缺失）。
         log::error(format!("设置界面启动失败: {error:?}"));
-        rfd::MessageDialog::new()
-            .set_level(rfd::MessageLevel::Error)
-            .set_title("云朵输入法 设置")
-            .set_description(format!(
-                "设置界面启动失败，请重新安装云朵输入法；仍不行请把日志目录发给作者。\n\n{error}"
-            ))
-            .set_buttons(rfd::MessageButtons::Ok)
-            .show();
+        show_error(&format!(
+            "设置界面启动失败，请重新安装云朵输入法；仍不行请把日志目录发给作者。\n\n{error}"
+        ));
+    }
+}
+
+#[cfg(windows)]
+fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let layout = cloud_ui::AppLayout::parse_with_sources(include_str!("app.json"), PAGES)?;
+    let mut options = layout.window();
+    options.icon = Some(cloud_ui::WindowIcon::Resource(1));
+    if let Some(geometry) = geometry::Geometry::load() {
+        options.size = (geometry.width, geometry.height);
+    }
+    options.position = geometry::restore_position();
+    cloud_ui::run_native(options, app::SettingsApp::new(layout))?;
+    Ok(())
+}
+
+/// 启动失败提示走系统消息框；rfd 已随旧 UI 一起移除。
+#[cfg(windows)]
+fn show_error(message: &str) {
+    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+    use windows::core::HSTRING;
+
+    let text = HSTRING::from(message);
+    let title = HSTRING::from("云朵输入法 设置");
+    unsafe {
+        MessageBoxW(None, &text, &title, MB_OK | MB_ICONERROR);
     }
 }
 
 #[cfg(not(windows))]
 fn main() {
-    eprintln!("cloudime-settings 仅支持 Windows");
+    eprintln!("cloudime-settings 只在 Windows 上提供界面。");
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use cloud_ui::AppLayout;
+
+    /// JSON 能加载、data 覆盖全部绑定；改页面时这条先炸，比开窗口才发现快。
+    #[test]
+    fn layout_and_data_validate() {
+        let layout = AppLayout::parse_with_sources(include_str!("app.json"), super::PAGES)
+            .expect("设置页布局应能加载");
+        let app = super::app::SettingsApp::new(layout);
+        let data = app.data_for_test(600.0);
+        app.layout_for_test()
+            .validate_data(&data)
+            .unwrap_or_else(|errors| panic!("{errors:#?}"));
+    }
 }

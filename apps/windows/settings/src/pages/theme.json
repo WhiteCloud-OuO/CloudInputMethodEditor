@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "page": {
+    "layout": { "direction": "column", "gap": 12 },
+    "children": [
+      {
+        "type": "text_block",
+        "text": "这一页正在迁移到 Cloud UI，当前只保留导航与窗口壳；表单与配置读写会在后续提交里接入。",
+        "style": "muted",
+        "auto_wrap": true
+      }
+    ]
+  }
+}

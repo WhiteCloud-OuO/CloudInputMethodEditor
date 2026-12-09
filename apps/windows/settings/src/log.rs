@@ -17,6 +17,8 @@ pub(crate) fn warn(message: impl Display) {
     write("WARN", &message.to_string());
 }
 
+/// 逐页迁移阶段按需使用。
+#[allow(dead_code)]
 pub(crate) fn info(message: impl Display) {
     write("INFO", &message.to_string());
 }

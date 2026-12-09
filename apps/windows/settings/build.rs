@@ -1,6 +1,8 @@
-//! 编译时抓 git 构建标识（分支@短哈希 (日期)，工作区有改动短哈希后加 +）塞进 `CLOUDIME_BUILD`，「关于」页显示；拿不到就不设。
+//! 编译时抓 git 构建标识（分支@短哈希 (日期)，工作区有改动短哈希后加 +）塞进 `CLOUDIME_BUILD`，
+//! 「关于」页显示；拿不到就不设。
 //! 版本号是 `-dev` 时再接短哈希塞进 `CLOUDIME_VERSION`（与安装包的版本一致，见 installer\build.ps1）。
-//! 在 Windows 上编时把云朵输入法图标嵌进 exe（开始菜单 / 任务栏 / 搜索里显示的就是它）。
+//! 在 Windows 上编时把云朵输入法图标嵌进 exe（开始菜单 / 任务栏 / 搜索里显示的就是它）；
+//! 设置窗口自己也用这份资源（`WindowIcon::Resource(1)`）。
 
 use std::process::Command;
 
@@ -11,12 +13,9 @@ fn main() {
     }
     println!("cargo:rustc-env=CLOUDIME_VERSION={}", dev_version());
     embed_icon();
-    stage_icon();
-    stage_windows_runtime();
-    add_common_controls_dependency();
 }
 
-/// 图标资源要 `rc.exe`（MSVC）编，只在 Windows 宿主上做；失败只警告，别让编译挂掉。
+/// 图标资源用 `rc.exe`（MSVC）编，只在 Windows 宿主上做；失败只警告，别让编译挂掉。
 #[cfg(windows)]
 fn embed_icon() {
     const ICON: &str = "../tsf/resources/cloudime.ico";
@@ -29,95 +28,7 @@ fn embed_icon() {
 #[cfg(not(windows))]
 fn embed_icon() {}
 
-/// 把窗口图标拷到 exe 旁一份：WinUI 3 设标题栏图标要的是**文件路径**（`AppWindow.SetIcon`），不会用
-/// exe 里的图标资源。装机包由 `cloudime.iss` 装到 `{app}\cloudime.ico`，开发时得自己给 exe 旁拷一份，
-/// 否则 `cargo run` 起来标题栏左侧是空的。失败只警告，别让编译挂掉（只是没图标）。
-#[cfg(windows)]
-fn stage_icon() {
-    const ICON: &str = "../tsf/resources/cloudime.ico";
-    println!("cargo:rerun-if-changed={ICON}");
-    // OUT_DIR 是 `{target}\{profile}\build\{包名}-{哈希}\out`，往上三层就是 exe 所在的 `{target}\{profile}`
-    let Some(profile) = std::env::var_os("OUT_DIR")
-        .map(std::path::PathBuf::from)
-        .and_then(|out| out.ancestors().nth(3).map(std::path::Path::to_path_buf))
-    else {
-        return;
-    };
-    if let Err(error) = std::fs::copy(ICON, profile.join("cloudime.ico")) {
-        println!("cargo:warning=拷贝窗口图标失败: {error}");
-    }
-}
-
-#[cfg(not(windows))]
-fn stage_icon() {}
-
-/// 自包含部署 Windows App Runtime，并让 exe 在 Windows 10 上也能加载（定位与取舍见 docs\notes\windows-win10.md）。
-///
-/// 两件事都得做：
-/// 1. **自带运行时**：Reactor 的框架依赖引导调的是 Windows 11 才有的 AppModel API
-///    （`TryCreatePackageDependency` / `AddPackageDependency`，`api-ms-win-appmodel-runtime-l1-1-5.dll`），
-///    Windows 10 上没有这两个函数，也就没法把机器上装的框架包加进进程包图；改成自包含部署后 UI 只用
-///    exe 旁边这份运行时，`windows-reactor-setup` 负责铺文件并按自包含标记嵌清单。
-/// 2. **延迟加载那两个 API**：它们是早期绑定，函数名会进 exe 的导入表（IAT），Windows 10 在**加载期**就报
-///    「无法定位程序输入点 TryCreatePackageDependency」，根本进不到自包含分支。延迟加载后 IAT 里没有它们，
-///    Windows 10 能正常启动；而自包含部署下这两个函数不会被调用。
-#[cfg(windows)]
-fn stage_windows_runtime() {
-    // 只对 MSVC 目标做：`as_self_contained` 不支持 gnu 目标，`/DELAYLOAD` 与 `delayimp.lib` 也是 MSVC 链接器的；
-    // Windows 宿主交叉编 windows-gnu 只是本机检查用，不发版。
-    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
-        return;
-    }
-    windows_reactor_setup::as_self_contained();
-    println!("cargo:rustc-link-arg-bins=/DELAYLOAD:api-ms-win-appmodel-runtime-l1-1-5.dll");
-    println!("cargo:rustc-link-arg-bins=delayimp.lib");
-}
-
-#[cfg(not(windows))]
-fn stage_windows_runtime() {}
-
-/// 往自包含清单里补一条 comctl32 v6 依赖：`MessageBox` / 任务对话框（`rfd` 的确认框、启动失败提示）
-/// 与系统字体对话框（`ChooseFontW`）这些**系统对话框**，只有进程清单里声明了
-/// `Microsoft.Windows.Common-Controls 6.0.0.0` 才会用主题控件；否则退回 comctl32 v5，按钮是老式 3D 外观。
-/// 框架自己的控件是自绘的、不依赖它，所以缺了不报错，只是这几个对话框难看。
-///
-/// 清单是 [`stage_windows_runtime`] 里 `as_self_contained()` 刚写进 `OUT_DIR\app.manifest` 的那份
-/// （开头插着自包含标记 `<description>`）：**直接改那一份**，不另外加一个 `/MANIFESTINPUT` ——
-/// 两份清单交给链接器合并有丢标记的风险。
-#[cfg(windows)]
-fn add_common_controls_dependency() {
-    const DEPENDENCY: &str = concat!(
-        r#"<dependency><dependentAssembly><assemblyIdentity type="win32""#,
-        r#" name="Microsoft.Windows.Common-Controls" version="6.0.0.0""#,
-        r#" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>"#,
-        r#"</dependentAssembly></dependency>"#
-    );
-    let Ok(out_dir) = std::env::var("OUT_DIR") else {
-        return;
-    };
-    let path = std::path::Path::new(&out_dir).join("app.manifest");
-    // 没走自包含部署（交叉编 gnu、或清单生成方式改了）就没有这份文件：不补，别让编译挂掉。
-    let Ok(manifest) = std::fs::read_to_string(&path) else {
-        return;
-    };
-    if manifest.contains("Microsoft.Windows.Common-Controls") {
-        return;
-    }
-    let Some(end) = manifest.rfind("</assembly>") else {
-        println!("cargo:warning=自包含清单里没有 </assembly>，comctl32 v6 依赖没补上");
-        return;
-    };
-    let mut patched = manifest;
-    patched.insert_str(end, DEPENDENCY);
-    if let Err(error) = std::fs::write(&path, patched) {
-        println!("cargo:warning=写带 comctl32 v6 依赖的清单失败: {error}");
-    }
-}
-
-#[cfg(not(windows))]
-fn add_common_controls_dependency() {}
-
-/// `CARGO_PKG_VERSION`，`-dev` 结尾时接 `-<短哈希>`（脏加 +）。
+/// `CARGO_PKG_VERSION`，`-dev` 结尾时接 `-<短哈希>`（脏版加 `+`）。
 fn dev_version() -> String {
     let version = env!("CARGO_PKG_VERSION").to_owned();
     if !version.ends_with("-dev") {

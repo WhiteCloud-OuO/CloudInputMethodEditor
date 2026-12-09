@@ -1,0 +1,57 @@
+{
+  "version": 2,
+  "page": {
+    "layout": { "direction": "column", "gap": 12 },
+    "children": [
+      {
+        "type": "text_block",
+        "text": "阶段 1 的表单零件示例：字段行、说明、表格、操作按钮与状态行。真实词库读写与列表数据在「迁移词库页」时接入。",
+        "style": "muted",
+        "auto_wrap": true
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "从词库中查询生僻项条目", "width": 220 },
+          {
+            "type": "hint_box",
+            "name": "hint-rare-items",
+            "hint_text": "开启时，候选与整句会从词库的生僻字 / 生僻词（方言字、罕见词等）里取词；关闭可加快查询，候选里不出现。"
+          },
+          { "type": "flex_spacer" },
+          { "type": "switch", "name": "rare-items", "value": "{{rare_items}}" }
+        ]
+      },
+      { "type": "spacer", "height": 6 },
+      { "type": "label", "text": "导入的第三方词库", "weight": 600 },
+      {
+        "type": "table",
+        "columns": ["1fr", 300, 90],
+        "header": ["词库", "说明", "操作"],
+        "rows": [
+          ["moegirl.db", "萌娘百科 · 12,345 条 · CC BY-NC-SA 3.0", "—"],
+          ["zhwiki-lite.db", "中文维基精简 · 82,001 条 · CC BY-SA 4.0", "—"]
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 12, "align": "center" },
+        "children": [
+          { "type": "text_button", "name": "import-dictionary", "text": "导入词库…" },
+          { "type": "text_button", "name": "export-dictionary", "text": "导出列表…" },
+          {
+            "type": "text_block",
+            "text": "两个按钮只验证 `IFileOpenDialog` / `IFileSaveDialog` 封装：导入支持多选，取消与失败分开返回。",
+            "style": "muted",
+            "auto_wrap": true,
+            "grow": 1
+          }
+        ]
+      },
+      { "type": "label", "text": "{{dictionary_status}}", "style": "muted" }
+    ]
+  }
+}

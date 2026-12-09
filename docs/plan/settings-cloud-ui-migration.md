@@ -375,13 +375,15 @@ P0 / P1 / P2 已清零。
 - 仍未接：真实配置 / 文件 / 服务、系统文件对话框、后台任务（脚本在线获取、日志打包）与主题预览的真实渲染；这些属于本仓库逐页迁移阶段。
 - 退出标准：demo 里能完整操作一遍、截图与现有设置页对照不别扭；`cargo fmt/clippy/test` 通过。
 
-### 6.2 阶段 1：壳与表单零件（本仓库）
+### 6.2 阶段 1：壳与表单零件（已完成，2026-12-09）
 
-- 设置程序换 `run_native`：窗口标题、最小尺寸、系统边框、图标、位置 / 尺寸记忆、单实例。
-- 建立 `app.json` + `pages/*.json` 结构；页面容器用 `subpage`。
-- 移植 `controls`：`field` / `note` / `feedback` / `radio_row` / `slider_field` / `table` / `scroll_list`。
-- 接系统文件对话框（`IFileDialog` 封装，owner = `Context::hwnd`，失败与取消分开返回）；字体 / 颜色直接用 JSON `font_box` / `color_box` 节点。
-- 退出标准：空白设置窗口 + 横向导航 + 一个占位页可跑；系统对话框在本机可弹出。
+- 设置程序换 `run_native`：标题「云朵输入法 设置」、最小 680×580、自绘标题栏、图标 `Resource(1)`、位置 / 尺寸记忆、单实例。
+- `app.json` + `pages/*.json`：顶部横向导航 + 8 个 `scrollable_page`（`subpage`）；除词库页外都是占位页。
+- 表单零件以 JSON 形式落地：词库页用了字段行（`label` + `hint_box` + 控件）、说明（`text_block` muted）、表格（`table`）、操作按钮与状态行（`label` 绑定）；`radio_row` / `slider_field` / `scroll_list` 在逐页迁移时按同样形状使用。
+- 系统文件对话框：`src/file_dialog.rs` 封装 `IFileOpenDialog` / `IFileSaveDialog`，owner = `Context::hwnd()`，`Selected` / `Cancelled` / `Failed` 分开返回；词库页两个按钮分别验证多选导入与另存。
+- 窗口几何从旧的 `settings-window.toml` 换成 `settings-window.json`（客户区坐标 + DIP 尺寸）；旧文件不迁移，首次按默认尺寸居中。
+- 旧的 WinUI 面板 / 颜色对话框 / `windows-reactor` / `rfd` 已从该 crate 移除；`build.rs` 不再铺 Windows App Runtime，也不再补 comctl32 v6 清单。
+- 退出标准已满足：设置窗口 + 横向导航 + 占位页可跑；打开 / 另存对话框在本机可弹出，取消与失败分开返回。
 
 ### 6.3 阶段 2：按页迁移（依赖从少到多）
 
@@ -485,11 +487,9 @@ CloudUI（先做）：
 
 本仓库（每个阶段一个提交）：
 
-1. `chore(ui): 同步 CloudUI 最新 cloud-ui / cloud-ui-render / cloud-ui-text`
-2. `refactor(settings): 换 cloud-ui 应用壳`
-3. `refactor(settings): 表单零件与系统对话框封装`
-4. 按页提交：`refactor(settings): 迁移词库页` … `refactor(settings): 迁移脚本页`
-5. `chore(settings): 移除 windows-reactor 与 rfd`
+1. `chore(ui): 同步 CloudUI 最新 cloud-ui / cloud-ui-render / cloud-ui-text`（已完成 2026-12-08）
+2. `refactor(settings): 换 CloudUI 应用壳与系统文件对话框`（已完成 2026-12-09；同时移除旧 WinUI 面板、`windows-reactor` 与 `rfd`）
+3. 按页提交：`refactor(settings): 迁移词库页` … `refactor(settings): 迁移脚本页`
 
 ## 10. 参考
 
