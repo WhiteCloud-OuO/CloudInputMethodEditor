@@ -349,6 +349,7 @@ P0 / P1 / P2 已清零。
 - `cloud-ui-core` / `cloud-ui-types` 已同步；旧 `cloudime-ui` / `cloud-ui-render` 与新的 `cloud-ui` / `cloud-ui-render` 共用同一份 core / types。
 - 验证：`cargo check --workspace`、`cargo test --workspace`（`CLOUDIME_UIACCESS=0`）通过；旧 IME 测试与新 `cloud-ui` 测试全绿。
 - 退出标准已满足：本仓库能用新版 `cloud-ui` 编过，现有 IME 窗口不回归；下一步是设置程序换壳和逐页迁移。
+- 2026-12-09 CloudUI 把积压的库改动整理成 6 个提交后复核：`cloud-ui` / `cloud-ui-text` 内容与本仓库一致（`app_layout.rs` 仅 fixture 路径不同），`cloud-ui-render` 在本仓库是上游超集（多了 `TextBox` / `TextEdit` / `SvgAlign` / `TextBoxScroll` 文本宿主标记，同步时不能整文件覆盖）。这次只需同步 MessageDialog 图标与内嵌 SVG。
 
 > 这一步预计是整层同步，不是几个文件；排期要单独算。
 
@@ -453,22 +454,18 @@ CloudUI（先做）：
 9. `feat(render): TextBlock 字族覆盖`
 10. `feat(layout): hint_box 文本样式与子页面`
 
-工作树已完成、待提交：
+已提交（2026-12-09，工作树里积压的 11–20 合并成 6 个提交）：
 
-11. `feat(layout): 数据驱动列表与表格行`
-12. `feat(layout): 节点可见性与禁用绑定`
-13. `feat(layout): 表格单元格嵌套节点`
-14. `feat(view): 图片控件`
-15. `refactor(theme): 移除 Theme::dark，只保留浅色`
-16. `feat(ui): QuickColorBox / QuickFontBox 库化与 JSON 节点`
-17. `feat(app): 后台任务投递`
-18. `feat(view): 焦点与键盘导航`
-19. `feat(layout): 语义色与 JSON 文本样式`
-20. `feat(window): 首帧位置、位置记忆与锚定移动`
+11. `feat(dialog): MessageDialog 换用新填充圆底图标并新增示例`
+12. `feat(render): 图片解码支持 HEIF/HEIC，统一圆角与滚动条规格`
+13. `feat(text): 编辑核心支持段落缩进与取消缩进`
+14. `feat(ui): 数据驱动控件、焦点导航与窗口位置能力`（数据驱动列表 / 表格行模板、节点显隐 / 禁用、表格单元格嵌套、图片节点、Theme::dark 移除、QuickColorBox / QuickFontBox 库化、后台任务投递、焦点导航、语义色、首帧位置 / 位置记忆 / 锚定移动）
+15. `feat(settings-demo): 接入窗口图标与位置记忆，补表格与图片示例`
+16. `docs: 同步布局、控件与自绘文件对话框设计`
 
 仍需做：
 
-21. `feat(demo): 设置页原型补全`
+17. `feat(demo): 设置页原型补全`
 
 本仓库（每个阶段一个提交）：
 
