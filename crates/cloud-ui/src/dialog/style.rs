@@ -57,10 +57,10 @@ impl DialogStyle {
             theme.muted = color;
         }
         if let Some(color) = self.button_background {
-            theme.accent = color;
+            theme.button_background_color = color;
         }
         if let Some(color) = self.button_text_color {
-            theme.accent_text = color;
+            theme.button_text_color = color;
         }
         theme
     }
@@ -79,6 +79,8 @@ mod tests {
         assert_eq!(theme.muted, base.muted);
         assert_eq!(theme.accent, base.accent);
         assert_eq!(theme.accent_text, base.accent_text);
+        assert_eq!(theme.button_background_color, base.button_background_color);
+        assert_eq!(theme.button_text_color, base.button_text_color);
     }
 
     #[test]
@@ -96,7 +98,9 @@ mod tests {
         assert_eq!(theme.background, Color::rgb(1, 2, 3));
         assert_eq!(theme.text, Color::rgb(4, 5, 6));
         assert_eq!(theme.muted, Color::rgb(7, 8, 9));
-        assert_eq!(theme.accent, Color::rgb(10, 11, 12));
-        assert_eq!(theme.accent_text, Color::rgb(13, 14, 15));
+        assert_eq!(theme.accent, base.accent);
+        assert_eq!(theme.accent_text, base.accent_text);
+        assert_eq!(theme.button_background_color, Color::rgb(10, 11, 12));
+        assert_eq!(theme.button_text_color, Color::rgb(13, 14, 15));
     }
 }
