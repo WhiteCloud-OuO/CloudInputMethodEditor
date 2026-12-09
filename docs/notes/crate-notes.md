@@ -1473,6 +1473,10 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
   `item_number_font` / `translate_font` 的 `family` + `size`，补充字体只写 `symbol_font` / `japanese_font`；
   程序名单写 `program_list_of_hiding_candidate`（不区分大小写去重）；本地模型模式与文件缺失提示沿用旧逻辑。
   非全键拼音时「展示更多候选项 / 鼠标选词 / 展开宽度」由 `candidate_full_pinyin` 置灰。
+- 输入页（`src/input.rs`）：全键拼音与公共项写 `[input]`；模糊音 / 符号映射 / 成对补全按位掩码读写；
+  双键 / 形码的方案、辅助码、键位映射写 `InputSchemes\<目录>\use_input_scheme.cfg`，
+  每次改完把 `input_schemes` 原样再写一次触发 Server 重读；「应用方案」双键会重启服务。
+  输入页的下拉分散在按方案出现的面板里，用 `input_seeded` 记录已同步过的控件名。
 - 单实例仍按窗口标题「云朵输入法 设置」找已开窗口。
 
 配置是这些页面背后的唯一通路：设置程序与 Server 都只读写 `config.toml`，Server 激活期间每秒看一次 mtime，变了就 `apply_config` 热加载。

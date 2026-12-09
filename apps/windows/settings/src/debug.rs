@@ -125,7 +125,7 @@ impl DebugPage {
     }
 
     pub(crate) fn open_data_dir(&mut self) {
-        open_with_explorer(&data_dir().to_string_lossy());
+        crate::shell::open_with_explorer(&data_dir().to_string_lossy());
         self.notice = "已打开数据目录。".to_owned();
     }
 
@@ -134,7 +134,7 @@ impl DebugPage {
             self.notice = "拿不到日志目录。".to_owned();
             return;
         };
-        open_with_explorer(&dir.to_string_lossy());
+        crate::shell::open_with_explorer(&dir.to_string_lossy());
         self.notice = "已打开日志目录。".to_owned();
     }
 
@@ -192,7 +192,7 @@ impl DebugPage {
     }
 
     pub(crate) fn open_repository(&mut self) {
-        open_with_explorer(REPOSITORY_URL);
+        crate::shell::open_with_explorer(REPOSITORY_URL);
         self.notice = "已在浏览器打开项目页面。".to_owned();
     }
 
@@ -333,13 +333,6 @@ pub(crate) fn log_dir() -> Option<PathBuf> {
     Some(dir)
 }
 
-/// 在资源管理器里打开目录或网址。
-fn open_with_explorer(target: &str) {
-    if let Err(error) = std::process::Command::new("explorer").arg(target).spawn() {
-        crate::log::warn(format!("打开 {target} 失败：{error}"));
-    }
-}
-
 /// 随包根下的文档；老版本安装包可能没有，返回一句给用户看的原因。
 fn document_path(name: &str) -> Option<PathBuf> {
     let path = cloudime_platform::resources::bundled_root()?.join(name);
@@ -351,35 +344,8 @@ fn open_document(name: &str, label: &str) -> String {
     let Some(path) = document_path(name) else {
         return format!("找不到{label}（{name}），老版本安装包可能没有。");
     };
-    if has_open_association(&path) {
-        open_with_explorer(&path.to_string_lossy());
-    } else if let Err(error) = std::process::Command::new("notepad.exe").arg(&path).spawn() {
-        return format!("打开{label}失败：{error}");
-    }
+    crate::shell::open_document(&path);
     format!("已打开{label}。")
-}
-
-/// 这个文件类型在系统里有没有「默认打开方式」。
-fn has_open_association(path: &Path) -> bool {
-    use windows::Win32::UI::Shell::{ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW};
-    use windows::core::PCWSTR;
-
-    let Some(extension) = path.extension().and_then(|extension| extension.to_str()) else {
-        return false;
-    };
-    let extension: Vec<u16> = extension.encode_utf16().chain([0]).collect();
-    let mut size = 0u32;
-    let queried = unsafe {
-        AssocQueryStringW(
-            ASSOCF_NONE,
-            ASSOCSTR_EXECUTABLE,
-            PCWSTR(extension.as_ptr()),
-            PCWSTR::null(),
-            None,
-            &mut size,
-        )
-    };
-    queried.is_ok() && size > 1
 }
 
 #[cfg(test)]

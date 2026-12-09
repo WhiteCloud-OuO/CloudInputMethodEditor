@@ -3,6 +3,8 @@
 //! 页面本体在 `app.json` + `pages/*.json`；这里只维护当前页状态与事件，
 //! 配置 / 词库等数据读写放在 `bank` 这类小模块里。逐页迁移会把占位页换成真实表单。
 
+use std::collections::HashSet;
+
 use cloud_ui::{AppEvent, AppLayout, Application, Context, LayoutEvent, Theme, View};
 use cloud_ui_render::Document;
 
@@ -12,6 +14,7 @@ use crate::config;
 use crate::debug::DebugPage;
 use crate::file_dialog::{OpenFile, Outcome};
 use crate::geometry::Geometry;
+use crate::input::InputPage;
 use crate::log;
 use crate::phrase::{PAGE_SIZE as PHRASE_PAGE_SIZE, PhrasePage};
 use crate::translate::TranslatePage;
@@ -44,6 +47,10 @@ pub(crate) struct SettingsApp {
     candidate: CandidatePage,
     /// 候选页下拉是否已经把配置里的选中项同步到控件。
     candidate_combo_seeded: bool,
+    /// 输入页状态。
+    input: InputPage,
+    /// 输入页已经同步过的下拉（方案面板按需出现，逐个记录）。
+    input_seeded: HashSet<&'static str>,
     /// 最近一次操作的结果，显示在对应页底部。
     status: String,
     /// 最近一帧的正常窗口几何；关闭时写盘（最大化 / 最小化期间不更新）。
@@ -61,6 +68,7 @@ impl SettingsApp {
         let debug = DebugPage::load();
         let phrase = PhrasePage::load();
         let candidate = CandidatePage::load();
+        let input = InputPage::load();
         Self {
             layout,
             page: 0,
@@ -73,6 +81,8 @@ impl SettingsApp {
             phrase,
             candidate,
             candidate_combo_seeded: false,
+            input,
+            input_seeded: HashSet::new(),
             status: String::new(),
             last_geometry: None,
         }
@@ -203,6 +213,55 @@ impl SettingsApp {
             "candidate_model_warning": self.candidate.model_warning,
             "candidate_model_warning_visible": !self.candidate.model_warning.is_empty(),
             "candidate_notice": self.candidate.notice,
+            "input_scheme_full": self.input.input_scheme == 0,
+            "input_scheme_dual": self.input.input_scheme == 1,
+            "input_scheme_shape": self.input.input_scheme == 2,
+            "input_use_jian_pin": self.input.use_jian_pin,
+            "input_show_raw_input": self.input.show_raw_input,
+            "input_fuzzy": self.input.fuzzy,
+            "input_mixture": self.input.mixture_input,
+            "input_english_correction": [
+                self.input.english_correction == 0,
+                self.input.english_correction == 1,
+                self.input.english_correction == 2,
+            ],
+            "input_simp_trad": [self.input.simp_trad == 0, self.input.simp_trad == 1],
+            "input_smart_symbols": self.input.smart_symbols,
+            "input_mapping": self.input.mapping,
+            "input_pairwise": self.input.pairwise,
+            "input_half_wide_after_digit": self.input.half_wide_after_digit,
+            "input_special_input_word": self.input.special_input_word,
+            "input_status_tip": [
+                self.input.status_tip == 0,
+                self.input.status_tip == 1,
+                self.input.status_tip == 2,
+            ],
+            "input_caps_lock_backspace": self.input.caps_lock_backspace,
+            "input_v_mode_seconds": self.input.v_mode_seconds,
+            "input_notice": self.input.notice,
+            "dual_names": self.input.dual.names,
+            "dual_missing": self.input.dual.names.is_empty(),
+            "dual_has_items": !self.input.dual.names.is_empty(),
+            "dual_problems": self.input.dual.problems,
+            "dual_problems_visible": !self.input.dual.problems.is_empty(),
+            "dual_mixture": self.input.dual.mixture,
+            "dual_using_auxiliary": self.input.dual.using_auxiliary,
+            "dual_candidate_auxiliary": self.input.dual.candidate_auxiliary,
+            "aux_names": self.input.dual.auxiliary_files,
+            "aux_missing": self.input.dual.auxiliary_files.is_empty(),
+            "aux_has_items": !self.input.dual.auxiliary_files.is_empty(),
+            "aux_mode_names": cloudime_platform::input_schemes::MODES
+                .iter()
+                .map(|mode| cloudime_platform::input_schemes::mode_label(*mode))
+                .collect::<Vec<_>>(),
+            "shape_names": self.input.shape.names,
+            "shape_missing": self.input.shape.names.is_empty(),
+            "shape_has_items": !self.input.shape.names.is_empty(),
+            "shape_problems": self.input.shape.problems,
+            "shape_problems_visible": !self.input.shape.problems.is_empty(),
+            "shape_mixture": self.input.shape.options.mixture_input,
+            "shape_unique": self.input.shape.options.unique_commit,
+            "shape_fifth": self.input.shape.options.fifth_key_commit,
         })
     }
 
@@ -232,13 +291,23 @@ impl SettingsApp {
             LayoutEvent::SwitchChanged { name, value } if name == "candidate-show-more" => {
                 self.candidate.set_show_more(value);
             }
-            LayoutEvent::SwitchChanged { name, value } => self.set_debug_switch(&name, value),
+            LayoutEvent::SwitchChanged { name, value } => self.set_switch(&name, value),
+            LayoutEvent::CheckBoxChanged { name, value } => self.set_input_check(&name, value),
             LayoutEvent::RadioButtonChanged {
                 name, index, value, ..
             } => {
-                if value && name.starts_with("candidate-arrangement-") {
-                    self.candidate
-                        .set_arrangement(usize::try_from(index).unwrap_or(0));
+                if !value {
+                    return;
+                }
+                let index = usize::try_from(index).unwrap_or(0);
+                if name.starts_with("candidate-arrangement-") {
+                    self.candidate.set_arrangement(index);
+                } else if name.starts_with("input-english-") {
+                    self.input.set_english_correction(index);
+                } else if name.starts_with("input-simp-") {
+                    self.input.set_simp_trad(index);
+                } else if name.starts_with("input-status-tip-") {
+                    self.input.set_status_tip(index);
                 }
             }
             LayoutEvent::ComboChanged { name, index } if name == "translate-dictionary" => {
@@ -256,6 +325,7 @@ impl SettingsApp {
             LayoutEvent::ComboChanged { name, index } if name == "preedit" => {
                 self.candidate.set_preedit(index);
             }
+            LayoutEvent::ComboChanged { name, index } => self.set_input_combo(&name, index),
             LayoutEvent::NumericSlideRailChanged { name, value }
                 if name == "translate-need-times" =>
             {
@@ -322,6 +392,13 @@ impl SettingsApp {
                     "phrase-save" => self.phrase.save(),
                     "phrase-cancel" => self.phrase.cancel(),
                     "candidate-program-add" => self.candidate.add_program(),
+                    "smart-symbols-open" => self.input.open_smart_symbols(),
+                    "dual-refresh" => self.input.refresh_dual(),
+                    "dual-apply" => self.input.apply_dual(),
+                    "dual-open-dir" => self.input.open_dual_dir(),
+                    "shape-refresh" => self.input.refresh_shape(),
+                    "shape-apply" => self.input.apply_shape(),
+                    "shape-open-dir" => self.input.open_shape_dir(),
                     "open-data-dir" => self.debug.open_data_dir(),
                     "open-log-dir" => self.debug.open_log_dir(),
                     "export-logs" => self.debug.export_logs(),
@@ -344,6 +421,69 @@ impl SettingsApp {
                 self.status = "已保存，输入法将自动加载。".to_owned();
             }
             Err(error) => self.status = error,
+        }
+    }
+
+    fn set_switch(&mut self, name: &str, value: bool) {
+        match name {
+            "input-use-jian-pin" => self.input.set_use_jian_pin(value),
+            "input-show-raw-input" => self.input.set_raw_input(value),
+            "input-mixture" => self.input.set_mixture(value),
+            "input-smart-symbols" => self.input.set_smart_symbols(value),
+            "input-half-wide" => self.input.set_half_wide_after_digit(value),
+            "input-special-word" => self.input.set_special_input_word(value),
+            "input-caps-lock" => self.input.set_caps_lock_backspace(value),
+            "input-v-seconds" => self.input.set_v_mode_seconds(value),
+            "dual-mixture" => self.input.set_dual_mixture(value),
+            "dual-aux-using" => self.input.set_auxiliary_using(value),
+            "dual-candidate-aux" => self.input.set_candidate_auxiliary(value),
+            "shape-mixture" => {
+                self.input
+                    .set_shape_option("mixture_input", value, "英文混输");
+            }
+            "shape-unique" => {
+                self.input
+                    .set_shape_option("unique_commit", value, "四码唯一时自动上屏");
+            }
+            "shape-fifth" => {
+                self.input
+                    .set_shape_option("fifth_key_commit", value, "第五码顶字上屏");
+            }
+            _ => self.set_debug_switch(name, value),
+        }
+    }
+
+    fn set_input_combo(&mut self, name: &str, index: usize) {
+        match name {
+            "input-scheme" => self.input.set_input_scheme(index),
+            "full-half" => self.input.set_full_half(index),
+            "dual-scheme" => self.input.select_dual(index),
+            "aux-file" => self.input.select_auxiliary(index),
+            "aux-mode" => self.input.select_auxiliary_mode(index),
+            "dual-key-map" => self.input.set_dual_key_map_reference(index),
+            "dual-key-map-mod" => self.input.set_dual_key_map_modifiers(index),
+            "dual-key-map-key" => self.input.set_dual_key_map_key(index),
+            "shape-scheme" => self.input.select_shape(index),
+            "shape-key-map" => self.input.set_shape_key_map_reference(index),
+            "shape-key-map-mod" => self.input.set_shape_key_map_modifiers(index),
+            "shape-key-map-key" => self.input.set_shape_key_map_key(index),
+            _ => {}
+        }
+    }
+
+    fn set_input_check(&mut self, name: &str, value: bool) {
+        if let Some(rest) = name.strip_prefix("input-fuzzy-")
+            && let Ok(index) = rest.parse::<usize>()
+        {
+            self.input.set_fuzzy(index, value);
+        } else if let Some(rest) = name.strip_prefix("input-mapping-")
+            && let Ok(index) = rest.parse::<usize>()
+        {
+            self.input.set_mapping(index, value);
+        } else if let Some(rest) = name.strip_prefix("input-pairwise-")
+            && let Ok(index) = rest.parse::<usize>()
+        {
+            self.input.set_pairwise(index, value);
         }
     }
 
@@ -491,6 +631,14 @@ impl Application for SettingsApp {
             }
             if all {
                 self.candidate_combo_seeded = true;
+                ctx.request_redraw();
+            }
+        }
+        // 输入页的下拉分散在按方案出现的面板里：哪个建出来了就先同步哪个。
+        let seeds = self.input.combo_seeds();
+        for (name, index) in seeds {
+            if !self.input_seeded.contains(name) && self.layout.set_combo_selected(name, index) {
+                self.input_seeded.insert(name);
                 ctx.request_redraw();
             }
         }

@@ -4,11 +4,655 @@
     "layout": { "direction": "column", "gap": 12 },
     "children": [
       {
-        "type": "text_block",
-        "text": "这一页正在迁移到 Cloud UI，当前只保留导航与窗口壳；表单与配置读写会在后续提交里接入。",
-        "style": "muted",
-        "auto_wrap": true
-      }
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "输入方案", "width": 200 },
+          {
+            "type": "hint_box",
+            "name": "hint-input-scheme",
+            "hint_text": "全键拼音按完整拼音打（yunduo → 云朵）；双键拼音每个音节固定两键；形码输入按字形编码。选中的方案，它自己的设置会在下面出现。"
+          },
+          { "type": "flex_spacer" },
+          {
+            "type": "combo_box",
+            "name": "input-scheme",
+            "items": ["全键拼音", "双键拼音", "形码输入"],
+            "selected": 0,
+            "width": 260
+          }
+        ]
+      },
+
+      {
+        "type": "panel",
+        "visible": "{{input_scheme_full}}",
+        "background": "card",
+        "radius": 6,
+        "border_width": 1,
+        "border_color": "divider",
+        "padding": 16,
+        "children": [
+          { "type": "label", "text": "全键拼音", "weight": 600 },
+          {
+            "type": "stem",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "使用简拼", "width": 190 },
+              {
+                "type": "hint_box",
+                "name": "hint-jian-pin",
+                "hint_text": "中文模式下：打出「YD」即可得到「云朵」，无需打出「YUNDUO」。"
+              },
+              { "type": "flex_spacer" },
+              { "type": "switch", "name": "input-use-jian-pin", "value": "{{input_use_jian_pin}}" }
+            ]
+          },
+          {
+            "type": "stem",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "模糊音", "width": 190 },
+              {
+                "type": "hint_box",
+                "name": "hint-fuzzy",
+                "hint_text": "勾选项的两种读音互用（如「ZE」可以同时匹配「泽」和「折」）。模糊音命中的候选排在完全匹配之后；全部不勾选表示关闭。"
+              },
+              { "type": "flex_spacer" }
+            ]
+          },
+          {
+            "type": "stem",
+            "layout": { "type": "grid", "columns": 3, "gap": 6 },
+            "children": [
+              { "type": "check_box_with_label", "name": "input-fuzzy-0", "text": "zh / z", "value": "{{input_fuzzy.0}}" },
+              { "type": "check_box_with_label", "name": "input-fuzzy-1", "text": "ch / c", "value": "{{input_fuzzy.1}}" },
+              { "type": "check_box_with_label", "name": "input-fuzzy-2", "text": "sh / s", "value": "{{input_fuzzy.2}}" },
+              { "type": "check_box_with_label", "name": "input-fuzzy-3", "text": "r / l", "value": "{{input_fuzzy.3}}" },
+              { "type": "check_box_with_label", "name": "input-fuzzy-4", "text": "n / l", "value": "{{input_fuzzy.4}}" },
+              { "type": "check_box_with_label", "name": "input-fuzzy-5", "text": "f / h", "value": "{{input_fuzzy.5}}" },
+              { "type": "check_box_with_label", "name": "input-fuzzy-6", "text": "u / ü", "value": "{{input_fuzzy.6}}" },
+              { "type": "check_box_with_label", "name": "input-fuzzy-7", "text": "uo / o", "value": "{{input_fuzzy.7}}" },
+              { "type": "check_box_with_label", "name": "input-fuzzy-8", "text": "an / ang", "value": "{{input_fuzzy.8}}" },
+              { "type": "check_box_with_label", "name": "input-fuzzy-9", "text": "en / eng", "value": "{{input_fuzzy.9}}" },
+              { "type": "check_box_with_label", "name": "input-fuzzy-10", "text": "in / ing", "value": "{{input_fuzzy.10}}" },
+              { "type": "check_box_with_label", "name": "input-fuzzy-11", "text": "wang / huang", "value": "{{input_fuzzy.11}}" }
+            ]
+          },
+          {
+            "type": "stem",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "中英文混合输入", "width": 190 },
+              {
+                "type": "hint_box",
+                "name": "hint-full-mixture",
+                "hint_text": "中文模式下：可以输入单词，出现英文的候选项后，按下反引号（`）可以在全部小写 - 全部大写 - 首字母大写之间循环切换。"
+              },
+              { "type": "flex_spacer" },
+              { "type": "switch", "name": "input-mixture", "value": "{{input_mixture}}" }
+            ]
+          },
+          {
+            "type": "stem",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "英文纠错", "width": 190 },
+              {
+                "type": "hint_box",
+                "name": "hint-english-correction",
+                "hint_text": "只在中英文混合输入开着时生效。基本纠错只在拼音不像话时查常见误拼；强化纠错在没有精确英文词时也试一处编辑，可能更积极。"
+              },
+              { "type": "flex_spacer" },
+              { "type": "radio_button", "name": "input-english-0", "group": "input-english", "index": 0, "value": "{{input_english_correction.0}}" },
+              { "type": "label", "text": "关闭纠错" },
+              { "type": "radio_button", "name": "input-english-1", "group": "input-english", "index": 1, "value": "{{input_english_correction.1}}" },
+              { "type": "label", "text": "基本纠错" },
+              { "type": "radio_button", "name": "input-english-2", "group": "input-english", "index": 2, "value": "{{input_english_correction.2}}" },
+              { "type": "label", "text": "强化纠错" }
+            ]
+          }
+        ]
+      },
+
+      {
+        "type": "panel",
+        "visible": "{{input_scheme_dual}}",
+        "background": "card",
+        "radius": 6,
+        "border_width": 1,
+        "border_color": "divider",
+        "padding": 16,
+        "children": [
+          { "type": "label", "text": "双键拼音", "weight": 600 },
+          {
+            "type": "stem",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "方案", "width": 190 },
+              {
+                "type": "hint_box",
+                "name": "hint-dual-scheme",
+                "hint_text": "方案文件放安装目录的 InputSchemes\\DoubleKeysPinyin（.toml 或 .ini；同名只认 toml）。改完方案文件、或换了方案，点「应用方案」让它生效。"
+              },
+              {
+                "type": "label",
+                "text": "（方案目录里还没有 .toml / .ini）",
+                "style": "muted",
+                "visible": "{{dual_missing}}"
+              },
+              { "type": "flex_spacer" },
+              {
+                "type": "combo_box",
+                "name": "dual-scheme",
+                "items": "{{dual_names}}",
+                "selected": 0,
+                "width": 260,
+                "visible": "{{dual_has_items}}"
+              }
+            ]
+          },
+          {
+            "type": "label",
+            "text": "{{dual_problems}}",
+            "color": "danger",
+            "visible": "{{dual_problems_visible}}"
+          },
+          {
+            "type": "stem",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "显示原始输入按键", "width": 190 },
+              {
+                "type": "hint_box",
+                "name": "hint-raw-input",
+                "hint_text": "双键拼音下：拼音行显示敲的按键（ypdo），没选候选回车也上屏原始按键；关掉则显示或上屏展开后的完整拼音（yun'duo）。"
+              },
+              { "type": "flex_spacer" },
+              { "type": "switch", "name": "input-show-raw-input", "value": "{{input_show_raw_input}}" }
+            ]
+          },
+          {
+            "type": "stem",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "中英文混合输入", "width": 190 },
+              {
+                "type": "hint_box",
+                "name": "hint-dual-mixture",
+                "hint_text": "开着才按敲的按键匹配英文词（hello → hello；整段英文词 + 前缀补全，不做拼错纠正），中文候选照旧一起出。这一项记在方案目录的 use_input_scheme.cfg。"
+              },
+              { "type": "flex_spacer" },
+              { "type": "switch", "name": "dual-mixture", "value": "{{dual_mixture}}" }
+            ]
+          },
+          {
+            "type": "stem",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "使用辅助码", "width": 190 },
+              {
+                "type": "hint_box",
+                "name": "hint-aux-using",
+                "hint_text": "打满两键后紧接着敲大写字母（最多 4 位）就是那个字的辅助码，逐字对应、只筛选不排序。"
+              },
+              { "type": "flex_spacer" },
+              { "type": "switch", "name": "dual-aux-using", "value": "{{dual_using_auxiliary}}" }
+            ]
+          },
+          {
+            "type": "stem",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "辅助码方案", "width": 190 },
+              {
+                "type": "hint_box",
+                "name": "hint-aux-file",
+                "hint_text": "辅助码表统一放 AuxiliaryCodes\\ 下（.tsv / .txt，一行一个「字 + 制表符 + 码」）。右边下拉选辅助码怎么对。"
+              },
+              {
+                "type": "label",
+                "text": "（AuxiliaryCodes\\ 下还没有辅助码表）",
+                "style": "muted",
+                "visible": "{{aux_missing}}"
+              },
+              { "type": "flex_spacer" },
+              {
+                "type": "combo_box",
+                "name": "aux-file",
+                "items": "{{aux_names}}",
+                "selected": 0,
+                "width": 180,
+                "visible": "{{aux_has_items}}"
+              },
+              {
+                "type": "combo_box",
+                "name": "aux-mode",
+                "items": "{{aux_mode_names}}",
+                "selected": 0,
+                "width": 200
+              }
+            ]
+          },
+          {
+            "type": "stem",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "在候选项显示辅助码", "width": 190 },
+              {
+                "type": "hint_box",
+                "name": "hint-candidate-aux",
+                "hint_text": "候选词右边隔一个空格显示辅助码（爱情 [XH]），显示的是光标前那个音节对应的那个字的码。"
+              },
+              { "type": "flex_spacer" },
+              { "type": "switch", "name": "dual-candidate-aux", "value": "{{dual_candidate_auxiliary}}" }
+            ]
+          },
+          {
+            "type": "stem",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "键位映射参考", "width": 190 },
+              {
+                "type": "hint_box",
+                "name": "hint-dual-key-map",
+                "hint_text": "「按下组合键时」：打双拼的过程中按组合键弹出当前方案的键位映射参考，再按一次收起；「始终跟随候选窗口」：每回组句都跟候选窗一起出现。"
+              },
+              { "type": "flex_spacer" },
+              {
+                "type": "combo_box",
+                "name": "dual-key-map",
+                "items": ["关闭", "按下组合键时", "始终跟随候选窗口"],
+                "selected": 0,
+                "width": 200
+              }
+            ]
+          },
+          {
+            "type": "stem",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "键位映射参考组合键", "width": 190 },
+              {
+                "type": "hint_box",
+                "name": "hint-dual-hotkey",
+                "hint_text": "注：部分组合键可能被应用程序或系统占用，导致无法生效。"
+              },
+              { "type": "flex_spacer" },
+              {
+                "type": "combo_box",
+                "name": "dual-key-map-mod",
+                "items": ["Ctrl", "Ctrl+Alt", "Ctrl+Shift", "Alt+Shift"],
+                "selected": 0,
+                "width": 140
+              },
+              { "type": "label", "text": "+" },
+              {
+                "type": "combo_box",
+                "name": "dual-key-map-key",
+                "items": ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"],
+                "selected": 0,
+                "width": 100
+              }
+            ]
+          },
+          {
+            "type": "stem",
+            "layout": { "direction": "row", "gap": 12 },
+            "children": [
+              { "type": "text_button", "name": "dual-refresh", "text": "刷新方案" },
+              { "type": "text_button", "name": "dual-apply", "text": "应用方案" },
+              { "type": "text_button", "name": "dual-open-dir", "text": "打开方案目录" }
+            ]
+          }
+        ]
+      },
+
+      {
+        "type": "panel",
+        "visible": "{{input_scheme_shape}}",
+        "background": "card",
+        "radius": 6,
+        "border_width": 1,
+        "border_color": "divider",
+        "padding": 16,
+        "children": [
+          { "type": "label", "text": "形码输入", "weight": 600 },
+          {
+            "type": "stem",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "方案", "width": 190 },
+              {
+                "type": "hint_box",
+                "name": "hint-shape-scheme",
+                "hint_text": "形码方案放安装目录的 InputSchemes\\ShapeCode（一个方案一个子目录，里面要有 scheme.toml）。换方案后点「应用方案」让输入法服务重读。"
+              },
+              {
+                "type": "label",
+                "text": "（形码方案目录里还没有方案）",
+                "style": "muted",
+                "visible": "{{shape_missing}}"
+              },
+              { "type": "flex_spacer" },
+              {
+                "type": "combo_box",
+                "name": "shape-scheme",
+                "items": "{{shape_names}}",
+                "selected": 0,
+                "width": 260,
+                "visible": "{{shape_has_items}}"
+              }
+            ]
+          },
+          {
+            "type": "label",
+            "text": "{{shape_problems}}",
+            "color": "danger",
+            "visible": "{{shape_problems_visible}}"
+          },
+          {
+            "type": "stem",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "英文混输", "width": 190 },
+              {
+                "type": "hint_box",
+                "name": "hint-shape-mixture",
+                "hint_text": "开着时五笔候选后面追加英文词（按敲的键匹配，整段英文词 + 前缀补全，不做拼错纠正）；第五码顶字会因此跳过。"
+              },
+              { "type": "flex_spacer" },
+              { "type": "switch", "name": "shape-mixture", "value": "{{shape_mixture}}" }
+            ]
+          },
+          {
+            "type": "stem",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "四码唯一时自动上屏", "width": 190 },
+              {
+                "type": "hint_box",
+                "name": "hint-shape-unique",
+                "hint_text": "四码打满、候选只剩一个时直接上屏，不用再按空格。"
+              },
+              { "type": "flex_spacer" },
+              { "type": "switch", "name": "shape-unique", "value": "{{shape_unique}}" }
+            ]
+          },
+          {
+            "type": "stem",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "第五码顶字上屏", "width": 190 },
+              {
+                "type": "hint_box",
+                "name": "hint-shape-fifth",
+                "hint_text": "四码打满后再按一个字母：先把当前首选上屏，再把这一个字母当新一段编码。英文混输开着时这一项不生效。"
+              },
+              { "type": "flex_spacer" },
+              { "type": "switch", "name": "shape-fifth", "value": "{{shape_fifth}}" }
+            ]
+          },
+          {
+            "type": "stem",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "键位映射参考", "width": 190 },
+              {
+                "type": "hint_box",
+                "name": "hint-shape-key-map",
+                "hint_text": "「按下组合键时」：打五笔的过程中按组合键弹出辅助窗口，三排键盘上写着每个键的代表性字根；「始终跟随候选窗口」：每回组句都跟候选窗一起出现。"
+              },
+              { "type": "flex_spacer" },
+              {
+                "type": "combo_box",
+                "name": "shape-key-map",
+                "items": ["关闭", "按下组合键时", "始终跟随候选窗口"],
+                "selected": 0,
+                "width": 200
+              }
+            ]
+          },
+          {
+            "type": "stem",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "键位映射参考组合键", "width": 190 },
+              {
+                "type": "hint_box",
+                "name": "hint-shape-hotkey",
+                "hint_text": "注：部分组合键可能被应用程序或系统占用，导致无法生效。"
+              },
+              { "type": "flex_spacer" },
+              {
+                "type": "combo_box",
+                "name": "shape-key-map-mod",
+                "items": ["Ctrl", "Ctrl+Alt", "Ctrl+Shift", "Alt+Shift"],
+                "selected": 0,
+                "width": 140
+              },
+              { "type": "label", "text": "+" },
+              {
+                "type": "combo_box",
+                "name": "shape-key-map-key",
+                "items": ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"],
+                "selected": 0,
+                "width": 100
+              }
+            ]
+          },
+          {
+            "type": "stem",
+            "layout": { "direction": "row", "gap": 12 },
+            "children": [
+              { "type": "text_button", "name": "shape-refresh", "text": "刷新方案" },
+              { "type": "text_button", "name": "shape-apply", "text": "应用方案" },
+              { "type": "text_button", "name": "shape-open-dir", "text": "打开方案目录" }
+            ]
+          }
+        ]
+      },
+
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "简体中文 / 繁體中文切换", "width": 200 },
+          { "type": "flex_spacer" },
+          { "type": "radio_button", "name": "input-simp-0", "group": "input-simp", "index": 0, "value": "{{input_simp_trad.0}}" },
+          { "type": "label", "text": "简体" },
+          { "type": "radio_button", "name": "input-simp-1", "group": "input-simp", "index": 1, "value": "{{input_simp_trad.1}}" },
+          { "type": "label", "text": "繁體" }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "全角 / 半角标点符号", "width": 200 },
+          { "type": "flex_spacer" },
+          {
+            "type": "combo_box",
+            "name": "full-half",
+            "items": ["跟随中文 / 英文模式", "强制全角", "强制半角"],
+            "selected": 0,
+            "width": 220
+          }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "智能符号（空格）", "width": 200 },
+          {
+            "type": "hint_box",
+            "name": "hint-smart-symbols",
+            "hint_text": "中文模式下没在组句时，空格按光标前的内容换成标点：单个空格出逗号；1 秒内连按两个空格出对应的标点。缺省关闭。"
+          },
+          { "type": "flex_spacer" },
+          { "type": "switch", "name": "input-smart-symbols", "value": "{{input_smart_symbols}}" },
+          { "type": "text_button", "name": "smart-symbols-open", "text": "修改配置" }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "中文模式下符号映射", "width": 200 },
+          {
+            "type": "hint_box",
+            "name": "hint-mapping",
+            "hint_text": "选中项会进行映射：按按键出现的是对应映射的符号。英文模式不受影响。"
+          },
+          { "type": "flex_spacer" }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "type": "grid", "columns": 3, "gap": 6 },
+        "children": [
+          { "type": "check_box_with_label", "name": "input-mapping-0", "text": "/ → 、", "value": "{{input_mapping.0}}" },
+          { "type": "check_box_with_label", "name": "input-mapping-1", "text": "小键盘 / → 、", "value": "{{input_mapping.1}}" },
+          { "type": "check_box_with_label", "name": "input-mapping-2", "text": "小键盘 * → ×", "value": "{{input_mapping.2}}" },
+          { "type": "check_box_with_label", "name": "input-mapping-3", "text": "~ → ～", "value": "{{input_mapping.3}}" },
+          { "type": "check_box_with_label", "name": "input-mapping-4", "text": "· → `", "value": "{{input_mapping.4}}" }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "符号成对补全", "width": 200 },
+          {
+            "type": "hint_box",
+            "name": "hint-pairwise",
+            "hint_text": "选中项左边符号输入时会补上右半边，光标停在中间；再敲一次右半边就跳过去。"
+          },
+          { "type": "flex_spacer" }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "type": "grid", "columns": 5, "gap": 6 },
+        "children": [
+          { "type": "check_box_with_label", "name": "input-pairwise-0", "text": "()", "value": "{{input_pairwise.0}}" },
+          { "type": "check_box_with_label", "name": "input-pairwise-1", "text": "[]", "value": "{{input_pairwise.1}}" },
+          { "type": "check_box_with_label", "name": "input-pairwise-2", "text": "{}", "value": "{{input_pairwise.2}}" },
+          { "type": "check_box_with_label", "name": "input-pairwise-3", "text": "\"\"", "value": "{{input_pairwise.3}}" },
+          { "type": "check_box_with_label", "name": "input-pairwise-4", "text": "‘’", "value": "{{input_pairwise.4}}" },
+          { "type": "check_box_with_label", "name": "input-pairwise-5", "text": "“”", "value": "{{input_pairwise.5}}" },
+          { "type": "check_box_with_label", "name": "input-pairwise-6", "text": "「」", "value": "{{input_pairwise.6}}" },
+          { "type": "check_box_with_label", "name": "input-pairwise-7", "text": "『』", "value": "{{input_pairwise.7}}" },
+          { "type": "check_box_with_label", "name": "input-pairwise-8", "text": "《》", "value": "{{input_pairwise.8}}" },
+          { "type": "check_box_with_label", "name": "input-pairwise-9", "text": "【】", "value": "{{input_pairwise.9}}" }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "数字后标点符号使用半角", "width": 200 },
+          {
+            "type": "hint_box",
+            "name": "hint-half-wide",
+            "hint_text": "开启后，数字后面的标点一律为半角，例如「23:06」「2.36」和「25+9」。"
+          },
+          { "type": "flex_spacer" },
+          { "type": "switch", "name": "input-half-wide", "value": "{{input_half_wide_after_digit}}" }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "特殊输入模式时造词", "width": 200 },
+          {
+            "type": "hint_box",
+            "name": "hint-special-word",
+            "hint_text": "开启后，组句里只要有字是在特殊输入模式下选的，上屏前会把整段收进用户词库；词库已有的词只增加权重。"
+          },
+          { "type": "flex_spacer" },
+          { "type": "switch", "name": "input-special-word", "value": "{{input_special_input_word}}" }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "状态切换提示", "width": 200 },
+          {
+            "type": "hint_box",
+            "name": "hint-status-tip",
+            "hint_text": "中 / 英、全 / 半角、中文 / 西文标点、简 / 繁变化时，在输入光标附近显示一个停留 1 秒的提示条。「仅切换项」只显示被切换的那个图标，「全部状态」四项都显示。"
+          },
+          { "type": "flex_spacer" },
+          { "type": "radio_button", "name": "input-status-tip-0", "group": "input-status-tip", "index": 0, "value": "{{input_status_tip.0}}" },
+          { "type": "label", "text": "关闭" },
+          { "type": "radio_button", "name": "input-status-tip-1", "group": "input-status-tip", "index": 1, "value": "{{input_status_tip.1}}" },
+          { "type": "label", "text": "仅切换项" },
+          { "type": "radio_button", "name": "input-status-tip-2", "group": "input-status-tip", "index": 2, "value": "{{input_status_tip.2}}" },
+          { "type": "label", "text": "全部状态" }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "候选窗口显示时大写锁定键重映射退格", "width": 300 },
+          {
+            "type": "hint_box",
+            "name": "hint-caps-backspace",
+            "hint_text": "候选窗口显示期间，单独按 Caps Lock 等于 Backspace：删光标前一个拼音字母或撤回上一次选择，不会切换大写锁定。"
+          },
+          { "type": "flex_spacer" },
+          { "type": "switch", "name": "input-caps-lock", "value": "{{input_caps_lock_backspace}}" }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "V 模式的时间显示秒数", "width": 200 },
+          {
+            "type": "hint_box",
+            "name": "hint-v-seconds",
+            "hint_text": "开启后，V 模式里 sj / xz 得到的时间候选会带上秒数（如 14:08:36）。"
+          },
+          { "type": "flex_spacer" },
+          { "type": "switch", "name": "input-v-seconds", "value": "{{input_v_mode_seconds}}" }
+        ]
+      },
+      { "type": "label", "text": "{{input_notice}}", "style": "muted" }
     ]
   }
 }

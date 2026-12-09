@@ -25,6 +25,9 @@ mod debug;
 mod file_dialog;
 #[cfg(windows)]
 mod geometry;
+/// 输入页：输入方案、模糊音 / 符号映射与双键 / 形码方案。
+#[cfg(windows)]
+mod input;
 #[cfg(windows)]
 mod log;
 /// 短语页：短语库 CRUD 与分页。
@@ -34,6 +37,9 @@ mod phrase;
 #[cfg(windows)]
 #[allow(dead_code)]
 mod server;
+/// 打开目录 / 文档的小工具。
+#[cfg(windows)]
+mod shell;
 #[cfg(windows)]
 mod single_instance;
 /// 翻译页的数据来源：`[translate]` 配置与本地词典清单。
