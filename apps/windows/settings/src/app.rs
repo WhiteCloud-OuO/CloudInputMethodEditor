@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use cloud_ui::{AppEvent, AppLayout, Application, Context, LayoutEvent, View};
+use cloud_ui::{AppEvent, AppLayout, Application, Context, LayoutEvent, TextInputDialog, View};
 use cloud_ui_render::Document;
 
 use crate::bank::{self, BankRow};
@@ -320,7 +320,6 @@ impl SettingsApp {
             "shape_fifth": self.input.shape.options.fifth_key_commit,
             "theme_names": self.theme.names,
             "theme_colors": self.theme.colors,
-            "theme_new_name": self.theme.new_name,
             "theme_status": self.theme.status,
             "script_dir": self.scripts.directory().display().to_string(),
             "script_rows": script_rows,
@@ -439,7 +438,6 @@ impl SettingsApp {
                 "candidate-min-width" => self.candidate.set_min_width(text),
                 "candidate-item-max-width" => self.candidate.set_item_max_width(text),
                 "candidate-program-query" => self.candidate.program_query = text,
-                "theme-new-name" => self.theme.set_new_name(text),
                 _ => {}
             },
             LayoutEvent::ColorChanged { name, color } => {
@@ -503,8 +501,19 @@ impl SettingsApp {
                     "shape-refresh" => self.input.refresh_shape(),
                     "shape-apply" => self.input.apply_shape(),
                     "shape-open-dir" => self.input.open_shape_dir(),
-                    "theme-new" => self.theme.new_theme(),
-                    "theme-save" => self.theme.save(),
+                    "theme-new" => {
+                        let name = TextInputDialog::new(
+                            "新建主题",
+                            "输入主题名称，会用当前默认配色保存为一份新主题。",
+                            false,
+                            "新主题",
+                        )
+                        .show();
+                        let name = name.trim();
+                        if !name.is_empty() {
+                            self.theme.create(name.to_owned());
+                        }
+                    }
                     "theme-refresh" => self.theme.refresh(),
                     "theme-apply" => self.theme.apply(),
                     "theme-import" => self.theme.import(ctx.hwnd()),

@@ -137,12 +137,15 @@ impl ScriptsPage {
             format!(
                 "确定删除脚本文件夹 {id} 吗？里面的脚本、布局与 saved 数据都会删掉，找不回来。"
             ),
-            "warning",
+            "query",
             &["取消", "删除"],
         );
         dialog.style.button_background = Some(crate::ui_theme::BUTTON_BACKGROUND_COLOR);
         dialog.style.button_border = Some(crate::ui_theme::BUTTON_BORDER);
         dialog.style.button_text_color = Some(crate::ui_theme::BUTTON_TEXT_COLOR);
+        dialog.style.button_background_hovered = Some(crate::ui_theme::ACCENT);
+        dialog.style.button_text_color_hovered = Some(crate::ui_theme::BUTTON_TEXT_COLOR_HOVERED);
+        dialog.style.button_border_hovered = Some(crate::ui_theme::BUTTON_BORDER);
         let answer = dialog.show();
         if answer != 1 {
             return;

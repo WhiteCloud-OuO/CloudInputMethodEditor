@@ -21,7 +21,7 @@ const TITLE_SIZE: f32 = 14.0;
 const ROW_HEIGHT: f32 = 30.0;
 
 /// 强调色：开关 / 单选 / 复选 / 选中行 / 输入框焦点等。
-const ACCENT: Color = Color::rgb(51, 153, 255);
+pub(crate) const ACCENT: Color = Color::rgb(51, 153, 255);
 
 /// 文本按钮填充色。
 pub(crate) const BUTTON_BACKGROUND_COLOR: Color = Color::rgb(245, 245, 247);
@@ -33,7 +33,7 @@ pub(crate) const BUTTON_BORDER: Color = Color::rgb(51, 153, 255);
 pub(crate) const BUTTON_TEXT_COLOR: Color = Color::rgb(0, 0, 0);
 
 /// 文本按钮悬停时的文字色（悬停填充用强调色）。
-const BUTTON_TEXT_COLOR_HOVERED: Color = Color::rgb(255, 255, 255);
+pub(crate) const BUTTON_TEXT_COLOR_HOVERED: Color = Color::rgb(255, 255, 255);
 
 /// 设置程序的界面主题。
 pub(crate) fn theme() -> Theme {
@@ -47,6 +47,8 @@ pub(crate) fn theme() -> Theme {
         button_border: BUTTON_BORDER,
         button_text_color: BUTTON_TEXT_COLOR,
         button_text_color_hovered: BUTTON_TEXT_COLOR_HOVERED,
+        button_background_color_hovered: ACCENT,
+        button_border_hovered: BUTTON_BORDER,
         ..Theme::default()
     }
 }
@@ -71,5 +73,7 @@ mod tests {
         assert_eq!(theme.button_border, BUTTON_BORDER);
         assert_eq!(theme.button_text_color, BUTTON_TEXT_COLOR);
         assert_eq!(theme.button_text_color_hovered, BUTTON_TEXT_COLOR_HOVERED);
+        assert_eq!(theme.button_background_color_hovered, ACCENT);
+        assert_eq!(theme.button_border_hovered, BUTTON_BORDER);
     }
 }

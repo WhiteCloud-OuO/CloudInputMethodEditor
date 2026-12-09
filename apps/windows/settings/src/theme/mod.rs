@@ -244,17 +244,15 @@ impl ThemePage {
         self.status = "已重新扫描主题目录。".to_owned();
     }
 
-    pub(crate) fn new_theme(&mut self) {
+    /// 新建主题：用默认配色立即保存为 `name.json`，并选中它。
+    pub(crate) fn create(&mut self, name: String) {
         self.draft = default_draft();
         self.selected = None;
-        self.new_name.clear();
         self.colors = colors_of(&self.draft);
         self.previews = None;
-        self.status = "已载入默认主题：改个名字、调颜色，点「确认保存」存下来。".to_owned();
-    }
-
-    pub(crate) fn set_new_name(&mut self, text: String) {
-        self.new_name = text;
+        self.new_name = name;
+        self.save();
+        self.new_name.clear();
     }
 
     /// 颜色框回调。
@@ -268,7 +266,13 @@ impl ThemePage {
         );
         self.colors[index] = slot.get(&self.draft).hex();
         self.previews = None;
-        self.status = "颜色已改动，点「确认保存」写入草稿。".to_owned();
+        // 「确认保存」按钮已移除：选中的主题直接写回文件，避免调完颜色丢失。
+        if let Some(stem) = self.selected_name().map(str::to_owned) {
+            self.new_name = stem;
+            self.save();
+        } else {
+            self.status = "颜色已改动。".to_owned();
+        }
     }
 
     /// 「确认保存」：草稿写到用户目录 `%APPDATA%\CloudIME\Themes\<名字>.json`，只存不换。
