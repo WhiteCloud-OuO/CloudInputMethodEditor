@@ -33,3 +33,11 @@ pub(crate) fn set_value(
         format!("保存失败：{error}")
     })
 }
+
+/// 写一个字符串数组（保留注释）。
+pub(crate) fn set_array(section: &str, key: &str, values: &[String]) -> Result<(), String> {
+    Config::set_array(&path(), section, key, values).map_err(|error| {
+        crate::log::warn(format!("保存 [{section}] {key} 失败：{error}"));
+        format!("保存失败：{error}")
+    })
+}

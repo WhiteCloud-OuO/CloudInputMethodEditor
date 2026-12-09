@@ -4,11 +4,413 @@
     "layout": { "direction": "column", "gap": 12 },
     "children": [
       {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "本地模型", "width": 190 },
+          {
+            "type": "hint_box",
+            "name": "hint-local-model",
+            "hint_text": "关闭只用词库与短语匹配；基本使用含章整句模型；增强使用知意，读光标前文重排候选并按音节出字；混合启动只装知意，输入到 6 个音节才在后台补装含章。"
+          },
+          { "type": "flex_spacer" },
+          {
+            "type": "combo_box",
+            "name": "local-model",
+            "items": ["关闭", "基本（含章）", "增强（知意）", "混合（含章+知意）"],
+            "selected": 0,
+            "width": 260
+          }
+        ]
+      },
+      {
         "type": "text_block",
-        "text": "这一页正在迁移到 Cloud UI，当前只保留导航与窗口壳；表单与配置读写会在后续提交里接入。",
+        "text": "{{candidate_model_warning}}",
+        "color": "danger",
+        "auto_wrap": true,
+        "visible": "{{candidate_model_warning_visible}}"
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "候选项排布方向", "width": 190 },
+          {
+            "type": "hint_box",
+            "name": "hint-arrangement",
+            "hint_text": "横排时只给高亮的候选单独一行。"
+          },
+          { "type": "flex_spacer" },
+          { "type": "radio_button", "name": "candidate-arrangement-0", "group": "candidate-arrangement", "index": 0, "value": "{{candidate_arr_v}}" },
+          { "type": "label", "text": "竖排" },
+          { "type": "radio_button", "name": "candidate-arrangement-1", "group": "candidate-arrangement", "index": 1, "value": "{{candidate_arr_h}}" },
+          { "type": "label", "text": "横排" }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "visible": "{{candidate_arr_v}}",
+        "children": [
+          { "type": "label", "text": "自动使用反向排列", "width": 190 },
+          {
+            "type": "hint_box",
+            "name": "hint-reverse",
+            "hint_text": "候选窗位于光标上方时，把拼音串放到最下面贴近光标，候选项、翻译 Tip（含页码）、额外内容依次往上排；位于光标下方时保持现在的顺序。"
+          },
+          { "type": "flex_spacer" },
+          { "type": "switch", "name": "candidate-auto-reverse", "value": "{{candidate_auto_reverse}}" }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "visible": "{{candidate_arr_h}}",
+        "children": [
+          { "type": "label", "text": "使用更紧凑的候选窗口", "width": 190 },
+          {
+            "type": "hint_box",
+            "name": "hint-compact",
+            "hint_text": "把翻译 Tip 移到拼音串那一行右侧、页码移到候选项行最右侧，原来的 Tip 行只留给额外内容；没有额外内容时窗口少一行。"
+          },
+          { "type": "flex_spacer" },
+          { "type": "switch", "name": "candidate-compact", "value": "{{candidate_compact}}" }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "候选项个数", "width": 190 },
+          { "type": "flex_spacer" },
+          { "type": "label", "text": "{{candidate_count_text}}", "style": "muted", "width": 24 },
+          {
+            "type": "numeric_slide_rail",
+            "name": "candidate-count",
+            "width": 200,
+            "minimum": 5,
+            "maximum": 9,
+            "value": "{{candidate_count}}"
+          }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "联想候选项目上限", "width": 190 },
+          {
+            "type": "hint_box",
+            "name": "hint-association",
+            "hint_text": "候选里「比读法更长的词」（联想）最多留几条。打得短（尤其单个字母）时联想候选会很多，调小能让要选的字 / 词留在候选窗口里；0 表示不显示联想候选。"
+          },
+          { "type": "flex_spacer" },
+          { "type": "label", "text": "{{candidate_association_text}}", "style": "muted", "width": 24 },
+          {
+            "type": "numeric_slide_rail",
+            "name": "candidate-association",
+            "width": 200,
+            "minimum": 0,
+            "maximum": 4,
+            "value": "{{candidate_association}}"
+          }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "停键时再整句", "width": 190 },
+          {
+            "type": "hint_box",
+            "name": "hint-sentence-delay",
+            "hint_text": "停键之后才补整句候选：0 直接出；1–5 分别是停键 100–500 毫秒后出（缺省 500）。连着敲时只出词级候选，停键再算整句。"
+          },
+          { "type": "flex_spacer" },
+          { "type": "label", "text": "{{candidate_sentence_delay_text}}", "style": "muted", "width": 48 },
+          {
+            "type": "numeric_slide_rail",
+            "name": "candidate-sentence-delay",
+            "width": 200,
+            "minimum": 0,
+            "maximum": 5,
+            "value": "{{candidate_sentence_delay}}"
+          }
+        ]
+      },
+
+      { "type": "label", "text": "候选窗字体", "weight": 600 },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "拼音串字体", "width": 190 },
+          { "type": "flex_spacer" },
+          {
+            "type": "font_box",
+            "name": "cfont-0",
+            "family": "{{candidate_font_family.0}}",
+            "size": "{{candidate_font_size.0}}",
+            "italic": false
+          }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "候选项字体", "width": 190 },
+          { "type": "flex_spacer" },
+          {
+            "type": "font_box",
+            "name": "cfont-1",
+            "family": "{{candidate_font_family.1}}",
+            "size": "{{candidate_font_size.1}}",
+            "italic": false
+          }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "候选项序号字体", "width": 190 },
+          { "type": "flex_spacer" },
+          {
+            "type": "font_box",
+            "name": "cfont-2",
+            "family": "{{candidate_font_family.2}}",
+            "size": "{{candidate_font_size.2}}",
+            "italic": false
+          }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "翻译字体", "width": 190 },
+          { "type": "flex_spacer" },
+          {
+            "type": "font_box",
+            "name": "cfont-3",
+            "family": "{{candidate_font_family.3}}",
+            "size": "{{candidate_font_size.3}}",
+            "italic": false
+          }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "符号补充字体", "width": 190 },
+          {
+            "type": "hint_box",
+            "name": "hint-symbol-font",
+            "hint_text": "U 模式符号窗口里，主字体缺字时用这个字体显示符号；只选字族，字号跟格子走。"
+          },
+          { "type": "flex_spacer" },
+          {
+            "type": "font_box",
+            "name": "cfont-4",
+            "family": "{{candidate_symbol_font}}",
+            "size": 14,
+            "italic": false
+          }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "日文补充字体", "width": 190 },
+          {
+            "type": "hint_box",
+            "name": "hint-japanese-font",
+            "hint_text": "U 模式日文假名在主字体缺字时用这个字体显示；只选字族，字号跟格子走。"
+          },
+          { "type": "flex_spacer" },
+          {
+            "type": "font_box",
+            "name": "cfont-5",
+            "family": "{{candidate_japanese_font}}",
+            "size": 14,
+            "italic": false
+          }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "候选项序号样式", "width": 190 },
+          { "type": "flex_spacer" },
+          {
+            "type": "combo_box",
+            "name": "item-number-style",
+            "items": ["1.~9.", "①~⑨", "Ⅰ~Ⅸ", "❶~❾", "⑴~⑼"],
+            "selected": 0,
+            "width": 200
+          }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "候选框最小宽度", "width": 190 },
+          {
+            "type": "hint_box",
+            "name": "hint-min-width",
+            "hint_text": "竖排、横排都生效（展开成网格时窗口宽度由格子决定）。单位为像素。"
+          },
+          { "type": "flex_spacer" },
+          {
+            "type": "text_edit",
+            "name": "candidate-min-width",
+            "text": "{{candidate_min_width}}",
+            "text_type": 1,
+            "width": 100
+          }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "展示更多候选项", "width": 190 },
+          {
+            "type": "hint_box",
+            "name": "hint-show-more",
+            "hint_text": "在打字时按下 Tab 键启用。常规：显示更多的候选项；U 模式：Tab 在日文假名 / 制表符映射间切换；V 模式：显示表达式计算器面板。只对全键拼音的普通候选窗有意义。"
+          },
+          { "type": "flex_spacer" },
+          {
+            "type": "switch",
+            "name": "candidate-show-more",
+            "value": "{{candidate_show_more}}",
+            "enabled": "{{candidate_full_pinyin}}"
+          }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "使用鼠标选词", "width": 190 },
+          {
+            "type": "hint_box",
+            "name": "hint-mouse-word",
+            "hint_text": "鼠标点候选窗里的候选来选词 / 上屏。关闭即不用鼠标选词；「仅更多候选项时」只在按 Tab 展开的网格里能点；「全部开启」常规候选窗与展开后的网格都能点。"
+          },
+          { "type": "flex_spacer" },
+          {
+            "type": "combo_box",
+            "name": "mouse-word",
+            "items": ["关闭", "仅更多候选项时", "全部开启"],
+            "selected": 0,
+            "enabled": "{{candidate_full_pinyin}}",
+            "width": 200
+          }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "展开后每个候选项的最大宽度", "width": 260 },
+          {
+            "type": "hint_box",
+            "name": "hint-item-max-width",
+            "hint_text": "「展示更多候选项」展开成网格时，每个候选项最多这么宽；太长的会截断并显示…。0 表示不限。单位为像素。"
+          },
+          { "type": "flex_spacer" },
+          {
+            "type": "text_edit",
+            "name": "candidate-item-max-width",
+            "text": "{{candidate_item_max_width}}",
+            "text_type": 1,
+            "accessibility": "{{candidate_full_pinyin_accessibility}}",
+            "width": 100
+          }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "拼音显示位置", "width": 190 },
+          {
+            "type": "hint_box",
+            "name": "hint-preedit",
+            "hint_text": "「只在候选窗口」时正在敲的拼音不显示在应用里，终端或行内拼音不正常的应用可以选它。"
+          },
+          { "type": "flex_spacer" },
+          {
+            "type": "combo_box",
+            "name": "preedit",
+            "items": ["跟随光标 + 候选窗口", "只跟随光标", "只在候选窗口"],
+            "selected": 0,
+            "width": 220
+          }
+        ]
+      },
+
+      { "type": "spacer", "height": 6 },
+      { "type": "label", "text": "在下列程序中不显示候选框（使用原始输入）", "weight": 600 },
+      {
+        "type": "text_block",
+        "text": "开启后，在这些程序里输入法完全不接管、按键原样交给应用，候选框与拼音行都不出现，避免遮挡它们自己的补全列表。写 exe 文件名，不区分大小写。",
         "style": "muted",
         "auto_wrap": true
-      }
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          {
+            "type": "text_edit",
+            "name": "candidate-program-query",
+            "text": "{{candidate_program_query}}",
+            "placeholder": "例如 notepad.exe",
+            "width": 260
+          },
+          { "type": "text_button", "name": "candidate-program-add", "text": "添加" },
+          { "type": "flex_spacer" }
+        ]
+      },
+      {
+        "type": "table",
+        "columns": ["1fr", 100],
+        "header": ["程序名", "操作"],
+        "row_template": [
+          { "type": "label", "text": "{{name}}" },
+          { "type": "text_button", "name": "program-remove", "text": "删除" }
+        ],
+        "rows": "{{candidate_program_rows}}"
+      },
+      { "type": "label", "text": "{{candidate_notice}}", "style": "muted" }
     ]
   }
 }

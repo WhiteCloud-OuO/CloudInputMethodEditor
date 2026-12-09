@@ -1469,6 +1469,10 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
 - 短语页（`src/phrase.rs`）：读 / 写 `PhraseStore`（`Phrases\Phrase.db` 的 `user` 表），每页 50 条；
   增删改都调 `save_user`，失败保留表单；`启用软件自带短语` 写 `[phrase] use_default_phrases`；
   测试用临时目录跑完整的保存 / 删除回环与非法输入码拒绝。
+- 候选页（`src/candidate.rs`）：主字体写 `[candidate] pinyin_font` / `candidate_font` /
+  `item_number_font` / `translate_font` 的 `family` + `size`，补充字体只写 `symbol_font` / `japanese_font`；
+  程序名单写 `program_list_of_hiding_candidate`（不区分大小写去重）；本地模型模式与文件缺失提示沿用旧逻辑。
+  非全键拼音时「展示更多候选项 / 鼠标选词 / 展开宽度」由 `candidate_full_pinyin` 置灰。
 - 单实例仍按窗口标题「云朵输入法 设置」找已开窗口。
 
 配置是这些页面背后的唯一通路：设置程序与 Server 都只读写 `config.toml`，Server 激活期间每秒看一次 mtime，变了就 `apply_config` 热加载。

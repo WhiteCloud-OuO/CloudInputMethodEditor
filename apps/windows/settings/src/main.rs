@@ -4,12 +4,17 @@
 //! 窗口几何记忆与事件路由。非 Windows 编成空壳，让工作区能整体编译。
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
+// 设置页的 data 是一棵很大的 json! 对象，默认递归上限不够。
+#![recursion_limit = "512"]
 
 #[cfg(windows)]
 mod app;
 /// 词库页的数据来源：列表、移除与导入。
 #[cfg(windows)]
 mod bank;
+/// 候选页：排布、字体、序号样式、程序名单与本地模型。
+#[cfg(windows)]
+mod candidate;
 /// 配置读写：统一 `config.toml` 路径与失败日志。
 #[cfg(windows)]
 mod config;

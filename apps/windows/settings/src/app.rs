@@ -7,6 +7,7 @@ use cloud_ui::{AppEvent, AppLayout, Application, Context, LayoutEvent, Theme, Vi
 use cloud_ui_render::Document;
 
 use crate::bank::{self, BankRow};
+use crate::candidate::CandidatePage;
 use crate::config;
 use crate::debug::DebugPage;
 use crate::file_dialog::{OpenFile, Outcome};
@@ -39,6 +40,10 @@ pub(crate) struct SettingsApp {
     debug: DebugPage,
     /// 短语页状态。
     phrase: PhrasePage,
+    /// 候选页状态。
+    candidate: CandidatePage,
+    /// 候选页下拉是否已经把配置里的选中项同步到控件。
+    candidate_combo_seeded: bool,
     /// 最近一次操作的结果，显示在对应页底部。
     status: String,
     /// 最近一帧的正常窗口几何；关闭时写盘（最大化 / 最小化期间不更新）。
@@ -55,6 +60,7 @@ impl SettingsApp {
         let translate = TranslatePage::load();
         let debug = DebugPage::load();
         let phrase = PhrasePage::load();
+        let candidate = CandidatePage::load();
         Self {
             layout,
             page: 0,
@@ -65,6 +71,8 @@ impl SettingsApp {
             translate_combo_seeded: false,
             debug,
             phrase,
+            candidate,
+            candidate_combo_seeded: false,
             status: String::new(),
             last_geometry: None,
         }
@@ -108,6 +116,19 @@ impl SettingsApp {
                 })
             })
             .collect();
+        let program_rows: Vec<serde_json::Value> = self
+            .candidate
+            .programs
+            .iter()
+            .map(|program| serde_json::json!({ "name": program }))
+            .collect();
+        let candidate_family: Vec<&str> = self
+            .candidate
+            .fonts
+            .iter()
+            .map(|font| font.family.as_str())
+            .collect();
+        let candidate_size: Vec<u32> = self.candidate.fonts.iter().map(|font| font.size).collect();
         serde_json::json!({
             "page_visible": visible,
             "page_height": page_height,
@@ -154,6 +175,34 @@ impl SettingsApp {
             },
             "phrase_editing": self.phrase.editing.is_some(),
             "phrase_status": self.phrase.status,
+            "candidate_arr_v": self.candidate.arrangement == 0,
+            "candidate_arr_h": self.candidate.arrangement == 1,
+            "candidate_auto_reverse": self.candidate.auto_reverse,
+            "candidate_compact": self.candidate.compact,
+            "candidate_count": self.candidate.count,
+            "candidate_count_text": self.candidate.count.to_string(),
+            "candidate_association": self.candidate.association,
+            "candidate_association_text": self.candidate.association.to_string(),
+            "candidate_sentence_delay": self.candidate.sentence_delay,
+            "candidate_sentence_delay_text": self.candidate.sentence_delay_text(),
+            "candidate_min_width": self.candidate.min_width,
+            "candidate_item_max_width": self.candidate.item_max_width,
+            "candidate_show_more": self.candidate.show_more,
+            "candidate_full_pinyin": self.candidate.full_pinyin,
+            "candidate_full_pinyin_accessibility": if self.candidate.full_pinyin {
+                "full"
+            } else {
+                "disabled"
+            },
+            "candidate_font_family": candidate_family,
+            "candidate_font_size": candidate_size,
+            "candidate_symbol_font": self.candidate.symbol_font,
+            "candidate_japanese_font": self.candidate.japanese_font,
+            "candidate_program_rows": program_rows,
+            "candidate_program_query": self.candidate.program_query,
+            "candidate_model_warning": self.candidate.model_warning,
+            "candidate_model_warning_visible": !self.candidate.model_warning.is_empty(),
+            "candidate_notice": self.candidate.notice,
         })
     }
 
@@ -174,9 +223,38 @@ impl SettingsApp {
             LayoutEvent::SwitchChanged { name, value } if name == "use-default-phrases" => {
                 self.phrase.set_use_default(value);
             }
+            LayoutEvent::SwitchChanged { name, value } if name == "candidate-auto-reverse" => {
+                self.candidate.set_auto_reverse(value);
+            }
+            LayoutEvent::SwitchChanged { name, value } if name == "candidate-compact" => {
+                self.candidate.set_compact(value);
+            }
+            LayoutEvent::SwitchChanged { name, value } if name == "candidate-show-more" => {
+                self.candidate.set_show_more(value);
+            }
             LayoutEvent::SwitchChanged { name, value } => self.set_debug_switch(&name, value),
+            LayoutEvent::RadioButtonChanged {
+                name, index, value, ..
+            } => {
+                if value && name.starts_with("candidate-arrangement-") {
+                    self.candidate
+                        .set_arrangement(usize::try_from(index).unwrap_or(0));
+                }
+            }
             LayoutEvent::ComboChanged { name, index } if name == "translate-dictionary" => {
                 self.translate.select(index);
+            }
+            LayoutEvent::ComboChanged { name, index } if name == "local-model" => {
+                self.candidate.set_local_model(index);
+            }
+            LayoutEvent::ComboChanged { name, index } if name == "item-number-style" => {
+                self.candidate.set_item_number_style(index);
+            }
+            LayoutEvent::ComboChanged { name, index } if name == "mouse-word" => {
+                self.candidate.set_mouse_word(index);
+            }
+            LayoutEvent::ComboChanged { name, index } if name == "preedit" => {
+                self.candidate.set_preedit(index);
             }
             LayoutEvent::NumericSlideRailChanged { name, value }
                 if name == "translate-need-times" =>
@@ -186,14 +264,42 @@ impl SettingsApp {
             LayoutEvent::NumericSlideRailChanged { name, value } if name == "zhiyi-threads" => {
                 self.debug.set_threads(value);
             }
+            LayoutEvent::NumericSlideRailChanged { name, value } if name == "candidate-count" => {
+                self.candidate.set_count(value);
+            }
+            LayoutEvent::NumericSlideRailChanged { name, value }
+                if name == "candidate-association" =>
+            {
+                self.candidate.set_association(value);
+            }
+            LayoutEvent::NumericSlideRailChanged { name, value }
+                if name == "candidate-sentence-delay" =>
+            {
+                self.candidate.set_sentence_delay(value);
+            }
             LayoutEvent::TextChanged { name, text } => match name.as_str() {
                 "phrase-text" => self.phrase.form.text = text,
                 "phrase-title" => self.phrase.form.title = text,
                 "phrase-code" => self.phrase.form.code = text,
                 "phrase-position" => self.phrase.form.position = text,
+                "candidate-min-width" => self.candidate.set_min_width(text),
+                "candidate-item-max-width" => self.candidate.set_item_max_width(text),
+                "candidate-program-query" => self.candidate.program_query = text,
                 _ => {}
             },
+            LayoutEvent::FontChanged { name, selection } => {
+                if let Some(index) = name.strip_prefix("cfont-")
+                    && let Ok(index) = index.parse::<usize>()
+                {
+                    self.candidate
+                        .set_font(index, selection.family, selection.size);
+                }
+            }
             LayoutEvent::ButtonClicked { name } => {
+                if let Some(index) = row_action(&name, "program-remove") {
+                    self.candidate.remove_program(index);
+                    return;
+                }
                 if let Some(index) = row_action(&name, "phrase-edit") {
                     self.phrase
                         .edit(self.phrase.page * PHRASE_PAGE_SIZE + index);
@@ -215,6 +321,7 @@ impl SettingsApp {
                     "phrase-next" => self.phrase.next(),
                     "phrase-save" => self.phrase.save(),
                     "phrase-cancel" => self.phrase.cancel(),
+                    "candidate-program-add" => self.candidate.add_program(),
                     "open-data-dir" => self.debug.open_data_dir(),
                     "open-log-dir" => self.debug.open_log_dir(),
                     "export-logs" => self.debug.export_logs(),
@@ -372,6 +479,19 @@ impl Application for SettingsApp {
                 ctx.request_redraw();
             } else if self.translate.missing() {
                 self.translate_combo_seeded = true;
+            }
+        }
+        // 候选页的下拉同样只能写常量：页面第一次建出来后同步一次配置里的选中项。
+        if !self.candidate_combo_seeded {
+            let mut all = true;
+            for (name, index) in self.candidate.combo_seeds() {
+                if !self.layout.set_combo_selected(name, Some(index)) {
+                    all = false;
+                }
+            }
+            if all {
+                self.candidate_combo_seeded = true;
+                ctx.request_redraw();
             }
         }
         let document = view.build_with_shaper(ctx);
