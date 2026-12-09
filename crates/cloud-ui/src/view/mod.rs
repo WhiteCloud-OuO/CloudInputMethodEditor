@@ -176,6 +176,8 @@ pub struct ButtonStyle {
     pub slot: FontSlot,
     pub color: Color,
     pub background: Color,
+    /// 边框色；`a == 0` 时不画边框。
+    pub border_color: Color,
     pub radius: f32,
     /// 文字左右各留多少点。
     pub padding_x: f32,
@@ -192,6 +194,7 @@ impl Default for ButtonStyle {
             slot: FontSlot::Candidate,
             color: Color::rgb(255, 255, 255),
             background: Color::rgb(48, 108, 220),
+            border_color: Color::rgba(0, 0, 0, 0),
             radius: CONTROL_RADIUS,
             padding_x: 16.0,
             height: 34.0,
@@ -2917,6 +2920,9 @@ fn add_button<F>(
 ) where
     F: FnMut(&str, FontSlot, f32) -> (f32, f32),
 {
+    /// 按钮边框宽度（点）。
+    const BORDER_WIDTH: f32 = 1.0;
+
     let background = if style.enabled {
         style.background
     } else {
@@ -2927,14 +2933,43 @@ fn add_button<F>(
     } else {
         disabled_color(style.color)
     };
-    elements.push(Element::Rect {
-        x: rect.x,
-        y: rect.y,
-        width: rect.width,
-        height: rect.height,
-        radius: style.radius,
-        color: background,
-    });
+    let border = if style.enabled {
+        style.border_color
+    } else {
+        disabled_color(style.border_color)
+    };
+    if border.a > 0 {
+        // 先铺边框色，再叠一层内缩的填充；透明填充也能只留一圈边。
+        elements.push(Element::Rect {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+            radius: style.radius,
+            color: border,
+        });
+        let inset = BORDER_WIDTH
+            .min(rect.width / 2.0)
+            .min(rect.height / 2.0)
+            .max(0.0);
+        elements.push(Element::Rect {
+            x: rect.x + inset,
+            y: rect.y + inset,
+            width: (rect.width - inset * 2.0).max(0.0),
+            height: (rect.height - inset * 2.0).max(0.0),
+            radius: (style.radius - inset).max(0.0),
+            color: background,
+        });
+    } else {
+        elements.push(Element::Rect {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+            radius: style.radius,
+            color: background,
+        });
+    }
     let (text_width, text_height) = measure(text, style.slot, style.size);
     elements.push(Element::Text {
         x: rect.x + (rect.width - text_width).max(0.0) / 2.0,
@@ -3966,6 +4001,31 @@ mod tests {
         assert_eq!(text, "标题");
         assert!((*x - 16.0).abs() < 0.01);
         assert!((*y - 16.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_button_with_a_border_draws_the_ring_before_the_fill() {
+        let style = ButtonStyle {
+            background: Color::rgb(255, 255, 255),
+            border_color: Color::rgb(10, 102, 216),
+            ..ButtonStyle::default()
+        };
+        let mut view = View::new(200.0, 60.0);
+        view.button("b", "OK", style);
+        let document = view.build(measure);
+        let rects: Vec<Color> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                Element::Rect { color, .. } => Some(*color),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            rects,
+            [Color::rgb(10, 102, 216), Color::rgb(255, 255, 255)],
+            "边框色先铺，填充色内缩盖在上面"
+        );
     }
 
     #[test]

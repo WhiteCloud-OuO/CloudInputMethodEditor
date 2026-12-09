@@ -330,7 +330,8 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 
 `view::Theme` 是一套独立应用的颜色 / 字号 / 圆角，不读 IME 的 `ThemeFile`：
 
-- 颜色：`background` / `surface` / `surface_alt` / `border` / `text` / `muted` / `accent` / `accent_text`；
+- 颜色：`background` / `surface` / `surface_alt` / `border` / `text` / `muted` / `accent` / `accent_text` /
+  `button_background` / `button_border`；`button()` 用后两者做填充与边框（边框 `a == 0` 不画）；
 - 尺寸：`radius` / `font_size` / `title_size` / `muted_size` / `button_height` / `row_height`；
 - `Theme::dark()` / `Theme::light()` 两套缺省值，`Default` 是深色；
 - 派生样式：`title()` / `label()` / `muted()` / `button()` / `radio_button()` / `check_box()` / `switch()` /

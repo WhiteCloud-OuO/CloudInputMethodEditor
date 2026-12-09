@@ -41,6 +41,12 @@ pub struct Theme {
     /// 强调色上的文字。
     pub accent_text: Color,
 
+    /// 文本按钮填充色。
+    pub button_background: Color,
+
+    /// 文本按钮边框色；`a == 0` 时不画边框。
+    pub button_border: Color,
+
     /// 错误 / 危险色。
     pub danger: Color,
 
@@ -84,6 +90,8 @@ impl Default for Theme {
             muted: Color::rgb(110, 110, 118),
             accent: Color::rgb(10, 102, 216),
             accent_text: Color::rgb(255, 255, 255),
+            button_background: Color::rgb(10, 102, 216),
+            button_border: Color::rgba(0, 0, 0, 0),
             danger: Color::rgb(198, 40, 40),
             warning: Color::rgb(178, 106, 0),
             card: Color::rgb(250, 250, 252),
@@ -135,7 +143,8 @@ impl Theme {
             size: 14.0,
             slot: FontSlot::Candidate,
             color: self.accent_text,
-            background: self.accent,
+            background: self.button_background,
+            border_color: self.button_border,
             radius: CONTROL_RADIUS,
             padding_x: 16.0,
             height: self.button_height,
