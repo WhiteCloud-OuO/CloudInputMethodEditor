@@ -1456,6 +1456,8 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
   关闭时在 `Drop` 里写回（最大化 / 最小化期间不覆盖正常几何）。位置恢复走 `cloud_ui::placement::restore`。
 - 文件对话框：`src/file_dialog.rs` 封装 `IFileOpenDialog` / `IFileSaveDialog`，owner 是 `Context::hwnd()`；
   `Outcome::{Selected, Cancelled, Failed}` 把取消与失败分开，过滤器按扩展名生成。
+- 界面字号：`src/ui_theme.rs` 在 `Theme::default()` 上只覆盖 `font_size` / `muted_size` / `title_size`
+  （缺省 16 / 13 / 26），颜色与圆角仍用共享主题；调设置页字号只改这个文件，单个控件仍可用页面 JSON 的 `size` 覆盖。
 - 词库页（`src/bank.rs`）：`[word_bank] rare_items` 用 `Config::set_value` 写回（保留注释），列表来自
   `WordBank::imported()`；移除把文件挪进 `WordBank\removed\`，导入走 `cloudime_core::dictionary::import`，
   跳过非 `.db` 与内置同名文件。内置 `Dict.db` / `UserWordBank.db` 不列。

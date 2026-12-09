@@ -49,6 +49,9 @@ mod single_instance;
 mod theme;
 #[cfg(windows)]
 mod translate;
+/// 设置程序自己的界面主题：只覆盖字号，颜色沿用 CloudUI 默认浅色主题。
+#[cfg(windows)]
+mod ui_theme;
 
 /// 8 个子页面（相对 `app.json`）；内嵌进 exe，不依赖运行目录。
 #[cfg(windows)]

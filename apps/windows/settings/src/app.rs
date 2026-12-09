@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use cloud_ui::{AppEvent, AppLayout, Application, Context, LayoutEvent, Theme, View};
+use cloud_ui::{AppEvent, AppLayout, Application, Context, LayoutEvent, View};
 use cloud_ui_render::Document;
 
 use crate::bank::{self, BankRow};
@@ -713,7 +713,7 @@ impl Application for SettingsApp {
     }
 
     fn view(&mut self, ctx: &Context) -> Document {
-        let theme = Theme::default();
+        let theme = crate::ui_theme::theme();
         let (width, height) = ctx.size();
         // 页面高度 = 客户区 − 标题栏 − 页面上下 padding − 导航高度 − 导航与页面的间距。
         let page_height =
