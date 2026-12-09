@@ -132,15 +132,18 @@ impl ScriptsPage {
             return;
         };
         let id = row.id.clone();
-        let answer = MessageDialog::new(
+        let mut dialog = MessageDialog::new(
             "删除脚本",
             format!(
                 "确定删除脚本文件夹 {id} 吗？里面的脚本、布局与 saved 数据都会删掉，找不回来。"
             ),
             "warning",
             &["取消", "删除"],
-        )
-        .show();
+        );
+        dialog.style.button_background = Some(crate::ui_theme::BUTTON_BACKGROUND_COLOR);
+        dialog.style.button_border = Some(crate::ui_theme::BUTTON_BORDER);
+        dialog.style.button_text_color = Some(crate::ui_theme::BUTTON_TEXT_COLOR);
+        let answer = dialog.show();
         if answer != 1 {
             return;
         }
