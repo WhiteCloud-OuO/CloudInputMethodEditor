@@ -1477,6 +1477,10 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
   双键 / 形码的方案、辅助码、键位映射写 `InputSchemes\<目录>\use_input_scheme.cfg`，
   每次改完把 `input_schemes` 原样再写一次触发 Server 重读；「应用方案」双键会重启服务。
   输入页的下拉分散在按方案出现的面板里，用 `input_seeded` 记录已同步过的控件名。
+- 主题页（`src/theme/`）：21 个槽位与 `ThemeFile` 一一对应，颜色框改动只进草稿并重渲染预览；
+  「确认保存」写 `%APPDATA%\CloudIME\Themes\<名字>.json`，「应用主题」写 `[theme] curr_theme` 并重启服务；
+  预览复用 `cloud-ui-render` 的 `Renderer`，字体取 `[candidate]` 四项配置，渲染器与字体库缓存复用。
+  预览的工具栏 / 提示图标直接 `include_str!` 自 `apps/windows/server/src/ui/status/icons/`。
 - 单实例仍按窗口标题「云朵输入法 设置」找已开窗口。
 
 配置是这些页面背后的唯一通路：设置程序与 Server 都只读写 `config.toml`，Server 激活期间每秒看一次 mtime，变了就 `apply_config` 热加载。

@@ -17,6 +17,7 @@ use crate::geometry::Geometry;
 use crate::input::InputPage;
 use crate::log;
 use crate::phrase::{PAGE_SIZE as PHRASE_PAGE_SIZE, PhrasePage};
+use crate::theme::{ThemePage, preview_images};
 use crate::translate::TranslatePage;
 
 /// 与 `app.json` 的 8 个可滚动页面、按钮滑轨项目数一致。
@@ -51,6 +52,10 @@ pub(crate) struct SettingsApp {
     input: InputPage,
     /// 输入页已经同步过的下拉（方案面板按需出现，逐个记录）。
     input_seeded: HashSet<&'static str>,
+    /// 主题页状态。
+    theme: ThemePage,
+    /// 主题页下拉是否已经把配置里的选中项同步到控件。
+    theme_combo_seeded: bool,
     /// 最近一次操作的结果，显示在对应页底部。
     status: String,
     /// 最近一帧的正常窗口几何；关闭时写盘（最大化 / 最小化期间不更新）。
@@ -69,6 +74,7 @@ impl SettingsApp {
         let phrase = PhrasePage::load();
         let candidate = CandidatePage::load();
         let input = InputPage::load();
+        let theme = ThemePage::load();
         Self {
             layout,
             page: 0,
@@ -83,6 +89,8 @@ impl SettingsApp {
             candidate_combo_seeded: false,
             input,
             input_seeded: HashSet::new(),
+            theme,
+            theme_combo_seeded: false,
             status: String::new(),
             last_geometry: None,
         }
@@ -262,6 +270,10 @@ impl SettingsApp {
             "shape_mixture": self.input.shape.options.mixture_input,
             "shape_unique": self.input.shape.options.unique_commit,
             "shape_fifth": self.input.shape.options.fifth_key_commit,
+            "theme_names": self.theme.names,
+            "theme_colors": self.theme.colors,
+            "theme_new_name": self.theme.new_name,
+            "theme_status": self.theme.status,
         })
     }
 
@@ -325,6 +337,9 @@ impl SettingsApp {
             LayoutEvent::ComboChanged { name, index } if name == "preedit" => {
                 self.candidate.set_preedit(index);
             }
+            LayoutEvent::ComboChanged { name, index } if name == "theme-select" => {
+                self.theme.select(index);
+            }
             LayoutEvent::ComboChanged { name, index } => self.set_input_combo(&name, index),
             LayoutEvent::NumericSlideRailChanged { name, value }
                 if name == "translate-need-times" =>
@@ -355,8 +370,16 @@ impl SettingsApp {
                 "candidate-min-width" => self.candidate.set_min_width(text),
                 "candidate-item-max-width" => self.candidate.set_item_max_width(text),
                 "candidate-program-query" => self.candidate.program_query = text,
+                "theme-new-name" => self.theme.set_new_name(text),
                 _ => {}
             },
+            LayoutEvent::ColorChanged { name, color } => {
+                if let Some(index) = name.strip_prefix("theme-color-")
+                    && let Ok(index) = index.parse::<usize>()
+                {
+                    self.theme.set_color(index, color);
+                }
+            }
             LayoutEvent::FontChanged { name, selection } => {
                 if let Some(index) = name.strip_prefix("cfont-")
                     && let Ok(index) = index.parse::<usize>()
@@ -399,6 +422,12 @@ impl SettingsApp {
                     "shape-refresh" => self.input.refresh_shape(),
                     "shape-apply" => self.input.apply_shape(),
                     "shape-open-dir" => self.input.open_shape_dir(),
+                    "theme-new" => self.theme.new_theme(),
+                    "theme-save" => self.theme.save(),
+                    "theme-refresh" => self.theme.refresh(),
+                    "theme-apply" => self.theme.apply(),
+                    "theme-import" => self.theme.import(ctx.hwnd()),
+                    "theme-export" => self.theme.export(ctx.hwnd()),
                     "open-data-dir" => self.debug.open_data_dir(),
                     "open-log-dir" => self.debug.open_log_dir(),
                     "export-logs" => self.debug.export_logs(),
@@ -640,6 +669,24 @@ impl Application for SettingsApp {
             if !self.input_seeded.contains(name) && self.layout.set_combo_selected(name, index) {
                 self.input_seeded.insert(name);
                 ctx.request_redraw();
+            }
+        }
+        if !self.theme_combo_seeded
+            && self
+                .layout
+                .set_combo_selected("theme-select", self.theme.selected)
+        {
+            self.theme_combo_seeded = true;
+            ctx.request_redraw();
+        }
+        // 主题页可见时才渲染三块预览。
+        if self.page == 5 {
+            self.theme.ensure_previews();
+            let images = self.theme.previews().map(preview_images);
+            if let Some(images) = images {
+                for (name, image) in images {
+                    self.layout.set_image(name, image);
+                }
             }
         }
         let document = view.build_with_shaper(ctx);

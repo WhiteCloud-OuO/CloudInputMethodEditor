@@ -44,6 +44,8 @@ mod shell;
 mod single_instance;
 /// 翻译页的数据来源：`[translate]` 配置与本地词典清单。
 #[cfg(windows)]
+mod theme;
+#[cfg(windows)]
 mod translate;
 
 /// 8 个子页面（相对 `app.json`）；内嵌进 exe，不依赖运行目录。
