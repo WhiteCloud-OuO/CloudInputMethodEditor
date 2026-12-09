@@ -16,8 +16,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     EnableWindow, GetFocus, IsWindowEnabled, SetFocus,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, GetWindowRect, IsWindow, IsWindowVisible, MSG, PostMessageW,
-    PostQuitMessage, TranslateMessage, WM_APP,
+    DispatchMessageW, GetMessageW, GetWindowRect, IsWindow, IsWindowVisible, KillTimer, MSG,
+    PostMessageW, PostQuitMessage, SetTimer, TranslateMessage, WM_APP, WM_TIMER,
 };
 
 use cloud_ui_render::Document;
@@ -31,8 +31,17 @@ use crate::view::Theme;
 /// 按钮点击后叫醒嵌套消息循环的自定义消息。
 const WAKE: u32 = WM_APP + 0x62;
 
-/// 对话框里的非按钮事件处理器（行点击 / 滚轮）。
+/// 对话框按钮悬停过渡的定时器。
+const ANIM_TIMER: usize = 0x51;
+
+/// 过渡帧间隔（毫秒）。
+const ANIM_FRAME_MS: u32 = 16;
+
+/// 对话框内容的非按钮事件处理器（行点击 / 滚轮 / 悬停）。
 type RegionEvents = Box<dyn FnMut(&PanelEvent, &DialogHandle)>;
+
+/// 每帧推进悬停动画并重画；返回 `true` 表示还要继续。
+type Animator = Box<dyn FnMut(&DialogHandle) -> bool>;
 
 /// 对话框内控件对一条消息的处理结果。
 pub(super) enum FilterAction {
@@ -72,6 +81,13 @@ impl DialogHandle {
         }
     }
 
+    /// 启动悬停过渡定时器；重复调用无副作用。
+    pub(super) fn start_animation(&self) {
+        unsafe {
+            let _ = SetTimer(Some(self.template.hwnd()), ANIM_TIMER, ANIM_FRAME_MS, None);
+        }
+    }
+
     /// 按当前所有者矩形重新居中并贴图。
     pub(super) fn refresh(&self) {
         let mut owner = RECT::default();
@@ -108,6 +124,8 @@ pub(super) struct BlockingPanel {
     on_event: RefCell<Option<RegionEvents>>,
     /// 消息过滤器：对话框内的自绘控件先拦键鼠 / IME / 光标计时。
     filter: RefCell<Option<MessageFilter>>,
+    /// 悬停过渡动画：定时器每帧回调一次。
+    animator: RefCell<Option<Animator>>,
 }
 
 impl BlockingPanel {
@@ -190,7 +208,15 @@ impl BlockingPanel {
                     wake();
                     return;
                 }
-                if forward && matches!(event.action, PanelAction::Click | PanelAction::Wheel) {
+                if forward
+                    && matches!(
+                        event.action,
+                        PanelAction::Click
+                            | PanelAction::Wheel
+                            | PanelAction::Hover
+                            | PanelAction::Leave
+                    )
+                {
                     pending
                         .lock()
                         .expect("对话框事件队列被毒化")
@@ -224,12 +250,18 @@ impl BlockingPanel {
             pending,
             on_event: RefCell::new(on_event),
             filter: RefCell::new(None),
+            animator: RefCell::new(None),
         })
     }
 
     /// 装一个消息过滤器（对话框内的自绘编辑框用）。
     pub(super) fn set_filter(&self, filter: MessageFilter) {
         *self.filter.borrow_mut() = Some(filter);
+    }
+
+    /// 装悬停过渡动画：定时器每帧调用一次，返回 `false` 时停止。
+    pub(super) fn set_animator(&self, animator: impl FnMut(&DialogHandle) -> bool + 'static) {
+        *self.animator.borrow_mut() = Some(Box::new(animator));
     }
 
     /// 卸掉消息过滤器；对话框内的编辑器要在恢复所有者焦点之前先析构。
@@ -268,6 +300,23 @@ impl BlockingPanel {
                     unsafe { PostQuitMessage(0) };
                 }
                 return -1;
+            }
+            if message.message == WM_TIMER && message.wParam.0 == ANIM_TIMER {
+                let mut animator = self.animator.borrow_mut();
+                if let Some(run) = animator.as_mut() {
+                    let keep = run(&DialogHandle {
+                        template: Rc::clone(&self.template),
+                        owner: self.owner,
+                        result: Arc::clone(&self.result),
+                    });
+                    if !keep {
+                        unsafe {
+                            let _ = KillTimer(Some(self.template.hwnd()), ANIM_TIMER);
+                        }
+                        *animator = None;
+                    }
+                }
+                continue;
             }
             // 对话框内的自绘编辑框先处理键鼠 / IME / 光标计时。
             let action = self

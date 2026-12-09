@@ -11,7 +11,7 @@
 use cloud_ui_core::{Edges, Node, NodeId, NodeKind, Rect, Size, SizeSpec};
 use cloud_ui_render::{CONTROL_RADIUS, Color, Element, FontSlot, HitShape, WindowGlyph};
 
-use super::{LabelStyle, View};
+use super::{LabelStyle, View, disabled_color, hover_progress, lerp_color};
 
 /// 最小化按钮的 `RegionClicked` 名字。
 pub const MINIMIZE_ACTION: &str = "window.minimize";
@@ -72,7 +72,12 @@ pub struct IconButtonStyle {
     pub icon_size: f32,
     /// 普通状态图标色；SVG 里的 `currentColor` 取它，其他 fill 保持源色。
     pub icon: Color,
+    /// 普通状态底色；默认透明。
+    pub background: Color,
     pub hover_background: Color,
+    /// 边框色；`a == 0` 时不画。
+    pub border: Color,
+    pub hover_border: Color,
     /// 悬停时 `currentColor` 的颜色。
     pub hover_icon: Color,
     /// `false` 时给 SVG 根节点加 `shape-rendering="crispEdges"`，关掉形状抗锯齿。
@@ -127,7 +132,10 @@ impl Default for TitleBarStyle {
             radius: CONTROL_RADIUS,
             icon_size: 12.0,
             icon: Color::rgb(236, 236, 242),
+            background: Color::rgba(0, 0, 0, 0),
             hover_background: Color::rgb(45, 45, 56),
+            border: Color::rgba(0, 0, 0, 0),
+            hover_border: Color::rgba(0, 0, 0, 0),
             hover_icon: Color::rgb(255, 255, 255),
             anti_alias: true,
             enabled: true,
@@ -356,26 +364,47 @@ pub(super) fn add_icon_button(
             let top = drawn.1 + rect.y;
             x >= left && x <= left + rect.width && y >= top && y <= top + rect.height
         });
-    if hovered {
+    let progress = if style.enabled {
+        hover_progress(name, hovered)
+    } else {
+        0.0
+    };
+    let background = lerp_color(style.background, style.hover_background, progress);
+    if background.a > 0 {
         elements.push(Element::Rect {
             x: rect.x,
             y: rect.y,
             width: rect.width,
             height: rect.height,
             radius: style.radius,
-            color: style.hover_background,
+            color: background,
+        });
+    }
+    let border = lerp_color(style.border, style.hover_border, progress);
+    if border.a > 0 {
+        elements.push(Element::Rect {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+            radius: style.radius,
+            color: border,
+        });
+        let inset = 1.0f32.min(rect.width / 2.0).clamp(0.0, rect.height / 2.0);
+        elements.push(Element::Rect {
+            x: rect.x + inset,
+            y: rect.y + inset,
+            width: (rect.width - inset * 2.0).max(0.0),
+            height: (rect.height - inset * 2.0).max(0.0),
+            radius: (style.radius - inset).max(0.0),
+            color: background,
         });
     }
     let size = style.icon_size.min(rect.width).min(rect.height).max(1.0);
-    let base_icon = if hovered {
-        style.hover_icon
-    } else {
-        style.icon
-    };
     let icon_color = if style.enabled {
-        base_icon
+        lerp_color(style.icon, style.hover_icon, progress)
     } else {
-        super::disabled_color(base_icon)
+        disabled_color(style.icon)
     };
     let icon_x = rect.x + (rect.width - size) * 0.5;
     let icon_y = rect.y + (rect.height - size) * 0.5;

@@ -586,6 +586,25 @@ fn layout_grid(
         },
         column_gap,
     );
+
+    // 列宽定下来后，再按单元格宽度重新量一次：自动换行的文本在整张 grid 的宽度下
+    // 可能只算一行，放进窄列后换成两行，行高按旧值就会不够、文字压到下一行。
+    let column_count_actual = widths.len();
+    for (child, size, column, _row, column_span, _row_span) in &mut placements {
+        let end = (*column + *column_span).min(column_count_actual);
+        let cell_width = widths[*column..end].iter().sum::<f32>()
+            + column_gap * column_span.saturating_sub(1) as f32;
+        if cell_width.is_finite() && cell_width > 0.0 {
+            let cell_constraints = Constraints {
+                min_width: 0.0,
+                max_width: cell_width,
+                min_height: 0.0,
+                max_height: content.height.max(0.0),
+            };
+            *size = measure_node(tree, *child, cell_constraints, measure);
+        }
+    }
+
     let mut heights = resolve_tracks(
         rows,
         row_count,
@@ -1011,6 +1030,19 @@ mod tests {
         }
     }
 
+    /// 窄列里的内容会换行：宽度小于 100 时高度变 60。
+    struct WrapMeasure;
+    impl Measure for WrapMeasure {
+        fn measure(&mut self, _node: usize, constraints: Constraints) -> Size {
+            let height = if constraints.max_width < 100.0 {
+                60.0
+            } else {
+                20.0
+            };
+            Size::new(constraints.max_width, height)
+        }
+    }
+
     fn fixed(width: f32, height: f32) -> Node {
         let mut node = Node::new(NodeKind::Control);
         node.width = SizeSpec::Fixed(width);
@@ -1184,6 +1216,40 @@ mod tests {
         );
         assert_eq!(rect(&result, first), Rect::new(0.0, 0.0, 10.0, 10.0));
         assert_eq!(rect(&result, second), Rect::new(35.0, 0.0, 20.0, 20.0));
+    }
+
+    #[test]
+    fn grid_remeasures_cells_at_their_column_width() {
+        let mut tree = PageTree::new(Node::new(NodeKind::Page));
+        tree.nodes[0].layout = LayoutSpec::Grid {
+            columns: vec![GridTrack::Fixed(120.0), GridTrack::Fixed(80.0)],
+            rows: Vec::new(),
+            gap: 0.0,
+            row_gap: None,
+            column_gap: None,
+        };
+        tree.nodes[0].width = SizeSpec::Fixed(200.0);
+        tree.nodes[0].height = SizeSpec::Fixed(200.0);
+        let wide = tree.push(Node::new(NodeKind::Control));
+        let narrow = tree.push(Node::new(NodeKind::Control));
+        let next_row = tree.push(Node::new(NodeKind::Control));
+        tree.nodes[wide].grid_column = Some(0);
+        tree.nodes[wide].grid_row = Some(0);
+        tree.nodes[narrow].grid_column = Some(1);
+        tree.nodes[narrow].grid_row = Some(0);
+        tree.nodes[next_row].grid_column = Some(0);
+        tree.nodes[next_row].grid_row = Some(1);
+        tree.nodes[0].children = vec![wide, narrow, next_row];
+        let result = layout(
+            &tree,
+            Constraints::tight(Size::new(200.0, 200.0)),
+            &mut WrapMeasure,
+        );
+        assert_eq!(
+            rect(&result, next_row).y,
+            60.0,
+            "窄列换成两行后，下一行要跟着下移"
+        );
     }
 
     #[test]

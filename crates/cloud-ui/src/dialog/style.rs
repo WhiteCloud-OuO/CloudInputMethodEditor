@@ -39,6 +39,15 @@ pub struct DialogStyle {
 
     /// 按钮边框颜色；`None` = 主题按钮边框（默认透明，不画）。
     pub button_border: Option<Color>,
+
+    /// 按钮悬停填充色；`None` = 主题值。
+    pub button_background_hovered: Option<Color>,
+
+    /// 按钮悬停文字色；`None` = 主题值。
+    pub button_text_color_hovered: Option<Color>,
+
+    /// 按钮悬停边框色；`None` = 主题值。
+    pub button_border_hovered: Option<Color>,
 }
 
 impl DialogStyle {
@@ -68,6 +77,15 @@ impl DialogStyle {
         if let Some(color) = self.button_border {
             theme.button_border = color;
         }
+        if let Some(color) = self.button_background_hovered {
+            theme.button_background_color_hovered = color;
+        }
+        if let Some(color) = self.button_text_color_hovered {
+            theme.button_text_color_hovered = color;
+        }
+        if let Some(color) = self.button_border_hovered {
+            theme.button_border_hovered = color;
+        }
         theme
     }
 }
@@ -88,6 +106,15 @@ mod tests {
         assert_eq!(theme.button_background_color, base.button_background_color);
         assert_eq!(theme.button_text_color, base.button_text_color);
         assert_eq!(theme.button_border, base.button_border);
+        assert_eq!(
+            theme.button_background_color_hovered,
+            base.button_background_color_hovered
+        );
+        assert_eq!(
+            theme.button_text_color_hovered,
+            base.button_text_color_hovered
+        );
+        assert_eq!(theme.button_border_hovered, base.button_border_hovered);
     }
 
     #[test]
@@ -100,6 +127,9 @@ mod tests {
             button_background: Some(Color::rgb(10, 11, 12)),
             button_text_color: Some(Color::rgb(13, 14, 15)),
             button_border: Some(Color::rgb(16, 17, 18)),
+            button_background_hovered: Some(Color::rgb(19, 20, 21)),
+            button_text_color_hovered: Some(Color::rgb(22, 23, 24)),
+            button_border_hovered: Some(Color::rgb(25, 26, 27)),
             ..Default::default()
         };
         let theme = style.theme(&base);
@@ -111,5 +141,11 @@ mod tests {
         assert_eq!(theme.button_background_color, Color::rgb(10, 11, 12));
         assert_eq!(theme.button_text_color, Color::rgb(13, 14, 15));
         assert_eq!(theme.button_border, Color::rgb(16, 17, 18));
+        assert_eq!(
+            theme.button_background_color_hovered,
+            Color::rgb(19, 20, 21)
+        );
+        assert_eq!(theme.button_text_color_hovered, Color::rgb(22, 23, 24));
+        assert_eq!(theme.button_border_hovered, Color::rgb(25, 26, 27));
     }
 }

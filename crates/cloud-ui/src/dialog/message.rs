@@ -8,14 +8,18 @@
 //! 用户点按钮后返回；期间所有者窗口被 `EnableWindow(FALSE)` 挡住。所有者来自
 //! [`crate::current`] 的线程本地当前窗口。
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use cloud_ui_render::{Document, Element};
 
 use super::blocking::{self, BlockingPanel};
 use super::layout;
 use super::style::DialogStyle;
+use crate::auxiliary_window_template::PanelAction;
 use crate::current;
 use crate::painter::Painter;
-use crate::view::Theme;
+use crate::view::{Theme, hover_progress, lerp_color};
 
 /// 按钮最多几个。
 const MAX_BUTTONS: usize = 4;
@@ -154,24 +158,76 @@ impl MessageDialog {
             blocking::abort_with("MessageDialog: 没有当前独立窗口（必须在 UI 回调里调用）");
         };
         let theme = style.theme(&blocking::theme());
+        let hovered = Rc::new(Cell::new(None::<usize>));
+        let key_base = format!("dialog.message.{:p}", Rc::as_ptr(&hovered));
         let document = {
             let mut painter = current.painter.borrow_mut();
             let Some(painter) = painter.as_mut() else {
                 blocking::abort_with("MessageDialog: 渲染器未就绪");
             };
-            build_document(painter, &theme, &style, &title, &text, &icon, &buttons)
+            build_document(
+                painter, &theme, &style, &title, &text, &icon, &buttons, None, &key_base,
+            )
+            .0
         };
-        match BlockingPanel::open(&current, document, button_index) {
-            Ok(panel) => panel.pump(),
+        let hover_for_events = Rc::clone(&hovered);
+        let panel = match BlockingPanel::open_with(
+            &current,
+            document,
+            |region| button_index(region).map(i32::from),
+            move |event, host| match event.action {
+                PanelAction::Hover => {
+                    hover_for_events.set(
+                        event
+                            .region
+                            .as_deref()
+                            .and_then(button_index)
+                            .map(usize::from),
+                    );
+                    host.start_animation();
+                }
+                PanelAction::Leave => {
+                    hover_for_events.set(None);
+                    host.start_animation();
+                }
+                _ => {}
+            },
+        ) {
+            Ok(panel) => panel,
             Err(error) => {
                 tracing::warn!(%error, "MessageDialog: 创建窗口失败");
-                0
+                return 0;
             }
-        }
+        };
+        let animator_painter = current.painter.clone();
+        let hover_for_frames = Rc::clone(&hovered);
+        panel.set_animator(move |host| {
+            let (document, animating) = {
+                let mut borrowed = animator_painter.borrow_mut();
+                let Some(painter) = borrowed.as_mut() else {
+                    return false;
+                };
+                build_document(
+                    painter,
+                    &theme,
+                    &style,
+                    &title,
+                    &text,
+                    &icon,
+                    &buttons,
+                    hover_for_frames.get(),
+                    &key_base,
+                )
+            };
+            host.set_document(document);
+            animating
+        });
+        panel.pump()
     }
 }
 
-/// 生成对话框的声明式内容。
+/// 生成对话框的声明式内容；返回文档和「是否还有悬停过渡在跑」。
+#[allow(clippy::too_many_arguments)]
 fn build_document(
     painter: &mut Painter,
     theme: &Theme,
@@ -180,7 +236,9 @@ fn build_document(
     text: &str,
     icon: &str,
     buttons: &[String],
-) -> Document {
+    hovered: Option<usize>,
+    key_base: &str,
+) -> (Document, bool) {
     let radius = painter.corner_radius();
     let font = style.font;
     let text_size = style.text_size();
@@ -237,7 +295,25 @@ fn build_document(
         widths.iter().sum::<f32>() + layout::BUTTON_GAP * (buttons.len().saturating_sub(1)) as f32;
     let mut x = layout::WIDTH - layout::PADDING - total;
     let mut regions = Vec::with_capacity(buttons.len());
+    let mut animating = false;
     for (index, (button, width)) in buttons.iter().zip(widths).enumerate() {
+        let progress = hover_progress(&format!("{key_base}.{index}"), hovered == Some(index));
+        if (hovered == Some(index) && progress < 1.0) || (hovered != Some(index) && progress > 0.0)
+        {
+            animating = true;
+        }
+        let mut button_style = button_style.clone();
+        button_style.background = lerp_color(
+            button_style.background,
+            button_style.hover_background,
+            progress,
+        );
+        button_style.color = lerp_color(button_style.color, button_style.hover_color, progress);
+        button_style.border_color = lerp_color(
+            button_style.border_color,
+            button_style.hover_border_color,
+            progress,
+        );
         regions.push(layout::push_button(
             painter,
             &mut elements,
@@ -252,16 +328,19 @@ fn build_document(
         x += width + layout::BUTTON_GAP;
     }
 
-    Document {
-        width: layout::WIDTH,
-        height,
-        regions,
-        control_names: Vec::new(),
-        instances: Default::default(),
-        scroll_targets: Vec::new(),
-        animating: false,
-        elements,
-    }
+    (
+        Document {
+            width: layout::WIDTH,
+            height,
+            regions,
+            control_names: Vec::new(),
+            instances: Default::default(),
+            scroll_targets: Vec::new(),
+            animating,
+            elements,
+        },
+        animating,
+    )
 }
 
 /// 按钮数量必须在 1..=4。

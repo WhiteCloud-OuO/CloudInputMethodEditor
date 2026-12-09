@@ -182,6 +182,8 @@ pub struct ButtonStyle {
     pub hover_background: Color,
     /// 边框色；`a == 0` 时不画边框。
     pub border_color: Color,
+    /// 悬停时的边框色。
+    pub hover_border_color: Color,
     pub radius: f32,
     /// 文字左右各留多少点。
     pub padding_x: f32,
@@ -201,6 +203,7 @@ impl Default for ButtonStyle {
             background: Color::rgb(48, 108, 220),
             hover_background: Color::rgb(48, 108, 220),
             border_color: Color::rgba(0, 0, 0, 0),
+            hover_border_color: Color::rgba(0, 0, 0, 0),
             radius: CONTROL_RADIUS,
             padding_x: 16.0,
             height: 34.0,
@@ -518,6 +521,9 @@ const SQUIRCLE_SEGMENTS: usize = 12;
 /// 填充类动画（单选按钮的填充圆、复选框的填充块）的时长。
 const FILL_ANIMATION: Duration = Duration::from_millis(80);
 
+/// 按钮悬停 / 移出时颜色过渡的时长。
+const HOVER_ANIMATION: Duration = Duration::from_millis(120);
+
 /// 开关填充 / 滑块动画的时长。
 const SWITCH_ANIMATION: Duration = Duration::from_millis(240);
 
@@ -547,7 +553,13 @@ thread_local! {
     static RADIO_ANIMATIONS: RefCell<HashMap<String, FillAnimation>> = RefCell::new(HashMap::new());
     static CHECK_ANIMATIONS: RefCell<HashMap<String, FillAnimation>> = RefCell::new(HashMap::new());
     static SWITCH_ANIMATIONS: RefCell<HashMap<String, SwitchAnimation>> = RefCell::new(HashMap::new());
+    static HOVER_ANIMATIONS: RefCell<HashMap<String, FillAnimation>> = RefCell::new(HashMap::new());
     static FILL_ANIMATING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// 算这个控件这一帧的悬停进度（0–1），并推进 / 结束动画。
+pub(crate) fn hover_progress(name: &str, hovered: bool) -> f32 {
+    fill_progress_with(&HOVER_ANIMATIONS, name, hovered, HOVER_ANIMATION)
 }
 
 /// 算这个 radio 这一帧的填充进度（0–1），并推进 / 结束动画。
@@ -565,6 +577,15 @@ fn fill_progress(
     name: &str,
     value: bool,
 ) -> f32 {
+    fill_progress_with(map, name, value, FILL_ANIMATION)
+}
+
+fn fill_progress_with(
+    map: &'static LocalKey<RefCell<HashMap<String, FillAnimation>>>,
+    name: &str,
+    value: bool,
+    duration: Duration,
+) -> f32 {
     map.with(|animations| {
         let mut animations = animations.borrow_mut();
         let now = Instant::now();
@@ -579,12 +600,12 @@ fn fill_progress(
             });
         if animation.value != value {
             animation.value = value;
-            animation.from = fill_current(animation, now);
+            animation.from = fill_current(animation, now, duration);
             animation.to = if value { 1.0 } else { 0.0 };
             animation.started = now;
             animation.running = true;
         }
-        let progress = fill_current(animation, now);
+        let progress = fill_current(animation, now, duration);
         if animation.running {
             if progress == animation.to {
                 animation.running = false;
@@ -596,12 +617,12 @@ fn fill_progress(
     })
 }
 
-fn fill_current(animation: &FillAnimation, now: Instant) -> f32 {
+fn fill_current(animation: &FillAnimation, now: Instant, duration: Duration) -> f32 {
     if !animation.running {
         return animation.to;
     }
     let elapsed = now.duration_since(animation.started).as_secs_f32();
-    let t = (elapsed / FILL_ANIMATION.as_secs_f32()).min(1.0);
+    let t = (elapsed / duration.as_secs_f32()).min(1.0);
     if t >= 1.0 {
         return animation.to;
     }
@@ -2947,20 +2968,23 @@ fn add_button<F>(
     /// 按钮边框宽度（点）。
     const BORDER_WIDTH: f32 = 1.0;
 
-    let (background, color) = if !style.enabled {
+    let progress = if style.enabled {
+        hover_progress(name, hovered)
+    } else {
+        0.0
+    };
+    let (background, color, border) = if style.enabled {
+        (
+            lerp_color(style.background, style.hover_background, progress),
+            lerp_color(style.color, style.hover_color, progress),
+            lerp_color(style.border_color, style.hover_border_color, progress),
+        )
+    } else {
         (
             disabled_color(style.background),
             disabled_color(style.color),
+            disabled_color(style.border_color),
         )
-    } else if hovered {
-        (style.hover_background, style.hover_color)
-    } else {
-        (style.background, style.color)
-    };
-    let border = if style.enabled {
-        style.border_color
-    } else {
-        disabled_color(style.border_color)
     };
     if border.a > 0 {
         // 先铺边框色，再叠一层内缩的填充；透明填充也能只留一圈边。
@@ -3628,6 +3652,18 @@ fn disabled_color(color: Color) -> Color {
     Color::rgba(gray, gray, gray, alpha)
 }
 
+/// 颜色线性插值；`t = 0` 取 `from`，`t = 1` 取 `to`。
+pub(crate) fn lerp_color(from: Color, to: Color, t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+    Color::rgba(
+        mix(from.r, to.r),
+        mix(from.g, to.g),
+        mix(from.b, to.b),
+        mix(from.a, to.a),
+    )
+}
+
 fn disabled_label_style(enabled: bool, style: LabelStyle) -> LabelStyle {
     if enabled {
         style
@@ -4056,11 +4092,17 @@ mod tests {
         let style = ButtonStyle {
             background: Color::rgb(245, 245, 247),
             border_color: Color::rgb(1, 2, 3),
+            hover_border_color: Color::rgb(1, 2, 3),
             color: Color::rgb(0, 0, 0),
             hover_background: Color::rgb(4, 5, 6),
             hover_color: Color::rgb(255, 255, 255),
             ..ButtonStyle::default()
         };
+        let mut view = View::new(200.0, 60.0);
+        view.pointer(10.0, 10.0);
+        view.button("b", "OK", style.clone());
+        let _ = view.build(measure);
+        std::thread::sleep(Duration::from_millis(150));
         let mut view = View::new(200.0, 60.0);
         view.pointer(10.0, 10.0);
         view.button("b", "OK", style);
@@ -6562,12 +6604,20 @@ mod tests {
             ..TitleBarStyle::default()
         };
         let build = |pointer: Option<(f32, f32)>| {
-            let mut view = View::new(410.0, 100.0);
-            view.title_bar("t", style, false, TitleBarButtons::default());
-            if let Some((x, y)) = pointer {
-                view.pointer(x, y);
+            let render = || {
+                let mut view = View::new(410.0, 100.0);
+                view.title_bar("t", style, false, TitleBarButtons::default());
+                if let Some((x, y)) = pointer {
+                    view.pointer(x, y);
+                }
+                view.build(measure)
+            };
+            if pointer.is_some() {
+                // 悬停是过渡动画：先把动画跑起来，睡过过渡时长再取最终颜色。
+                let _ = render();
+                std::thread::sleep(Duration::from_millis(150));
             }
-            view.build(measure)
+            render()
         };
         let regions = build(None).regions;
         let center = |name: &str| {

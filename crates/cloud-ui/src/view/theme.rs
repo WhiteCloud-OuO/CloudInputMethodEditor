@@ -47,11 +47,17 @@ pub struct Theme {
     /// 文本按钮边框色；`a == 0` 时不画边框。
     pub button_border: Color,
 
+    /// 文本按钮悬停时的边框色。
+    pub button_border_hovered: Color,
+
     /// 文本按钮文字色。
     pub button_text_color: Color,
 
     /// 文本按钮悬停时的文字色。
     pub button_text_color_hovered: Color,
+
+    /// 文本按钮悬停时的填充色。
+    pub button_background_color_hovered: Color,
 
     /// 错误 / 危险色。
     pub danger: Color,
@@ -98,8 +104,10 @@ impl Default for Theme {
             accent_text: Color::rgb(255, 255, 255),
             button_background_color: Color::rgb(10, 102, 216),
             button_border: Color::rgba(0, 0, 0, 0),
+            button_border_hovered: Color::rgba(0, 0, 0, 0),
             button_text_color: Color::rgb(255, 255, 255),
             button_text_color_hovered: Color::rgb(255, 255, 255),
+            button_background_color_hovered: Color::rgb(10, 102, 216),
             danger: Color::rgb(198, 40, 40),
             warning: Color::rgb(178, 106, 0),
             card: Color::rgb(250, 250, 252),
@@ -153,8 +161,9 @@ impl Theme {
             color: self.button_text_color,
             hover_color: self.button_text_color_hovered,
             background: self.button_background_color,
-            hover_background: self.accent,
+            hover_background: self.button_background_color_hovered,
             border_color: self.button_border,
+            hover_border_color: self.button_border_hovered,
             radius: CONTROL_RADIUS,
             padding_x: 16.0,
             height: self.button_height,
@@ -375,7 +384,10 @@ impl Theme {
                 radius: CONTROL_RADIUS,
                 icon_size: 12.0,
                 icon: self.text,
+                background: Color::rgba(0, 0, 0, 0),
                 hover_background: self.surface_alt,
+                border: Color::rgba(0, 0, 0, 0),
+                hover_border: Color::rgba(0, 0, 0, 0),
                 hover_icon: self.text,
                 anti_alias: true,
                 enabled: true,
