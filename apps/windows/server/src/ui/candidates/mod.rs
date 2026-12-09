@@ -22,10 +22,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, HTCLIENT, HTTRANSPARENT, IDC_ARROW, KillTimer, LoadCursorW, MA_NOACTIVATE,
-    SPI_SETWORKAREA, SW_HIDE, SW_SHOWNA, SetTimer, ShowWindow, WM_CONTEXTMENU, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCHITTEST, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER,
+    DefWindowProcW, HTCLIENT, HTTRANSPARENT, IDC_ARROW, IsWindowVisible, KillTimer, LoadCursorW,
+    MA_NOACTIVATE, SPI_SETWORKAREA, SW_HIDE, SW_SHOWNA, SetTimer, ShowWindow, WM_CONTEXTMENU,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEACTIVATE,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE,
+    WM_TIMER,
 };
 use windows::core::{PCWSTR, Result, w};
 
@@ -776,8 +777,15 @@ impl CandidateWindow {
         let present_us = raster_started.elapsed().as_micros();
         if updated.is_ok() {
             // 已经可见就不再 `ShowWindow`：这一下偶尔要几毫秒，而每帧都调没有意义。
-            if !self.visible.replace(true) {
-                let _ = unsafe { ShowWindow(self.template.hwnd(), SW_SHOWNA) };
+            // 但缓存只是我们这边的记账：宿主重启 / 新的置顶前台窗口出现后，系统可能把窗口
+            // 藏起来或压到后面。每次从隐藏转到显示、以及发现系统里其实不可见时，重新显示
+            // 并把 topmost 再压一遍，别让一次外部收起（例如切应用瞬间）把候选窗永久弄丢。
+            let was_visible = self.visible.replace(true);
+            let hwnd = self.template.hwnd();
+            let shown = unsafe { IsWindowVisible(hwnd) }.as_bool();
+            if !was_visible || !shown {
+                let _ = unsafe { ShowWindow(hwnd, SW_SHOWNA) };
+                self.template.set_top_most(true);
             }
         } else {
             self.hide();
