@@ -1439,8 +1439,9 @@ fn draw_list_box(
 ) {
     let x = margin + (origin.0 + list.x) * scale;
     let y = margin + (origin.1 + list.y) * scale;
-    let width = (list.width * scale).ceil().max(1.0) as u32;
-    let height = (list.height * scale).ceil().max(1.0) as u32;
+    // 层按整像素建立：图层与屏幕像素网格一一对应，内部的填充与边框才不会糊边。
+    let width = (list.width * scale).round().max(1.0) as u32;
+    let height = (list.height * scale).round().max(1.0) as u32;
     let Ok(mut layer) = Render::new(width, height, render.text_handle()) else {
         return;
     };
@@ -1448,35 +1449,34 @@ fn draw_list_box(
         theme: m.theme,
         scale,
     };
-    let edge = list.edge_width.max(0.0);
+    // 边框已按设备像素给出，取整到 1 像素线宽，填充正好贴在边框内侧。
+    let edge = list.edge_width.max(0.0).round();
     let gap = list.content_gap.max(0.0);
     let (vertical, horizontal) = list.scrollbars();
     if let Some(fill) = list.fill {
         // 填充画到边框内侧；`content_gap` 只拉开内容，不在边框与填充之间留背景色缝隙。
-        let fill_width = (list.width * scale - edge * 2.0).max(0.0);
-        let fill_height = (list.height * scale - edge * 2.0).max(0.0);
+        let fill_width = (width as f32 - edge * 2.0).max(0.0);
+        let fill_height = (height as f32 - edge * 2.0).max(0.0);
         let fill_radius = (list.radius * scale - edge).max(0.0);
         layer.round_rect(edge, edge, fill_width, fill_height, fill_radius, fill);
     }
     let content_x = edge + gap;
     let content_y = edge + gap;
-    let content_width = (list.width * scale
+    let content_width = (width as f32
         - (edge + gap) * 2.0
         - if vertical {
             (crate::control::SCROLLBAR_THICKNESS + crate::control::SCROLLBAR_INSET) * scale
         } else {
             0.0
         })
-    .ceil()
     .max(1.0) as u32;
-    let content_height = (list.height * scale
+    let content_height = (height as f32
         - (edge + gap) * 2.0
         - if horizontal {
             (crate::control::SCROLLBAR_THICKNESS + crate::control::SCROLLBAR_INSET) * scale
         } else {
             0.0
         })
-    .ceil()
     .max(1.0) as u32;
     if let Ok(mut content) = Render::new(content_width, content_height, render.text_handle()) {
         let available = list.content_width(vertical);
@@ -1575,19 +1575,10 @@ fn draw_list_box(
         }
     }
     if list.edge_width > 0.0
-        && let Some(rect) = tiny_skia::Rect::from_xywh(
-            list.edge_width * 0.5,
-            list.edge_width * 0.5,
-            (list.width * scale - list.edge_width).max(0.0),
-            (list.height * scale - list.edge_width).max(0.0),
-        )
+        && let Some(rect) = tiny_skia::Rect::from_xywh(0.0, 0.0, width as f32, height as f32)
     {
-        layer.stroke_round_rect(
-            rect,
-            (list.radius * scale - list.edge_width * 0.5).max(0.0),
-            list.edge_width,
-            list.edge_color,
-        );
+        // 外框交给画布吸附：线宽取整、路径自动缩半个线宽，边框正好盖住整像素。
+        layer.stroke_round_rect(rect, list.radius * scale, edge, list.edge_color);
     }
     render.blend_pixmap_at(x.round() as i32, y.round() as i32, &layer.into_pixmap());
 }
@@ -3180,6 +3171,58 @@ mod tests {
         // 内容区里的行，以及右侧滚动条轨道都应被画出来。
         assert_eq!(rendered.rendered.pixmap.pixel(20, 20).unwrap().red(), 255);
         assert_eq!(rendered.rendered.pixmap.pixel(105, 30).unwrap().red(), 183);
+    }
+
+    #[test]
+    fn panel_border_covers_whole_pixels_at_fractional_positions() {
+        use crate::color::Color;
+        use crate::control::Panel;
+        use crate::document::{Document, Element};
+
+        let Some(renderer) = FontLibrary::system("zh-CN").ok().map(Renderer::new) else {
+            return;
+        };
+        let border = Color::rgb(0x33, 0x99, 0xFF);
+        let fill = Color::rgb(255, 255, 255);
+        let panel = Panel {
+            x: 10.2,
+            y: 10.4,
+            width: 100.3,
+            height: 40.6,
+            radius: 0.0,
+            color: border,
+            border_width: 1.0,
+            fill: Some(fill),
+            children: Vec::new(),
+        };
+        let document = Document {
+            width: 130.0,
+            height: 60.0,
+            regions: Vec::new(),
+            control_names: Vec::new(),
+            instances: Default::default(),
+            scroll_targets: Vec::new(),
+            animating: false,
+            elements: vec![Element::Panel(panel)],
+        };
+        let rendered = renderer
+            .render_document(&document, &Theme::new(), 1.25, None, false)
+            .expect("画得出来");
+        let pixel = |x: u32, y: u32| {
+            let p = rendered.rendered.pixmap.pixel(x, y).unwrap();
+            (p.red(), p.green(), p.blue(), p.alpha())
+        };
+        // 左边框落在 10.2 × 1.25 = 12.75 → 第 13 列；线宽 1.25 像素取整成 1，颜色不被稀释。
+        assert_eq!(pixel(12, 20).3, 0, "边框外是背景");
+        assert_eq!(pixel(13, 20), (0x33, 0x99, 0xFF, 255), "左边框占整一列");
+        assert_eq!(pixel(14, 20), (255, 255, 255, 255), "边框内侧是填充");
+        let right = ((10.2_f32 + 100.3) * 1.25).round() as u32;
+        assert_eq!(
+            pixel(right - 1, 20),
+            (0x33, 0x99, 0xFF, 255),
+            "右边框贴外框内侧"
+        );
+        assert_eq!(pixel(right, 20).3, 0, "右边框外不留半像素");
     }
 
     #[test]

@@ -854,6 +854,14 @@ cosmic-text 打了 `opsz` 光学字号补丁（qingjian-team/cosmic-text 分支 
 （缩小时倍数小于 1），`preferred_size` 里的最小宽度改成按点算（`m.px(theme.min_width_pixels)`，原来是
 `min_width_pixels / scale`，缩放时会朝反方向跑）。
 
+**矩形填充与边框吸附到物理像素**（2026-12-10）：`canvas.rs` 的 `fill_rect` / `fill_round_rect` / `stroke_round_rect`
+在落笔前统一走 `snap_rect`——四边各自取整（不是只取整原点与长度），相邻两块共享的边因此仍重合，不会漏缝或叠色。
+描边线宽也取整且至少 1 像素，路径再往里缩半个线宽，1 点线在 125% 下不再铺成 1.25 像素的糊边。
+面板（`view/mod.rs::add_panel`，路径描边的那种）在生成元素时同样按 `scale` 吸附，并把线宽折成整像素；
+列表盒的层尺寸、填充与边框也改按整像素建立（内容层宽度从整数层宽推出来，避免右侧被裁 1 像素）。
+圆角与曲线只吸附边界，角上的抗锯齿保留。回归测试在 `canvas.rs`（吸附后正好盖住整像素、相邻块共享边）
+与 `renderer/mod.rs::panel_border_covers_whole_pixels_at_fractional_positions`（1.25 倍下边框只占一列）。
+
 **DPI、多屏与摆位**（2026-11-08）：DLL 的 `GetTextExt` / `GetCursorPos` 给的是宿主进程坐标空间里的屏幕矩形；
 宿主不是 Per-Monitor DPI aware 时 Server（PerMonitorV2）不能直接当物理像素用，`com/edit/anchor.rs::to_physical`
 用 `LogicalToPhysicalPointForPerMonitorDPI(宿主窗口)` 换算，aware 宿主是恒等。Server 取光标**矩形**所在显示器

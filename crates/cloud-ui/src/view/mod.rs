@@ -2199,7 +2199,7 @@ impl View {
                 pages.insert(name.clone(), metrics);
                 return;
             }
-            Some(Widget::Panel { style }) => add_panel(target.elements, local, style),
+            Some(Widget::Panel { style }) => add_panel(target.elements, local, style, self.scale),
             Some(Widget::SelfDrawingPanel { name, style, draw }) => add_self_drawing_panel(
                 target.elements,
                 regions,
@@ -2799,7 +2799,15 @@ fn system_scale() -> f32 {
     }
 }
 
-fn add_panel(elements: &mut Vec<Element>, rect: Rect, style: &PanelStyle) {
+fn add_panel(elements: &mut Vec<Element>, rect: Rect, style: &PanelStyle, scale: f32) {
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    // 面板底色与边框一起吸附到物理像素：直边正好落在整像素上，圆角仍保留抗锯齿。
+    let snap = |value: f32| (value * scale).round() / scale;
+    let left = snap(rect.x);
+    let top = snap(rect.y);
+    let right = snap(rect.x + rect.width);
+    let bottom = snap(rect.y + rect.height);
+    let rect = Rect::new(left, top, (right - left).max(0.0), (bottom - top).max(0.0));
     elements.push(Element::Rect {
         x: rect.x,
         y: rect.y,
@@ -2809,13 +2817,15 @@ fn add_panel(elements: &mut Vec<Element>, rect: Rect, style: &PanelStyle) {
         color: style.background,
     });
     if style.border_width > 0.0 {
+        // 边框至少 1 物理像素，否则 1 点线在 125% 下会糊成两像素。
+        let thickness = ((style.border_width * scale).round().max(1.0)) / scale;
         let commands = ring_path(
             rect.x,
             rect.y,
             rect.width,
             rect.height,
             style.radius,
-            style.border_width,
+            thickness,
         );
         if !commands.is_empty() {
             elements.push(Element::Path {

@@ -104,7 +104,7 @@ impl Canvas {
         }
     }
     pub(crate) fn fill_rect(&mut self, x: f32, y: f32, width: f32, height: f32, color: Color) {
-        let Some(rect) = Rect::from_xywh(x, y, width, height) else {
+        let Some(rect) = snap_rect(x, y, width, height) else {
             return;
         };
         self.ensure_clip_mask();
@@ -146,12 +146,15 @@ impl Canvas {
         radius: f32,
         color: Color,
     ) {
-        if let Some(path) = round_rect(x, y, width, height, radius) {
+        let Some(rect) = snap_rect(x, y, width, height) else {
+            return;
+        };
+        if let Some(path) = round_rect(rect.x(), rect.y(), rect.width(), rect.height(), radius) {
             self.fill_path(&path, color, BlendMode::SourceOver);
         }
     }
 
-    /// 圆角矩形描边（线宽 `thickness` 像素，居中在路径上）。
+    /// 圆角矩形描边（线宽 `thickness` 像素，居中对齐在像素边界内侧）。
     pub(crate) fn stroke_round_rect(
         &mut self,
         rect: Rect,
@@ -159,11 +162,26 @@ impl Canvas {
         thickness: f32,
         color: Color,
     ) {
-        let Some(path) = round_rect(rect.x(), rect.y(), rect.width(), rect.height(), radius) else {
+        let Some(outer) = snap_rect(rect.x(), rect.y(), rect.width(), rect.height()) else {
+            return;
+        };
+        // 1 点线在 125% 下会铺成 1.25 像素、边缘模糊；线宽取整至少 1 像素，
+        // 路径再往里缩半个线宽，直线边正好盖住整像素。
+        let thickness = thickness.max(1.0).round();
+        let outer = Rect::from_xywh(
+            outer.x() + thickness * 0.5,
+            outer.y() + thickness * 0.5,
+            (outer.width() - thickness).max(0.0),
+            (outer.height() - thickness).max(0.0),
+        )
+        .unwrap_or(outer);
+        let radius = (radius - thickness * 0.5).max(0.0);
+        let Some(path) = round_rect(outer.x(), outer.y(), outer.width(), outer.height(), radius)
+        else {
             return;
         };
         let stroke = tiny_skia::Stroke {
-            width: thickness.max(0.0),
+            width: thickness,
             ..tiny_skia::Stroke::default()
         };
         self.ensure_clip_mask();
@@ -387,6 +405,18 @@ fn paint(color: Color, blend: BlendMode) -> Paint<'static> {
     paint
 }
 
+/// 把设备像素矩形四边吸附到整像素；边界落在像素边界上，填充 / 描边不会糊成半像素。
+///
+/// 四边分别取整而不是只取整原点与长度：相邻两块共享同一条边时仍落在同一像素上，
+/// 不会因为各自取整留出 1 像素的缝或重叠。
+pub(crate) fn snap_rect(x: f32, y: f32, width: f32, height: f32) -> Option<Rect> {
+    let left = x.round();
+    let top = y.round();
+    let right = (x + width).round().max(left);
+    let bottom = (y + height).round().max(top);
+    Rect::from_xywh(left, top, (right - left).max(0.0), (bottom - top).max(0.0))
+}
+
 /// 圆角矩形路径；圆角用三次贝塞尔近似四分之一圆。
 pub(crate) fn round_rect(x: f32, y: f32, width: f32, height: f32, radius: f32) -> Option<Path> {
     let r = radius.min(width / 2.0).min(height / 2.0).max(0.0);
@@ -578,6 +608,51 @@ mod tests {
         assert_eq!(px.alpha(), 255);
         assert_eq!(px.red(), 255);
         assert!((px.green() as i32 - 127).abs() <= 1, "got {}", px.green());
+    }
+
+    #[test]
+    fn fill_rect_snaps_fractional_edges_to_whole_pixels() {
+        let mut canvas = Canvas::new(10, 10).unwrap();
+        canvas.fill_rect(1.4, 2.6, 3.2, 4.4, Color::rgb(0, 0, 0));
+        let pixmap = canvas.into_pixmap();
+        let alpha_at = |x: u32, y: u32| pixmap.pixel(x, y).unwrap().alpha();
+        // 四边取整后是 (1, 3)–(5, 7)，正好铺满 4×4 个整像素。
+        assert_eq!(alpha_at(1, 3), 255);
+        assert_eq!(alpha_at(4, 6), 255);
+        assert_eq!(alpha_at(0, 3), 0, "左边不占半像素");
+        assert_eq!(alpha_at(5, 3), 0, "右边不占半像素");
+        assert_eq!(alpha_at(1, 2), 0, "上边不占半像素");
+        assert_eq!(alpha_at(1, 7), 0, "下边不占半像素");
+    }
+
+    #[test]
+    fn neighbouring_rects_share_one_snapped_edge() {
+        let mut canvas = Canvas::new(10, 4).unwrap();
+        canvas.fill_rect(0.4, 0.0, 4.0, 4.0, Color::rgb(255, 0, 0));
+        canvas.fill_rect(4.4, 0.0, 4.0, 4.0, Color::rgb(0, 0, 255));
+        let pixmap = canvas.into_pixmap();
+        let left = pixmap.pixel(3, 1).unwrap();
+        assert_eq!((left.red(), left.blue()), (255, 0));
+        let right = pixmap.pixel(4, 1).unwrap();
+        assert_eq!(
+            (right.red(), right.blue()),
+            (0, 255),
+            "交界处不留缝也不混色"
+        );
+    }
+
+    #[test]
+    fn one_point_border_covers_exactly_one_pixel_strip() {
+        let mut canvas = Canvas::new(10, 10).unwrap();
+        canvas.fill_rect(0.0, 0.0, 10.0, 10.0, Color::rgb(255, 255, 255));
+        let rect = Rect::from_xywh(1.2, 1.2, 7.1, 7.1).unwrap();
+        canvas.stroke_round_rect(rect, 0.0, 1.0, Color::rgb(0, 0, 0));
+        let pixmap = canvas.into_pixmap();
+        let red_at = |x: u32, y: u32| pixmap.pixel(x, y).unwrap().red();
+        assert_eq!(red_at(1, 5), 0, "左边框占第 1 列");
+        assert_eq!(red_at(7, 5), 0, "右边框占第 7 列（贴着外框内侧）");
+        assert_eq!(red_at(2, 5), 255, "边框内侧不该再糊一层");
+        assert_eq!(red_at(0, 5), 255, "边框外侧不留半像素");
     }
 
     #[test]
