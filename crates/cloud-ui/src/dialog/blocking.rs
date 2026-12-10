@@ -297,7 +297,6 @@ impl BlockingPanel {
                         unsafe {
                             let _ = KillTimer(Some(self.template.hwnd()), ANIM_TIMER);
                         }
-                        *animator = None;
                     }
                 }
                 continue;
