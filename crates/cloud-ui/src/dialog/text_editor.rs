@@ -89,6 +89,20 @@ struct TsfSession {
 }
 
 impl TextEditor {
+    /// 按编辑框样式建一块编辑状态。
+    ///
+    /// 对话框先用它排第一帧，之后 `TextEditor` 与按钮悬停动画都读同一块状态；
+    /// 各建一份会让「选中的字、光标、已经输入的内容」在两条渲染路径之间来回跳。
+    pub(super) fn new_editor(text: &str, style: &TextEditStyle) -> Rc<RefCell<Editor>> {
+        Rc::new(RefCell::new(
+            Editor::new(text)
+                .text_type(style.text_type)
+                .integer_range(style.integer_range)
+                .max_length(style.max_length)
+                .read_only(style.accessibility.is_read_only()),
+        ))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         template: Rc<AuxiliaryWindowTemplate>,
@@ -96,7 +110,7 @@ impl TextEditor {
         rect: (f32, f32, f32, f32),
         style: TextEditStyle,
         multiline: bool,
-        text: &str,
+        editor: Rc<RefCell<Editor>>,
         geometry: Rc<TextGeometry>,
         build: BuildDocument,
     ) -> Rc<RefCell<Self>> {
@@ -104,14 +118,6 @@ impl TextEditor {
         let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
         let scale = dpi as f32 / 96.0;
         let margin = template.margin();
-        let editor = Rc::new(RefCell::new(
-            Editor::new(text)
-                .text_type(style.text_type)
-                .integer_range(style.integer_range)
-                .max_length(style.max_length)
-                .read_only(style.accessibility.is_read_only()),
-        ));
-        editor.borrow_mut().select_all();
         let ime_off = style.accessibility.is_read_only()
             || style.text_type.needs_ime_off(style.integer_range.is_some());
         if ime_off {

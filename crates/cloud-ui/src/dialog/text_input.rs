@@ -92,7 +92,10 @@ impl TextInputDialog {
         let theme = style.theme(&blocking::theme());
         let scale = unsafe { GetDpiForWindow(current.hwnd) }.max(96) as f32 / 96.0;
         let shown = shown_text(&default_text, allow_multiline);
-        let editor = Rc::new(RefCell::new(Editor::new(shown.as_str())));
+        let editor =
+            TextEditor::new_editor(shown.as_str(), &base_edit_style(&theme, allow_multiline));
+        // 打开时全选，直接覆盖原内容；初始帧也按选中状态画，避免先闪一下未选中。
+        editor.borrow_mut().select_all();
         let geometry = Rc::new(TextGeometry::default());
         let hovered = Rc::new(Cell::new(None::<usize>));
         let key_base = format!("dialog.text_input.{:p}", Rc::as_ptr(&hovered));
@@ -183,7 +186,7 @@ impl TextInputDialog {
             content.input,
             content.style.clone(),
             allow_multiline,
-            &shown,
+            Rc::clone(&editor),
             Rc::clone(&geometry),
             Box::new(rebuild),
         );
@@ -249,6 +252,17 @@ struct Content {
     animating: bool,
 }
 
+/// 对话框编辑框的样式：单行走 `text_edit`，多行走固定高度的 `text_box`。
+///
+/// 初始排版与 `TextEditor` 的编辑状态都按这一份建，避免两处对文本类型 / 长度限制理解不一致。
+fn base_edit_style(theme: &Theme, allow_multiline: bool) -> TextEditStyle {
+    if allow_multiline {
+        theme.text_box(MULTILINE_HEIGHT)
+    } else {
+        theme.text_edit()
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_layout(
     painter: &mut Painter,
@@ -272,11 +286,7 @@ fn build_layout(
     let title_size = dialog_style.title_size.unwrap_or(title_bar.title_size);
     let mut button_style = theme.button();
     button_style.size = text_size;
-    let mut style = if allow_multiline {
-        theme.text_box(MULTILINE_HEIGHT)
-    } else {
-        theme.text_edit()
-    };
+    let mut style = base_edit_style(theme, allow_multiline);
     style.font = font;
     style.size = text_size;
     style.family = font_family.clone();
