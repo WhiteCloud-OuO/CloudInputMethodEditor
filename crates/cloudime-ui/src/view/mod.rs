@@ -1095,6 +1095,7 @@ impl View {
                 gap,
                 row_gap,
                 column_gap,
+                min_column_width: None,
             },
             padding,
             Widget::Container,

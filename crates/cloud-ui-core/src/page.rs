@@ -116,6 +116,8 @@ pub enum LayoutSpec {
         row_gap: Option<f32>,
         /// 列间距；`None` 用 `gap`。
         column_gap: Option<f32>,
+        /// 自动列：按容器宽度和这个最小列宽算列数，每列等宽；`columns` 必须为空。
+        min_column_width: Option<f32>,
     },
     Responsive {
         gap: f32,
@@ -173,6 +175,11 @@ pub struct Node {
     /// 子内容在纵向可以超出本节点高度；布局时子节点高度约束不再按节点视口夹紧。
     pub scroll_vertical: bool,
 
+    /// 文本比可用宽度长时按省略号截断；在横向 flex 行里会先按剩余宽度收缩。
+    ///
+    /// 只有静态文字标签用；有它，长标签放在窄列里会截成「…」而不是压到下一列。
+    pub truncate: bool,
+
     /// 子页面实例的数据 key；普通节点为 `None`。
     pub item_key: Option<String>,
 
@@ -215,6 +222,7 @@ impl Node {
             insets: Insets::default(),
             visible: true,
             scroll_vertical: false,
+            truncate: false,
             item_key: None,
             item_index: None,
             virtual_top: None,

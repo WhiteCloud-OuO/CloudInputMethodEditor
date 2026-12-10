@@ -5147,6 +5147,12 @@ fn build_node(
                 }
                 StackKind::Grid => view.grid(
                     GridStyle {
+                        // 只给了 `min_item_width`、没给 `columns`：按容器宽度自动算等宽列。
+                        min_column_width: if layout.columns.is_empty() {
+                            layout.min_item_width
+                        } else {
+                            None
+                        },
                         columns: layout.columns,
                         rows: layout.rows,
                         gap: layout.gap,
@@ -8758,7 +8764,7 @@ fn parse_stack_layout(object: &serde_json::Map<String, Value>) -> Result<StackLa
                 "row_gap",
                 "column_gap",
             ],
-            StackKind::Grid => &["direction", "wrap", "justify", "align", "min_item_width"],
+            StackKind::Grid => &["direction", "wrap", "justify", "align"],
         };
         for field in invalid {
             if layout.contains_key(*field) {
@@ -8791,7 +8797,7 @@ fn parse_stack_layout(object: &serde_json::Map<String, Value>) -> Result<StackLa
     });
     let gap = parse_gap(layout, "layout.gap")?;
     let padding = parse_padding(object, layout)?;
-    let columns = parse_columns(layout, kind)?;
+    let mut columns = parse_columns(layout, kind)?;
     let rows = parse_rows(layout)?;
     let row_gap = layout
         .map(|layout| optional_number(layout, "row_gap"))
@@ -8809,6 +8815,30 @@ fn parse_stack_layout(object: &serde_json::Map<String, Value>) -> Result<StackLa
         && width < 0.0
     {
         return Err(LayoutError::new("layout.min_item_width 不能为负数"));
+    }
+    if kind == StackKind::Grid {
+        let has_columns = layout.is_some_and(|layout| layout.contains_key("columns"));
+        match min_item_width {
+            Some(_) if has_columns => {
+                return Err(LayoutError::new(
+                    "layout.columns 与 min_item_width 只能给一个：自动列按最小列宽算，不再给列轨道",
+                ));
+            }
+            Some(width) if width <= 0.0 => {
+                return Err(LayoutError::new("grid 的 layout.min_item_width 必须是正数"));
+            }
+            Some(_) => columns = Vec::new(),
+            None => {
+                let auto = layout.is_some_and(|layout| {
+                    matches!(layout.get("columns"), Some(Value::String(mode)) if mode == "auto")
+                });
+                if auto {
+                    return Err(LayoutError::new(
+                        "layout.columns = \"auto\" 需要同时给 min_item_width",
+                    ));
+                }
+            }
+        }
     }
     let breakpoints = parse_breakpoints(layout, kind)?;
     Ok(StackLayout {
@@ -8907,6 +8937,12 @@ fn parse_columns(
         } else {
             Vec::new()
         }),
+        Some(Value::String(mode)) if mode == "auto" => {
+            if kind != StackKind::Grid {
+                return Err(LayoutError::new("layout.columns 只有 grid 支持 \"auto\""));
+            }
+            Ok(Vec::new())
+        }
         Some(Value::Array(columns)) => columns
             .iter()
             .enumerate()
@@ -9976,6 +10012,126 @@ mod tests {
         let mut narrow_rects = Vec::new();
         panel_rects(&narrow.elements, &mut narrow_rects, (400.0, 300.0));
         assert!(narrow_rects[2].1 > narrow_rects[0].1, "窄窗口第三项换行");
+    }
+
+    #[test]
+    fn grid_min_item_width_gives_uniform_columns() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": {
+                    "scroll": false,
+                    "layout": { "type": "grid", "min_item_width": 100, "gap": 10 },
+                    "children": [
+                        { "type": "panel", "width": "100%", "height": 30, "children": [] },
+                        { "type": "panel", "width": "100%", "height": 30, "children": [] },
+                        { "type": "panel", "width": "100%", "height": 30, "children": [] },
+                        { "type": "panel", "width": "100%", "height": 30, "children": [] }
+                    ]
+                }
+            }"#,
+        )
+        .expect("自动列网格");
+
+        let document = build_document(&mut layout, 340.0, 200.0);
+        let mut rects = Vec::new();
+        panel_rects(&document.elements, &mut rects, (340.0, 200.0));
+        assert_eq!(rects.len(), 4, "四块面板");
+        // (340 + 10) / (100 + 10) = 3.18 → 3 列，列宽 (340 - 2 × 10) / 3。
+        let column = (340.0 - 20.0) / 3.0;
+        assert!((rects[0].2 - column).abs() < 0.5, "三列等宽");
+        assert!(
+            (rects[1].0 - rects[0].0 - column - 10.0).abs() < 0.5,
+            "列间距 10"
+        );
+        assert!(rects[3].1 > rects[0].1, "第 4 项换到第二行");
+    }
+
+    #[test]
+    fn labeled_check_truncates_inside_a_narrow_cell() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": {
+                    "scroll": false,
+                    "layout": { "type": "grid", "min_item_width": 120, "gap": 6 },
+                    "children": [
+                        {
+                            "type": "check_box_with_label",
+                            "name": "fuzzy-wang",
+                            "text": "wang / huang",
+                            "value": false
+                        }
+                    ]
+                }
+            }"#,
+        )
+        .expect("自动列");
+
+        // 120 宽只有一列；复选框 18、间距 8，标签最多 94 宽（自然宽度 100.8）。
+        let document = build_document(&mut layout, 120.0, 100.0);
+        let block = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                cloud_ui_render::Element::TextBlock(block) if block.text == "wang / huang" => {
+                    Some(block)
+                }
+                _ => None,
+            })
+            .expect("标签应画成可截断的 TextBlock");
+        assert!(block.ellipsis && block.max_lines == 1, "按单行省略号截断");
+        assert!(
+            (block.width - 94.0).abs() <= 0.5,
+            "标签正好占单元格剩余宽度，实际 {}",
+            block.width
+        );
+    }
+
+    #[test]
+    fn labeled_checks_in_a_wide_auto_grid_keep_full_text() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": {
+                    "scroll": false,
+                    "padding": 16,
+                    "children": [{
+                        "type": "panel",
+                        "background": "card",
+                        "padding": 16,
+                        "children": [{
+                            "type": "stem",
+                            "layout": { "type": "grid", "min_item_width": 150, "gap": 6 },
+                            "children": [
+                                { "type": "check_box_with_label", "name": "a", "text": "zh / z", "value": false },
+                                { "type": "check_box_with_label", "name": "b", "text": "ch / c", "value": false },
+                                { "type": "check_box_with_label", "name": "c", "text": "sh / s", "value": false },
+                                { "type": "check_box_with_label", "name": "d", "text": "r / l", "value": false },
+                                { "type": "check_box_with_label", "name": "e", "text": "n / l", "value": false },
+                                { "type": "check_box_with_label", "name": "f", "text": "f / h", "value": false },
+                                { "type": "check_box_with_label", "name": "g", "text": "u / ü", "value": false },
+                                { "type": "check_box_with_label", "name": "h", "text": "uo / o", "value": false },
+                                { "type": "check_box_with_label", "name": "i", "text": "an / ang", "value": false },
+                                { "type": "check_box_with_label", "name": "j", "text": "en / eng", "value": false },
+                                { "type": "check_box_with_label", "name": "k", "text": "in / ing", "value": false },
+                                { "type": "check_box_with_label", "name": "l", "text": "wang / huang", "value": false }
+                            ]
+                        }]
+                    }]
+                }
+            }"#,
+        )
+        .expect("自动列");
+
+        let document = build_document(&mut layout, 1020.0, 740.0);
+        let blocks = document
+            .elements
+            .iter()
+            .filter(|element| matches!(element, cloud_ui_render::Element::TextBlock(_)))
+            .count();
+        assert_eq!(blocks, 0, "列够宽时标签按普通文字画，不该出现省略号");
+        assert!(document.elements.iter().any(|element| matches!(
+            element,
+            cloud_ui_render::Element::Text { text, .. } if text == "zh / z"
+        )));
     }
 
     #[test]

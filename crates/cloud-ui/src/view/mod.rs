@@ -744,6 +744,8 @@ pub struct GridStyle {
     pub row_gap: Option<f32>,
     pub column_gap: Option<f32>,
     pub padding: Edges,
+    /// 自动列：给最小列宽，按容器宽度算列数、每列等宽；这时 `columns` 必须为空。
+    pub min_column_width: Option<f32>,
 }
 
 impl Default for GridStyle {
@@ -755,6 +757,7 @@ impl Default for GridStyle {
             row_gap: None,
             column_gap: None,
             padding: Edges::default(),
+            min_column_width: None,
         }
     }
 }
@@ -1336,7 +1339,8 @@ impl View {
     /// 网格容器：子项按列 / 行轨道摆放，未指定位置时行优先自动流。
     ///
     /// 轨道尺寸用点（`Fixed` / `Percent` / `Auto` / `Fraction`）；`Fraction` 需要容器宽度确定，
-    /// 通常配 `set_width_percent(1.0)`。
+    /// 通常配 `set_width_percent(1.0)`。`min_column_width` 给了就按容器宽度自动算等宽列数，
+    /// 这时 `columns` 留空。
     pub fn grid(&mut self, style: GridStyle, add: impl FnOnce(&mut Self)) -> NodeId {
         let GridStyle {
             columns,
@@ -1345,6 +1349,7 @@ impl View {
             row_gap,
             column_gap,
             padding,
+            min_column_width,
         } = style;
         self.container(
             NodeKind::Stem,
@@ -1354,6 +1359,7 @@ impl View {
                 gap,
                 row_gap,
                 column_gap,
+                min_column_width,
             },
             padding,
             Widget::Container,
@@ -1402,6 +1408,7 @@ impl View {
                 row_gap: Some(row_gap),
                 column_gap: Some(0.0),
                 padding,
+                min_column_width: None,
             },
             |_| {},
         );
@@ -1513,6 +1520,13 @@ impl View {
                 style,
             },
         )
+    }
+
+    /// 一行文字；宽度不够时截断成「…」，在横向 flex 行里会先按剩余宽度收缩。
+    pub fn ellipsis_label(&mut self, text: impl Into<String>, style: LabelStyle) -> NodeId {
+        let id = self.label(text, style);
+        self.node_mut(id).truncate = true;
+        id
     }
 
     /// 多行文本块；`style.auto_text_wrapping` 为真时按控件宽度自动折行。
@@ -1785,6 +1799,9 @@ impl View {
     }
 
     /// 复合控件公共部分：横向一行「控件 + 静态文字」，再盖一层整行命中区域。
+    ///
+    /// 标签用省略号截断版本：放进窄列（比如自动列网格的单元格）时长文字缩成「…」，
+    /// 不会顶出格子盖到旁边的控件。
     fn control_with_label(
         &mut self,
         gap: f32,
@@ -1796,7 +1813,7 @@ impl View {
     ) -> NodeId {
         let row = self.row(StackStyle::gap(gap), |ui| {
             add_control(ui);
-            ui.label(label, label_style);
+            ui.ellipsis_label(label, label_style);
         });
         let previous = self.current;
         self.current = row;
@@ -2213,7 +2230,20 @@ impl View {
                 self.scale,
                 &mut |text, slot, size| shaper.measure(text, slot, size, None, true),
             ),
-            Some(Widget::Label { text, style }) => add_label(target.elements, local, text, style),
+            Some(Widget::Label { text, style }) => {
+                // 只有真的放不下才走省略号路径：布局给出的宽度和这里量的是同一套字形，
+                // 刚好相等时按普通文字画，避免在「勉强放下」的边界上多出一个「…」。
+                let truncated = self.tree.nodes[id].truncate && {
+                    let (natural, _) =
+                        shaper.measure(text, style.slot, style.size, style.family.as_deref(), true);
+                    natural > local.width + 0.01
+                };
+                if truncated {
+                    add_ellipsis_label(target.elements, local, text, style);
+                } else {
+                    add_label(target.elements, local, text, style);
+                }
+            }
             Some(Widget::TextBlock { text, style }) => {
                 add_text_block(target.elements, local, text, style)
             }
@@ -2910,6 +2940,29 @@ fn add_self_drawing_panel<F>(
             regions.push(region);
         }
     }
+}
+
+/// 单行省略号标签：超出 `rect.width` 的部分换成「…」。
+///
+/// 用 `TextBlock` 的「自动换行 + 只留一行 + 省略号」组合做截断，量宽与绘制都走同一条
+/// `wrap_text_limited` 路径，和布局阶段算出的宽度一致。
+fn add_ellipsis_label(elements: &mut Vec<Element>, rect: Rect, text: &str, style: &LabelStyle) {
+    elements.push(Element::TextBlock(cloud_ui_render::TextBlock {
+        x: rect.x,
+        y: rect.y,
+        size: style.size,
+        slot: style.slot,
+        family: style.family.clone(),
+        weight: style.weight,
+        italic: style.italic,
+        line_spacing: 0.0,
+        color: style.color,
+        text: text.to_owned(),
+        width: rect.width.max(0.0),
+        auto_text_wrapping: true,
+        max_lines: 1,
+        ellipsis: true,
+    }));
 }
 
 fn add_label(elements: &mut Vec<Element>, rect: Rect, text: &str, style: &LabelStyle) {

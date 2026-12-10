@@ -2194,6 +2194,7 @@ fn parse_layout(value: Option<&Value>) -> mlua::Result<LayoutSpec> {
                 .get("column_gap")
                 .map(|value| number(value, "column_gap"))
                 .transpose()?,
+            min_column_width: None,
         }),
         "responsive" => Ok(LayoutSpec::Responsive {
             gap: number_or(object.get("gap"), 0.0)?,

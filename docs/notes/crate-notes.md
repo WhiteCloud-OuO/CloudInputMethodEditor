@@ -961,6 +961,13 @@ v2 `list_box` 用 `NodeKind::ListBox` 包一个行模板；解析时按 `item_st
 窗口关闭时 `WindowAction::Closed` / `forget_window` 会清掉该窗口的 list_scroll handler、
 `LIST_SCROLL_LAST`、`LIST_BOX_STATES`、文本缓存和页面树，避免按窗口状态在工人线程累计。
 
+**自动列网格与标签截断**（2026-12-10）：`LayoutSpec::Grid` 多了 `min_column_width`。给了它就按宿主
+content 宽度算列数（`floor((宽度 + 列距) / (最小列宽 + 列距))`，至少 1 列、最多每格一个），列轨道一律
+`1fr` 等宽；`columns` 必须留空。JSON 侧用 `layout.min_item_width` 触发，和 `columns` 互斥（解析期报错）。
+`Node::truncate` 标在静态文字节点上：横向 flex 摆放时按剩余宽度重新测量并收缩，`View` 画成
+单行 `TextBlock`（`max_lines: 1` + 省略号）；`emit` 里用同一套字形比较自然宽度，刚好放得下时仍画普通
+`Element::Text`，避免边界上多出「…」。设置页「输入-模糊音 / 符号映射 / 成对补全」已改用这种网格。
+
 ## crates/cloudime-ui（原 crates/cloudime-ui）
 
 > 2026-12-08 全量同步后：旧的 IME UI 栈改名为 `crates/cloudime-ui`（包名 `cloudime-ui`，Rust 路径 `cloudime_ui`），

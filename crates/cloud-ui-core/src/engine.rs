@@ -240,6 +240,7 @@ fn layout_children(
                 gap,
                 row_gap,
                 column_gap,
+                min_column_width,
             } => layout_grid(
                 tree,
                 &flow,
@@ -250,6 +251,7 @@ fn layout_children(
                 *gap,
                 *row_gap,
                 *column_gap,
+                *min_column_width,
                 rects,
                 measure,
             ),
@@ -427,6 +429,31 @@ fn layout_flex(
             }
             targets.push(target);
         }
+        // 标了 `truncate` 的文字比剩余宽度还长时按剩余宽度重新量一次，用省略号截断，
+        // 而不是顶出容器盖到下一列。固定尺寸的控件不受影响（它们的测量不认约束）。
+        if direction == Axis::Row {
+            let mut used = 0.0;
+            for (position, index) in line.iter().enumerate() {
+                let (child, _, margin) = items[*index];
+                let remaining = (main - used - margin.horizontal()).max(0.0);
+                if tree.nodes[child].truncate && targets[position].width > remaining {
+                    let clamped = measure_node(
+                        tree,
+                        child,
+                        Constraints {
+                            max_width: remaining,
+                            ..constraints
+                        },
+                        measure,
+                    );
+                    targets[position].width = clamped.width.min(remaining).max(0.0);
+                }
+                used += main_size(targets[position], direction) + main_margin(margin, direction);
+                if position + 1 < line.len() {
+                    used += gap;
+                }
+            }
+        }
         let target_main = targets
             .iter()
             .zip(line.iter())
@@ -499,6 +526,7 @@ fn layout_grid(
     gap: f32,
     row_gap: Option<f32>,
     column_gap: Option<f32>,
+    min_column_width: Option<f32>,
     rects: &mut [Option<Rect>],
     measure: &mut impl Measure,
 ) -> Size {
@@ -508,6 +536,18 @@ fn layout_grid(
     let constraints = constraints_for(content);
     let column_gap = column_gap.unwrap_or(gap).max(0.0);
     let row_gap = row_gap.unwrap_or(gap).max(0.0);
+    // 自动列：按容器宽度算能放下几列等宽格子（至少 1 列、至多每格一个）。
+    let auto_columns: Option<Vec<GridTrack>> =
+        min_column_width.filter(|width| *width > 0.0).map(|width| {
+            let count = if content.width.is_finite() {
+                let count = ((content.width + column_gap) / (width + column_gap)).floor();
+                (count as usize).clamp(1, children.len())
+            } else {
+                1
+            };
+            vec![GridTrack::Fraction(1.0); count]
+        });
+    let columns: &[GridTrack] = auto_columns.as_deref().unwrap_or(columns);
     let base_columns = columns.len().max(1);
 
     let measured: Vec<(NodeId, Size)> = children
@@ -1195,6 +1235,44 @@ mod tests {
     }
 
     #[test]
+    fn auto_columns_split_the_row_evenly() {
+        let mut tree = PageTree::new(Node::new(NodeKind::Page));
+        tree.nodes[0].layout = LayoutSpec::Grid {
+            columns: Vec::new(),
+            rows: Vec::new(),
+            gap: 10.0,
+            row_gap: None,
+            column_gap: None,
+            min_column_width: Some(100.0),
+        };
+        tree.nodes[0].width = SizeSpec::Fixed(340.0);
+        tree.nodes[0].height = SizeSpec::Fixed(200.0);
+        let items: Vec<_> = (0..4).map(|_| tree.push(fixed(10.0, 10.0))).collect();
+        tree.nodes[0].children = items.clone();
+        let result = layout(
+            &tree,
+            Constraints::tight(Size::new(340.0, 200.0)),
+            &mut NoopMeasure,
+        );
+        // (340 + 10) / (100 + 10) = 3.18 → 3 列，列宽 (340 - 2 × 10) / 3。
+        let column = (340.0 - 20.0) / 3.0;
+        let first = rect(&result, items[0]);
+        assert!((first.width - 10.0).abs() < 0.01, "子项仍按自己的宽度摆放");
+        for (index, item) in items.iter().take(3).enumerate() {
+            let placed = rect(&result, *item);
+            let expected = index as f32 * (column + 10.0);
+            assert!(
+                (placed.x - expected).abs() < 0.01,
+                "第 {index} 列左边缘应在 {expected}，实际 {}",
+                placed.x
+            );
+        }
+        let fourth = rect(&result, items[3]);
+        assert!(fourth.y > first.y, "第 4 项换到第二行");
+        assert!((fourth.x - first.x).abs() < 0.01);
+    }
+
+    #[test]
     fn grid_places_children_in_tracks() {
         let mut tree = PageTree::new(Node::new(NodeKind::Page));
         tree.nodes[0].layout = LayoutSpec::Grid {
@@ -1203,6 +1281,7 @@ mod tests {
             gap: 5.0,
             row_gap: None,
             column_gap: None,
+            min_column_width: None,
         };
         tree.nodes[0].width = SizeSpec::Fixed(100.0);
         tree.nodes[0].height = SizeSpec::Fixed(50.0);
@@ -1227,6 +1306,7 @@ mod tests {
             gap: 0.0,
             row_gap: None,
             column_gap: None,
+            min_column_width: None,
         };
         tree.nodes[0].width = SizeSpec::Fixed(200.0);
         tree.nodes[0].height = SizeSpec::Fixed(200.0);
@@ -1261,6 +1341,7 @@ mod tests {
             gap: 0.0,
             row_gap: None,
             column_gap: Some(5.0),
+            min_column_width: None,
         };
         tree.nodes[0].width = SizeSpec::Fixed(100.0);
         tree.nodes[0].height = SizeSpec::Fixed(50.0);
@@ -1287,6 +1368,7 @@ mod tests {
             gap: 0.0,
             row_gap: None,
             column_gap: None,
+            min_column_width: None,
         };
         tree.nodes[0].width = SizeSpec::Fixed(50.0);
         tree.nodes[0].height = SizeSpec::Fixed(50.0);
@@ -1317,6 +1399,7 @@ mod tests {
             gap: 0.0,
             row_gap: Some(2.0),
             column_gap: None,
+            min_column_width: None,
         };
         tree.nodes[0].width = SizeSpec::Fixed(20.0);
         tree.nodes[0].height = SizeSpec::Fixed(60.0);
