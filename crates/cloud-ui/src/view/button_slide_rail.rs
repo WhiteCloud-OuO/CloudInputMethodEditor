@@ -264,9 +264,6 @@ pub(super) fn add(
             item_width,
             content_height,
         );
-        let (text_width, text_height) = measure(text, FontSlot::Candidate, style.text_size);
-        let text_x = item.x + (item.width - text_width) / 2.0;
-        let text_y = item.y + (item.height - text_height) / 2.0;
         let shape = HitShape::RoundRect {
             x: item.x,
             y: item.y,
@@ -290,7 +287,7 @@ pub(super) fn add(
             }
             regions.push(region);
         }
-        items.push((item, text_x, text_y, text));
+        items.push((item, text));
     }
 
     // 滑块先画，文字后画，保证文字始终可见。`position` 是动画中的小数下标。
@@ -310,23 +307,63 @@ pub(super) fn add(
         color: slider_color,
     });
 
-    for (index, (_, text_x, text_y, text)) in items.iter().enumerate() {
+    for (index, (item, text)) in items.iter().enumerate() {
+        let color = if index == selected {
+            selected_item_color
+        } else {
+            normal_item_color
+        };
+        let (icon, label) = split_leading_emoji(text);
+        let icon_size = style.text_size + 3.0;
+        let (icon_width, icon_height) = if icon.is_empty() {
+            (0.0, 0.0)
+        } else {
+            measure(icon, FontSlot::Candidate, icon_size)
+        };
+        let (label_width, label_height) = measure(label, FontSlot::Candidate, style.text_size);
+        let icon_gap = if icon.is_empty() { 0.0 } else { 2.0 };
+        let total = icon_width + icon_gap + label_width;
+        let start_x = item.x + (item.width - total) / 2.0;
+        if !icon.is_empty() {
+            elements.push(Element::Text {
+                x: start_x,
+                y: item.y + (item.height - icon_height) / 2.0,
+                text: icon.to_owned(),
+                size: icon_size,
+                slot: FontSlot::Candidate,
+                family: None,
+                ligatures: false,
+                color,
+                italic: false,
+            });
+        }
         elements.push(Element::Text {
-            x: *text_x,
-            y: *text_y,
-            text: (*text).clone(),
+            x: start_x + icon_width + icon_gap,
+            y: item.y + (item.height - label_height) / 2.0,
+            text: label.to_owned(),
             size: style.text_size,
             slot: FontSlot::Candidate,
             family: None,
             ligatures: false,
-            color: if index == selected {
-                selected_item_color
-            } else {
-                normal_item_color
-            },
+            color,
             italic: false,
         });
     }
+}
+
+/// 把导航项开头的 emoji 与后面的中文 / ASCII 文字分开。
+///
+/// 彩色 emoji 在小字号下底部容易被裁掉几个像素；单独用略大的字号画 emoji，
+/// 文字仍保持原来的字号。
+fn split_leading_emoji(text: &str) -> (&str, &str) {
+    let mut end = 0;
+    for character in text.chars() {
+        if character.is_ascii() || ('\u{3400}'..='\u{9FFF}').contains(&character) {
+            break;
+        }
+        end += character.len_utf8();
+    }
+    text.split_at(end)
 }
 
 #[cfg(test)]
