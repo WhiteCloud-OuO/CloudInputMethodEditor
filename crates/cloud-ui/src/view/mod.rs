@@ -3681,14 +3681,30 @@ fn disabled_color(color: Color) -> Color {
 }
 
 /// 颜色线性插值；`t = 0` 取 `from`，`t = 1` 取 `to`。
+///
+/// 先按 alpha 预乘再插值。透明端一般是 `rgba(0, 0, 0, 0)`，直接插 RGB 会让中间帧带着黑色，
+/// 淡入时先变暗再变亮（标题栏窗口按钮的悬停底色就是这样闪一下）；
+/// 预乘后中间帧只有透明度在变，颜色始终是目标色。
 pub(crate) fn lerp_color(from: Color, to: Color, t: f32) -> Color {
     let t = t.clamp(0.0, 1.0);
-    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+    let from_alpha = from.a as f32 / 255.0;
+    let to_alpha = to.a as f32 / 255.0;
+    let alpha = from_alpha + (to_alpha - from_alpha) * t;
+    let mix = |a: u8, b: u8| {
+        let a = a as f32 * from_alpha;
+        let b = b as f32 * to_alpha;
+        let value = a + (b - a) * t;
+        if alpha <= 0.0 {
+            0.0
+        } else {
+            (value / alpha).clamp(0.0, 255.0)
+        }
+    };
     Color::rgba(
-        mix(from.r, to.r),
-        mix(from.g, to.g),
-        mix(from.b, to.b),
-        mix(from.a, to.a),
+        mix(from.r, to.r).round() as u8,
+        mix(from.g, to.g).round() as u8,
+        mix(from.b, to.b).round() as u8,
+        (alpha * 255.0).round() as u8,
     )
 }
 
@@ -4064,6 +4080,30 @@ mod tests {
 
     fn measure(text: &str, _slot: FontSlot, size: f32) -> (f32, f32) {
         (text.chars().count() as f32 * size * 0.6, size * 1.25)
+    }
+
+    #[test]
+    fn fading_in_from_transparent_keeps_the_target_color() {
+        let visible = Color::rgb(196, 43, 28);
+        for step in 1..10 {
+            let mixed = lerp_color(Color::rgba(0, 0, 0, 0), visible, step as f32 / 10.0);
+            assert_eq!(
+                (mixed.r, mixed.g, mixed.b),
+                (196, 43, 28),
+                "透明度中间帧不该混进黑色（step={step}）"
+            );
+            assert!(mixed.a > 0 && mixed.a < 255);
+        }
+        let clear = lerp_color(Color::rgba(0, 0, 0, 0), visible, 0.0);
+        assert_eq!(clear.a, 0);
+        let full = lerp_color(Color::rgba(0, 0, 0, 0), visible, 1.0);
+        assert_eq!((full.r, full.g, full.b, full.a), (196, 43, 28, 255));
+    }
+
+    #[test]
+    fn opaque_hover_colors_still_interpolate_linearly() {
+        let mixed = lerp_color(Color::rgb(245, 245, 247), Color::rgb(51, 153, 255), 0.5);
+        assert_eq!((mixed.r, mixed.g, mixed.b, mixed.a), (148, 199, 251, 255));
     }
 
     #[test]
