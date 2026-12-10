@@ -502,13 +502,21 @@ impl SettingsApp {
                     "shape-apply" => self.input.apply_shape(),
                     "shape-open-dir" => self.input.open_shape_dir(),
                     "theme-new" => {
-                        let name = TextInputDialog::new(
+                        let mut dialog = TextInputDialog::new(
                             "新建主题",
                             "输入主题名称，会用当前默认配色保存为一份新主题。",
                             false,
                             "新主题",
-                        )
-                        .show();
+                        );
+                        dialog.style.button_background =
+                            Some(crate::ui_theme::BUTTON_BACKGROUND_COLOR);
+                        dialog.style.button_border = Some(crate::ui_theme::BUTTON_BORDER);
+                        dialog.style.button_text_color = Some(crate::ui_theme::BUTTON_TEXT_COLOR);
+                        dialog.style.button_background_hovered = Some(crate::ui_theme::ACCENT);
+                        dialog.style.button_text_color_hovered =
+                            Some(crate::ui_theme::BUTTON_TEXT_COLOR_HOVERED);
+                        dialog.style.button_border_hovered = Some(crate::ui_theme::BUTTON_BORDER);
+                        let name = dialog.show();
                         let name = name.trim();
                         if !name.is_empty() {
                             self.theme.create(name.to_owned());

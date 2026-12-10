@@ -5,7 +5,7 @@
 //!
 //! 对话框是类：`new` 建实例，字体 / 颜色等属性在 `show` 之前改。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -17,10 +17,11 @@ use super::blocking::{self, BlockingPanel};
 use super::layout;
 use super::style::DialogStyle;
 use super::text_editor::{self, TextEditor};
+use crate::auxiliary_window_template::PanelAction;
 use crate::current;
 use crate::painter::Painter;
 use crate::view::text_edit::TextGeometry;
-use crate::view::{PainterShaper, TextEditStyle, Theme};
+use crate::view::{PainterShaper, TextEditStyle, Theme, hover_progress, lerp_color};
 
 /// 多行编辑框高度（点）。
 const MULTILINE_HEIGHT: f32 = 110.0;
@@ -93,6 +94,8 @@ impl TextInputDialog {
         let shown = shown_text(&default_text, allow_multiline);
         let editor = Rc::new(RefCell::new(Editor::new(shown.as_str())));
         let geometry = Rc::new(TextGeometry::default());
+        let hovered = Rc::new(Cell::new(None::<usize>));
+        let key_base = format!("dialog.text_input.{:p}", Rc::as_ptr(&hovered));
         let content = {
             let mut painter = current.painter.borrow_mut();
             let Some(painter) = painter.as_mut() else {
@@ -111,9 +114,27 @@ impl TextInputDialog {
                 ligature,
                 true,
                 scale,
+                None,
+                &key_base,
             )
         };
-        let panel = match BlockingPanel::open(&current, content.document, button_index) {
+        let hover_for_events = Rc::clone(&hovered);
+        let panel = match BlockingPanel::open_with(
+            &current,
+            content.document,
+            |region| button_index(region).map(i32::from),
+            move |event, host| match event.action {
+                PanelAction::Hover => {
+                    hover_for_events.set(event.region.as_deref().and_then(button_hover_index));
+                    host.start_animation();
+                }
+                PanelAction::Leave => {
+                    hover_for_events.set(None);
+                    host.start_animation();
+                }
+                _ => {}
+            },
+        ) {
             Ok(panel) => panel,
             Err(error) => {
                 tracing::warn!(%error, "TextInputDialog: 创建窗口失败");
@@ -130,6 +151,8 @@ impl TextInputDialog {
             let text = text.clone();
             let font_family = font_family.clone();
             let geometry = Rc::clone(&geometry);
+            let hovered = Rc::clone(&hovered);
+            let key_base = key_base.clone();
             move |editor: &Rc<RefCell<Editor>>, _focused: bool, caret: bool| -> Document {
                 let mut painter = painter.borrow_mut();
                 let Some(painter) = painter.as_mut() else {
@@ -148,6 +171,8 @@ impl TextInputDialog {
                     ligature,
                     caret,
                     scale,
+                    hovered.get(),
+                    &key_base,
                 )
                 .document
             }
@@ -164,6 +189,43 @@ impl TextInputDialog {
         );
         let filter = Rc::clone(&input);
         panel.set_filter(Box::new(move |message| filter.borrow_mut().handle(message)));
+        {
+            let painter = current.painter.clone();
+            let style = style.clone();
+            let title = title.clone();
+            let text = text.clone();
+            let font_family = font_family.clone();
+            let editor = Rc::clone(&editor);
+            let geometry = Rc::clone(&geometry);
+            let hovered = Rc::clone(&hovered);
+            let key_base = key_base.clone();
+            panel.set_animator(move |host| {
+                let content = {
+                    let mut borrowed = painter.borrow_mut();
+                    let Some(painter) = borrowed.as_mut() else {
+                        return false;
+                    };
+                    build_layout(
+                        painter,
+                        &theme,
+                        &style,
+                        &title,
+                        &text,
+                        allow_multiline,
+                        &editor,
+                        &geometry,
+                        &font_family,
+                        ligature,
+                        true,
+                        scale,
+                        hovered.get(),
+                        &key_base,
+                    )
+                };
+                host.set_document(content.document);
+                content.animating
+            });
+        }
         let value = panel.pump_value();
         let output = if value == 0 {
             normalize_text(&input.borrow().text())
@@ -183,6 +245,8 @@ struct Content {
     /// 输入区在对话框文档里的矩形（点）。
     input: (f32, f32, f32, f32),
     style: TextEditStyle,
+    /// 按钮悬停过渡是否还在跑。
+    animating: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -199,6 +263,8 @@ fn build_layout(
     ligature: bool,
     caret_visible: bool,
     scale: f32,
+    hovered: Option<usize>,
+    key_base: &str,
 ) -> Content {
     let font = dialog_style.font;
     let text_size = dialog_style.text_size();
@@ -285,12 +351,30 @@ fn build_layout(
         widths.iter().sum::<f32>() + layout::BUTTON_GAP * (labels.len().saturating_sub(1)) as f32;
     let mut x = layout::WIDTH - layout::PADDING - total;
     let mut regions = Vec::with_capacity(labels.len());
+    let mut animating = false;
     for (index, (label, width)) in labels.iter().zip(widths).enumerate() {
         let region = if index == 0 {
             "text_input.ok"
         } else {
             "text_input.cancel"
         };
+        let progress = hover_progress(&format!("{key_base}.{index}"), hovered == Some(index));
+        if (hovered == Some(index) && progress < 1.0) || (hovered != Some(index) && progress > 0.0)
+        {
+            animating = true;
+        }
+        let mut button_style = button_style.clone();
+        button_style.background = lerp_color(
+            button_style.background,
+            button_style.hover_background,
+            progress,
+        );
+        button_style.color = lerp_color(button_style.color, button_style.hover_color, progress);
+        button_style.border_color = lerp_color(
+            button_style.border_color,
+            button_style.hover_border_color,
+            progress,
+        );
         regions.push(layout::push_button(
             painter,
             &mut elements,
@@ -313,11 +397,12 @@ fn build_layout(
             control_names: Vec::new(),
             instances: Default::default(),
             scroll_targets: Vec::new(),
-            animating: false,
+            animating,
             elements,
         },
         input,
         style,
+        animating,
     }
 }
 
@@ -340,6 +425,10 @@ fn button_index(region: &str) -> Option<u8> {
         "text_input.cancel" => Some(1),
         _ => None,
     }
+}
+
+fn button_hover_index(region: &str) -> Option<usize> {
+    button_index(region).map(usize::from)
 }
 
 /// 编辑框里显示的初始文本：单行模式把真实换行转成字面量 `\n`。

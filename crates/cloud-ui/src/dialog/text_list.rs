@@ -21,7 +21,7 @@ use super::style::DialogStyle;
 use crate::auxiliary_window_template::{PanelAction, PanelEvent};
 use crate::current;
 use crate::painter::Painter;
-use crate::view::Theme;
+use crate::view::{Theme, hover_progress, lerp_color};
 
 /// 列表默认视口高度（点）。
 const LIST_HEIGHT: f32 = 180.0;
@@ -92,6 +92,8 @@ impl TextListDialog {
         let mut list_style = list_style(&theme, &style, list_height);
         let list_height = resolve_height(&list_style, items.len(), max_visible_items, list_height);
         list_style.height = Some(list_height);
+        let hovered = Rc::new(Cell::new(None::<usize>));
+        let key_base = format!("dialog.text_list.{:p}", Rc::as_ptr(&hovered));
         let document = {
             let mut borrowed = current.painter.borrow_mut();
             let Some(painter) = borrowed.as_mut() else {
@@ -107,7 +109,10 @@ impl TextListDialog {
                 &items,
                 selected,
                 0.0,
+                None,
+                &key_base,
             )
+            .0
         };
 
         let selected_cell = Rc::new(Cell::new(selected));
@@ -115,14 +120,26 @@ impl TextListDialog {
         let on_event = {
             let selected = Rc::clone(&selected_cell);
             let scroll = Rc::clone(&scroll);
+            let hovered = Rc::clone(&hovered);
             let painter = current.painter.clone();
             let style = style.clone();
             let title = title.clone();
             let text = text.clone();
             let items = items.clone();
+            let key_base = key_base.clone();
             let mut last_click: Option<(Instant, usize)> = None;
             move |event: &PanelEvent, host: &DialogHandle| {
                 match event.action {
+                    PanelAction::Hover => {
+                        hovered.set(event.region.as_deref().and_then(button_hover_index));
+                        host.start_animation();
+                        return;
+                    }
+                    PanelAction::Leave => {
+                        hovered.set(None);
+                        host.start_animation();
+                        return;
+                    }
                     PanelAction::Click => {
                         let Some(index) = event
                             .region
@@ -182,7 +199,10 @@ impl TextListDialog {
                         &items,
                         selected.get(),
                         scroll.get(),
+                        hovered.get(),
+                        &key_base,
                     )
+                    .0
                 };
                 host.set_document(document);
             }
@@ -195,6 +215,40 @@ impl TextListDialog {
                 return -1;
             }
         };
+        {
+            let painter = current.painter.clone();
+            let style = style.clone();
+            let title = title.clone();
+            let text = text.clone();
+            let items = items.clone();
+            let key_base = key_base.clone();
+            let selected = Rc::clone(&selected_cell);
+            let scroll = Rc::clone(&scroll);
+            let hovered = Rc::clone(&hovered);
+            panel.set_animator(move |host| {
+                let (document, animating) = {
+                    let mut borrowed = painter.borrow_mut();
+                    let Some(painter) = borrowed.as_mut() else {
+                        return false;
+                    };
+                    build_document(
+                        painter,
+                        &theme,
+                        &style,
+                        &list_style,
+                        &title,
+                        &text,
+                        &items,
+                        selected.get(),
+                        scroll.get(),
+                        hovered.get(),
+                        &key_base,
+                    )
+                };
+                host.set_document(document);
+                animating
+            });
+        }
         let value = panel.pump_value();
         if value == OK {
             selected_cell.get().map_or(-1, |index| index as i32)
@@ -210,6 +264,14 @@ fn button(region: &str) -> Option<i32> {
     match region {
         "text_list_dialog.ok" => Some(OK),
         "text_list_dialog.cancel" => Some(-1),
+        _ => None,
+    }
+}
+
+fn button_hover_index(region: &str) -> Option<usize> {
+    match region {
+        "text_list_dialog.ok" => Some(0),
+        "text_list_dialog.cancel" => Some(1),
         _ => None,
     }
 }
@@ -269,7 +331,9 @@ fn build_document(
     items: &[String],
     selected: Option<usize>,
     scroll: f32,
-) -> Document {
+    hovered: Option<usize>,
+    key_base: &str,
+) -> (Document, bool) {
     let font = style.font;
     let text_size = style.text_size();
     let title_bar = theme.title_bar();
@@ -357,12 +421,30 @@ fn build_document(
     let total: f32 =
         widths.iter().sum::<f32>() + layout::BUTTON_GAP * (labels.len().saturating_sub(1)) as f32;
     let mut x = layout::WIDTH - layout::PADDING - total;
+    let mut animating = false;
     for (index, (label, width)) in labels.iter().zip(widths).enumerate() {
         let region = if index == 0 {
             "text_list_dialog.ok"
         } else {
             "text_list_dialog.cancel"
         };
+        let progress = hover_progress(&format!("{key_base}.{index}"), hovered == Some(index));
+        if (hovered == Some(index) && progress < 1.0) || (hovered != Some(index) && progress > 0.0)
+        {
+            animating = true;
+        }
+        let mut button_style = button_style.clone();
+        button_style.background = lerp_color(
+            button_style.background,
+            button_style.hover_background,
+            progress,
+        );
+        button_style.color = lerp_color(button_style.color, button_style.hover_color, progress);
+        button_style.border_color = lerp_color(
+            button_style.border_color,
+            button_style.hover_border_color,
+            progress,
+        );
         regions.push(layout::push_button(
             painter,
             &mut elements,
@@ -377,16 +459,19 @@ fn build_document(
         x += width + layout::BUTTON_GAP;
     }
 
-    Document {
-        width: layout::WIDTH,
-        height,
-        regions,
-        control_names: Vec::new(),
-        instances: Default::default(),
-        scroll_targets: Vec::new(),
-        animating: false,
-        elements,
-    }
+    (
+        Document {
+            width: layout::WIDTH,
+            height,
+            regions,
+            control_names: Vec::new(),
+            instances: Default::default(),
+            scroll_targets: Vec::new(),
+            animating,
+            elements,
+        },
+        animating,
+    )
 }
 
 #[cfg(test)]

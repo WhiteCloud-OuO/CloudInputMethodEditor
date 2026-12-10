@@ -129,22 +129,6 @@ pub(super) struct BlockingPanel {
 }
 
 impl BlockingPanel {
-    /// 用已生成的面板内容打开对话框。`button` 把点击区域名映射成返回下标。
-    ///
-    /// 创建失败时不改所有者状态，直接返回错误，由调用方决定退化成什么结果。
-    pub(super) fn open(
-        current: &CurrentWindow,
-        document: Document,
-        button: fn(&str) -> Option<u8>,
-    ) -> windows::core::Result<Self> {
-        Self::open_inner(
-            current,
-            document,
-            move |region| button(region).map(i32::from),
-            None,
-        )
-    }
-
     /// 打开对话框，并把非按钮点击 / 滚轮交给 `on_event`。
     ///
     /// `button` 返回 `Some` 时关闭对话框、把该值作为结果；返回 `None` 的点击与滚轮
