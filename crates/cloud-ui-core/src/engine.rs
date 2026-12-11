@@ -371,11 +371,22 @@ fn layout_flex(
         if line_index > 0 {
             cursor_cross += gap;
         }
+        // 可增长控件如果量出来就占满整行（例如自动宽度的文本编辑框，`measure` 直接返回
+        // 可用宽度），先按 0 参与剩余空间分配；否则它会把整行吃光、自己被挤出容器。
+        let base_main = |index: usize| -> f32 {
+            let (child, size, _) = items[index];
+            let measured = main_size(size, direction);
+            if tree.nodes[child].grow > 0.0 && main.is_finite() && measured >= main {
+                0.0
+            } else {
+                measured
+            }
+        };
         let line_main_size: f32 = line
             .iter()
             .map(|index| {
-                let (_, size, margin) = items[*index];
-                main_size(size, direction) + main_margin(margin, direction)
+                let (_, _, margin) = items[*index];
+                base_main(*index) + main_margin(margin, direction)
             })
             .sum::<f32>()
             + gap * line.len().saturating_sub(1) as f32;
@@ -407,12 +418,23 @@ fn layout_flex(
         let mut targets = Vec::with_capacity(line.len());
         for index in line {
             let (child, size, margin) = items[*index];
-            let mut target = size;
+            // 与上面 `base_main` 一致：占满整行的可增长控件从 0 开始加 `grow` 分到的空间。
+            let mut target = if tree.nodes[child].grow > 0.0
+                && main.is_finite()
+                && main_size(size, direction) >= main
+            {
+                match direction {
+                    Axis::Row => Size::new(0.0, size.height),
+                    Axis::Column => Size::new(size.width, 0.0),
+                }
+            } else {
+                size
+            };
             if free > 0.0 && grow_total > 0.0 {
                 let extra = free * tree.nodes[child].grow.max(0.0) / grow_total;
                 target = match direction {
-                    Axis::Row => Size::new(size.width + extra, size.height),
-                    Axis::Column => Size::new(size.width, size.height + extra),
+                    Axis::Row => Size::new(target.width + extra, target.height),
+                    Axis::Column => Size::new(target.width, target.height + extra),
                 };
             }
             let child_align = tree.nodes[child].align_self.unwrap_or(align);
@@ -1270,6 +1292,52 @@ mod tests {
         let fourth = rect(&result, items[3]);
         assert!(fourth.y > first.y, "第 4 项换到第二行");
         assert!((fourth.x - first.x).abs() < 0.01);
+    }
+
+    #[test]
+    fn grow_child_fills_the_remainder_instead_of_overflowing() {
+        struct FillMeasure {
+            fill: usize,
+        }
+        impl Measure for FillMeasure {
+            fn measure(&mut self, node: usize, constraints: Constraints) -> Size {
+                // 文本编辑框这类“填满”控件：量出来的宽度就是可用宽度。
+                if node == self.fill {
+                    Size::new(constraints.max_width, 20.0)
+                } else {
+                    Size::new(10.0, 10.0)
+                }
+            }
+        }
+
+        let mut tree = PageTree::new(Node::new(NodeKind::Page));
+        tree.nodes[0].layout = LayoutSpec::Flex {
+            direction: Axis::Row,
+            wrap: false,
+            justify: Justify::Start,
+            align: Align::Start,
+            gap: 8.0,
+        };
+        tree.nodes[0].width = SizeSpec::Fixed(600.0);
+        tree.nodes[0].height = SizeSpec::Fixed(40.0);
+        let label = tree.push(fixed(190.0, 20.0));
+        let fill = tree.push(Node::new(NodeKind::Control));
+        tree.nodes[fill].height = SizeSpec::Fixed(20.0);
+        tree.nodes[fill].grow = 1.0;
+        tree.nodes[0].children = vec![label, fill];
+        let result = layout(
+            &tree,
+            Constraints::tight(Size::new(600.0, 40.0)),
+            &mut FillMeasure { fill },
+        );
+        let placed = rect(&result, fill);
+        assert!((placed.x - 198.0).abs() < 0.01, "标签 190 + 间距 8");
+        assert!(
+            (placed.width - 402.0).abs() < 0.01,
+            "可增长控件占满剩余 402，实际 {}",
+            placed.width
+        );
+        assert!(placed.x + placed.width <= 600.01, "不能顶出容器");
     }
 
     #[test]
