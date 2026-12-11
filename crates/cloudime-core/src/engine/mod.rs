@@ -153,6 +153,10 @@ pub struct Engine {
     /// 开着时五笔候选后面再追加按敲的键匹配的英文词（整段英文词 + 前缀补全，不做纠错）。
     shape_mixture_input: bool,
 
+    /// 形码「在候选项显示剩余编码」（`use_input_scheme.cfg` 的 `remaining_codes`，缺省开）：
+    /// 开着时把候选完整编码去掉已敲前缀后的那一段填进 `Candidate::auxiliary`，由候选窗按角标样式画。
+    shape_remaining_codes: bool,
+
     /// 英文候选的大小写档位（反引号轮换）：每次开一段新拼音回到原样。
     english_case: EnglishCase,
 
@@ -448,6 +452,7 @@ impl Engine {
             mixture_input: true,
             shuangpin_mixture_input: true,
             shape_mixture_input: false,
+            shape_remaining_codes: false,
             english_case: EnglishCase::Lower,
             sentence_delay: Duration::ZERO,
             last_key: Instant::now(),

@@ -557,6 +557,7 @@
                 "border_color": "#00000000",
                 "background": "#00000000",
                 "height": 44,
+                "visible": "{{shape_mixture_supported}}",
                 "padding": 5,
                 "children": [
                   {
@@ -565,11 +566,11 @@
                     "width": "100%",
                     "layout": { "direction": "row", "gap": 8, "align": "center" },
                     "children": [
-                      { "type": "label", "text": "英文混输" },
+                      { "type": "label", "text": "中英文混合输入" },
                       {
                         "type": "hint_box",
                         "name": "hint-shape-mixture",
-                        "hint_text": "开着时五笔候选后面追加英文词（按敲的键匹配，整段英文词 + 前缀补全，不做拼错纠正）；第五码顶字会因此跳过。"
+                        "hint_text": "开着时五笔候选后面追加英文词（按敲的键匹配，整段英文词 + 前缀补全）；第五码顶字会因此跳过。"
                       },
                       { "type": "flex_spacer" },
                       { "type": "switch", "name": "shape-mixture", "value": "{{shape_mixture}}" }
@@ -584,6 +585,58 @@
                 "border_color": "#00000000",
                 "background": "#00000000",
                 "height": 44,
+                "visible": "{{shape_english_supported}}",
+                "padding": 5,
+                "children": [
+                  {
+                    "type": "stem",
+                    "height": "100%",
+                    "width": "100%",
+                    "layout": { "direction": "row", "gap": 8, "align": "center" },
+                    "children": [
+                      { "type": "label", "text": "英文纠错" },
+                      {
+                        "type": "hint_box",
+                        "name": "hint-shape-english",
+                        "hint_text": "只在「中英文混合输入」开启时有效：关闭后只走拼音；基本纠错把常见拼错当成拼音；强化纠错在没有精确英文词时也给一次编辑距离内的候选。"
+                      },
+                      { "type": "flex_spacer" },
+                      {
+                        "type": "radio_button",
+                        "name": "shape-english-0",
+                        "group": "shape-english",
+                        "index": 0,
+                        "value": "{{input_english_correction.0}}"
+                      },
+                      { "type": "label", "text": "关闭纠错" },
+                      {
+                        "type": "radio_button",
+                        "name": "shape-english-1",
+                        "group": "shape-english",
+                        "index": 1,
+                        "value": "{{input_english_correction.1}}"
+                      },
+                      { "type": "label", "text": "基本纠错" },
+                      {
+                        "type": "radio_button",
+                        "name": "shape-english-2",
+                        "group": "shape-english",
+                        "index": 2,
+                        "value": "{{input_english_correction.2}}"
+                      },
+                      { "type": "label", "text": "强化纠错" }
+                    ],
+                    "grow": 1
+                  }
+                ]
+              },
+              {
+                "type": "panel",
+                "border_width": 1,
+                "border_color": "#00000000",
+                "background": "#00000000",
+                "height": 44,
+                "visible": "{{shape_unique_supported}}",
                 "padding": 5,
                 "children": [
                   {
@@ -607,6 +660,7 @@
                 "border_color": "#00000000",
                 "background": "#00000000",
                 "height": 44,
+                "visible": "{{shape_fifth_supported}}",
                 "padding": 5,
                 "children": [
                   {
@@ -630,6 +684,35 @@
                 "border_color": "#00000000",
                 "background": "#00000000",
                 "height": 44,
+                "visible": "{{shape_remaining_supported}}",
+                "padding": 5,
+                "children": [
+                  {
+                    "type": "stem",
+                    "height": "100%",
+                    "width": "100%",
+                    "layout": { "direction": "row", "gap": 8, "align": "center" },
+                    "children": [
+                      { "type": "label", "text": "在候选项显示剩余编码" },
+                      {
+                        "type": "hint_box",
+                        "name": "hint-shape-remaining",
+                        "hint_text": "例如云朵的五笔为fcms，打fc后，候选项出现\n云朵ms（剩余编码用角标字体与颜色显示）。"
+                      },
+                      { "type": "flex_spacer" },
+                      { "type": "switch", "name": "shape-remaining-codes", "value": "{{shape_remaining_codes}}" }
+                    ],
+                    "grow": 1
+                  }
+                ]
+              },
+              {
+                "type": "panel",
+                "border_width": 1,
+                "border_color": "#00000000",
+                "background": "#00000000",
+                "height": 44,
+                "visible": "{{shape_key_map_supported}}",
                 "padding": 5,
                 "children": [
                   {
@@ -680,6 +763,7 @@
                 "border_color": "#00000000",
                 "background": "#00000000",
                 "height": 44,
+                "visible": "{{shape_key_map_supported}}",
                 "padding": 5,
                 "children": [
                   {
@@ -912,122 +996,133 @@
       },
       {
         "type": "panel",
-        "border_width": 1,
-        "border_color": "#00000000",
         "background": "#00000000",
-        "height": 44,
-        "padding": 5,
-        "children": [
-          {
-            "type": "stem",
-            "height": "100%",
-            "width": "100%",
-            "layout": { "direction": "row", "gap": 8, "align": "center" },
-            "children": [
-              { "type": "label", "text": "简体中文 / 繁體中文切换", "width": 200 },
-              { "type": "flex_spacer" },
-              { "type": "radio_button", "name": "input-simp-0", "group": "input-simp", "index": 0, "value": "{{input_simp_trad.0}}" },
-              { "type": "label", "text": "简体" },
-              { "type": "radio_button", "name": "input-simp-1", "group": "input-simp", "index": 1, "value": "{{input_simp_trad.1}}" },
-              { "type": "label", "text": "繁體" }
-            ],
-            "grow": 1
-          }
-        ]
-      },
-      {
-        "type": "panel",
+        "radius": 6,
         "border_width": 1,
-        "border_color": "#00000000",
-        "background": "#00000000",
-        "height": 44,
-        "padding": 5,
+        "border_color": "divider",
+        "padding": 16,
         "children": [
+          { "type": "label", "text": "其他输入习惯", "weight": 600 },
           {
-            "type": "stem",
-            "height": "100%",
-            "width": "100%",
-            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "padding": 5,
             "children": [
-              { "type": "label", "text": "特殊输入模式时造词" },
-              { "type": "hint_box", "name": "hint-special-word", "hint_text": "开启后，组句里只要有字是在特殊输入模式下选的，上屏前会把整段收进用户词库；词库已有的词只增加权重。" },
-              { "type": "flex_spacer" },
-              { "type": "switch", "name": "input-special-word", "value": "{{input_special_input_word}}" }
-            ],
-            "grow": 1
-          }
-        ]
-      },
-      {
-        "type": "panel",
-        "border_width": 1,
-        "border_color": "#00000000",
-        "background": "#00000000",
-        "height": 44,
-        "padding": 5,
-        "children": [
+              {
+                "type": "stem",
+                "height": "100%",
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "简体中文 / 繁體中文切换", "width": 200 },
+                  { "type": "flex_spacer" },
+                  { "type": "radio_button", "name": "input-simp-0", "group": "input-simp", "index": 0, "value": "{{input_simp_trad.0}}" },
+                  { "type": "label", "text": "简体" },
+                  { "type": "radio_button", "name": "input-simp-1", "group": "input-simp", "index": 1, "value": "{{input_simp_trad.1}}" },
+                  { "type": "label", "text": "繁體" }
+                ],
+                "grow": 1
+              }
+            ]
+          },
           {
-            "type": "stem",
-            "height": "100%",
-            "width": "100%",
-            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "padding": 5,
             "children": [
-              { "type": "label", "text": "状态切换提示" },
               {
-                "type": "hint_box",
-                "name": "hint-status-tip",
-                "hint_text": "中 / 英、全 / 半角、中文 / 西文标点、简 / 繁变化时，在输入光标附近显示一个停留 1 秒的提示条。「仅切换项」只显示被切换的那个图标，「全部状态」四项都显示。"
-              },
-              { "type": "flex_spacer" },
-              {
-                "type": "radio_button",
-                "name": "input-status-tip-0",
-                "group": "input-status-tip",
-                "index": 0,
-                "value": "{{input_status_tip.0}}"
-              },
-              { "type": "label", "text": "关闭" },
-              {
-                "type": "radio_button",
-                "name": "input-status-tip-1",
-                "group": "input-status-tip",
-                "index": 1,
-                "value": "{{input_status_tip.1}}"
-              },
-              { "type": "label", "text": "仅切换项" },
-              {
-                "type": "radio_button",
-                "name": "input-status-tip-2",
-                "group": "input-status-tip",
-                "index": 2,
-                "value": "{{input_status_tip.2}}"
-              },
-              { "type": "label", "text": "全部状态" }
-            ],
-            "grow": 1
-          }
-        ]
-      },
-      {
-        "type": "panel",
-        "border_width": 1,
-        "border_color": "#00000000",
-        "background": "#00000000",
-        "height": 44,
-        "padding": 5,
-        "children": [
+                "type": "stem",
+                "height": "100%",
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "特殊输入模式时造词" },
+                  { "type": "hint_box", "name": "hint-special-word", "hint_text": "开启后，组句里只要有字是在特殊输入模式下选的，上屏前会把整段收进用户词库；词库已有的词只增加权重。" },
+                  { "type": "flex_spacer" },
+                  { "type": "switch", "name": "input-special-word", "value": "{{input_special_input_word}}" }
+                ],
+                "grow": 1
+              }
+            ]
+          },
           {
-            "type": "stem",
-            "height": "100%",
-            "width": "100%",
-            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "padding": 5,
             "children": [
-              { "type": "label", "text": "V 模式的时间显示秒数" },
-              { "type": "hint_box", "name": "hint-v-seconds", "hint_text": "开启后，V 模式里 sj / xz 得到的时间候选会带上秒数（如 14:08:36）。" },
-              { "type": "flex_spacer" },
-              { "type": "switch", "name": "input-v-seconds", "value": "{{input_v_mode_seconds}}" }
-            ],
-            "grow": 1
+              {
+                "type": "stem",
+                "height": "100%",
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "状态切换提示" },
+                  {
+                    "type": "hint_box",
+                    "name": "hint-status-tip",
+                    "hint_text": "中 / 英、全 / 半角、中文 / 西文标点、简 / 繁变化时，在输入光标附近显示一个停留 1 秒的提示条。「仅切换项」只显示被切换的那个图标，「全部状态」四项都显示。"
+                  },
+                  { "type": "flex_spacer" },
+                  {
+                    "type": "radio_button",
+                    "name": "input-status-tip-0",
+                    "group": "input-status-tip",
+                    "index": 0,
+                    "value": "{{input_status_tip.0}}"
+                  },
+                  { "type": "label", "text": "关闭" },
+                  {
+                    "type": "radio_button",
+                    "name": "input-status-tip-1",
+                    "group": "input-status-tip",
+                    "index": 1,
+                    "value": "{{input_status_tip.1}}"
+                  },
+                  { "type": "label", "text": "仅切换项" },
+                  {
+                    "type": "radio_button",
+                    "name": "input-status-tip-2",
+                    "group": "input-status-tip",
+                    "index": 2,
+                    "value": "{{input_status_tip.2}}"
+                  },
+                  { "type": "label", "text": "全部状态" }
+                ],
+                "grow": 1
+              }
+            ]
+          },
+          {
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "padding": 5,
+            "children": [
+              {
+                "type": "stem",
+                "height": "100%",
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "V 模式的时间显示秒数" },
+                  { "type": "hint_box", "name": "hint-v-seconds", "hint_text": "开启后，V 模式里 sj / xz 得到的时间候选会带上秒数（如 14:08:36）。" },
+                  { "type": "flex_spacer" },
+                  { "type": "switch", "name": "input-v-seconds", "value": "{{input_v_mode_seconds}}" }
+                ],
+                "grow": 1
+              }
+            ]
           }
         ]
       },

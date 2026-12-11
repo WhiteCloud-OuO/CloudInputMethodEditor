@@ -232,7 +232,7 @@ impl CandidatePage {
                 } else if index == 5 {
                     self.japanese_font = family.to_owned();
                 }
-                self.notice = "已保存，输入法将自动加载。".to_owned();
+                self.notice = "".to_owned();
             }
             Err(error) => self.notice = error,
         }
@@ -267,7 +267,7 @@ impl CandidatePage {
             "program_list_of_hiding_candidate",
             &self.programs,
         ) {
-            Ok(()) => self.notice = "已保存，输入法将自动加载。".to_owned(),
+            Ok(()) => self.notice = "".to_owned(),
             Err(error) => self.notice = error,
         }
     }
@@ -275,7 +275,7 @@ impl CandidatePage {
     fn save_key(&mut self, key: &str, value: &str) -> bool {
         match config::set_value("candidate", key, value.to_owned()) {
             Ok(()) => {
-                self.notice = "已保存，输入法将自动加载。".to_owned();
+                self.notice = "".to_owned();
                 true
             }
             Err(error) => {
@@ -288,7 +288,7 @@ impl CandidatePage {
     fn save_value(&mut self, key: &str, value: i64) -> bool {
         match config::set_value("candidate", key, value) {
             Ok(()) => {
-                self.notice = "已保存，输入法将自动加载。".to_owned();
+                self.notice = "".to_owned();
                 true
             }
             Err(error) => {
@@ -312,7 +312,7 @@ impl CandidatePage {
             self.notice = error;
             return;
         }
-        self.notice = "已保存，输入法将自动加载。".to_owned();
+        self.notice = "".to_owned();
     }
 }
 
@@ -329,7 +329,7 @@ fn sentence_delay_step(ms: u64) -> i64 {
 fn save_bool(key: &str, value: bool, notice: &mut String) -> bool {
     match config::set_value("candidate", key, value) {
         Ok(()) => {
-            *notice = "已保存，输入法将自动加载。".to_owned();
+            *notice = "".to_owned();
             value
         }
         Err(error) => {

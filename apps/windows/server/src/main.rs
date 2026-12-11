@@ -257,6 +257,11 @@ fn main() {
         config.input.input_schemes == cloudime_platform::InputScheme::ShapeCode
             && cloudime_platform::input_schemes::current_shape_options().mixture_input,
     );
+    // 形码候选右侧显示剩余编码（方案目录 `.cfg` 的 `remaining_codes`，缺省开）
+    engine.set_shape_remaining_codes(
+        config.input.input_schemes == cloudime_platform::InputScheme::ShapeCode
+            && cloudime_platform::input_schemes::current_shape_options().remaining_codes,
+    );
     engine.set_mixture_input(config.input.mixture_input);
     engine.set_special_input_word(config.input.special_input_word);
     engine.set_punctuation_mapping(config.input.punctuation_mapping());

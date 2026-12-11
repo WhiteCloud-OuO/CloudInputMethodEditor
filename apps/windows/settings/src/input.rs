@@ -161,6 +161,15 @@ pub(crate) struct ShapeState {
 }
 
 impl ShapeState {
+    /// 当前方案支持的设置项；没选 / 读不出来时全都当作不支持。
+    pub(crate) fn capabilities(&self) -> input_schemes::ShapeCapabilities {
+        self.selected
+            .and_then(|index| self.entries.get(index))
+            .and_then(|entry| entry.scheme.as_ref().ok())
+            .map(|scheme| scheme.capabilities)
+            .unwrap_or_default()
+    }
+
     fn load() -> Self {
         let mut state = Self {
             entries: Vec::new(),
@@ -741,7 +750,7 @@ impl InputPage {
     fn save_key(&mut self, key: &str, value: &str) -> bool {
         match config::set_value("input", key, value.to_owned()) {
             Ok(()) => {
-                self.notice = "已保存，输入法将自动加载。".to_owned();
+                self.notice = "".to_owned();
                 true
             }
             Err(error) => {
@@ -754,7 +763,7 @@ impl InputPage {
     fn save_value(&mut self, key: &str, value: i64) -> bool {
         match config::set_value("input", key, value) {
             Ok(()) => {
-                self.notice = "已保存，输入法将自动加载。".to_owned();
+                self.notice = "".to_owned();
                 true
             }
             Err(error) => {
@@ -780,7 +789,7 @@ fn bits_of(flags: &[bool], bit: impl Fn(usize) -> u32) -> u32 {
 fn save_bool(key: &str, value: bool, notice: &mut String) -> bool {
     match config::set_value("input", key, value) {
         Ok(()) => {
-            *notice = "已保存，输入法将自动加载。".to_owned();
+            *notice = "".to_owned();
             value
         }
         Err(error) => {

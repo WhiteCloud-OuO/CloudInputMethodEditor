@@ -74,6 +74,55 @@ fn candidates(engine: &Engine) -> Vec<String> {
 }
 
 #[test]
+fn shape_english_correction_follows_the_option() {
+    let mut engine = shape_engine()
+        .with_english(cloudime_dictionary::WordList::parse("hello\thello\t1000\n").unwrap())
+        .with_typos(crate::english::Typos::parse("helo\thello\n"));
+    engine.set_shape_mixture_input(true);
+    engine.set_input("helo");
+    let english = |engine: &Engine| -> Vec<String> {
+        engine
+            .query()
+            .map(|query| query.candidates.items)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|candidate| candidate.kind == CandidateKind::English)
+            .map(|candidate| candidate.text)
+            .collect()
+    };
+    assert!(
+        !english(&engine).iter().any(|word| word == "hello"),
+        "关闭纠错时不补拼错的英文词"
+    );
+    engine.set_english_correction(crate::english::EnglishCorrection::Basic);
+    assert!(
+        english(&engine).iter().any(|word| word == "hello"),
+        "基本纠错用误拼表补回 hello"
+    );
+}
+
+#[test]
+fn shape_remaining_codes_follow_the_option() {
+    let mut engine = shape_engine();
+    engine.set_input("fc");
+    let candidate = engine.query().unwrap().candidates.items[0].clone();
+    assert_eq!(candidate.text, "云朵");
+    assert_eq!(candidate.auxiliary, None, "开关没开时不挂剩余编码");
+
+    engine.set_shape_remaining_codes(true);
+    let candidate = engine.query().unwrap().candidates.items[0].clone();
+    assert_eq!(
+        candidate.auxiliary.as_deref(),
+        Some("ms"),
+        "完整编码 fcms 去掉已敲的 fc"
+    );
+
+    engine.set_input("fcms");
+    let candidate = engine.query().unwrap().candidates.items[0].clone();
+    assert_eq!(candidate.auxiliary, None, "已经敲完整编码就没有剩余");
+}
+
+#[test]
 fn shengbi_symbols_and_digits_are_code_keys() {
     let mut engine = shengbi_engine();
     engine.set_input("d");

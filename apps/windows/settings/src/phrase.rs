@@ -111,7 +111,7 @@ impl PhrasePage {
         match config::set_value("phrase", "use_default_phrases", value) {
             Ok(()) => {
                 self.use_default_phrases = value;
-                self.status = "已保存，输入法将自动加载。".to_owned();
+                self.status = "".to_owned();
             }
             Err(error) => self.status = error,
         }

@@ -120,6 +120,18 @@ impl Engine {
         self.shape_mixture_input
     }
 
+    /// 形码「在候选项显示剩余编码」（方案目录 `use_input_scheme.cfg` 的 `remaining_codes`，缺省开）。
+    pub fn set_shape_remaining_codes(&mut self, on: bool) {
+        if self.shape_remaining_codes != on {
+            self.forget_span_cache();
+        }
+        self.shape_remaining_codes = on;
+    }
+
+    pub fn shape_remaining_codes(&self) -> bool {
+        self.shape_remaining_codes
+    }
+
     /// 形码当前是不是 z 模式：挂着形码表、方案启用了 `z` 模式、且作用域以 `z` 开头（临时拼音 + 五笔反查）。
     /// 选中一个词后剩下的拼音已经没有 `z` 前缀，但 `z_session` 还开着，仍算 z 模式。
     pub fn shape_z_mode(&self) -> bool {

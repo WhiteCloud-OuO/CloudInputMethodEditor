@@ -99,7 +99,7 @@ impl DebugPage {
         match config::set_value("general", "log_level", level.key()) {
             Ok(()) => {
                 self.verbose_log = value;
-                self.notice = "已保存，输入法将自动加载。".to_owned();
+                self.notice = "".to_owned();
             }
             Err(error) => self.notice = error,
         }
@@ -118,7 +118,7 @@ impl DebugPage {
         match config::set_value("candidate", "zhiyi_threads", threads) {
             Ok(()) => {
                 self.zhiyi_threads = threads;
-                self.notice = "已保存，输入法将自动加载。".to_owned();
+                self.notice = "".to_owned();
             }
             Err(error) => self.notice = error,
         }
@@ -216,7 +216,7 @@ fn data_dir() -> PathBuf {
 fn save_bool(section: &str, key: &str, value: bool, notice: &mut String) -> bool {
     match config::set_value(section, key, value) {
         Ok(()) => {
-            *notice = "已保存，输入法将自动加载。".to_owned();
+            *notice = "".to_owned();
             value
         }
         Err(error) => {

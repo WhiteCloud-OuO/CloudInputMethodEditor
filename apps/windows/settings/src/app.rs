@@ -116,6 +116,7 @@ impl SettingsApp {
     fn data(&self, page_height: f32) -> serde_json::Value {
         let mut visible = [false; PAGE_COUNT];
         visible[self.page.min(PAGE_COUNT - 1)] = true;
+        let shape_caps = self.input.shape.capabilities();
         let word_banks: Vec<serde_json::Value> = self
             .word_banks
             .iter()
@@ -333,6 +334,13 @@ impl SettingsApp {
             "shape_mixture": self.input.shape.options.mixture_input,
             "shape_unique": self.input.shape.options.unique_commit,
             "shape_fifth": self.input.shape.options.fifth_key_commit,
+            "shape_mixture_supported": shape_caps.mixture_input,
+            "shape_unique_supported": shape_caps.unique_commit,
+            "shape_fifth_supported": shape_caps.fifth_key_commit,
+            "shape_key_map_supported": shape_caps.key_map,
+            "shape_english_supported": shape_caps.english_correction,
+            "shape_remaining_supported": shape_caps.remaining_codes,
+            "shape_remaining_codes": self.input.shape.options.remaining_codes,
             "shape_key_map_options": [
                 self.input.shape.key_map_reference == 0,
                 self.input.shape.key_map_reference == 1,
@@ -402,7 +410,7 @@ impl SettingsApp {
                 let index = usize::try_from(index).unwrap_or(0);
                 if name.starts_with("candidate-arrangement-") {
                     self.candidate.set_arrangement(index);
-                } else if name.starts_with("input-english-") {
+                } else if name.starts_with("input-english-") || name.starts_with("shape-english-") {
                     self.input.set_english_correction(index);
                 } else if name.starts_with("input-simp-") {
                     self.input.set_simp_trad(index);
@@ -576,7 +584,7 @@ impl SettingsApp {
         match config::set_value("word_bank", "rare_items", value) {
             Ok(()) => {
                 self.rare_items = value;
-                self.status = "已保存，输入法将自动加载。".to_owned();
+                self.status = "".to_owned();
             }
             Err(error) => self.status = error,
         }
@@ -606,6 +614,10 @@ impl SettingsApp {
             "shape-fifth" => {
                 self.input
                     .set_shape_option("fifth_key_commit", value, "第五码顶字上屏");
+            }
+            "shape-remaining-codes" => {
+                self.input
+                    .set_shape_option("remaining_codes", value, "在候选项显示剩余编码");
             }
             _ => self.set_debug_switch(name, value),
         }

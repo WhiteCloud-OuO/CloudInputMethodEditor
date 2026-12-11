@@ -30,6 +30,7 @@ InputSchemes/ShapeCode/
                             mixture_input = off
                             unique_commit = on
                             fifth_key_commit = on
+                            remaining_codes = on
   wubi/
     scheme.toml
     table.tsv
@@ -82,6 +83,8 @@ PhraseAbbreviation = true
 | `[Options] UniqueCommit` | 否 | bool | 支持「四码唯一时自动上屏」（五笔特有） |
 | `[Options] FifthKeyCommit` | 否 | bool | 支持「第五码顶字上屏」（五笔特有） |
 | `[Options] KeyMap` | 否 | bool | 支持「键位映射参考」（辅助窗口画字根） |
+| `[Options] EnglishCorrection` | 否 | bool | 支持形码混输时的「英文纠错」（五笔特有） |
+| `[Options] RemainingCodes` | 否 | bool | 支持「在候选项显示剩余编码」（五笔特有） |
 | `[Options] PhraseAbbreviation` | 否 | bool | 支持五笔的长码缩写（前 3 + 末字母）；缺省关，仅五笔方案打开 |
 
 - 节名、键名**大小写不敏感**（`[info]` / `name` 也认）。
@@ -227,16 +230,28 @@ RootFontFamily = "云朵字根"
 4. 选词**整段上屏**（`z` 开头的整串都被吃掉），不留下前导 `z`；
 5. z 模式不做四码唯一 / 第五码顶字（它本来就不是五笔编码）。
 
-反查码只在这种候选上填（`Candidate::auxiliary`），纯五笔与拼音输入的候选都不会显示它。
+z 模式反查码只在这种候选上填（`Candidate::auxiliary`）；纯五笔的剩余编码是另一个开关（§4.5），两者不会同时出现。
 
 ### 4.4 英文混输
 
 方案目录 `.cfg` 的 `mixture_input`（缺省 `off`）开着时，**纯五笔**的候选后面再追加以敲的键匹配的英文词：
 
-- 整段英文词 + 前缀补全，大小写跟着敲的走；**不做拼错纠正**；
+- 整段英文词 + 前缀补全，大小写跟着敲的走；
+- `[input] english_correction` 对这里同样生效：关闭只查精确词与前缀补全，基本档用误拼表补常见拼错，
+  强化档再按编辑距离补一次；
 - 词表是用户个人英文词 + 随包英文词表（与拼音「中英混输」同一份）；
 - 英文候选**追加在五笔候选之后**，不参与五笔权重排序；
 - 通配码（含 `z`）不掺英文。
+
+### 4.5 在候选项显示剩余编码
+
+方案目录 `.cfg` 的 `remaining_codes`（缺省 `on`；只有 `[Options] RemainingCodes = true` 的方案生效）
+开着时，纯五笔的中文候选在完整编码比已敲前缀长时带上剩余编码：
+
+- 例：云朵的编码是 `fcms`，敲 `fc` 时候选显示 `云朵 [ms]`；
+- `[ms]` 与 z 模式反查的 `[fcms]` 用同一套来源角标字体与颜色，和候选之间隔一个空格；
+- 已敲满完整编码、通配码 / z 模式、或者用户词没有更长编码时不显示；
+- 这个开关走 `use_input_scheme.cfg`，不进 `config.toml`。
 
 ## 5. 上屏与学习
 
@@ -283,10 +298,12 @@ RootFontFamily = "云朵字根"
 
 - **方案**下拉：列 `InputSchemes\ShapeCode\` 下含 `scheme.toml` 的目录（读不出来的红字列原因），
   选中写 `.cfg` 的 `scheme` 行；下面有 `[刷新方案] [应用方案] [打开方案目录]`。
-- **方案自己的设置项**按 `scheme.toml` 的 `[Options]` 生成：五笔显示**英文混输**（`mixture_input`）、
-  **四码唯一时自动上屏**（`unique_commit`）、**第五码顶字上屏**（`fifth_key_commit`）三个开关，
-  英文混输开着时第三项置灰；另外还有 **启用键位映射参考**（`key_map_reference`）与**组合键**
-  （`key_map_hotkey`）两项 —— 辅助窗口画每个键的代表性字根。没声明 `[Options]` 的方案只显示方案信息与按钮。
+- **方案自己的设置项**按 `scheme.toml` 的 `[Options]` 生成：五笔显示**中英文混合输入**（`mixture_input`）、
+  **英文纠错**（`EnglishCorrection`，复用 `[input] english_correction`）、**四码唯一时自动上屏**
+  （`unique_commit`）、**第五码顶字上屏**（`fifth_key_commit`）、**在候选项显示剩余编码**
+  （`remaining_codes`，缺省开）五个开关，中英文混合输入开着时第五码顶字置灰；
+  另外还有 **启用键位映射参考**（`key_map_reference`）与**组合键**（`key_map_hotkey`）两项 ——
+  辅助窗口画每个键的代表性字根。没声明 `[Options]` 的方案只显示方案信息与按钮。
 - 字根窗口复用双键拼音的辅助窗口：三排键盘、`asdfghjkl` 第二排没有 `;`、没有零声母表；
   格子里字根从键位下面开始排，字号比韵母小一档；`Z` 格写「通配」。
 - 改完点「应用方案」，设置页把 `input_schemes` 原样再写一遍，Server 顺着配置热加载重读码表与开关。

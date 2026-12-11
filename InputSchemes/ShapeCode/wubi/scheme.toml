@@ -39,5 +39,7 @@ MixtureInput = true
 UniqueCommit = true
 FifthKeyCommit = true
 KeyMap = true
+EnglishCorrection = true
+RemainingCodes = true
 # 五笔的长码缩写（输入码超过 4 个字母时只敲前 3 + 最后一个字母）；这是五笔方案的能力，别的方案不写。
 PhraseAbbreviation = true

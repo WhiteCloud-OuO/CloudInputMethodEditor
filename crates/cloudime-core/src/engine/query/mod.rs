@@ -185,6 +185,12 @@ fn is_shengmu(c: char) -> bool {
 
 /// 能当提示显示的码：`声母 + 小写字母 / 标点`（缩减码、声声词）。
 /// 数选码含数字，留给「数选提示候选」，这里不显示。
+/// 形码候选的剩余编码：完整编码去掉已敲前缀，只在「设置开着、没有通配符、确实还有剩」时返回。
+fn remaining_shape_code(code: &str, keys: &str) -> Option<String> {
+    (code.len() > keys.len() && code.starts_with(keys) && !keys.contains('z'))
+        .then(|| code[keys.len()..].to_owned())
+}
+
 fn is_hint_code(code: &str) -> bool {
     let mut chars = code.chars();
     let Some(first) = chars.next() else {
@@ -781,13 +787,17 @@ impl Engine {
         for (code, text, weight) in user_hits {
             let text = text.to_owned();
             weights.entry(text.clone()).or_insert(f64::from(weight));
+            let auxiliary = self
+                .shape_remaining_codes
+                .then(|| remaining_shape_code(code, keys))
+                .flatten();
             items.push(Candidate {
                 text,
                 display: None,
                 kind: CandidateKind::Chinese,
                 syllables: vec![code.to_owned()],
                 reading: None,
-                auxiliary: None,
+                auxiliary,
                 auxiliary_typed: None,
             });
         }
@@ -828,6 +838,10 @@ impl Engine {
             weights
                 .entry(entry.text.to_string())
                 .or_insert(f64::from(entry.weight));
+            let auxiliary = self
+                .shape_remaining_codes
+                .then(|| remaining_shape_code(&entry.code, keys))
+                .flatten();
             items.push(Candidate {
                 text: entry.text.to_string(),
                 display: None,
@@ -835,7 +849,7 @@ impl Engine {
                 // 候选只对应一条完整编码：上屏时按它消耗敲的键（前缀也算），与双键拼音同一条路
                 syllables: vec![entry.code.to_string()],
                 reading: None,
-                auxiliary: None,
+                auxiliary,
                 auxiliary_typed: None,
             });
         }
@@ -1023,6 +1037,49 @@ impl Engine {
             }
             if !words.iter().any(|seen| seen.eq_ignore_ascii_case(word)) {
                 words.push(word.to_owned());
+            }
+        }
+        // 英文纠错：精确英文词命中时不纠；基本档查误拼表，强化档再补一次编辑距离内的词。
+        let exact_hit = words
+            .first()
+            .is_some_and(|word| word.eq_ignore_ascii_case(keys));
+        if self.english_correction != crate::english::EnglishCorrection::Off && !exact_hit {
+            let strong = self.english_correction == crate::english::EnglishCorrection::Strong;
+            let mut corrected: Vec<(u32, String)> = Vec::new();
+            if keys.len() >= MIN_TYPO_LETTERS
+                && let Some(typos) = &self.typos
+            {
+                for suggestion in typos.suggestions(keys) {
+                    if let Some((word, frequency)) = lists.iter().find_map(|words| {
+                        words
+                            .get(suggestion)
+                            .map(|word| (word.to_owned(), words.frequency(suggestion).unwrap_or(0)))
+                    }) {
+                        corrected.push((frequency, word));
+                    }
+                }
+            }
+            if strong
+                && (MIN_EDIT_CORRECTION_LETTERS..=MAX_EDIT_CORRECTION_LETTERS).contains(&keys.len())
+            {
+                for (_edit, variant) in crate::correction::variants(keys) {
+                    if let Some((word, frequency)) = lists.iter().find_map(|words| {
+                        words
+                            .get(&variant)
+                            .map(|word| (word.to_owned(), words.frequency(&variant).unwrap_or(0)))
+                    }) {
+                        corrected.push((frequency, word));
+                    }
+                }
+            }
+            corrected.sort_by_key(|(frequency, _)| std::cmp::Reverse(*frequency));
+            for (_, word) in corrected {
+                if words.len() >= SHAPE_ENGLISH_CANDIDATES {
+                    break;
+                }
+                if !words.iter().any(|seen| seen.eq_ignore_ascii_case(&word)) {
+                    words.push(word);
+                }
             }
         }
         words.truncate(SHAPE_ENGLISH_CANDIDATES);

@@ -50,6 +50,7 @@ pub const DEFAULT_MAX_CODE_LENGTH: usize = 4;
 const KEY_MIXTURE_INPUT: &str = "mixture_input";
 const KEY_UNIQUE_COMMIT: &str = "unique_commit";
 const KEY_FIFTH_KEY_COMMIT: &str = "fifth_key_commit";
+const KEY_REMAINING_CODES: &str = "remaining_codes";
 
 /// 形码方案**支持**哪些用户级开关（`scheme.toml` 的 `[Options]`）。
 ///
@@ -62,12 +63,21 @@ pub struct ShapeCapabilities {
     pub fifth_key_commit: bool,
     /// 支持「键位映射参考」（辅助窗口画字根）。
     pub key_map: bool,
+    /// 支持形码混输时的英文纠错。
+    pub english_correction: bool,
+    /// 支持「在候选项显示剩余编码」。
+    pub remaining_codes: bool,
 }
 
 impl ShapeCapabilities {
     /// 一个可选设置都没有（设置页那块面板只显示方案信息与按钮）。
     pub fn is_empty(self) -> bool {
-        !self.mixture_input && !self.unique_commit && !self.fifth_key_commit && !self.key_map
+        !self.mixture_input
+            && !self.unique_commit
+            && !self.fifth_key_commit
+            && !self.key_map
+            && !self.english_correction
+            && !self.remaining_codes
     }
 }
 
@@ -82,6 +92,9 @@ pub struct ShapeOptions {
 
     /// 第五码顶字上屏（缺省**开**；英文混输开着时由壳跳过这一项）。
     pub fifth_key_commit: bool,
+
+    /// 在候选项显示剩余编码（缺省**开**）。
+    pub remaining_codes: bool,
 }
 
 impl Default for ShapeOptions {
@@ -90,6 +103,7 @@ impl Default for ShapeOptions {
             mixture_input: false,
             unique_commit: true,
             fifth_key_commit: true,
+            remaining_codes: true,
         }
     }
 }
@@ -618,6 +632,8 @@ fn capabilities(root: &toml::Value) -> ShapeCapabilities {
         unique_commit: flag("UniqueCommit"),
         fifth_key_commit: flag("FifthKeyCommit"),
         key_map: flag("KeyMap"),
+        english_correction: flag("EnglishCorrection"),
+        remaining_codes: flag("RemainingCodes"),
     }
 }
 
@@ -980,6 +996,7 @@ pub fn read_options(dir: &Path) -> ShapeOptions {
         mixture_input: flag(KEY_MIXTURE_INPUT, false),
         unique_commit: flag(KEY_UNIQUE_COMMIT, true),
         fifth_key_commit: flag(KEY_FIFTH_KEY_COMMIT, true),
+        remaining_codes: flag(KEY_REMAINING_CODES, true),
     }
 }
 
@@ -996,6 +1013,7 @@ pub fn current_options() -> ShapeOptions {
     options.mixture_input &= capabilities.mixture_input;
     options.unique_commit &= capabilities.unique_commit;
     options.fifth_key_commit &= capabilities.fifth_key_commit;
+    options.remaining_codes &= capabilities.remaining_codes;
     options
 }
 
@@ -1486,7 +1504,7 @@ mod tests {
         write_scheme(&dir, "五笔86");
         std::fs::write(
             dir.join(SCHEME_FILE),
-            "[Info]\nName = \"五笔86\"\nVersion = \"1.0\"\n\n[Shape]\nTable = \"table.tsv\"\n\n[options]\nMixtureInput = true\nUniqueCommit = false\nKeyMap = true\n",
+            "[Info]\nName = \"五笔86\"\nVersion = \"1.0\"\n\n[Shape]\nTable = \"table.tsv\"\n\n[options]\nMixtureInput = true\nUniqueCommit = false\nKeyMap = true\nEnglishCorrection = true\nRemainingCodes = true\n",
         )
         .unwrap();
         let scheme = load(&dir).unwrap();
@@ -1494,6 +1512,8 @@ mod tests {
         assert!(!scheme.capabilities.unique_commit);
         assert!(!scheme.capabilities.fifth_key_commit, "没写就是不支持");
         assert!(scheme.capabilities.key_map);
+        assert!(scheme.capabilities.english_correction);
+        assert!(scheme.capabilities.remaining_codes);
 
         // 没有 [Options] 的方案：三项都不支持（设置页不显示这些五笔专属开关）
         std::fs::write(

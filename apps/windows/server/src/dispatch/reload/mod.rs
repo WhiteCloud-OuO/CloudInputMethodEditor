@@ -187,6 +187,11 @@ impl Router {
             config.input.input_schemes == cloudime_platform::InputScheme::ShapeCode
                 && cloudime_platform::input_schemes::current_shape_options().mixture_input,
         );
+        // 形码候选右侧显示剩余编码（方案目录 `.cfg` 的 `remaining_codes`，缺省开）
+        self.engine.set_shape_remaining_codes(
+            config.input.input_schemes == cloudime_platform::InputScheme::ShapeCode
+                && cloudime_platform::input_schemes::current_shape_options().remaining_codes,
+        );
         // 方案换了：「辅助窗口」的键位映射参考也跟着换一份（内容）
         self.candidates
             .set_auxiliary(cloudime_platform::input_schemes::key_map_layout_for(

@@ -53,7 +53,7 @@ impl TranslatePage {
             return;
         }
         self.enabled = value;
-        self.notice = "已保存，输入法将自动加载。".to_owned();
+        self.notice = "".to_owned();
     }
 
     /// 下拉换词典：`index` 是清单下标，存文件名而不是显示名。
@@ -66,7 +66,7 @@ impl TranslatePage {
             return;
         }
         self.selected = Some(index);
-        self.notice = "已保存，输入法将自动加载。".to_owned();
+        self.notice = "".to_owned();
     }
 
     pub(crate) fn set_need_times(&mut self, value: i64) {
@@ -76,7 +76,7 @@ impl TranslatePage {
             return;
         }
         self.need_times = times;
-        self.notice = "已保存，输入法将自动加载。".to_owned();
+        self.notice = "".to_owned();
     }
 
     /// 把「重置学习内容」计数加 1；Server 见到值变了就会清空这份词典的学习记录。
