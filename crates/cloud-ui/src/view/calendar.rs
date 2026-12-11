@@ -628,6 +628,8 @@ impl CalendarBox {
             movable: false,
             shadow: true,
             corner_radius: 8.0,
+            use_window_animation: true,
+            window_animation_time: 200,
             render_settings: self.style.render_settings.clone(),
             ..WindowOptions::default()
         };
@@ -658,14 +660,10 @@ impl CalendarBox {
             y: rect.1,
         });
         let hwnd = HWND(window.raw() as *mut _);
-        let mut actual = RECT::default();
-        if unsafe { GetWindowRect(hwnd, &mut actual) }.is_err() {
-            return;
-        }
-        let window_width = actual.right - actual.left;
-        let window_height = actual.bottom - actual.top;
-        let content_width = (window_width - margin * 2).max(1);
-        let content_height = (window_height - margin * 2).max(1);
+        // 高度动画期间窗口还是 1 点高，按窗口实际尺寸算位置会歪；用样式里的目标尺寸算。
+        let content_width = (self.style.width() * scale).round().max(1.0) as i32;
+        let content_height = (self.style.height() * scale).round().max(1.0) as i32;
+        let window_height = content_height + margin * 2;
         let gap = (8.0 * scale).round() as i32;
 
         let below = rect.1 + rect.3 + gap - margin;

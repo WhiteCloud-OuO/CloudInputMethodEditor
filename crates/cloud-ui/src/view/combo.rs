@@ -674,6 +674,8 @@ impl ComboBox {
             movable: false,
             shadow: true,
             corner_radius: 8.0,
+            use_window_animation: true,
+            window_animation_time: 200,
             render_settings: self.style.render_settings.clone(),
             ..WindowOptions::default()
         };

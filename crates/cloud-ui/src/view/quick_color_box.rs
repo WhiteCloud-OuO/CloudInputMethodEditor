@@ -369,6 +369,8 @@ impl QuickColorBox {
             movable: false,
             shadow: true,
             corner_radius: 8.0,
+            use_window_animation: true,
+            window_animation_time: 200,
             ..WindowOptions::default()
         };
         let Some(window) = ctx.open_window(options, popup) else {
