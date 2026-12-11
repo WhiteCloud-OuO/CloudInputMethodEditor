@@ -31,9 +31,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use cloud_ui_render::{
-    Document, Element, FontSlot, HitShape, Region, ScrollAxis, ScrollTarget, Shadow,
-};
+use cloud_ui_render::{Document, FontSlot, HitShape, Region, ScrollAxis, ScrollTarget, Shadow};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, ClientToScreen, EndPaint, InvalidateRect, PAINTSTRUCT, ScreenToClient, UpdateWindow,
@@ -1215,6 +1213,7 @@ fn create_window(
         window_animation: Duration::from_millis(u64::from(options.window_animation_time.max(1))),
         height_animation: None,
         resting_height: content_height as f32,
+        show_frame: None,
         regions: Vec::new(),
         pressed_region: None,
         shadow,
@@ -1353,6 +1352,8 @@ struct AppWindow {
     height_animation: Option<HeightAnimation>,
     /// 没在动画时最后一帧的客户区高度（物理像素）；重新显示时作为动画目标。
     resting_height: f32,
+    /// 动画用的预渲染整帧（含阴影留白）；动画开始前渲染一次，过程中只贴裁剪后的位图。
+    show_frame: Option<ShowFrame>,
     regions: Vec<Region>,
     pressed_region: Option<String>,
     shadow: bool,
@@ -1463,6 +1464,14 @@ struct HeightAnimation {
     started: Option<Instant>,
     /// 动画结束后销毁窗口（关闭前的收起）。
     close_when_done: bool,
+}
+
+/// 动画用的预渲染帧：动画开始前按目标高度渲染一次，之后每帧从里面裁一段贴出去。
+struct ShowFrame {
+    /// 预渲染的整帧（含四周阴影留白，预乘 RGBA）。
+    pixmap: cloud_ui_render::Pixmap,
+    /// 预渲染时的客户区高度（物理像素）。
+    content_height: u32,
 }
 
 impl HeightAnimation {
@@ -1790,6 +1799,12 @@ impl AppWindow {
     }
 
     fn paint(&mut self, hwnd: HWND) {
+        // 动画帧：第一次先预渲染目标整帧，之后每帧只从缓存里裁一段贴出去，不再重排 / 重绘。
+        // 最大化时不做这层缓存（内容跟着窗口走，照常逐帧绘制）。
+        if self.height_animation.is_some() && self.show_frame.is_some() && !is_zoomed(hwnd) {
+            self.present_animation_frame(hwnd);
+            return;
+        }
         // 第一帧贴图才开始给出现动画计时，保证首个可见帧的高度就是 1 点。
         if let Some(animation) = &mut self.height_animation
             && animation.started.is_none()
@@ -1803,10 +1818,11 @@ impl AppWindow {
         let margin = self.margin(hwnd);
         let zoomed = is_zoomed(hwnd);
         let width = ((rect.right - rect.left) - margin * 2).max(1);
-        // 高度动画期间用插值高度排版；贴图后分层窗口会按位图尺寸把窗口一起缩到这一帧的高度。
+        // 动画第一帧按动画的目标高度排版并预渲染整帧；贴图时再按当前高度裁剪。
         let height = self
-            .animated_height(hwnd)
+            .animation_render_height(hwnd)
             .map(|value| value.round() as i32)
+            .or_else(|| self.animated_height(hwnd).map(|value| value.round() as i32))
             .unwrap_or_else(|| ((rect.bottom - rect.top) - margin * 2).max(1));
         let dpi = unsafe { GetDpiForWindow(hwnd) };
         let scale = dpi as f32 / 96.0;
@@ -1836,15 +1852,7 @@ impl AppWindow {
             .collect::<Vec<_>>();
         let current = crate::current::enter(hwnd, self.painter.clone(), self.top_most, followers);
         self.app.update(&mut ctx);
-        let mut document = self.app.view(&ctx);
-        // 展开动画期间只留窗口背景，控件等动画结束一次性出现。
-        if self
-            .height_animation
-            .is_some_and(|animation| !animation.close_when_done)
-        {
-            keep_window_background(&mut document);
-            document.regions.clear();
-        }
+        let document = self.app.view(&ctx);
         // 这一帧的滚动条几何交给窗口壳，鼠标拖拽 / 滚轮直接用。
         self.scroll_targets = document
             .scroll_targets
@@ -1897,17 +1905,25 @@ impl AppWindow {
                 painter.render_document(&document, dpi, shadow.is_some(), false)
             })
         {
-            let mut window_rect = RECT::default();
-            unsafe {
-                let _ = GetWindowRect(hwnd, &mut window_rect);
-            }
-            // 位图已经包含阴影白边，`UpdateLayeredWindow` 的目标点是窗口左上角；
-            // 传内容区坐标会每帧把窗口往右下挪一个白边宽度。
-            let position = (window_rect.left, window_rect.top);
-            if let Err(error) =
-                layered::present(hwnd, &rendered.rendered.pixmap, position, self.opacity)
-            {
-                tracing::warn!(%error, "无边框窗口贴图失败");
+            if self.height_animation.is_some() && !zoomed {
+                self.show_frame = Some(ShowFrame {
+                    pixmap: rendered.rendered.pixmap,
+                    content_height: height.max(1) as u32,
+                });
+                self.present_animation_frame(hwnd);
+            } else {
+                let mut window_rect = RECT::default();
+                unsafe {
+                    let _ = GetWindowRect(hwnd, &mut window_rect);
+                }
+                // 位图已经包含阴影白边，`UpdateLayeredWindow` 的目标点是窗口左上角；
+                // 传内容区坐标会每帧把窗口往右下挪一个白边宽度。
+                let position = (window_rect.left, window_rect.top);
+                if let Err(error) =
+                    layered::present(hwnd, &rendered.rendered.pixmap, position, self.opacity)
+                {
+                    tracing::warn!(%error, "无边框窗口贴图失败");
+                }
             }
         }
         if document.animating || self.scroll_animation.is_some() {
@@ -1946,6 +1962,60 @@ impl AppWindow {
             .map(|animation| animation.height(self.window_animation).max(1.0))
     }
 
+    /// 动画预渲染用的高度：展开取目标高度，收起取起始高度。
+    fn animation_render_height(&self, hwnd: HWND) -> Option<f32> {
+        let animation = self.height_animation?;
+        if is_zoomed(hwnd) {
+            return None;
+        }
+        Some(if animation.close_when_done {
+            animation.from
+        } else {
+            animation.to
+        })
+    }
+
+    /// 从预渲染帧里按当前动画高度裁出顶部一段贴出去；动画期间不再重排 / 重绘。
+    fn present_animation_frame(&self, hwnd: HWND) {
+        let Some(frame) = &self.show_frame else {
+            return;
+        };
+        let Some(current) = self.animated_height(hwnd) else {
+            return;
+        };
+        let margin = self.margin(hwnd).max(0) as u32;
+        let content = (current.round().max(1.0) as u32).min(frame.content_height);
+        let width = frame.pixmap.width();
+        let total = frame.pixmap.height();
+        let crop_height = (content + margin * 2).min(total);
+        let stride = width as usize * 4;
+        let source = frame.pixmap.data();
+        let Some(mut crop) = cloud_ui_render::Pixmap::new(width, crop_height) else {
+            return;
+        };
+        let target = crop.data_mut();
+        let top = (margin as usize).min(crop_height as usize);
+        // 顶部阴影直接照搬。
+        target[..stride * top].copy_from_slice(&source[..stride * top]);
+        // 内容：取缓存帧顶部 `content` 行。
+        let rows = (crop_height as usize - top).min(content as usize);
+        let content_end = stride * (top + rows);
+        target[stride * top..content_end].copy_from_slice(&source[stride * top..content_end]);
+        // 底部阴影借缓存帧最后 `margin` 行，避免动画中窗口下沿没有阴影。
+        let bottom = crop_height as usize - top - rows;
+        if bottom > 0 {
+            let from = source.len() - stride * bottom;
+            target[content_end..content_end + stride * bottom].copy_from_slice(&source[from..]);
+        }
+        let mut rect = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(hwnd, &mut rect);
+        }
+        if let Err(error) = layered::present(hwnd, &crop, (rect.left, rect.top), self.opacity) {
+            tracing::warn!(%error, "无边框窗口动画贴图失败");
+        }
+    }
+
     /// 开始出现动画：客户区高度从 1 点长到上次停留的高度。
     fn begin_show_animation(&mut self, hwnd: HWND) {
         if !self.use_window_animation {
@@ -1955,6 +2025,7 @@ impl AppWindow {
         if to <= 1.0 {
             return;
         }
+        self.show_frame = None;
         // 重新显示前先把窗口压到 1，旧贴图不会整窗闪一下。
         let margin = self.margin(hwnd);
         let mut rect = RECT::default();
@@ -2022,6 +2093,7 @@ impl AppWindow {
             return false;
         }
         self.height_animation = None;
+        self.show_frame = None;
         unsafe {
             let _ = KillTimer(Some(hwnd), WINDOW_ANIMATION_TIMER_ID);
         }
@@ -3582,34 +3654,6 @@ fn request_close(hwnd: HWND) {
     }
     unsafe {
         let _ = DestroyWindow(hwnd);
-    }
-}
-
-/// 只保留文档最前面的整窗背景矩形（`View::background` / `background_rounded` 先画它）。
-///
-/// 展开动画期间用它把控件藏起来：窗口先只显示背景，动画结束后再一次性画完整内容。
-fn keep_window_background(document: &mut Document) {
-    let width = document.width;
-    let height = document.height;
-    let is_background = |element: &Element| {
-        matches!(
-            element,
-            Element::Rect {
-                x,
-                y,
-                width: w,
-                height: h,
-                ..
-            } if *x <= 0.01
-                && *y <= 0.01
-                && (*w - width).abs() < 0.5
-                && (*h - height).abs() < 0.5
-        )
-    };
-    if document.elements.first().is_some_and(is_background) {
-        document.elements.truncate(1);
-    } else {
-        document.elements.clear();
     }
 }
 
