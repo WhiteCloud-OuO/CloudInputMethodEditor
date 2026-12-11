@@ -886,6 +886,10 @@ struct WindowSpec {
     /// 最小客户区宽 / 高；`None` = 用创建时的 `size`。
     minimum_width: Option<f32>,
     minimum_height: Option<f32>,
+    /// 是否启用窗口高度动画；缺省 false。
+    use_window_animation: bool,
+    /// 高度动画时长（毫秒）；缺省 220。
+    window_animation_time: u32,
     /// 标题栏按钮悬停色；`None` = 使用主题值。
     close_hover_back_color: Option<Color>,
     close_hover_fore_color: Option<Color>,
@@ -2420,6 +2424,8 @@ impl AppLayout {
             size: self.window.size,
             minimum_width: self.window.minimum_width,
             minimum_height: self.window.minimum_height,
+            use_window_animation: self.window.use_window_animation,
+            window_animation_time: self.window.window_animation_time,
             caption_height: self.window.caption_height,
             corner_radius: self.window.corner_radius,
             show_close: self.window.show_close,
@@ -7076,6 +7082,8 @@ fn default_window() -> WindowSpec {
         allow_resize: true,
         minimum_width: None,
         minimum_height: None,
+        use_window_animation: false,
+        window_animation_time: 220,
         close_hover_back_color: None,
         close_hover_fore_color: None,
         minimize_hover_back_color: None,
@@ -7122,6 +7130,8 @@ fn parse_window(value: &Value) -> Result<WindowSpec, LayoutError> {
             "allow_resize",
             "minimum_width",
             "minimum_height",
+            "use_window_animation",
+            "window_animation_time",
             "close_hover_back_color",
             "close_hover_fore_color",
             "minimize_hover_back_color",
@@ -7163,12 +7173,30 @@ fn parse_window(value: &Value) -> Result<WindowSpec, LayoutError> {
         .map(|value| number(value, "window.corner_radius"))
         .transpose()?
         .unwrap_or(12.0);
+    let use_window_animation = object
+        .get("use_window_animation")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let window_animation_time = match object.get("window_animation_time") {
+        None => 220,
+        Some(value) => {
+            let millis = number(value, "window.window_animation_time")?;
+            if !millis.is_finite() || !(1.0..=60_000.0).contains(&millis) || millis.fract() != 0.0 {
+                return Err(LayoutError::new(
+                    "window.window_animation_time 必须是 1–60000 的整数毫秒",
+                ));
+            }
+            millis as u32
+        }
+    };
     Ok(WindowSpec {
         title,
         size,
         title_bar,
         caption_height,
         corner_radius,
+        use_window_animation,
+        window_animation_time,
         show_close: required_bool(object, "show_close", "window.show_close")?,
         show_maximize: required_bool(object, "show_maximize", "window.show_maximize")?,
         show_minimize: required_bool(object, "show_minimize", "window.show_minimize")?,
@@ -9613,6 +9641,44 @@ mod tests {
         assert!(options.show_maximize);
         assert!(options.show_minimize);
         assert!(options.allow_resize);
+        assert!(!options.use_window_animation);
+        assert_eq!(options.window_animation_time, 220);
+    }
+
+    #[test]
+    fn window_animation_options_parse() {
+        let layout = AppLayout::parse(
+            r##"{
+                "window": {
+                    "title": "T",
+                    "show_close": true,
+                    "show_maximize": true,
+                    "show_minimize": true,
+                    "allow_resize": false,
+                    "use_window_animation": true,
+                    "window_animation_time": 320
+                },
+                "page": { "children": [] }
+            }"##,
+        )
+        .expect("窗口动画布局");
+        let options = layout.window();
+        assert!(options.use_window_animation);
+        assert_eq!(options.window_animation_time, 320);
+
+        let bad = AppLayout::parse(
+            r##"{
+                "window": {
+                    "show_close": true,
+                    "show_maximize": true,
+                    "show_minimize": true,
+                    "allow_resize": false,
+                    "window_animation_time": 0
+                },
+                "page": { "children": [] }
+            }"##,
+        );
+        assert!(bad.is_err(), "0 毫秒应被拒绝");
     }
 
     #[test]

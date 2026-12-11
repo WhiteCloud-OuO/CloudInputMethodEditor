@@ -2622,3 +2622,4 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 - 新 `cloud-ui` 的 `Cargo.toml` 额外依赖 `cloud-ui-render` / `cloud-ui-text`；根 `Cargo.toml` 已加入 `heic-decoder` / `qcms` / `unicode-segmentation`。
 - `crates/cloud-ui-render` 在本仓库是上游的超集：`Element::TextEdit` / `TextBox`、`SvgAlign`、`TextBoxScroll`、`Document::text_edits` / `text_boxes` 是 IME 自绘文本宿主用的，CloudUI 没有。同步 render 时按内容合并（`git merge-file` 以 `CloudUI` 上次同步点为 base），不要拿上游文件整份覆盖。
 - 2026-12-09 同步：CloudUI 把积压改动整理成 6 个提交（MessageDialog 图标、HEIF/ICC、统一圆角与滚动条、数据驱动控件与焦点导航、settings-demo、文档）；库代码本仓库在 2026-12-08 已按工作树同步，这次只更新 `Images/SVG/cloud-ui-message-dialog` 与 `cloud-ui` / `cloudime-ui` 两处 `dialog/message.rs` 内嵌 SVG。
+- 2026-12-11 同步窗口高度动画：`WindowOptions::use_window_animation`（缺省 false）/ `window_animation_time`（毫秒，缺省 220），JSON `window` 同名。开启后窗口出现时客户区高度 1 → 目标高度（ease-out），关闭（标题栏 ×、Alt+F4、`Context::close`）先缩到 1 再销毁；动画在窗口壳里按每帧文档高度驱动，分层窗口贴图会自动改窗口大小。演示在 CloudUI 的 `apps/window-animation`。

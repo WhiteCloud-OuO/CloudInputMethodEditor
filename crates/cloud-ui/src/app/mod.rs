@@ -61,7 +61,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     LoadCursorW, LoadImageW, MA_NOACTIVATE, MINMAXINFO, MSG, PostMessageW, PostQuitMessage,
     RegisterWindowMessageW, SC_MOVE, SC_SIZE, SIZE_MINIMIZED, SM_CXICON, SM_CXSMICON, SM_CYICON,
     SM_CYSMICON, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCaretPos, SetCursor,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCaretPos, SetCursor,
     SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, WM_CAPTURECHANGED,
     WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
     WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_NOTIFY, WM_IME_STARTCOMPOSITION,
@@ -101,6 +101,9 @@ const WM_USER_EVENT: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x5
 const ANIMATION_TIMER_ID: usize = 1;
 /// 光标闪烁 / 低频重绘计时器。
 const CARET_TIMER_ID: usize = 2;
+
+/// 窗口高度动画计时器：出现 / 收起时每 16ms 推进一帧。
+const WINDOW_ANIMATION_TIMER_ID: usize = 3;
 
 /// 滚轮平滑动画时长；每帧由 `ANIMATION_TIMER_ID` 推进。
 const SCROLL_ANIMATION: Duration = Duration::from_millis(140);
@@ -162,6 +165,13 @@ pub struct WindowOptions {
     /// 初始窗口不透明度（0.0 - 1.0）；缺省 1.0（完全不透明）。
     pub opacity: f32,
 
+    /// 是否启用窗口高度动画：出现时高度从 1 点长到目标高度，
+    /// 关闭前先缩回 1 点再销毁；缺省 false（不启用）。
+    pub use_window_animation: bool,
+
+    /// 窗口高度动画时长（毫秒）；缺省 220。出现和收起共用。
+    pub window_animation_time: u32,
+
     /// 是否显示标题栏关闭按钮；缺省 true。
     pub show_close: bool,
 
@@ -219,6 +229,8 @@ impl Default for WindowOptions {
             minimum_width: None,
             minimum_height: None,
             opacity: 1.0,
+            use_window_animation: false,
+            window_animation_time: 220,
             show_close: true,
             show_maximize: true,
             show_minimize: true,
@@ -1132,7 +1144,10 @@ fn create_window(
     }
 
     let width = (content_width + shadow_margin * 2).max(1);
-    let height = (content_height + shadow_margin * 2).max(1);
+    // 启用高度动画时先按 1 点客户区创建：窗口出现的第一帧就是一条线，再靠贴图长高。
+    let animated = options.use_window_animation && content_height > 1;
+    let initial_height = if animated { 1 } else { content_height };
+    let height = (initial_height + shadow_margin * 2).max(1);
     let work = near.map_or_else(monitor::primary_work_area, monitor::work_area_of_window);
     let remembered = options
         .remember_position
@@ -1194,6 +1209,10 @@ fn create_window(
         dpi,
         minimum_size: options.minimum_size(),
         opacity: opacity_byte(options.opacity),
+        use_window_animation: options.use_window_animation,
+        window_animation: Duration::from_millis(u64::from(options.window_animation_time.max(1))),
+        height_animation: None,
+        resting_height: content_height as f32,
         regions: Vec::new(),
         pressed_region: None,
         shadow,
@@ -1229,6 +1248,17 @@ fn create_window(
         slide_drag: None,
     }));
     window.borrow_mut().sync_mask(hwnd);
+    if animated {
+        window.borrow_mut().height_animation = Some(HeightAnimation {
+            from: 1.0,
+            to: content_height as f32,
+            started: None,
+            close_when_done: false,
+        });
+        unsafe {
+            let _ = SetTimer(Some(hwnd), WINDOW_ANIMATION_TIMER_ID, 16, None);
+        }
+    }
     Ok((hwnd, window))
 }
 
@@ -1313,6 +1343,14 @@ struct AppWindow {
     minimum_size: (f32, f32),
     /// 当前窗口不透明度（0 - 255）；图层贴图时用。
     opacity: u8,
+    /// 是否启用窗口高度动画。
+    use_window_animation: bool,
+    /// 高度动画时长（出现 / 收起共用）。
+    window_animation: Duration,
+    /// 正在跑的高度动画；`None` = 停在正常高度。
+    height_animation: Option<HeightAnimation>,
+    /// 没在动画时最后一帧的客户区高度（物理像素）；重新显示时作为动画目标。
+    resting_height: f32,
     regions: Vec<Region>,
     pressed_region: Option<String>,
     shadow: bool,
@@ -1412,6 +1450,49 @@ struct ScrollAnimation {
     from: f32,
     to: f32,
     started: Instant,
+}
+
+/// 窗口高度动画：客户区高度在 `from` 与 `to`（物理像素）之间按时间插值。
+#[derive(Clone, Copy)]
+struct HeightAnimation {
+    from: f32,
+    to: f32,
+    /// `None` = 还没出第一帧；第一次贴图时开始计时，保证首个可见帧就是 `from`。
+    started: Option<Instant>,
+    /// 动画结束后销毁窗口（关闭前的收起）。
+    close_when_done: bool,
+}
+
+impl HeightAnimation {
+    fn progress(&self, duration: Duration) -> f32 {
+        let Some(started) = self.started else {
+            return 0.0;
+        };
+        let total = duration.as_secs_f32().max(f32::EPSILON);
+        (started.elapsed().as_secs_f32() / total).clamp(0.0, 1.0)
+    }
+
+    fn height(&self, duration: Duration) -> f32 {
+        let t = self.progress(duration);
+        let eased = if self.to > self.from {
+            ease_out_cubic(t)
+        } else {
+            ease_in_out_cubic(t)
+        };
+        self.from + (self.to - self.from) * eased
+    }
+}
+
+fn ease_out_cubic(t: f32) -> f32 {
+    1.0 - (1.0 - t).powi(3)
+}
+
+fn ease_in_out_cubic(t: f32) -> f32 {
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    }
 }
 
 impl ShellScrollTarget {
@@ -1707,6 +1788,12 @@ impl AppWindow {
     }
 
     fn paint(&mut self, hwnd: HWND) {
+        // 第一帧贴图才开始给出现动画计时，保证首个可见帧的高度就是 1 点。
+        if let Some(animation) = &mut self.height_animation
+            && animation.started.is_none()
+        {
+            animation.started = Some(Instant::now());
+        }
         let mut rect = RECT::default();
         unsafe {
             let _ = GetClientRect(hwnd, &mut rect);
@@ -1714,7 +1801,11 @@ impl AppWindow {
         let margin = self.margin(hwnd);
         let zoomed = is_zoomed(hwnd);
         let width = ((rect.right - rect.left) - margin * 2).max(1);
-        let height = ((rect.bottom - rect.top) - margin * 2).max(1);
+        // 高度动画期间用插值高度排版；贴图后分层窗口会按位图尺寸把窗口一起缩到这一帧的高度。
+        let height = self
+            .animated_height(hwnd)
+            .map(|value| value.round() as i32)
+            .unwrap_or_else(|| ((rect.bottom - rect.top) - margin * 2).max(1));
         let dpi = unsafe { GetDpiForWindow(hwnd) };
         let scale = dpi as f32 / 96.0;
         let mut ctx = Context {
@@ -1827,6 +1918,107 @@ impl AppWindow {
         } else {
             0
         }
+    }
+
+    /// 当前客户区高度（物理像素，不含阴影留白）。
+    fn client_height(&self, hwnd: HWND) -> f32 {
+        let mut rect = RECT::default();
+        unsafe {
+            let _ = GetClientRect(hwnd, &mut rect);
+        }
+        ((rect.bottom - rect.top) - self.margin(hwnd) * 2).max(1) as f32
+    }
+
+    /// 这一帧要用的客户区高度（物理像素）：动画中按时间插值，否则用窗口当前高度。
+    fn animated_height(&self, hwnd: HWND) -> Option<f32> {
+        self.height_animation
+            .filter(|_| !is_zoomed(hwnd))
+            .map(|animation| animation.height(self.window_animation).max(1.0))
+    }
+
+    /// 开始出现动画：客户区高度从 1 点长到上次停留的高度。
+    fn begin_show_animation(&mut self, hwnd: HWND) {
+        if !self.use_window_animation {
+            return;
+        }
+        let to = self.resting_height.max(1.0);
+        if to <= 1.0 {
+            return;
+        }
+        // 重新显示前先把窗口压到 1，旧贴图不会整窗闪一下。
+        let margin = self.margin(hwnd);
+        let mut rect = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(hwnd, &mut rect);
+        }
+        let width = (rect.right - rect.left).max(1);
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                width,
+                1 + margin * 2,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        self.height_animation = Some(HeightAnimation {
+            from: 1.0,
+            to,
+            started: None,
+            close_when_done: false,
+        });
+        self.arm_animation_timer(hwnd);
+    }
+
+    /// 开始收起动画；返回 true 表示窗口先不销毁，等动画结束再关。
+    fn begin_close_animation(&mut self, hwnd: HWND) -> bool {
+        if !self.use_window_animation || !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            return false;
+        }
+        let current = self
+            .animated_height(hwnd)
+            .unwrap_or_else(|| self.client_height(hwnd));
+        if current <= 1.5 {
+            return false;
+        }
+        self.height_animation = Some(HeightAnimation {
+            from: current,
+            to: 1.0,
+            started: Some(Instant::now()),
+            close_when_done: true,
+        });
+        self.arm_animation_timer(hwnd);
+        true
+    }
+
+    fn arm_animation_timer(&self, hwnd: HWND) {
+        unsafe {
+            let _ = SetTimer(Some(hwnd), WINDOW_ANIMATION_TIMER_ID, 16, None);
+        }
+    }
+
+    /// 推进高度动画一帧；返回 true 表示动画播完、该销毁窗口了。
+    fn advance_height_animation(&mut self, hwnd: HWND) -> bool {
+        let Some(animation) = self.height_animation else {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), WINDOW_ANIMATION_TIMER_ID);
+            }
+            return false;
+        };
+        if animation.progress(self.window_animation) < 1.0 {
+            self.redraw(hwnd);
+            return false;
+        }
+        self.height_animation = None;
+        unsafe {
+            let _ = KillTimer(Some(hwnd), WINDOW_ANIMATION_TIMER_ID);
+        }
+        if !animation.close_when_done {
+            self.redraw(hwnd);
+        }
+        animation.close_when_done
     }
 
     /// 数字编辑框聚焦时禁用窗口的输入法上下文；离开时恢复。
@@ -2166,12 +2358,28 @@ unsafe extern "system" fn wndproc(
             with_window(hwnd, |window| window.redraw(hwnd));
             LRESULT(0)
         }
+        WM_TIMER if wparam.0 == WINDOW_ANIMATION_TIMER_ID => {
+            let destroy = std::cell::Cell::new(false);
+            with_window(hwnd, |window| {
+                destroy.set(window.advance_height_animation(hwnd))
+            });
+            if destroy.get() {
+                unsafe {
+                    let _ = DestroyWindow(hwnd);
+                }
+            }
+            LRESULT(0)
+        }
         WM_SIZE => {
             let (width, height) = (loword(lparam.0), hiword(lparam.0));
             let minimized = wparam.0 == SIZE_MINIMIZED as usize;
             with_window(hwnd, |window| {
                 let scale = window.dpi as f32 / 96.0;
                 let margin = window.margin(hwnd);
+                // 用户拖拽后的高度作为下次出现动画的目标；动画自身的缩放不覆盖它。
+                if !minimized && window.height_animation.is_none() {
+                    window.resting_height = (height - margin * 2).max(1) as f32;
+                }
                 window.push(
                     hwnd,
                     AppEvent::Resized {
@@ -2993,9 +3201,7 @@ unsafe extern "system" fn wndproc(
             LRESULT(0)
         }
         WM_CLOSE => {
-            unsafe {
-                let _ = DestroyWindow(hwnd);
-            }
+            request_close(hwnd);
             LRESULT(0)
         }
         WM_DESTROY => {
@@ -3348,6 +3554,23 @@ fn window_command_for_action(name: &str) -> Option<WindowCommand> {
     }
 }
 
+/// 关闭窗口：启用高度动画时先播收起动画，播完再销毁；否则直接销毁。
+fn request_close(hwnd: HWND) {
+    let animate = std::cell::Cell::new(false);
+    with_window(hwnd, |window| {
+        animate.set(window.begin_close_animation(hwnd))
+    });
+    if animate.get() {
+        unsafe {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+        return;
+    }
+    unsafe {
+        let _ = DestroyWindow(hwnd);
+    }
+}
+
 fn apply_window_command(hwnd: HWND, command: WindowCommand) {
     match command {
         WindowCommand::Minimize => unsafe {
@@ -3363,20 +3586,21 @@ fn apply_window_command(hwnd: HWND, command: WindowCommand) {
                 let _ = ShowWindow(hwnd, command);
             }
         }
-        WindowCommand::Show => unsafe {
-            if IsIconic(hwnd).as_bool() {
-                let _ = ShowWindow(hwnd, SW_RESTORE);
-            } else {
-                let _ = ShowWindow(hwnd, SW_SHOW);
+        WindowCommand::Show => {
+            with_window(hwnd, |window| window.begin_show_animation(hwnd));
+            unsafe {
+                if IsIconic(hwnd).as_bool() {
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                } else {
+                    let _ = ShowWindow(hwnd, SW_SHOW);
+                }
+                let _ = SetForegroundWindow(hwnd);
             }
-            let _ = SetForegroundWindow(hwnd);
-        },
+        }
         WindowCommand::Hide => unsafe {
             let _ = ShowWindow(hwnd, SW_HIDE);
         },
-        WindowCommand::Close => unsafe {
-            let _ = DestroyWindow(hwnd);
-        },
+        WindowCommand::Close => request_close(hwnd),
     }
 }
 
