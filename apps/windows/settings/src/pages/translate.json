@@ -1,98 +1,162 @@
 {
   "version": 2,
   "page": {
-    "layout": { "direction": "column", "gap": 12 },
+    "layout": { "direction": "column", "gap": 8 },
     "children": [
       {
-        "type": "stem",
-        "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "type": "panel",
+        "background": "#00000000",
+        "radius": 6,
+        "border_width": 1,
+        "border_color": "divider",
+        "padding": 16,
         "children": [
-          { "type": "label", "text": "启用翻译 Tip"},
+          { "type": "label", "text": "翻译 Tip", "weight": 600 },
           {
-            "type": "hint_box",
-            "name": "hint-translate-enabled",
-            "hint_text": "候选窗口底部那一行的左侧显示高亮候选在本地词典里的释义；按 Ctrl + 反引号 把译文上屏。"
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "padding": 5,
+            "children": [
+              {
+                "type": "stem",
+                "grow": 1,
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "启用翻译 Tip"},
+                  {
+                    "type": "hint_box",
+                    "name": "hint-translate-enabled",
+                    "hint_text": "候选窗口底部那一行的左侧显示高亮候选在本地词典里的释义；按 Ctrl + 反引号 把译文上屏。"
+                  },
+                  { "type": "flex_spacer" },
+                  { "type": "switch", "name": "translate-enabled", "value": "{{translate_enabled}}" }
+                ]
+              }
+            ]
           },
-          { "type": "flex_spacer" },
-          { "type": "switch", "name": "translate-enabled", "value": "{{translate_enabled}}" }
+          {
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "padding": 5,
+            "children": [
+              {
+                "type": "stem",
+                "grow": 1,
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "本地词典"},
+                  {
+                    "type": "hint_box",
+                    "name": "hint-translate-dictionary",
+                    "hint_text": "选项来自安装目录 LocalDictionary\\dictionaries.list；单个词典文件可以是 .qj 或 .db。"
+                  },
+                  {
+                    "type": "label",
+                    "text": "（没有可选的词典）",
+                    "style": "muted",
+                    "visible": "{{translate_dictionary_missing}}"
+                  },
+                  { "type": "flex_spacer" },
+                  {
+                    "type": "combo_box",
+                    "name": "translate-dictionary",
+                    "max_visible_items": 10,
+                    "items": "{{translate_dictionary_names}}",
+                    "selected": 0,
+                    "width": 260,
+                    "visible": "{{translate_dictionary_has_items}}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "padding": 5,
+            "children": [
+              {
+                "type": "stem",
+                "grow": 1,
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "学会所需上屏次数"},
+                  {
+                    "type": "hint_box",
+                    "name": "hint-translate-need-times",
+                    "hint_text": "一个词条的译文上屏这么多次之后算「学会」，Tip 的颜色跟着变；缺省 3。"
+                  },
+                  { "type": "flex_spacer" },
+                  { "type": "label", "text": "{{translate_need_times_text}}", "style": "muted", "width": 24 },
+                  {
+                    "type": "numeric_slide_rail",
+                    "name": "translate-need-times",
+                    "width": 200,
+                    "minimum": 3,
+                    "maximum": 10,
+                    "value": "{{translate_need_times}}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "padding": 5,
+            "children": [
+              {
+                "type": "stem",
+                "grow": 1,
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "text_button", "name": "translate-reset", "text": "重置学习内容" },
+                  {
+                    "type": "hint_box",
+                    "name": "hint-translate-reset",
+                    "hint_text": "把这份词典里记过的词条全部清掉：上屏次数回到 0、重新按「没学会」上色。"
+                  },
+                  { "type": "flex_spacer" }
+                ]
+              }
+            ]
+          }
         ]
       },
       {
-        "type": "stem",
-        "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "type": "panel",
+        "background": "#00000000",
+        "radius": 6,
+        "border_width": 1,
+        "border_color": "divider",
+        "padding": 16,
         "children": [
-          { "type": "label", "text": "本地词典"},
+          { "type": "label", "text": "使用说明", "weight": 600 },
           {
-            "type": "hint_box",
-            "name": "hint-translate-dictionary",
-            "hint_text": "选项来自安装目录 LocalDictionary\\dictionaries.list；单个词典文件可以是 .qj 或 .db。"
-          },
-          {
-            "type": "label",
-            "text": "（没有可选的词典）",
+            "type": "text_block",
+            "text": "翻译功能开启时，输入法会从对应词典中匹配项目，并在候选窗口左下角的位置输出。\n按下 Ctrl + 反引号（`）可选中翻译 Tip 的内容。如果一个候选项对应多个翻译，则还会要求选择释义项。例如：\n候选项为「悲伤的」，对应释义为\n悲伤的，adj. sad; n. sorrow\n此时按下 Ctrl + 反引号（`）会让候选窗口暂时变为\n悲伤的\n① sad (adj.)\n② sorrow (n.)\n此时再按对应数字键方可选中候选。",
             "style": "muted",
-            "visible": "{{translate_dictionary_missing}}"
+            "auto_wrap": true
           },
-          { "type": "flex_spacer" },
-          {
-            "type": "combo_box",
-            "name": "translate-dictionary",
-            "max_visible_items": 10,
-            "items": "{{translate_dictionary_names}}",
-            "selected": 0,
-            "width": 260,
-            "visible": "{{translate_dictionary_has_items}}"
-          }
+          { "type": "label", "text": "{{translate_notice}}", "style": "muted" }
         ]
-      },
-      {
-        "type": "stem",
-        "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
-        "children": [
-          { "type": "label", "text": "学会所需上屏次数"},
-          {
-            "type": "hint_box",
-            "name": "hint-translate-need-times",
-            "hint_text": "一个词条的译文上屏这么多次之后算「学会」，Tip 的颜色跟着变；缺省 3。"
-          },
-          { "type": "flex_spacer" },
-          { "type": "label", "text": "{{translate_need_times_text}}", "style": "muted", "width": 24 },
-          {
-            "type": "numeric_slide_rail",
-            "name": "translate-need-times",
-            "width": 200,
-            "minimum": 3,
-            "maximum": 10,
-            "value": "{{translate_need_times}}"
-          }
-        ]
-      },
-      {
-        "type": "stem",
-        "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
-        "children": [
-          { "type": "text_button", "name": "translate-reset", "text": "重置学习内容" },
-          {
-            "type": "hint_box",
-            "name": "hint-translate-reset",
-            "hint_text": "把这份词典里记过的词条全部清掉：上屏次数回到 0、重新按「没学会」上色。"
-          },
-          { "type": "flex_spacer" }
-        ]
-      },
-      { "type": "spacer", "height": 6 },
-      { "type": "label", "text": "使用说明", "width": 170 },
-      {
-        "type": "text_block",
-        "text": "翻译功能开启时，输入法会从对应词典中匹配项目，并在候选窗口左下角的位置输出。\n按下 Ctrl + 反引号（`）可选中翻译 Tip 的内容。如果一个候选项对应多个翻译，则还会要求选择释义项。例如：\n候选项为「悲伤的」，对应释义为\n悲伤的，adj. sad; n. sorrow\n此时按下 Ctrl + 反引号（`）会让候选窗口暂时变为\n悲伤的\n① sad (adj.)\n② sorrow (n.)\n此时再按对应数字键方可选中候选。",
-        "style": "muted",
-        "auto_wrap": true
-      },
-      { "type": "label", "text": "{{translate_notice}}", "style": "muted" }
+      }
     ]
   }
 }
