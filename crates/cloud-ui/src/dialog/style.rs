@@ -11,7 +11,7 @@ use crate::view::Theme;
 ///
 /// 缺省值都跟随主题；只有显式设过的项才覆盖。`show` 之前改才有效：Rust 的
 /// [`show`](crate::MessageDialog::show) 吃掉实例，脚本侧 `:show()` 之后再改属性会报 Lua 错误。
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct DialogStyle {
     /// 正文 / 标题 / 按钮用的字体槽。
     pub font: FontSlot,
@@ -48,9 +48,42 @@ pub struct DialogStyle {
 
     /// 按钮悬停边框色；`None` = 主题值。
     pub button_border_hovered: Option<Color>,
+
+    /// 是否启用对话框高度动画：出现时高度 1 → 目标高度，关闭前缩回 1 再销毁。
+    pub use_window_animation: bool,
+
+    /// 对话框高度动画时长（毫秒）；缺省 220，出现与收起共用。
+    pub window_animation_time: u32,
+}
+
+impl Default for DialogStyle {
+    fn default() -> Self {
+        Self {
+            font: FontSlot::default(),
+            text_size: None,
+            title_size: None,
+            background: None,
+            title_color: None,
+            text_color: None,
+            button_background: None,
+            button_text_color: None,
+            button_border: None,
+            button_background_hovered: None,
+            button_text_color_hovered: None,
+            button_border_hovered: None,
+            use_window_animation: false,
+            window_animation_time: 220,
+        }
+    }
 }
 
 impl DialogStyle {
+    /// 窗口高度动画时长（毫秒）；`None` = 不启用。
+    pub(super) fn window_animation(&self) -> Option<u32> {
+        self.use_window_animation
+            .then_some(self.window_animation_time.max(1))
+    }
+
     /// 正文 / 按钮实际字号。
     pub(super) fn text_size(&self) -> f32 {
         self.text_size.unwrap_or(super::layout::BODY_SIZE)

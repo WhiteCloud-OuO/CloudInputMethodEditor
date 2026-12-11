@@ -208,7 +208,13 @@ impl TextListDialog {
             }
         };
 
-        let panel = match BlockingPanel::open_with(&current, document, button, on_event) {
+        let panel = match BlockingPanel::open_with(
+            &current,
+            document,
+            button,
+            on_event,
+            style.window_animation(),
+        ) {
             Ok(panel) => panel,
             Err(error) => {
                 tracing::warn!(%error, "TextListDialog: 创建窗口失败");

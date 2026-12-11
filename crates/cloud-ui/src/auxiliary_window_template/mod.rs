@@ -718,15 +718,34 @@ impl AuxiliaryWindowTemplate {
 
     /// 贴在候选窗口的内容矩形旁边显示：`layout` 决定贴右侧（竖排）还是下方（横排）。
     pub fn show(&self, candidate: RECT, layout: LayoutMode) {
-        self.show_with(candidate, layout, Placement::Beside);
+        self.show_with(candidate, layout, Placement::Beside, true);
     }
 
     /// 在宿主内容区矩形里居中显示（消息对话框等同步面板用）。
     pub fn show_centered(&self, candidate: RECT, layout: LayoutMode) {
-        self.show_with(candidate, layout, Placement::Centered);
+        self.show_with(candidate, layout, Placement::Centered, true);
     }
 
-    fn show_with(&self, candidate: RECT, layout: LayoutMode, placement: Placement) {
+    /// 跟 [`Self::show_centered`] 一样排版、贴图，但先不显示窗口；配合 [`Self::reveal`]，
+    /// 给对话框的高度动画留出「先压到 1 点再展开」的时机。
+    pub(crate) fn prepare_centered(&self, candidate: RECT, layout: LayoutMode) {
+        self.show_with(candidate, layout, Placement::Centered, false);
+    }
+
+    /// 显示已经贴好图的窗口（不重画）。
+    pub(crate) fn reveal(&self) {
+        let _ = unsafe { ShowWindow(self.hwnd, SW_SHOWNA) };
+        if self.modal.get() {
+            self.raise_above_owner();
+        }
+    }
+
+    /// 上一帧位图四周的阴影留白（物理像素）。
+    pub(crate) fn shadow_margin(&self) -> i32 {
+        self.margin.get()
+    }
+
+    fn show_with(&self, candidate: RECT, layout: LayoutMode, placement: Placement, show: bool) {
         let point = POINT {
             x: candidate.left,
             y: candidate.top,
@@ -818,10 +837,12 @@ impl AuxiliaryWindowTemplate {
         *self.regions.borrow_mut() = regions;
         self.scale.set(rendered.scale.max(0.01));
         self.margin.set(margin);
-        let _ = unsafe { ShowWindow(self.hwnd, SW_SHOWNA) };
-        if self.modal.get() {
-            // 显示动作可能把它压到刚建 / 刚抬起的宿主窗下面：模态窗口必须回到最前
-            self.raise_above_owner();
+        if show {
+            let _ = unsafe { ShowWindow(self.hwnd, SW_SHOWNA) };
+            if self.modal.get() {
+                // 显示动作可能把它压到刚建 / 刚抬起的宿主窗下面：模态窗口必须回到最前
+                self.raise_above_owner();
+            }
         }
         self.painted.set(Some(signature));
         // 从「没显示」到「显示」记一条：排查「按了键没看见」时看它就知道摆到哪去了。

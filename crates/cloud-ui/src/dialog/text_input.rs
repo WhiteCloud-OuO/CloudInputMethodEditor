@@ -137,6 +137,7 @@ impl TextInputDialog {
                 }
                 _ => {}
             },
+            style.window_animation(),
         ) {
             Ok(panel) => panel,
             Err(error) => {

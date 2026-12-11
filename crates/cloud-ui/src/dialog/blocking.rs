@@ -10,14 +10,20 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, AtomicIsize, Ordering};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     EnableWindow, GetFocus, IsWindowEnabled, SetFocus,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, GetWindowRect, IsWindow, IsWindowVisible, KillTimer, MSG,
-    PostMessageW, PostQuitMessage, SetTimer, TranslateMessage, WM_APP, WM_TIMER,
+    PostMessageW, PostQuitMessage, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetTimer,
+    SetWindowPos, TranslateMessage, WM_APP, WM_CHAR, WM_IME_CHAR, WM_IME_COMPOSITION,
+    WM_IME_ENDCOMPOSITION, WM_IME_NOTIFY, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
 };
 
 use cloud_ui_render::Document;
@@ -34,8 +40,22 @@ const WAKE: u32 = WM_APP + 0x62;
 /// 对话框按钮悬停过渡的定时器。
 const ANIM_TIMER: usize = 0x51;
 
+/// 对话框高度动画（出现 / 收起）的定时器。
+const HEIGHT_TIMER: usize = 0x52;
+
 /// 过渡帧间隔（毫秒）。
 const ANIM_FRAME_MS: u32 = 16;
+
+/// 对话框高度动画：窗口外框高度在 `from` / `to`（物理像素，含阴影留白）之间插值。
+struct HeightAnimation {
+    started: Instant,
+    from: f32,
+    to: f32,
+    /// 窗口宽度（不变）。
+    width: i32,
+    /// 动画结束是否关窗（关闭前的收起）。
+    closing: bool,
+}
 
 /// 对话框内容的非按钮事件处理器（行点击 / 滚轮 / 悬停）。
 type RegionEvents = Box<dyn FnMut(&PanelEvent, &DialogHandle)>;
@@ -126,6 +146,12 @@ pub(super) struct BlockingPanel {
     filter: RefCell<Option<MessageFilter>>,
     /// 悬停过渡动画：定时器每帧回调一次。
     animator: RefCell<Option<Animator>>,
+    /// 窗口高度动画时长；`None` = 不启用。
+    height_duration: Option<Duration>,
+    /// 正在跑的高度动画。
+    height_animation: RefCell<Option<HeightAnimation>>,
+    /// 窗口位图四周的阴影留白（物理像素）。
+    height_margin: i32,
 }
 
 impl BlockingPanel {
@@ -133,13 +159,21 @@ impl BlockingPanel {
     ///
     /// `button` 返回 `Some` 时关闭对话框、把该值作为结果；返回 `None` 的点击与滚轮
     /// 排进队列，在 [`pump_value`](Self::pump_value) 里交给 `on_event`，可以更新文档后继续等。
+    /// `animation` = 窗口高度动画时长（毫秒）；`None` 不启用。
     pub(super) fn open_with(
         current: &CurrentWindow,
         document: Document,
         button: fn(&str) -> Option<i32>,
         on_event: impl FnMut(&PanelEvent, &DialogHandle) + 'static,
+        animation: Option<u32>,
     ) -> windows::core::Result<Self> {
-        Self::open_inner(current, document, button, Some(Box::new(on_event)))
+        Self::open_inner(
+            current,
+            document,
+            button,
+            Some(Box::new(on_event)),
+            animation,
+        )
     }
 
     fn open_inner<F>(
@@ -147,6 +181,7 @@ impl BlockingPanel {
         document: Document,
         button: F,
         on_event: Option<RegionEvents>,
+        animation: Option<u32>,
     ) -> windows::core::Result<Self>
     where
         F: Fn(&str) -> Option<i32> + Send + 'static,
@@ -220,7 +255,46 @@ impl BlockingPanel {
                 let _ = EnableWindow(current.hwnd, false);
             }
         }
-        template.show_centered(owner, cloud_ui_types::LayoutMode::Vertical);
+        let height_duration =
+            animation.map(|millis| Duration::from_millis(u64::from(millis.max(1))));
+        let height_margin = template.shadow_margin();
+        let height_animation = if height_duration.is_some() {
+            // 先排版 / 贴好整帧但不显示，压到 1 点客户区再显示，然后由定时器展开。
+            template.prepare_centered(owner, cloud_ui_types::LayoutMode::Vertical);
+            let hwnd = template.hwnd();
+            let mut rect = RECT::default();
+            unsafe {
+                let _ = GetWindowRect(hwnd, &mut rect);
+            }
+            let width = (rect.right - rect.left).max(1);
+            let target = (rect.bottom - rect.top).max(1);
+            let start = height_margin * 2 + 1;
+            unsafe {
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    0,
+                    0,
+                    width,
+                    start,
+                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            template.reveal();
+            unsafe {
+                let _ = SetTimer(Some(hwnd), HEIGHT_TIMER, ANIM_FRAME_MS, None);
+            }
+            Some(HeightAnimation {
+                started: Instant::now(),
+                from: start as f32,
+                to: target as f32,
+                width,
+                closing: false,
+            })
+        } else {
+            template.show_centered(owner, cloud_ui_types::LayoutMode::Vertical);
+            None
+        };
         // 键盘焦点要落在对话框上：自绘编辑框在嵌套循环里直接读键鼠 / IME 消息。
         unsafe {
             let _ = SetFocus(Some(template.hwnd()));
@@ -235,6 +309,9 @@ impl BlockingPanel {
             on_event: RefCell::new(on_event),
             filter: RefCell::new(None),
             animator: RefCell::new(None),
+            height_duration,
+            height_animation: RefCell::new(height_animation),
+            height_margin,
         })
     }
 
@@ -271,7 +348,7 @@ impl BlockingPanel {
         let mut message = MSG::default();
         loop {
             let value = self.result.load(Ordering::SeqCst);
-            if value != i32::MIN {
+            if value != i32::MIN && !self.begin_close_animation() {
                 return value;
             }
             if self.drain_pending() {
@@ -286,6 +363,10 @@ impl BlockingPanel {
                 return -1;
             }
             if message.message == WM_TIMER && message.wParam.0 == ANIM_TIMER {
+                // 高度动画期间不跑悬停过渡：重画文档会把整帧重新贴回窗口、把高度顶回去。
+                if self.height_animation.borrow().is_some() {
+                    continue;
+                }
                 let mut animator = self.animator.borrow_mut();
                 if let Some(run) = animator.as_mut() {
                     let keep = run(&DialogHandle {
@@ -299,6 +380,14 @@ impl BlockingPanel {
                         }
                     }
                 }
+                continue;
+            }
+            if message.message == WM_TIMER && message.wParam.0 == HEIGHT_TIMER {
+                self.advance_height_animation();
+                continue;
+            }
+            // 高度动画期间屏蔽输入：鼠标 / 键盘 / IME / 光标都不派给模板和自绘控件。
+            if self.height_animation.borrow().is_some() && is_anim_input(message.message) {
                 continue;
             }
             // 对话框内的自绘编辑框先处理键鼠 / IME / 光标计时。
@@ -359,6 +448,122 @@ impl BlockingPanel {
         } else {
             0
         }
+    }
+
+    /// 开始收起动画；返回 `true` 表示窗口先别销毁，等动画跑完。
+    fn begin_close_animation(&self) -> bool {
+        if self.height_duration.is_none() {
+            return false;
+        }
+        if let Some(animation) = &*self.height_animation.borrow()
+            && animation.closing
+        {
+            return true;
+        }
+        let hwnd = self.template.hwnd();
+        let mut rect = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(hwnd, &mut rect);
+        }
+        let current = (rect.bottom - rect.top).max(1) as f32;
+        let target = self.height_margin as f32 * 2.0 + 1.0;
+        if current <= target + 0.5 {
+            return false;
+        }
+        *self.height_animation.borrow_mut() = Some(HeightAnimation {
+            started: Instant::now(),
+            from: current,
+            to: target,
+            width: (rect.right - rect.left).max(1),
+            closing: true,
+        });
+        unsafe {
+            let _ = SetTimer(Some(hwnd), HEIGHT_TIMER, ANIM_FRAME_MS, None);
+        }
+        true
+    }
+
+    /// 推进高度动画一帧：只改窗口高度，贴图还是打开时那张整帧，按窗口裁。
+    fn advance_height_animation(&self) {
+        let Some(duration) = self.height_duration else {
+            return;
+        };
+        let hwnd = self.template.hwnd();
+        let mut slot = self.height_animation.borrow_mut();
+        let Some(animation) = slot.as_mut() else {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), HEIGHT_TIMER);
+            }
+            return;
+        };
+        let total = duration.as_secs_f32().max(f32::EPSILON);
+        let t = (animation.started.elapsed().as_secs_f32() / total).clamp(0.0, 1.0);
+        let eased = if animation.closing {
+            ease_in_out_cubic(t)
+        } else {
+            ease_out_cubic(t)
+        };
+        let height = animation.from + (animation.to - animation.from) * eased;
+        set_window_height(hwnd, animation.width, height.round() as i32);
+        if t >= 1.0 {
+            *slot = None;
+            unsafe {
+                let _ = KillTimer(Some(hwnd), HEIGHT_TIMER);
+            }
+        }
+    }
+}
+
+/// 只改窗口高度（宽度与位置不动）。
+fn set_window_height(hwnd: HWND, width: i32, height: i32) {
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            width.max(1),
+            height.max(1),
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
+/// 高度动画期间要吞掉的输入消息。
+fn is_anim_input(message: u32) -> bool {
+    matches!(
+        message,
+        WM_MOUSEMOVE
+            | WM_MOUSELEAVE
+            | WM_LBUTTONDOWN
+            | WM_LBUTTONUP
+            | WM_LBUTTONDBLCLK
+            | WM_RBUTTONDOWN
+            | WM_RBUTTONUP
+            | WM_MOUSEWHEEL
+            | WM_SETCURSOR
+            | WM_KEYDOWN
+            | WM_KEYUP
+            | WM_CHAR
+            | WM_IME_CHAR
+            | WM_IME_STARTCOMPOSITION
+            | WM_IME_COMPOSITION
+            | WM_IME_ENDCOMPOSITION
+            | WM_IME_NOTIFY
+            | WM_NCLBUTTONDOWN
+            | WM_NCLBUTTONDBLCLK
+    )
+}
+
+fn ease_out_cubic(t: f32) -> f32 {
+    1.0 - (1.0 - t).powi(3)
+}
+
+fn ease_in_out_cubic(t: f32) -> f32 {
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
     }
 }
 
