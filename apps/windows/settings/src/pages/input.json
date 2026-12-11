@@ -719,6 +719,175 @@
       },
       {
         "type": "panel",
+        "background": "#00000000",
+        "radius": 6,
+        "border_width": 1,
+        "border_color": "divider",
+        "padding": 16,
+        "children": [
+          { "type": "label", "text": "标点符号", "weight": 600 },
+          {
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "padding": 5,
+            "children": [
+              {
+                "type": "stem",
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "全角 / 半角标点符号", "width": 200 },
+                  { "type": "flex_spacer" },
+                  {
+                    "type": "radio_button_with_label",
+                    "name": "input-full-half-0",
+                    "group": "input-full-half",
+                    "index": 0,
+                    "value": "{{input_full_half_options.0}}",
+                    "text": "跟随中文 / 英文模式"
+                  },
+                  {
+                    "type": "radio_button_with_label",
+                    "name": "input-full-half-1",
+                    "group": "input-full-half",
+                    "index": 1,
+                    "value": "{{input_full_half_options.1}}",
+                    "text": "强制全角"
+                  },
+                  {
+                    "type": "radio_button_with_label",
+                    "name": "input-full-half-2",
+                    "group": "input-full-half",
+                    "index": 2,
+                    "value": "{{input_full_half_options.2}}",
+                    "text": "强制半角"
+                  }
+                ],
+                "grow": 1
+              }
+            ]
+          },
+          {
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "padding": 5,
+            "children": [
+              {
+                "type": "stem",
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "智能符号（空格）" },
+                  {
+                    "type": "hint_box",
+                    "name": "hint-smart-symbols",
+                    "hint_text": "中文模式下没在组句时，空格按光标前的内容换成标点：单个空格出逗号；1 秒内连按两个空格出对应的标点。缺省关闭。"
+                  },
+                  { "type": "flex_spacer" },
+                  { "type": "switch", "name": "input-smart-symbols", "value": "{{input_smart_symbols}}" },
+                  { "type": "text_button", "name": "smart-symbols-open", "text": "修改配置" }
+                ],
+                "grow": 1
+              }
+            ]
+          },
+          {
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "padding": 8,
+            "children": [
+              {
+                "type": "stem",
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "中文模式下符号映射" },
+                  { "type": "hint_box", "name": "hint-mapping", "hint_text": "选中项会进行映射：按按键出现的是对应映射的符号。英文模式不受影响。" },
+                  { "type": "flex_spacer" }
+                ]
+              },
+              {
+                "type": "stem",
+                "layout": { "type": "grid", "min_item_width": 160, "gap": 6 },
+                "children": [
+                  { "type": "check_box_with_label", "name": "input-mapping-0", "text": "/ → 、", "value": "{{input_mapping.0}}" },
+                  { "type": "check_box_with_label", "name": "input-mapping-1", "text": "小键盘 / → 、", "value": "{{input_mapping.1}}" },
+                  { "type": "check_box_with_label", "name": "input-mapping-2", "text": "小键盘 * → ×", "value": "{{input_mapping.2}}" },
+                  { "type": "check_box_with_label", "name": "input-mapping-3", "text": "~ → ～", "value": "{{input_mapping.3}}" },
+                  { "type": "check_box_with_label", "name": "input-mapping-4", "text": "· → `", "value": "{{input_mapping.4}}" }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "padding": 8,
+            "children": [
+              {
+                "type": "stem",
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "符号成对补全" },
+                  { "type": "hint_box", "name": "hint-pairwise", "hint_text": "选中项左边符号输入时会补上右半边，光标停在中间；再敲一次右半边就跳过去。" },
+                  { "type": "flex_spacer" }
+                ]
+              },
+              {
+                "type": "stem",
+                "layout": { "type": "grid", "min_item_width": 78, "gap": 6 },
+                "children": [
+                  { "type": "check_box_with_label", "name": "input-pairwise-0", "text": "()", "value": "{{input_pairwise.0}}" },
+                  { "type": "check_box_with_label", "name": "input-pairwise-1", "text": "[]", "value": "{{input_pairwise.1}}" },
+                  { "type": "check_box_with_label", "name": "input-pairwise-2", "text": "{}", "value": "{{input_pairwise.2}}" },
+                  { "type": "check_box_with_label", "name": "input-pairwise-3", "text": "\"\"", "value": "{{input_pairwise.3}}" },
+                  { "type": "check_box_with_label", "name": "input-pairwise-4", "text": "‘’", "value": "{{input_pairwise.4}}" },
+                  { "type": "check_box_with_label", "name": "input-pairwise-5", "text": "“”", "value": "{{input_pairwise.5}}" },
+                  { "type": "check_box_with_label", "name": "input-pairwise-6", "text": "「」", "value": "{{input_pairwise.6}}" },
+                  { "type": "check_box_with_label", "name": "input-pairwise-7", "text": "『』", "value": "{{input_pairwise.7}}" },
+                  { "type": "check_box_with_label", "name": "input-pairwise-8", "text": "《》", "value": "{{input_pairwise.8}}" },
+                  { "type": "check_box_with_label", "name": "input-pairwise-9", "text": "【】", "value": "{{input_pairwise.9}}" }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "padding": 5,
+            "children": [
+              {
+                "type": "stem",
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "数字后标点符号使用半角" },
+                  { "type": "hint_box", "name": "hint-half-wide", "hint_text": "开启后，数字后面的标点一律为半角，例如「23:06」「2.36」和「25+9」。" },
+                  { "type": "flex_spacer" },
+                  { "type": "switch", "name": "input-half-wide", "value": "{{input_half_wide_after_digit}}" }
+                ],
+                "grow": 1
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "panel",
         "border_width": 1,
         "border_color": "#00000000",
         "background": "#00000000",
@@ -736,164 +905,6 @@
               { "type": "label", "text": "简体" },
               { "type": "radio_button", "name": "input-simp-1", "group": "input-simp", "index": 1, "value": "{{input_simp_trad.1}}" },
               { "type": "label", "text": "繁體" }
-            ],
-            "grow": 1
-          }
-        ]
-      },
-      {
-        "type": "panel",
-        "border_width": 1,
-        "border_color": "#00000000",
-        "background": "#00000000",
-        "height": 44,
-        "padding": 5,
-        "children": [
-          {
-            "type": "stem",
-            "width": "100%",
-            "layout": { "direction": "row", "gap": 8, "align": "center" },
-            "children": [
-              { "type": "label", "text": "全角 / 半角标点符号", "width": 200 },
-              { "type": "flex_spacer" },
-              {
-                "type": "radio_button_with_label",
-                "name": "input-full-half-0",
-                "group": "input-full-half",
-                "index": 0,
-                "value": "{{input_full_half_options.0}}",
-                "text": "跟随中文 / 英文模式"
-              },
-              {
-                "type": "radio_button_with_label",
-                "name": "input-full-half-1",
-                "group": "input-full-half",
-                "index": 1,
-                "value": "{{input_full_half_options.1}}",
-                "text": "强制全角"
-              },
-              {
-                "type": "radio_button_with_label",
-                "name": "input-full-half-2",
-                "group": "input-full-half",
-                "index": 2,
-                "value": "{{input_full_half_options.2}}",
-                "text": "强制半角"
-              }
-            ],
-            "grow": 1
-          }
-        ]
-      },
-      {
-        "type": "panel",
-        "border_width": 1,
-        "border_color": "#00000000",
-        "background": "#00000000",
-        "height": 44,
-        "padding": 5,
-        "children": [
-          {
-            "type": "stem",
-            "width": "100%",
-            "layout": { "direction": "row", "gap": 8, "align": "center" },
-            "children": [
-              { "type": "label", "text": "智能符号（空格）" },
-              {
-                "type": "hint_box",
-                "name": "hint-smart-symbols",
-                "hint_text": "中文模式下没在组句时，空格按光标前的内容换成标点：单个空格出逗号；1 秒内连按两个空格出对应的标点。缺省关闭。"
-              },
-              { "type": "flex_spacer" },
-              { "type": "switch", "name": "input-smart-symbols", "value": "{{input_smart_symbols}}" },
-              { "type": "text_button", "name": "smart-symbols-open", "text": "修改配置" }
-            ],
-            "grow": 1
-          }
-        ]
-      },
-      {
-        "type": "panel",
-        "border_width": 1,
-        "border_color": "#00000000",
-        "background": "#00000000",
-        "padding": 8,
-        "children": [
-          {
-            "type": "stem",
-            "width": "100%",
-            "layout": { "direction": "row", "gap": 8, "align": "center" },
-            "children": [
-              { "type": "label", "text": "中文模式下符号映射" },
-              { "type": "hint_box", "name": "hint-mapping", "hint_text": "选中项会进行映射：按按键出现的是对应映射的符号。英文模式不受影响。" },
-              { "type": "flex_spacer" }
-            ]
-          },
-          {
-            "type": "stem",
-            "layout": { "type": "grid", "min_item_width": 160, "gap": 6 },
-            "children": [
-              { "type": "check_box_with_label", "name": "input-mapping-0", "text": "/ → 、", "value": "{{input_mapping.0}}" },
-              { "type": "check_box_with_label", "name": "input-mapping-1", "text": "小键盘 / → 、", "value": "{{input_mapping.1}}" },
-              { "type": "check_box_with_label", "name": "input-mapping-2", "text": "小键盘 * → ×", "value": "{{input_mapping.2}}" },
-              { "type": "check_box_with_label", "name": "input-mapping-3", "text": "~ → ～", "value": "{{input_mapping.3}}" },
-              { "type": "check_box_with_label", "name": "input-mapping-4", "text": "· → `", "value": "{{input_mapping.4}}" }
-            ]
-          }
-        ]
-      },
-      {
-        "type": "panel",
-        "border_width": 1,
-        "border_color": "#00000000",
-        "background": "#00000000",
-        "padding": 8,
-        "children": [
-          {
-            "type": "stem",
-            "width": "100%",
-            "layout": { "direction": "row", "gap": 8, "align": "center" },
-            "children": [
-              { "type": "label", "text": "符号成对补全" },
-              { "type": "hint_box", "name": "hint-pairwise", "hint_text": "选中项左边符号输入时会补上右半边，光标停在中间；再敲一次右半边就跳过去。" },
-              { "type": "flex_spacer" }
-            ]
-          },
-          {
-            "type": "stem",
-            "layout": { "type": "grid", "min_item_width": 78, "gap": 6 },
-            "children": [
-              { "type": "check_box_with_label", "name": "input-pairwise-0", "text": "()", "value": "{{input_pairwise.0}}" },
-              { "type": "check_box_with_label", "name": "input-pairwise-1", "text": "[]", "value": "{{input_pairwise.1}}" },
-              { "type": "check_box_with_label", "name": "input-pairwise-2", "text": "{}", "value": "{{input_pairwise.2}}" },
-              { "type": "check_box_with_label", "name": "input-pairwise-3", "text": "\"\"", "value": "{{input_pairwise.3}}" },
-              { "type": "check_box_with_label", "name": "input-pairwise-4", "text": "‘’", "value": "{{input_pairwise.4}}" },
-              { "type": "check_box_with_label", "name": "input-pairwise-5", "text": "“”", "value": "{{input_pairwise.5}}" },
-              { "type": "check_box_with_label", "name": "input-pairwise-6", "text": "「」", "value": "{{input_pairwise.6}}" },
-              { "type": "check_box_with_label", "name": "input-pairwise-7", "text": "『』", "value": "{{input_pairwise.7}}" },
-              { "type": "check_box_with_label", "name": "input-pairwise-8", "text": "《》", "value": "{{input_pairwise.8}}" },
-              { "type": "check_box_with_label", "name": "input-pairwise-9", "text": "【】", "value": "{{input_pairwise.9}}" }
-            ]
-          }
-        ]
-      },
-      {
-        "type": "panel",
-        "border_width": 1,
-        "border_color": "#00000000",
-        "background": "#00000000",
-        "height": 44,
-        "padding": 5,
-        "children": [
-          {
-            "type": "stem",
-            "width": "100%",
-            "layout": { "direction": "row", "gap": 8, "align": "center" },
-            "children": [
-              { "type": "label", "text": "数字后标点符号使用半角" },
-              { "type": "hint_box", "name": "hint-half-wide", "hint_text": "开启后，数字后面的标点一律为半角，例如「23:06」「2.36」和「25+9」。" },
-              { "type": "flex_spacer" },
-              { "type": "switch", "name": "input-half-wide", "value": "{{input_half_wide_after_digit}}" }
             ],
             "grow": 1
           }
