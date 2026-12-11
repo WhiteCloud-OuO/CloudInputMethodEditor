@@ -31,7 +31,9 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use cloud_ui_render::{Document, FontSlot, HitShape, Region, ScrollAxis, ScrollTarget, Shadow};
+use cloud_ui_render::{
+    Document, Element, FontSlot, HitShape, Region, ScrollAxis, ScrollTarget, Shadow,
+};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, ClientToScreen, EndPaint, InvalidateRect, PAINTSTRUCT, ScreenToClient, UpdateWindow,
@@ -1834,7 +1836,15 @@ impl AppWindow {
             .collect::<Vec<_>>();
         let current = crate::current::enter(hwnd, self.painter.clone(), self.top_most, followers);
         self.app.update(&mut ctx);
-        let document = self.app.view(&ctx);
+        let mut document = self.app.view(&ctx);
+        // 展开动画期间只留窗口背景，控件等动画结束一次性出现。
+        if self
+            .height_animation
+            .is_some_and(|animation| !animation.close_when_done)
+        {
+            keep_window_background(&mut document);
+            document.regions.clear();
+        }
         // 这一帧的滚动条几何交给窗口壳，鼠标拖拽 / 滚轮直接用。
         self.scroll_targets = document
             .scroll_targets
@@ -2328,6 +2338,10 @@ unsafe extern "system" fn wndproc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // 窗口高度动画期间所有控件暂时屏蔽：鼠标 / 键盘 / IME / 光标都不响应。
+    if blocks_input(hwnd, message) {
+        return LRESULT(0);
+    }
     match message {
         WM_PAINT => {
             let mut paint = PAINTSTRUCT::default();
@@ -3569,6 +3583,65 @@ fn request_close(hwnd: HWND) {
     unsafe {
         let _ = DestroyWindow(hwnd);
     }
+}
+
+/// 只保留文档最前面的整窗背景矩形（`View::background` / `background_rounded` 先画它）。
+///
+/// 展开动画期间用它把控件藏起来：窗口先只显示背景，动画结束后再一次性画完整内容。
+fn keep_window_background(document: &mut Document) {
+    let width = document.width;
+    let height = document.height;
+    let is_background = |element: &Element| {
+        matches!(
+            element,
+            Element::Rect {
+                x,
+                y,
+                width: w,
+                height: h,
+                ..
+            } if *x <= 0.01
+                && *y <= 0.01
+                && (*w - width).abs() < 0.5
+                && (*h - height).abs() < 0.5
+        )
+    };
+    if document.elements.first().is_some_and(is_background) {
+        document.elements.truncate(1);
+    } else {
+        document.elements.clear();
+    }
+}
+
+/// 窗口高度动画期间要吞掉的输入消息。
+fn blocks_input(hwnd: HWND, message: u32) -> bool {
+    let animating = with_window_value(hwnd, |window| {
+        window.use_window_animation && window.height_animation.is_some()
+    })
+    .unwrap_or(false);
+    animating
+        && matches!(
+            message,
+            WM_MOUSEMOVE
+                | WM_MOUSELEAVE
+                | WM_LBUTTONDOWN
+                | WM_LBUTTONUP
+                | WM_LBUTTONDBLCLK
+                | WM_RBUTTONDOWN
+                | WM_RBUTTONUP
+                | WM_MOUSEWHEEL
+                | WM_SETCURSOR
+                | WM_KEYDOWN
+                | WM_KEYUP
+                | WM_CHAR
+                | WM_IME_CHAR
+                | WM_IME_STARTCOMPOSITION
+                | WM_IME_COMPOSITION
+                | WM_IME_ENDCOMPOSITION
+                | WM_IME_NOTIFY
+                | WM_NCLBUTTONDOWN
+                | WM_NCLBUTTONDBLCLK
+        )
 }
 
 fn apply_window_command(hwnd: HWND, command: WindowCommand) {
