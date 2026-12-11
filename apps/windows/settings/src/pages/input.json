@@ -24,12 +24,28 @@
               },
               { "type": "flex_spacer" },
               {
-                "type": "combo_box",
-                "name": "input-scheme",
-                "max_visible_items": 8,
-                "items": ["全键拼音", "双键拼音", "形码输入"],
-                "selected": 0,
-                "width": 260
+                "type": "radio_button_with_label",
+                "name": "input-scheme-0",
+                "group": "input-scheme",
+                "index": 0,
+                "value": "{{input_scheme_options.0}}",
+                "text": "全键拼音"
+              },
+              {
+                "type": "radio_button_with_label",
+                "name": "input-scheme-1",
+                "group": "input-scheme",
+                "index": 1,
+                "value": "{{input_scheme_options.1}}",
+                "text": "双键拼音"
+              },
+              {
+                "type": "radio_button_with_label",
+                "name": "input-scheme-2",
+                "group": "input-scheme",
+                "index": 2,
+                "value": "{{input_scheme_options.2}}",
+                "text": "形码输入"
               }
             ],
             "grow": 1
@@ -388,12 +404,28 @@
                   },
                   { "type": "flex_spacer" },
                   {
-                    "type": "combo_box",
-                    "name": "dual-key-map",
-                    "max_visible_items": 8,
-                    "items": ["关闭", "按下组合键时", "始终跟随候选窗口"],
-                    "selected": 0,
-                    "width": 200
+                    "type": "radio_button_with_label",
+                    "name": "dual-key-map-0",
+                    "group": "dual-key-map",
+                    "index": 0,
+                    "value": "{{dual_key_map_options.0}}",
+                    "text": "关闭"
+                  },
+                  {
+                    "type": "radio_button_with_label",
+                    "name": "dual-key-map-1",
+                    "group": "dual-key-map",
+                    "index": 1,
+                    "value": "{{dual_key_map_options.1}}",
+                    "text": "按下组合键时"
+                  },
+                  {
+                    "type": "radio_button_with_label",
+                    "name": "dual-key-map-2",
+                    "group": "dual-key-map",
+                    "index": 2,
+                    "value": "{{dual_key_map_options.2}}",
+                    "text": "始终跟随候选窗口"
                   }
                 ],
                 "grow": 1
@@ -597,12 +629,28 @@
                   },
                   { "type": "flex_spacer" },
                   {
-                    "type": "combo_box",
-                    "name": "shape-key-map",
-                    "max_visible_items": 8,
-                    "items": ["关闭", "按下组合键时", "始终跟随候选窗口"],
-                    "selected": 0,
-                    "width": 200
+                    "type": "radio_button_with_label",
+                    "name": "shape-key-map-0",
+                    "group": "shape-key-map",
+                    "index": 0,
+                    "value": "{{shape_key_map_options.0}}",
+                    "text": "关闭"
+                  },
+                  {
+                    "type": "radio_button_with_label",
+                    "name": "shape-key-map-1",
+                    "group": "shape-key-map",
+                    "index": 1,
+                    "value": "{{shape_key_map_options.1}}",
+                    "text": "按下组合键时"
+                  },
+                  {
+                    "type": "radio_button_with_label",
+                    "name": "shape-key-map-2",
+                    "group": "shape-key-map",
+                    "index": 2,
+                    "value": "{{shape_key_map_options.2}}",
+                    "text": "始终跟随候选窗口"
                   }
                 ],
                 "grow": 1
@@ -709,12 +757,28 @@
               { "type": "label", "text": "全角 / 半角标点符号", "width": 200 },
               { "type": "flex_spacer" },
               {
-                "type": "combo_box",
-                "name": "full-half",
-                "max_visible_items": 8,
-                "items": ["跟随中文 / 英文模式", "强制全角", "强制半角"],
-                "selected": 0,
-                "width": 220
+                "type": "radio_button_with_label",
+                "name": "input-full-half-0",
+                "group": "input-full-half",
+                "index": 0,
+                "value": "{{input_full_half_options.0}}",
+                "text": "跟随中文 / 英文模式"
+              },
+              {
+                "type": "radio_button_with_label",
+                "name": "input-full-half-1",
+                "group": "input-full-half",
+                "index": 1,
+                "value": "{{input_full_half_options.1}}",
+                "text": "强制全角"
+              },
+              {
+                "type": "radio_button_with_label",
+                "name": "input-full-half-2",
+                "group": "input-full-half",
+                "index": 2,
+                "value": "{{input_full_half_options.2}}",
+                "text": "强制半角"
               }
             ],
             "grow": 1

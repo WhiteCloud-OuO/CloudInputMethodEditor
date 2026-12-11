@@ -272,6 +272,11 @@ impl SettingsApp {
             "input_scheme_full": self.input.input_scheme == 0,
             "input_scheme_dual": self.input.input_scheme == 1,
             "input_scheme_shape": self.input.input_scheme == 2,
+            "input_scheme_options": [
+                self.input.input_scheme == 0,
+                self.input.input_scheme == 1,
+                self.input.input_scheme == 2,
+            ],
             "input_use_jian_pin": self.input.use_jian_pin,
             "input_show_raw_input": self.input.show_raw_input,
             "input_fuzzy": self.input.fuzzy,
@@ -282,6 +287,11 @@ impl SettingsApp {
                 self.input.english_correction == 2,
             ],
             "input_simp_trad": [self.input.simp_trad == 0, self.input.simp_trad == 1],
+            "input_full_half_options": [
+                self.input.full_half == 0,
+                self.input.full_half == 1,
+                self.input.full_half == 2,
+            ],
             "input_smart_symbols": self.input.smart_symbols,
             "input_mapping": self.input.mapping,
             "input_pairwise": self.input.pairwise,
@@ -303,6 +313,11 @@ impl SettingsApp {
             "dual_mixture": self.input.dual.mixture,
             "dual_using_auxiliary": self.input.dual.using_auxiliary,
             "dual_candidate_auxiliary": self.input.dual.candidate_auxiliary,
+            "dual_key_map_options": [
+                self.input.dual.key_map_reference == 0,
+                self.input.dual.key_map_reference == 1,
+                self.input.dual.key_map_reference == 2,
+            ],
             "aux_names": self.input.dual.auxiliary_files,
             "aux_missing": self.input.dual.auxiliary_files.is_empty(),
             "aux_has_items": !self.input.dual.auxiliary_files.is_empty(),
@@ -318,6 +333,11 @@ impl SettingsApp {
             "shape_mixture": self.input.shape.options.mixture_input,
             "shape_unique": self.input.shape.options.unique_commit,
             "shape_fifth": self.input.shape.options.fifth_key_commit,
+            "shape_key_map_options": [
+                self.input.shape.key_map_reference == 0,
+                self.input.shape.key_map_reference == 1,
+                self.input.shape.key_map_reference == 2,
+            ],
             "theme_names": self.theme.names,
             "theme_colors": self.theme.colors,
             "theme_status": self.theme.status,
@@ -388,6 +408,14 @@ impl SettingsApp {
                     self.input.set_simp_trad(index);
                 } else if name.starts_with("input-status-tip-") {
                     self.input.set_status_tip(index);
+                } else if name.starts_with("input-scheme-") {
+                    self.input.set_input_scheme(index);
+                } else if name.starts_with("input-full-half-") {
+                    self.input.set_full_half(index);
+                } else if name.starts_with("dual-key-map-") {
+                    self.input.set_dual_key_map_reference(index);
+                } else if name.starts_with("shape-key-map-") {
+                    self.input.set_shape_key_map_reference(index);
                 }
             }
             LayoutEvent::ComboChanged { name, index } if name == "translate-dictionary" => {
@@ -585,16 +613,12 @@ impl SettingsApp {
 
     fn set_input_combo(&mut self, name: &str, index: usize) {
         match name {
-            "input-scheme" => self.input.set_input_scheme(index),
-            "full-half" => self.input.set_full_half(index),
             "dual-scheme" => self.input.select_dual(index),
             "aux-file" => self.input.select_auxiliary(index),
             "aux-mode" => self.input.select_auxiliary_mode(index),
-            "dual-key-map" => self.input.set_dual_key_map_reference(index),
             "dual-key-map-mod" => self.input.set_dual_key_map_modifiers(index),
             "dual-key-map-key" => self.input.set_dual_key_map_key(index),
             "shape-scheme" => self.input.select_shape(index),
-            "shape-key-map" => self.input.set_shape_key_map_reference(index),
             "shape-key-map-mod" => self.input.set_shape_key_map_modifiers(index),
             "shape-key-map-key" => self.input.set_shape_key_map_key(index),
             _ => {}

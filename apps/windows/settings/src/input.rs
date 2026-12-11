@@ -297,16 +297,12 @@ impl InputPage {
     /// 输入页所有下拉的初始值；页面第一次建出来后逐个同步。
     pub(crate) fn combo_seeds(&self) -> Vec<(&'static str, Option<usize>)> {
         vec![
-            ("input-scheme", Some(self.input_scheme)),
-            ("full-half", Some(self.full_half)),
             ("dual-scheme", self.dual.selected),
             ("aux-file", self.dual.auxiliary_selected),
             ("aux-mode", Some(self.dual.auxiliary_mode)),
-            ("dual-key-map", Some(self.dual.key_map_reference)),
             ("dual-key-map-mod", Some(self.dual.key_map_modifiers)),
             ("dual-key-map-key", Some(self.dual.key_map_key)),
             ("shape-scheme", self.shape.selected),
-            ("shape-key-map", Some(self.shape.key_map_reference)),
             ("shape-key-map-mod", Some(self.shape.key_map_modifiers)),
             ("shape-key-map-key", Some(self.shape.key_map_key)),
         ]
