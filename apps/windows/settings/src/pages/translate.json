@@ -22,6 +22,7 @@
             "children": [
               {
                 "type": "stem",
+                "height": "100%",
                 "grow": 1,
                 "width": "100%",
                 "layout": { "direction": "row", "gap": 8, "align": "center" },
@@ -48,6 +49,7 @@
             "children": [
               {
                 "type": "stem",
+                "height": "100%",
                 "grow": 1,
                 "width": "100%",
                 "layout": { "direction": "row", "gap": 8, "align": "center" },
@@ -88,6 +90,7 @@
             "children": [
               {
                 "type": "stem",
+                "height": "100%",
                 "grow": 1,
                 "width": "100%",
                 "layout": { "direction": "row", "gap": 8, "align": "center" },
@@ -122,6 +125,7 @@
             "children": [
               {
                 "type": "stem",
+                "height": "100%",
                 "grow": 1,
                 "width": "100%",
                 "layout": { "direction": "row", "gap": 8, "align": "center" },
