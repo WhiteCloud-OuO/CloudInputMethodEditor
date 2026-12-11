@@ -138,27 +138,53 @@ fn special_router() -> Router {
     router
 }
 
+/// 发一个按键事件；空格额外补一次松开（智能符号现在松开时才出）。
+fn send_key(router: &mut Router, event: KeyEvent) -> (KeyOutcome, Option<String>, i16, u16, Frame) {
+    let read = |message: ServerMessage| match message {
+        ServerMessage::KeyResult {
+            outcome,
+            commit,
+            caret_shift,
+            delete_before,
+            frame,
+            ..
+        } => (outcome, commit, caret_shift, delete_before, frame),
+        _ => panic!("key result"),
+    };
+    let down = read(
+        router
+            .handle(ClientMessage::Key {
+                session: SessionId(1),
+                event,
+            })
+            .unwrap(),
+    );
+    if event.virtual_key == 0x20 && event.pressed {
+        let up = read(
+            router
+                .handle(ClientMessage::Key {
+                    session: SessionId(1),
+                    event: KeyEvent::key_up(event.virtual_key, event.character, event.modifiers),
+                })
+                .unwrap(),
+        );
+        // 空格按下只是吞掉（智能符号），真正上屏在松开那一拍。
+        if down.1.is_none() {
+            return up;
+        }
+    }
+    down
+}
+
 fn key(
     router: &mut Router,
     code: u32,
     character: Option<char>,
     modifiers: KeyModifiers,
 ) -> (KeyOutcome, Option<String>, Frame) {
-    match router
-        .handle(ClientMessage::Key {
-            session: SessionId(1),
-            event: KeyEvent::new(code, character, modifiers),
-        })
-        .unwrap()
-    {
-        ServerMessage::KeyResult {
-            outcome,
-            commit,
-            frame,
-            ..
-        } => (outcome, commit, frame),
-        _ => panic!("key result"),
-    }
+    let (outcome, commit, _, _, frame) =
+        send_key(router, KeyEvent::new(code, character, modifiers));
+    (outcome, commit, frame)
 }
 fn compose(router: &mut Router, text: &str, modifiers: KeyModifiers) {
     for c in text.chars() {
@@ -319,22 +345,9 @@ fn key_details(
     character: Option<char>,
     modifiers: KeyModifiers,
 ) -> (KeyOutcome, Option<String>, i16, u16) {
-    match router
-        .handle(ClientMessage::Key {
-            session: SessionId(1),
-            event: KeyEvent::new(code, character, modifiers),
-        })
-        .unwrap()
-    {
-        ServerMessage::KeyResult {
-            outcome,
-            commit,
-            caret_shift,
-            delete_before,
-            ..
-        } => (outcome, commit, caret_shift, delete_before),
-        _ => panic!("key result"),
-    }
+    let (outcome, commit, caret_shift, delete_before, _) =
+        send_key(router, KeyEvent::new(code, character, modifiers));
+    (outcome, commit, caret_shift, delete_before)
 }
 
 /// 开了智能符号（`[input] smart_symbols`，缺省关）的 Router。
@@ -1803,8 +1816,12 @@ fn smart_space_double_only_works_within_one_second() {
     }
     let (outcome, commit, caret_shift, delete_before) =
         key_details(&mut r, 0x20, Some(' '), normal);
-    assert_eq!(outcome, KeyOutcome::Passthrough);
-    assert_eq!(commit, None);
+    assert_eq!(
+        outcome,
+        KeyOutcome::Consumed,
+        "按下那一拍已经吞掉，松开要补一个普通空格"
+    );
+    assert_eq!(commit.as_deref(), Some(" "));
     assert_eq!((caret_shift, delete_before), (0, 0));
 }
 
@@ -1829,8 +1846,8 @@ fn smart_space_leaves_non_chinese_text_alone() {
     surrounding(&mut r, "hello");
     for _ in 0..2 {
         let (outcome, commit, _, delete_before) = key_details(&mut r, 0x20, Some(' '), normal);
-        assert_eq!(outcome, KeyOutcome::Passthrough);
-        assert_eq!(commit, None);
+        assert_eq!(outcome, KeyOutcome::Consumed);
+        assert_eq!(commit.as_deref(), Some(" "), "没有可换的符号就补普通空格");
         assert_eq!(delete_before, 0);
     }
 }
@@ -1852,8 +1869,12 @@ fn smart_space_double_needs_the_second_space_right_after_the_first() {
     // 中间插了一个交给应用的字母：下一空格不再按双击规则换标点。
     key_details(&mut r, u32::from(b'A'), Some('a'), caps);
     let (outcome, commit, _, delete_before) = key_details(&mut r, 0x20, Some(' '), normal);
-    assert_eq!(outcome, KeyOutcome::Passthrough);
-    assert_eq!(commit, None);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(
+        commit.as_deref(),
+        Some(" "),
+        "中间隔了别的键，双击作废后补普通空格"
+    );
     assert_eq!(delete_before, 0);
 }
 

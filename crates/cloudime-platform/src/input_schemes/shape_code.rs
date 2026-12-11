@@ -51,6 +51,11 @@ const KEY_MIXTURE_INPUT: &str = "mixture_input";
 const KEY_UNIQUE_COMMIT: &str = "unique_commit";
 const KEY_FIFTH_KEY_COMMIT: &str = "fifth_key_commit";
 const KEY_REMAINING_CODES: &str = "remaining_codes";
+const KEY_Z_AUTO_LEARN: &str = "z_auto_learn";
+const KEY_Z_AUTO_LEARN_WEIGHT: &str = "z_auto_learn_weight";
+
+/// Z 模式自动造词的默认权重。
+pub const DEFAULT_Z_AUTO_LEARN_WEIGHT: u32 = 2000;
 
 /// 形码方案**支持**哪些用户级开关（`scheme.toml` 的 `[Options]`）。
 ///
@@ -67,6 +72,8 @@ pub struct ShapeCapabilities {
     pub english_correction: bool,
     /// 支持「在候选项显示剩余编码」。
     pub remaining_codes: bool,
+    /// 支持「Z 模式（临时拼音）自动造词」。
+    pub z_auto_learn: bool,
 }
 
 impl ShapeCapabilities {
@@ -78,6 +85,7 @@ impl ShapeCapabilities {
             && !self.key_map
             && !self.english_correction
             && !self.remaining_codes
+            && !self.z_auto_learn
     }
 }
 
@@ -95,6 +103,12 @@ pub struct ShapeOptions {
 
     /// 在候选项显示剩余编码（缺省**开**）。
     pub remaining_codes: bool,
+
+    /// Z 模式（临时拼音）打出的词语自动加入形码用户词库（缺省**关**）。
+    pub z_auto_learn: bool,
+
+    /// Z 模式自动造词的默认权重（10–65535，缺省 2000）。
+    pub z_auto_learn_weight: u32,
 }
 
 impl Default for ShapeOptions {
@@ -104,6 +118,8 @@ impl Default for ShapeOptions {
             unique_commit: true,
             fifth_key_commit: true,
             remaining_codes: true,
+            z_auto_learn: false,
+            z_auto_learn_weight: DEFAULT_Z_AUTO_LEARN_WEIGHT,
         }
     }
 }
@@ -634,6 +650,7 @@ fn capabilities(root: &toml::Value) -> ShapeCapabilities {
         key_map: flag("KeyMap"),
         english_correction: flag("EnglishCorrection"),
         remaining_codes: flag("RemainingCodes"),
+        z_auto_learn: flag("ZModeAutoLearn"),
     }
 }
 
@@ -992,11 +1009,18 @@ pub fn read_options(dir: &Path) -> ShapeOptions {
             .get(key)
             .map_or(default, |value| super::flag_of(value))
     };
+    let z_auto_learn_weight = config
+        .get(KEY_Z_AUTO_LEARN_WEIGHT)
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .unwrap_or(DEFAULT_Z_AUTO_LEARN_WEIGHT)
+        .clamp(10, 65535);
     ShapeOptions {
         mixture_input: flag(KEY_MIXTURE_INPUT, false),
         unique_commit: flag(KEY_UNIQUE_COMMIT, true),
         fifth_key_commit: flag(KEY_FIFTH_KEY_COMMIT, true),
         remaining_codes: flag(KEY_REMAINING_CODES, true),
+        z_auto_learn: flag(KEY_Z_AUTO_LEARN, false),
+        z_auto_learn_weight,
     }
 }
 
@@ -1014,7 +1038,17 @@ pub fn current_options() -> ShapeOptions {
     options.unique_commit &= capabilities.unique_commit;
     options.fifth_key_commit &= capabilities.fifth_key_commit;
     options.remaining_codes &= capabilities.remaining_codes;
+    options.z_auto_learn &= capabilities.z_auto_learn;
     options
+}
+
+/// 写「Z 模式自动造词默认权重」一项（10–65535），只改 `.cfg` 的一行。
+pub fn set_z_auto_learn_weight(dir: &Path, weight: u32) -> std::io::Result<()> {
+    set_config_line(
+        dir,
+        KEY_Z_AUTO_LEARN_WEIGHT,
+        &weight.clamp(10, 65535).to_string(),
+    )
 }
 
 /// 当前方案声明支持哪些用户级开关（只读 `scheme.toml`，不加载码表）。

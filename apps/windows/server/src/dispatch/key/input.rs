@@ -625,11 +625,9 @@ impl Router {
             return with_prefix(raw, self.passthrough(c), c);
         }
         if !self.composing() {
-            // 智能符号：中文模式下，空格按光标前的内容换成标点（单空格逗号、双击按前一个字选符号）。
-            if c == ' '
-                && let Some(effect) = self.apply_smart_space()
-            {
-                return effect;
+            // 智能符号：空格按下先吞掉，松开时再按按下时长决定出符号还是空格本身。
+            if c == ' ' && self.start_smart_space() {
+                return Effect::Changed(None);
             }
             return self.apply_punctuation(c, event);
         }

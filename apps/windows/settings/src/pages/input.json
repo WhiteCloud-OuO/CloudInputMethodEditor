@@ -697,10 +697,72 @@
                       {
                         "type": "hint_box",
                         "name": "hint-shape-remaining",
-                        "hint_text": "例如云朵的五笔为fcms，打fc后，候选项出现\n云朵ms（剩余编码用角标字体与颜色显示）。"
+                        "hint_text": "例如云朵的五笔为fcms，打fc后，候选项出现\n云朵ms"
                       },
                       { "type": "flex_spacer" },
                       { "type": "switch", "name": "shape-remaining-codes", "value": "{{shape_remaining_codes}}" }
+                    ],
+                    "grow": 1
+                  }
+                ]
+              },
+              {
+                "type": "panel",
+                "border_width": 1,
+                "border_color": "#00000000",
+                "background": "#00000000",
+                "height": 44,
+                "visible": "{{shape_z_auto_supported}}",
+                "padding": 5,
+                "children": [
+                  {
+                    "type": "stem",
+                    "height": "100%",
+                    "width": "100%",
+                    "layout": { "direction": "row", "gap": 8, "align": "center" },
+                    "children": [
+                      { "type": "label", "text": "Z模式（临时拼音）自动造词" },
+                      {
+                        "type": "hint_box",
+                        "name": "hint-shape-z-auto-learn",
+                        "hint_text": "开启后，在Z模式（临时拼音）打出的词语会按五笔编码规则加入五笔用户词库；五笔自带词库里已有的词不会重复造词。"
+                      },
+                      { "type": "flex_spacer" },
+                      { "type": "switch", "name": "shape-z-auto-learn", "value": "{{shape_z_auto_learn}}" }
+                    ],
+                    "grow": 1
+                  }
+                ]
+              },
+              {
+                "type": "panel",
+                "border_width": 1,
+                "border_color": "#00000000",
+                "background": "#00000000",
+                "height": 44,
+                "visible": "{{shape_z_auto_supported}}",
+                "padding": 5,
+                "children": [
+                  {
+                    "type": "stem",
+                    "height": "100%",
+                    "width": "100%",
+                    "layout": { "direction": "row", "gap": 8, "align": "center" },
+                    "children": [
+                      { "type": "label", "text": "Z模式自动造词默认权重" },
+                      {
+                        "type": "hint_box",
+                        "name": "hint-shape-z-auto-weight",
+                        "hint_text": "新造词的默认权重，范围 10–65535，缺省 2000；只接受数字输入。"
+                      },
+                      { "type": "flex_spacer" },
+                      {
+                        "type": "text_edit",
+                        "name": "shape-z-auto-weight",
+                        "text": "{{shape_z_auto_weight}}",
+                        "text_type": 1,
+                        "width": 120
+                      }
                     ],
                     "grow": 1
                   }
@@ -1018,6 +1080,11 @@
                 "layout": { "direction": "row", "gap": 8, "align": "center" },
                 "children": [
                   { "type": "label", "text": "简体中文 / 繁體中文切换", "width": 200 },
+                  {
+                    "type": "hint_box",
+                    "name": "hint-simp-trad",
+                    "hint_text": "按下组合键Ctrl+Alt+句号可以快速切换。"
+                  },
                   { "type": "flex_spacer" },
                   { "type": "radio_button", "name": "input-simp-0", "group": "input-simp", "index": 0, "value": "{{input_simp_trad.0}}" },
                   { "type": "label", "text": "简体" },

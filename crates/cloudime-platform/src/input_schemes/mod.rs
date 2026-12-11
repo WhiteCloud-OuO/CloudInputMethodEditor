@@ -28,7 +28,7 @@ pub use shape_code::{
     read_options as read_shape_options, resolve_current as resolve_shape_current,
     set_current as set_shape_current, set_key_map_hotkey as set_shape_key_map_hotkey,
     set_key_map_reference as set_shape_key_map_reference, set_option as set_shape_option,
-    shape_code_dir,
+    set_z_auto_learn_weight, shape_code_dir,
 };
 
 use std::collections::BTreeMap;

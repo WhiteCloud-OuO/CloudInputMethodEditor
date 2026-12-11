@@ -395,6 +395,43 @@ impl Table {
             .map(|&index| self.entries[index].code.as_ref())
     }
 
+    /// 按五笔词组规则给一段文字编码：二字词各取前两码、三字词 1+1+2、四字词各取一码、
+    /// 五字及以上取前三字 + 末字的第一码；单字取它自己的完整码。
+    ///
+    /// 任一个字在码表里没有编码就返回 `None`（无法凭空造码）。已经存在于码表里的词不在这里查，
+    /// 调用方要先用 [`Self::code_of`] 判断。
+    pub fn word_code(&self, text: &str) -> Option<String> {
+        let codes: Vec<String> = text
+            .chars()
+            .map(|c| self.code_of(&c.to_string()).map(str::to_owned))
+            .collect::<Option<_>>()?;
+        let take =
+            |code: &str, count: usize| -> String { code.chars().take(count).collect::<String>() };
+        let code = match codes.len() {
+            0 => return None,
+            1 => codes[0].clone(),
+            2 => format!("{}{}", take(&codes[0], 2), take(&codes[1], 2)),
+            3 => format!(
+                "{}{}{}",
+                take(&codes[0], 1),
+                take(&codes[1], 1),
+                take(&codes[2], 2)
+            ),
+            4 => codes.iter().map(|code| take(code, 1)).collect::<String>(),
+            _ => {
+                let last = codes.len() - 1;
+                format!(
+                    "{}{}{}{}",
+                    take(&codes[0], 1),
+                    take(&codes[1], 1),
+                    take(&codes[2], 1),
+                    take(&codes[last], 1)
+                )
+            }
+        };
+        (!code.is_empty()).then_some(code)
+    }
+
     /// 码表条数。
     pub fn len(&self) -> usize {
         self.entries.len()

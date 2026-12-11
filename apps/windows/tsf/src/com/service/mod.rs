@@ -76,6 +76,9 @@ pub struct TextService {
     /// （否则应用还是拿不到）。别的键先到就把标记作废（那次重放没回来）。见 `key_sink.rs::replay_to_app`。
     replaying: Cell<Option<u32>>,
 
+    /// 上一次空格按下被输入法吃掉（智能符号等松开再决定）：只有这种空格才需要把 key up 转给 Server。
+    space_eaten: Cell<bool>,
+
     /// 中 / 英模式（单击切换键翻转，见 `[shortcut] switch_mode`），与语言栏按钮共用。
     mode_state: Rc<ModeState>,
 
@@ -235,6 +238,7 @@ impl TextService {
             ui_element: RefCell::new(None),
             last_connect_failure: Cell::new(None),
             replaying: Cell::new(None),
+            space_eaten: Cell::new(false),
             mode_state: ModeState::new(),
             mode_button: RefCell::new(None),
             mode_sinks: RefCell::new(Vec::new()),

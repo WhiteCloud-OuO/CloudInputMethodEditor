@@ -239,12 +239,56 @@ impl Router {
         response
     }
 
+    /// 松开事件：只处理空格松开后的智能符号 / 普通空格，其余原样放行。
+    fn handle_key_up(&mut self, session: SessionId, event: KeyEvent) -> ServerMessage {
+        self.notice = None;
+        self.caret_shift = 0;
+        self.delete_before = 0;
+        self.delete_after = 0;
+        let effect = if event.virtual_key == super::key::codes::SPACE {
+            self.release_smart_space()
+        } else {
+            None
+        };
+        let Some(effect) = effect else {
+            return ServerMessage::KeyResult {
+                session,
+                outcome: KeyOutcome::Passthrough,
+                commit: None,
+                caret_shift: 0,
+                delete_before: 0,
+                delete_after: 0,
+                want_caret: false,
+                frame: self.current_frame(),
+            };
+        };
+        let commit = match effect {
+            Effect::Changed(text) => text,
+            Effect::Navigated | Effect::Passthrough => None,
+        };
+        self.note_key_result(&event, commit.as_deref());
+        ServerMessage::KeyResult {
+            session,
+            outcome: KeyOutcome::Consumed,
+            commit,
+            caret_shift: self.caret_shift,
+            delete_before: self.delete_before,
+            delete_after: self.delete_after,
+            want_caret: false,
+            frame: self.current_frame(),
+        }
+    }
+
     fn handle_key_inner(&mut self, session: SessionId, event: KeyEvent) -> ServerMessage {
         let focus_started = Instant::now();
         self.ensure_focus(session);
         let focus_us = focus_started.elapsed().as_micros();
         // 不是紧接着的第二个空格：双击空格作废。
         self.note_key_for_smart_symbol(&event);
+        // 松开事件只处理「智能符号等松开再出」这一件事，不跑脚本 / 组句。
+        if !event.pressed {
+            return self.handle_key_up(session, event);
+        }
         // 脚本先看一眼这一键：返回的表能改这一拍的结果（见 `script`）。
         // **输入法自己占用的组合键（`Ctrl+数字` / `Ctrl+Enter` / `Ctrl+反引号` / `Shift+反引号`）
         // 不派发给脚本** —— 谁先定义谁优先，脚本抢不走（见 `docs/design/script.md`）。

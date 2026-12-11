@@ -97,6 +97,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         self.sync_ui_less();
         let event = self.key_event(vk);
         let handled = self.handle_key(pic, event);
+        self.space_eaten.set(vk == u32::from(VK_SPACE.0) && handled);
         crate::com::log::timing(format_args!(
             "时序 down_us={} vk={vk} handled={handled}",
             started.elapsed().as_micros()
@@ -111,9 +112,20 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         Ok(FALSE)
     }
 
-    fn OnKeyUp(&self, _pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
-        self.note_key_up(wparam.0 as u32);
+    fn OnKeyUp(&self, pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
+        let vk = wparam.0 as u32;
+        self.note_key_up(vk);
         flush_pending_caret_shift(&self.shared);
+        // 空格松开再决定是智能符号还是空格本身（按下时间由 Server 记）；仍不抢应用的 key up。
+        if vk == u32::from(VK_SPACE.0)
+            && self.space_eaten.replace(false)
+            && !self.raw_input()
+            && !self.mode_state.disabled()
+        {
+            let mut event = self.key_event(vk);
+            event.pressed = false;
+            let _ = self.forward_key(pic, event);
+        }
         Ok(FALSE)
     }
 

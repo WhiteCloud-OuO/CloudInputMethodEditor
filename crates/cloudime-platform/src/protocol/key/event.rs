@@ -13,6 +13,14 @@ pub struct KeyEvent {
 
     /// 按下时的修饰键状态。
     pub modifiers: KeyModifiers,
+
+    /// `true` = 按下，`false` = 松开。老 DLL 不传这个字段时按按下处理。
+    #[serde(default = "pressed_default")]
+    pub pressed: bool,
+}
+
+fn pressed_default() -> bool {
+    true
 }
 
 impl KeyEvent {
@@ -21,6 +29,17 @@ impl KeyEvent {
             virtual_key,
             character,
             modifiers,
+            pressed: true,
+        }
+    }
+
+    /// 松开事件：只有空格需要（智能符号等松开时再决定）。
+    pub fn key_up(virtual_key: u32, character: Option<char>, modifiers: KeyModifiers) -> Self {
+        Self {
+            virtual_key,
+            character,
+            modifiers,
+            pressed: false,
         }
     }
 }

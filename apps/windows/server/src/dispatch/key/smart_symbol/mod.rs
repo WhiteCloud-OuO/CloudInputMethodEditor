@@ -26,6 +26,9 @@ pub(crate) use rules::{Rules, rules_path};
 /// 两次空格的最大间隔：超过就当成两次独立的空格。
 const SMART_SPACE_INTERVAL: Duration = Duration::from_secs(1);
 
+/// 空格按住超过这个时长就当成普通空格（松开时插入空格本身，不换符号）。
+const SMART_SPACE_HOLD: Duration = Duration::from_millis(1000);
+
 /// 本地记的「光标前文」最多留多少个字：匹配一句够了，也免得长文档越攒越大。
 const SMART_TEXT_CHARS: usize = 160;
 
@@ -52,6 +55,7 @@ impl Router {
     pub(crate) fn note_key_for_smart_symbol(&mut self, event: &KeyEvent) {
         if event.virtual_key != codes::SPACE {
             self.smart_space = None;
+            self.smart_space_down = None;
         }
     }
 
@@ -75,6 +79,10 @@ impl Router {
 
     /// 一次按键结束：把「光标前一个字符」与本地那份前文推进到按键后的状态。
     pub(crate) fn note_key_result(&mut self, event: &KeyEvent, commit: Option<&str>) {
+        // 空格按下只是先吞掉（真正上屏在松开那一拍），不能把「光标前一个字符」改成空格。
+        if event.pressed && event.virtual_key == codes::SPACE && self.smart_space_down.is_some() {
+            return;
+        }
         if let Some(text) = commit.filter(|text| !text.is_empty()) {
             let chars: Vec<char> = text.chars().collect();
             // 成对补全把光标退回到引号中间：光标前是开引号，不是最后的收引号。
@@ -132,6 +140,39 @@ impl Router {
     }
 
     /// 中文模式、没在组句时按空格：智能符号命中就返回上屏结果，否则交还应用。
+    /// 空格按下：先吞掉，松开时再决定出符号还是空格本身；自动重复不覆盖第一次的按下时间。
+    pub(crate) fn start_smart_space(&mut self) -> bool {
+        if !self.config.smart_symbols {
+            return false;
+        }
+        if self.smart_space_down.is_none() {
+            self.smart_space_down = Some(Instant::now());
+        }
+        true
+    }
+
+    /// 空格松开：按住超过 [`SMART_SPACE_HOLD`] 出普通空格，否则按原有智能符号规则。
+    pub(crate) fn release_smart_space(&mut self) -> Option<Effect> {
+        let down = self.smart_space_down.take()?;
+        if !self.config.smart_symbols {
+            return None;
+        }
+        if down.elapsed() > SMART_SPACE_HOLD {
+            self.smart_space = None;
+            return Some(self.commit_plain_space());
+        }
+        Some(
+            self.apply_smart_space()
+                .unwrap_or_else(|| self.commit_plain_space()),
+        )
+    }
+
+    /// 普通空格：没有可换的符号时也要把这一下补成空格（按下那一拍已经被吞掉了）。
+    fn commit_plain_space(&mut self) -> Effect {
+        self.engine.commit_symbol(" ");
+        Effect::Changed(Some(" ".to_owned()))
+    }
+
     pub(crate) fn apply_smart_space(&mut self) -> Option<Effect> {
         if !self.config.smart_symbols {
             return None;

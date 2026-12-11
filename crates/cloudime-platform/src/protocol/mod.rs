@@ -86,7 +86,7 @@ mod session;
 /// [`ClientMessage::UiElementAction`]（宿主的选词 / 定稿 / 放弃），并给 [`InputSettings`] 加了
 /// `host_reads_opt_in`：老 DLL 不认识这两条消息、也不会创建 UIElement，表现成「UI-less 游戏里还是弹
 /// 我们自己的候选窗」；必须 +1 并重装 DLL。
-pub const PROTOCOL_VERSION: u32 = 24;
+pub const PROTOCOL_VERSION: u32 = 25;
 
 /// 从哪个协议版本起 DLL 会在 `OpenSession` 后阻塞读一条 [`ServerMessage::SessionOpened`]。
 /// 门槛是固定值而不是当前版本：以后版本再升，没重启的应用里那些旧 DLL 仍在等这条回包，

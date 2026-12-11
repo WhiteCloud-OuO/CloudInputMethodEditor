@@ -157,6 +157,8 @@ pub(crate) struct ShapeState {
     pub(crate) key_map_reference: usize,
     pub(crate) key_map_modifiers: usize,
     pub(crate) key_map_key: usize,
+    /// 「Z 模式自动造词默认权重」编辑框里的原文（写入时再夹到 10–65535）。
+    pub(crate) z_auto_weight: String,
     pub(crate) problems: String,
 }
 
@@ -179,6 +181,7 @@ impl ShapeState {
             key_map_reference: 0,
             key_map_modifiers: 0,
             key_map_key: 0,
+            z_auto_weight: String::new(),
             problems: String::new(),
         };
         state.refresh();
@@ -198,6 +201,7 @@ impl ShapeState {
             self.key_map_reference = 0;
             self.key_map_modifiers = 0;
             self.key_map_key = 0;
+            self.z_auto_weight = self.options.z_auto_learn_weight.to_string();
             self.problems.clear();
             return;
         };
@@ -214,6 +218,7 @@ impl ShapeState {
             .map(|entry| entry.problems())
             .unwrap_or_default();
         self.options = input_schemes::read_shape_options(&dir);
+        self.z_auto_weight = self.options.z_auto_learn_weight.to_string();
         let reference = input_schemes::read_key_map_reference(&dir);
         self.key_map_reference = KeyMapReference::ALL
             .iter()
@@ -683,6 +688,28 @@ impl InputPage {
                 self.shape.options = input_schemes::read_shape_options(&dir);
                 let state = if value { "打开" } else { "关闭" };
                 self.reload_scheme_for_server(&format!("已{state}「{label}」；"));
+            }
+            Err(error) => self.notice = format!("写 use_input_scheme.cfg 失败：{error}"),
+        }
+    }
+
+    pub(crate) fn set_shape_z_auto_weight(&mut self, text: String) {
+        self.shape.z_auto_weight = text.clone();
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let Ok(weight) = trimmed.parse::<u32>() else {
+            return;
+        };
+        let Some(dir) = ShapeState::dir() else {
+            self.notice = "找不到安装目录，改不了。".to_owned();
+            return;
+        };
+        match input_schemes::set_z_auto_learn_weight(&dir, weight) {
+            Ok(()) => {
+                self.shape.options = input_schemes::read_shape_options(&dir);
+                self.reload_scheme_for_server("已更新 Z 模式自动造词权重；");
             }
             Err(error) => self.notice = format!("写 use_input_scheme.cfg 失败：{error}"),
         }

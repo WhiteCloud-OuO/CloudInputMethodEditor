@@ -31,6 +31,8 @@ InputSchemes/ShapeCode/
                             unique_commit = on
                             fifth_key_commit = on
                             remaining_codes = on
+                            z_auto_learn = off
+                            z_auto_learn_weight = 2000
   wubi/
     scheme.toml
     table.tsv
@@ -85,6 +87,7 @@ PhraseAbbreviation = true
 | `[Options] KeyMap` | 否 | bool | 支持「键位映射参考」（辅助窗口画字根） |
 | `[Options] EnglishCorrection` | 否 | bool | 支持形码混输时的「英文纠错」（五笔特有） |
 | `[Options] RemainingCodes` | 否 | bool | 支持「在候选项显示剩余编码」（五笔特有） |
+| `[Options] ZModeAutoLearn` | 否 | bool | 支持「Z 模式（临时拼音）自动造词」（五笔特有） |
 | `[Options] PhraseAbbreviation` | 否 | bool | 支持五笔的长码缩写（前 3 + 末字母）；缺省关，仅五笔方案打开 |
 
 - 节名、键名**大小写不敏感**（`[info]` / `name` 也认）。
@@ -252,6 +255,17 @@ z 模式反查码只在这种候选上填（`Candidate::auxiliary`）；纯五�
 - `[ms]` 与 z 模式反查的 `[fcms]` 用同一套来源角标字体与颜色，和候选之间隔一个空格；
 - 已敲满完整编码、通配码 / z 模式、或者用户词没有更长编码时不显示；
 - 这个开关走 `use_input_scheme.cfg`，不进 `config.toml`。
+
+### 4.6 Z 模式自动造词
+
+`.cfg` 的 `z_auto_learn`（缺省 `off`；只有 `[Options] ZModeAutoLearn = true` 的方案生效）开着时，
+在 z 模式（临时拼音）上屏的中文词语会加入形码用户词库：
+
+- 只处理**两个汉字及以上**的词语；单字不造（码表里本来就有）；
+- 词语在五笔码表里已经存在（`Table::code_of` 能查到）时不重复造词；
+- 不存在时按五笔词组规则算码：二字词各取前两码、三字词 1+1+2、四字词各取一码、五字及以上取前三字 +
+  末字第一码；任一个字没有编码就放弃；
+- 权重用 `z_auto_learn_weight`（10–65535，缺省 2000），写入形码用户词库；上屏仍走普通拼音的消耗路径。
 
 ## 5. 上屏与学习
 

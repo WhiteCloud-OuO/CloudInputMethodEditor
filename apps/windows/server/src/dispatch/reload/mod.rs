@@ -192,6 +192,12 @@ impl Router {
             config.input.input_schemes == cloudime_platform::InputScheme::ShapeCode
                 && cloudime_platform::input_schemes::current_shape_options().remaining_codes,
         );
+        let shape_options = cloudime_platform::input_schemes::current_shape_options();
+        self.engine.set_shape_z_auto_learn(
+            config.input.input_schemes == cloudime_platform::InputScheme::ShapeCode
+                && shape_options.z_auto_learn,
+            shape_options.z_auto_learn_weight,
+        );
         // 方案换了：「辅助窗口」的键位映射参考也跟着换一份（内容）
         self.candidates
             .set_auxiliary(cloudime_platform::input_schemes::key_map_layout_for(

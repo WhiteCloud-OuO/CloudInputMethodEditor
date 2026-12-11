@@ -102,6 +102,16 @@ fn shape_english_correction_follows_the_option() {
 }
 
 #[test]
+fn shape_words_get_the_standard_phrase_code() {
+    let table =
+        crate::shape::Table::parse("gd\t天\t10\nrnb\t气\t10\nkhk\t中\t10\nlgyi\t国\t10\n", 4).0;
+    // 二字词：各取前两码；三字 / 四字 / 多字按五笔词组规则。
+    assert_eq!(table.word_code("天气").as_deref(), Some("gdrn"));
+    assert_eq!(table.word_code("中国").as_deref(), Some("khlg"));
+    assert_eq!(table.word_code("天气中").as_deref(), Some("grkh"), "1+1+2");
+}
+
+#[test]
 fn shape_remaining_codes_follow_the_option() {
     let mut engine = shape_engine();
     engine.set_input("fc");

@@ -157,6 +157,13 @@ pub struct Engine {
     /// 开着时把候选完整编码去掉已敲前缀后的那一段填进 `Candidate::auxiliary`，由候选窗按角标样式画。
     shape_remaining_codes: bool,
 
+    /// 形码「Z 模式自动造词」（`use_input_scheme.cfg` 的 `z_auto_learn`，缺省关）：
+    /// 开着时 Z 模式（临时拼音）上屏的词语按五笔词组规则加入形码用户词库。
+    shape_z_auto_learn: bool,
+
+    /// Z 模式自动造词的默认权重（10–65535，缺省 2000）。
+    shape_z_auto_learn_weight: u32,
+
     /// 英文候选的大小写档位（反引号轮换）：每次开一段新拼音回到原样。
     english_case: EnglishCase,
 
@@ -453,6 +460,8 @@ impl Engine {
             shuangpin_mixture_input: true,
             shape_mixture_input: false,
             shape_remaining_codes: false,
+            shape_z_auto_learn: false,
+            shape_z_auto_learn_weight: 2000,
             english_case: EnglishCase::Lower,
             sentence_delay: Duration::ZERO,
             last_key: Instant::now(),

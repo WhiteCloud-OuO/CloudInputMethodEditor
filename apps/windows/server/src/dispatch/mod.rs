@@ -229,6 +229,9 @@ pub struct Router {
     /// 上一次空格是智能符号的第一击；紧接着再按空格就换成双击规则。
     smart_space: Option<SmartSpacePending>,
 
+    /// 这一次空格按下的时间：松开时按按住时长决定出符号还是出空格本身。
+    smart_space_down: Option<Instant>,
+
     /// 任务栏菜单点了「重启输入法服务」：`serve_pipe` 回完这条消息就退出，让新起的实例接管。
     restart_pending: bool,
 
@@ -415,6 +418,7 @@ impl Router {
             smart_symbols: key::smart_symbol::Rules::default(),
             smart_guard: None,
             smart_space: None,
+            smart_space_down: None,
             restart_pending: false,
             pending_commit: None,
             // 测试里不碰用户目录里的 `translate.db`：学习库不开，Tip 一律按「没学会」上色

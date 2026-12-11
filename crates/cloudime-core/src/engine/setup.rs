@@ -132,6 +132,17 @@ impl Engine {
         self.shape_remaining_codes
     }
 
+    /// 形码「Z 模式自动造词」与默认权重（方案目录 `use_input_scheme.cfg` 的
+    /// `z_auto_learn` / `z_auto_learn_weight`，缺省关 / 2000）。
+    pub fn set_shape_z_auto_learn(&mut self, on: bool, weight: u32) {
+        self.shape_z_auto_learn = on;
+        self.shape_z_auto_learn_weight = weight.clamp(10, 65535);
+    }
+
+    pub fn shape_z_auto_learn(&self) -> (bool, u32) {
+        (self.shape_z_auto_learn, self.shape_z_auto_learn_weight)
+    }
+
     /// 形码当前是不是 z 模式：挂着形码表、方案启用了 `z` 模式、且作用域以 `z` 开头（临时拼音 + 五笔反查）。
     /// 选中一个词后剩下的拼音已经没有 `z` 前缀，但 `z_session` 还开着，仍算 z 模式。
     pub fn shape_z_mode(&self) -> bool {
