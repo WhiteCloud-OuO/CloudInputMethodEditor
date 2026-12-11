@@ -32,11 +32,17 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use cloud_ui_render::{Document, FontSlot, HitShape, Region, ScrollAxis, ScrollTarget, Shadow};
-use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{
+    CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_FAILED, WAIT_OBJECT_0, WPARAM,
+};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, ClientToScreen, EndPaint, InvalidateRect, PAINTSTRUCT, ScreenToClient, UpdateWindow,
 };
+use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+use windows::Win32::System::Threading::{
+    CancelWaitableTimer, CreateWaitableTimerExW, INFINITE, SetWaitableTimerEx, TIMER_ALL_ACCESS,
+};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, GetDpiForWindow,
@@ -53,24 +59,25 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateCaret, CreateIconFromResourceEx, CreateWindowExW, DefWindowProcW,
-    DestroyIcon, DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos, GetMessageW,
-    GetSystemMetrics, GetWindowRect, HICON, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION,
-    HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, HideCaret, ICON_BIG,
-    ICON_SMALL, IDC_ARROW, IDC_IBEAM, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE,
-    IMAGE_ICON, IsIconic, IsWindowVisible, IsZoomed, KillTimer, LR_DEFAULTCOLOR, LR_LOADFROMFILE,
-    LoadCursorW, LoadImageW, MA_NOACTIVATE, MINMAXINFO, MSG, PostMessageW, PostQuitMessage,
-    RegisterWindowMessageW, SC_MOVE, SC_SIZE, SIZE_MINIMIZED, SM_CXICON, SM_CXSMICON, SM_CYICON,
-    SM_CYSMICON, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCaretPos, SetCursor,
-    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, WM_CAPTURECHANGED,
-    WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
-    WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_NOTIFY, WM_IME_STARTCOMPOSITION,
+    DestroyIcon, DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos, GetSystemMetrics,
+    GetWindowRect, HICON, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT,
+    HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, HideCaret, ICON_BIG, ICON_SMALL,
+    IDC_ARROW, IDC_IBEAM, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IMAGE_ICON, IsIconic,
+    IsWindowVisible, IsZoomed, KillTimer, LR_DEFAULTCOLOR, LR_LOADFROMFILE, LoadCursorW,
+    LoadImageW, MA_NOACTIVATE, MINMAXINFO, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx,
+    PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage, QS_ALLINPUT, RegisterWindowMessageW,
+    SC_MOVE, SC_SIZE, SIZE_MINIMIZED, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_HIDE,
+    SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCaretPos, SetCursor, SetForegroundWindow, SetTimer,
+    SetWindowPos, ShowWindow, TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_IME_CHAR,
+    WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_NOTIFY, WM_IME_STARTCOMPOSITION,
     WM_INPUTLANGCHANGE, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_NCCALCSIZE,
-    WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETICON, WM_SHOWWINDOW, WM_SIZE, WM_SYSCOMMAND,
-    WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
-    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_THICKFRAME,
+    WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_PAINT, WM_QUIT,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETICON, WM_SHOWWINDOW, WM_SIZE,
+    WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_THICKFRAME,
 };
 use windows::core::ComObject;
 use windows::core::{HSTRING, PCWSTR, Result, w};
@@ -102,8 +109,11 @@ const ANIMATION_TIMER_ID: usize = 1;
 /// 光标闪烁 / 低频重绘计时器。
 const CARET_TIMER_ID: usize = 2;
 
-/// 窗口高度动画计时器：出现 / 收起时每 16ms 推进一帧。
-const WINDOW_ANIMATION_TIMER_ID: usize = 3;
+/// 窗口高度动画的帧间隔（毫秒）。14ms ≈ 71fps；`WM_TIMER` 默认按 15.6ms 对齐、
+/// 还会被系统合并（实测最多 64fps），所以动画改用可等待定时器驱动：
+/// `SetWaitableTimerEx` 容差传 0 不参与合并，动画期间再用 `timeBeginPeriod(1)`
+/// 把系统时钟精度提到 1ms。
+const WINDOW_ANIMATION_FRAME_MS: u32 = 14;
 
 /// 滚轮平滑动画时长；每帧由 `ANIMATION_TIMER_ID` 推进。
 const SCROLL_ANIMATION: Duration = Duration::from_millis(140);
@@ -118,6 +128,9 @@ thread_local! {
 
     /// 在窗口过程里新开的窗口先登记，等这一帧的借用结束再 `ShowWindow`（避免同步焦点消息重入）。
     static PENDING_SHOW: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
+
+    /// 窗口高度动画用的可等待定时器；第一次有动画时创建，进程内复用。
+    static ANIMATION_TIMER: RefCell<Option<HANDLE>> = const { RefCell::new(None) };
 }
 
 static CLASS: WindowClass = WindowClass::new();
@@ -941,17 +954,129 @@ where
     }
 
     let mut message = MSG::default();
-    while unsafe { GetMessageW(&mut message, None, 0, 0) }.as_bool() {
-        unsafe {
-            let _ = TranslateMessage(&message);
-            DispatchMessageW(&message);
+    loop {
+        let timer = ANIMATION_TIMER.with(|timer| *timer.borrow());
+        let handles = timer.map(|timer| [timer]);
+        let handles = handles.as_ref().map(|handles| handles.as_slice());
+        let count = handles.map_or(0, |handles| handles.len()) as u32;
+        let wait = unsafe {
+            MsgWaitForMultipleObjectsEx(handles, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+        };
+        if count > 0 && wait == WAIT_OBJECT_0 {
+            advance_animation_frames();
+            continue;
+        }
+        if wait.0 == WAIT_OBJECT_0.0 + count {
+            let mut quit = false;
+            while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+                if message.message == WM_QUIT {
+                    quit = true;
+                    break;
+                }
+                unsafe {
+                    let _ = TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                }
+            }
+            if quit {
+                break;
+            }
+            continue;
+        }
+        if wait == WAIT_FAILED {
+            break;
         }
     }
+    ANIMATION_TIMER.with(|timer| {
+        if let Some(timer) = timer.borrow_mut().take() {
+            unsafe {
+                let _ = CloseHandle(timer);
+            }
+        }
+    });
 
     WINDOWS.with(|windows| windows.borrow_mut().clear());
     SHADOW_MARGINS.with(|margins| margins.borrow_mut().clear());
     PENDING_SHOW.with(|pending| pending.borrow_mut().clear());
     Ok(())
+}
+
+/// 让窗口高度动画按 [`WINDOW_ANIMATION_FRAME_MS`] 继续推进。
+///
+/// 不用 `WM_TIMER`：系统消息定时器按 15.6ms 对齐、还会被合并，最多 64fps；
+/// 可等待定时器把容差传 0，不参与合并，能稳定按 14ms 触发。
+fn start_animation_timer() {
+    let timer = ANIMATION_TIMER.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.is_none() {
+            match unsafe { CreateWaitableTimerExW(None, PCWSTR::null(), 0, TIMER_ALL_ACCESS.0) } {
+                Ok(timer) => *slot = Some(timer),
+                Err(error) => {
+                    tracing::warn!(%error, "创建窗口动画定时器失败");
+                    return None;
+                }
+            }
+        }
+        *slot
+    });
+    let Some(timer) = timer else {
+        return;
+    };
+    // 负数是相对时间，单位 100ns。
+    let due = -((WINDOW_ANIMATION_FRAME_MS as i64) * 10_000);
+    let period = WINDOW_ANIMATION_FRAME_MS as i32;
+    unsafe {
+        if let Err(error) = SetWaitableTimerEx(timer, &due, period, None, None, None, 0) {
+            tracing::warn!(%error, "启动窗口动画定时器失败");
+        }
+    }
+}
+
+fn cancel_animation_timer() {
+    ANIMATION_TIMER.with(|slot| {
+        if let Some(timer) = *slot.borrow() {
+            unsafe {
+                let _ = CancelWaitableTimer(timer);
+            }
+        }
+    });
+}
+
+/// 定时器每到一帧：推进所有还在跑高度动画的窗口；全都跑完就停掉定时器。
+fn advance_animation_frames() {
+    let windows = WINDOWS.with(|windows| {
+        windows
+            .borrow()
+            .iter()
+            .map(|(id, window)| (HWND(*id as *mut _), Rc::clone(window)))
+            .collect::<Vec<_>>()
+    });
+    let mut animating = false;
+    for (hwnd, window) in windows {
+        let destroy = match window.try_borrow_mut() {
+            Ok(mut window) => {
+                if window.height_animation.is_some() {
+                    let destroy = window.advance_height_animation(hwnd);
+                    animating |= window.height_animation.is_some();
+                    destroy
+                } else {
+                    false
+                }
+            }
+            Err(_) => {
+                animating = true;
+                false
+            }
+        };
+        if destroy {
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+        }
+    }
+    if !animating {
+        cancel_animation_timer();
+    }
 }
 
 /// 可见界面（内容区）左上角 → 窗口外框左上角；外框含四周阴影白边。
@@ -1212,6 +1337,7 @@ fn create_window(
         use_window_animation: options.use_window_animation,
         window_animation: Duration::from_millis(u64::from(options.window_animation_time.max(1))),
         height_animation: None,
+        timer_period_active: false,
         resting_height: content_height as f32,
         show_frame: None,
         regions: Vec::new(),
@@ -1250,15 +1376,17 @@ fn create_window(
     }));
     window.borrow_mut().sync_mask(hwnd);
     if animated {
-        window.borrow_mut().height_animation = Some(HeightAnimation {
-            from: 1.0,
-            to: content_height as f32,
-            started: None,
-            close_when_done: false,
-        });
-        unsafe {
-            let _ = SetTimer(Some(hwnd), WINDOW_ANIMATION_TIMER_ID, 16, None);
+        {
+            let mut window = window.borrow_mut();
+            window.height_animation = Some(HeightAnimation {
+                from: 1.0,
+                to: content_height as f32,
+                started: None,
+                close_when_done: false,
+            });
+            window.enable_high_resolution_timer();
         }
+        start_animation_timer();
     }
     Ok((hwnd, window))
 }
@@ -1350,6 +1478,8 @@ struct AppWindow {
     window_animation: Duration,
     /// 正在跑的高度动画；`None` = 停在正常高度。
     height_animation: Option<HeightAnimation>,
+    /// 是否已为本窗口的高度动画把系统定时器精度提到 1ms（需要配对恢复）。
+    timer_period_active: bool,
     /// 没在动画时最后一帧的客户区高度（物理像素）；重新显示时作为动画目标。
     resting_height: f32,
     /// 动画用的预渲染整帧（含阴影留白）；动画开始前渲染一次，过程中只贴裁剪后的位图。
@@ -1576,6 +1706,7 @@ struct ScrollDrag {
 
 impl Drop for AppWindow {
     fn drop(&mut self) {
+        self.disable_high_resolution_timer();
         for icon in self.icons.drain(..) {
             unsafe {
                 let _ = DestroyIcon(icon);
@@ -2050,7 +2181,7 @@ impl AppWindow {
             started: None,
             close_when_done: false,
         });
-        self.arm_animation_timer(hwnd);
+        self.arm_animation_timer();
     }
 
     /// 开始收起动画；返回 true 表示窗口先不销毁，等动画结束再关。
@@ -2070,33 +2201,51 @@ impl AppWindow {
             started: Some(Instant::now()),
             close_when_done: true,
         });
-        self.arm_animation_timer(hwnd);
+        self.arm_animation_timer();
         true
     }
 
-    fn arm_animation_timer(&self, hwnd: HWND) {
-        unsafe {
-            let _ = SetTimer(Some(hwnd), WINDOW_ANIMATION_TIMER_ID, 16, None);
+    fn arm_animation_timer(&mut self) {
+        self.enable_high_resolution_timer();
+        start_animation_timer();
+    }
+
+    /// 高度动画期间把系统定时器精度提到 1ms；动画结束或窗口销毁时配对恢复。
+    ///
+    /// 默认精度约 15.6ms，13ms 的定时器会被推迟到 31.2ms，动画看起来像 30fps。
+    fn enable_high_resolution_timer(&mut self) {
+        if self.timer_period_active {
+            return;
         }
+        unsafe {
+            let _ = timeBeginPeriod(1);
+        }
+        self.timer_period_active = true;
+    }
+
+    fn disable_high_resolution_timer(&mut self) {
+        if !self.timer_period_active {
+            return;
+        }
+        unsafe {
+            let _ = timeEndPeriod(1);
+        }
+        self.timer_period_active = false;
     }
 
     /// 推进高度动画一帧；返回 true 表示动画播完、该销毁窗口了。
     fn advance_height_animation(&mut self, hwnd: HWND) -> bool {
         let Some(animation) = self.height_animation else {
-            unsafe {
-                let _ = KillTimer(Some(hwnd), WINDOW_ANIMATION_TIMER_ID);
-            }
+            self.disable_high_resolution_timer();
             return false;
         };
         if animation.progress(self.window_animation) < 1.0 {
             self.redraw(hwnd);
             return false;
         }
+        self.disable_high_resolution_timer();
         self.height_animation = None;
         self.show_frame = None;
-        unsafe {
-            let _ = KillTimer(Some(hwnd), WINDOW_ANIMATION_TIMER_ID);
-        }
         if !animation.close_when_done {
             self.redraw(hwnd);
         }
@@ -2442,18 +2591,6 @@ unsafe extern "system" fn wndproc(
         }
         WM_TIMER if wparam.0 == CARET_TIMER_ID => {
             with_window(hwnd, |window| window.redraw(hwnd));
-            LRESULT(0)
-        }
-        WM_TIMER if wparam.0 == WINDOW_ANIMATION_TIMER_ID => {
-            let destroy = std::cell::Cell::new(false);
-            with_window(hwnd, |window| {
-                destroy.set(window.advance_height_animation(hwnd))
-            });
-            if destroy.get() {
-                unsafe {
-                    let _ = DestroyWindow(hwnd);
-                }
-            }
             LRESULT(0)
         }
         WM_SIZE => {
