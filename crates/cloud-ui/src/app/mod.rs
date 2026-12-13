@@ -118,6 +118,9 @@ const WINDOW_ANIMATION_FRAME_MS: u32 = 14;
 /// 滚轮平滑动画时长；每帧由 `ANIMATION_TIMER_ID` 推进。
 const SCROLL_ANIMATION: Duration = Duration::from_millis(140);
 
+/// 关闭淡出时长（与短语编辑窗口的透明淡入淡出一致）。
+const CLOSE_FADE: Duration = Duration::from_millis(220);
+
 thread_local! {
     /// 同一个 UI 线程上所有应用窗口，按 HWND 找；窗口过程只碰自己那块。
     static WINDOWS: RefCell<HashMap<isize, Rc<RefCell<AppWindow>>>> = RefCell::new(HashMap::new());
@@ -442,6 +445,8 @@ pub struct Context {
     cursor: Cell<Option<CursorKind>>,
     /// 本帧设置的不透明度（0–1）；`None` = 不改。窗口壳在 update 之后应用。
     opacity: Cell<Option<f32>>,
+    /// 标题栏关闭 / Esc 关闭时是否由窗口壳做透明淡出，而不是立即销毁。
+    close_fade: Cell<bool>,
     /// 下一帧的延迟重绘请求（例如光标闪烁）。
     redraw_after: Cell<Option<Duration>>,
     /// 自绘文本编辑框的光标区域（窗口内容坐标、点）；IME 候选窗用。
@@ -656,6 +661,12 @@ impl Context {
     /// 自己给自己做淡入 / 淡出用；给**别的**窗口改不透明度仍用 [`WindowId::set_opacity`]。
     pub fn set_opacity(&self, opacity: f32) {
         self.opacity.set(Some(opacity.clamp(0.0, 1.0)));
+    }
+
+    /// 关闭时由窗口壳做 220ms 透明淡出；标题栏关闭按钮、`ctx.close()` 与 Alt+F4 都走这条路。
+    /// 缺省关闭（立即销毁），和以前一样。
+    pub fn set_close_fade(&self, enabled: bool) {
+        self.close_fade.set(enabled);
     }
 
     /// 请求在 `delay` 后重绘一次；用于光标闪烁等低频刷新。
@@ -1064,7 +1075,11 @@ fn advance_animation_frames() {
     for (hwnd, window) in windows {
         let destroy = match window.try_borrow_mut() {
             Ok(mut window) => {
-                if window.height_animation.is_some() {
+                if window.close_fade.is_some() {
+                    let destroy = window.advance_close_fade(hwnd);
+                    animating |= window.close_fade.is_some();
+                    destroy
+                } else if window.height_animation.is_some() {
                     let destroy = window.advance_height_animation(hwnd);
                     animating |= window.height_animation.is_some();
                     destroy
@@ -1344,6 +1359,8 @@ fn create_window(
         minimum_size: options.minimum_size(),
         opacity: opacity_byte(options.opacity),
         use_window_animation: options.use_window_animation,
+        close_fade_enabled: false,
+        close_fade: None,
         window_animation: Duration::from_millis(u64::from(options.window_animation_time.max(1))),
         height_animation: None,
         timer_period_active: false,
@@ -1483,6 +1500,10 @@ struct AppWindow {
     opacity: u8,
     /// 是否启用窗口高度动画。
     use_window_animation: bool,
+    /// 关闭时是否由窗口壳做透明淡出（`Context::set_close_fade`）。
+    close_fade_enabled: bool,
+    /// 正在跑的关闭淡出；`None` = 不在淡出。
+    close_fade: Option<CloseFade>,
     /// 高度动画时长（出现 / 收起共用）。
     window_animation: Duration,
     /// 正在跑的高度动画；`None` = 停在正常高度。
@@ -1603,6 +1624,13 @@ struct HeightAnimation {
     started: Option<Instant>,
     /// 动画结束后销毁窗口（关闭前的收起）。
     close_when_done: bool,
+}
+
+/// 关闭时的透明淡出：从当前不透明度线性到 0，结束后销毁窗口。
+#[derive(Clone, Copy)]
+struct CloseFade {
+    started: Instant,
+    from: f32,
 }
 
 /// 动画用的预渲染帧：动画开始前按目标高度渲染一次，之后每帧从里面裁一段贴出去。
@@ -1980,6 +2008,7 @@ impl AppWindow {
             mask: Cell::new(self.mask),
             cursor: Cell::new(self.cursor),
             opacity: Cell::new(None),
+            close_fade: Cell::new(false),
             redraw_after: Cell::new(None),
             ime_caret: Cell::new(None),
             ime_disabled: Cell::new(false),
@@ -2014,6 +2043,7 @@ impl AppWindow {
         if let Some(opacity) = ctx.opacity.get() {
             self.opacity = opacity_byte(opacity);
         }
+        self.close_fade_enabled = ctx.close_fade.get();
         self.ime_caret = ctx.ime_caret.get();
         // 输入法可能在上一次按键之后才异步写文本存储；每帧都收一次。
         self.drain_tsf_events(hwnd);
@@ -2220,6 +2250,45 @@ impl AppWindow {
             close_when_done: true,
         });
         self.arm_animation_timer();
+        true
+    }
+
+    /// 开始关闭淡出；返回 true 表示窗口先不销毁，等透明淡出结束再关。
+    fn begin_close_fade(&mut self, hwnd: HWND) -> bool {
+        if !self.close_fade_enabled || !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            return false;
+        }
+        if self.close_fade.is_some() {
+            return true;
+        }
+        if self.opacity == 0 {
+            return false;
+        }
+        // 关闭优先走淡出：正在播放的出现动画直接收掉，避免高度和透明度一起动。
+        self.height_animation = None;
+        self.show_frame = None;
+        self.close_fade = Some(CloseFade {
+            started: Instant::now(),
+            from: f32::from(self.opacity) / 255.0,
+        });
+        self.arm_animation_timer();
+        true
+    }
+
+    /// 推进关闭淡出；返回 true 表示淡出结束、可以销毁窗口。
+    fn advance_close_fade(&mut self, hwnd: HWND) -> bool {
+        let Some(fade) = self.close_fade else {
+            self.disable_high_resolution_timer();
+            return false;
+        };
+        let t = (fade.started.elapsed().as_secs_f32() / CLOSE_FADE.as_secs_f32()).min(1.0);
+        self.opacity = opacity_byte(fade.from * (1.0 - t));
+        self.redraw(hwnd);
+        if t < 1.0 {
+            return false;
+        }
+        self.close_fade = None;
+        self.disable_high_resolution_timer();
         true
     }
 
@@ -2503,6 +2572,7 @@ impl AppWindow {
             mask: Cell::new(self.mask),
             cursor: Cell::new(self.cursor),
             opacity: Cell::new(None),
+            close_fade: Cell::new(false),
             redraw_after: Cell::new(None),
             ime_caret: Cell::new(None),
             ime_disabled: Cell::new(false),
@@ -2528,6 +2598,7 @@ impl AppWindow {
         if let Some(opacity) = ctx.opacity.get() {
             self.opacity = opacity_byte(opacity);
         }
+        self.close_fade_enabled = ctx.close_fade.get();
         self.ime_caret = ctx.ime_caret.get();
         self.apply_ime_caret(hwnd);
         self.apply_cursor();
@@ -3801,6 +3872,14 @@ fn window_command_for_action(name: &str) -> Option<WindowCommand> {
 
 /// 关闭窗口：启用高度动画时先播收起动画，播完再销毁；否则直接销毁。
 fn request_close(hwnd: HWND) {
+    let fading = std::cell::Cell::new(false);
+    with_window(hwnd, |window| fading.set(window.begin_close_fade(hwnd)));
+    if fading.get() {
+        unsafe {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+        return;
+    }
     let animate = std::cell::Cell::new(false);
     with_window(hwnd, |window| {
         animate.set(window.begin_close_animation(hwnd))

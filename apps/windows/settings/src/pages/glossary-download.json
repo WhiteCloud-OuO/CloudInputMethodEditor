@@ -8,9 +8,7 @@
     "show_close": true,
     "show_maximize": false,
     "show_minimize": false,
-    "allow_resize": false,
-    "use_window_animation": true,
-    "window_animation_time": 220
+    "allow_resize": false
   },
   "page": {
     "layout": { "direction": "column", "gap": 10, "padding": 16 },

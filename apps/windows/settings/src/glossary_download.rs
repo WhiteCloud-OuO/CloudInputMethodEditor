@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use cloud_ui::{
     AppEvent, AppLayout, Application, Context, Dispatcher, LayoutEvent, MessageDialog, View,
@@ -20,6 +21,12 @@ const LAYOUT: &str = include_str!("pages/glossary-download.json");
 
 /// 窗口客户区尺寸（点）；与布局里的 `window.size` 一致，用来居中。
 const SIZE: (f32, f32) = (760.0, 560.0);
+
+/// 出现时的透明淡入时长（与短语编辑窗口一致）。
+const FADE_DURATION: Duration = Duration::from_millis(220);
+
+/// 淡入的帧间隔。
+const FADE_FRAME: Duration = Duration::from_millis(16);
 
 /// 关闭时给设置窗口发的事件（标题栏关闭 / Esc 都会走到 `Drop`）。
 #[derive(Debug)]
@@ -46,6 +53,8 @@ pub(crate) fn open(ctx: &Context) -> Option<Session> {
     options.position = centered_on(ctx);
     // 设置窗口的遮罩是非置顶的，下载窗口置顶才能一直压在遮罩上面。
     options.top_most = true;
+    // 出现时先完全透明，由窗口自己每帧调不透明度淡入；关闭时由窗口壳做透明淡出。
+    options.opacity = 0.0;
     let changed = Arc::new(AtomicBool::new(false));
     let canceled = Arc::new(AtomicBool::new(false));
     let cache = cloudime_platform::dirs::glossary_index_cache_path();
@@ -70,6 +79,12 @@ pub(crate) fn open(ctx: &Context) -> Option<Session> {
         dir,
         current,
         cache,
+        opacity: 0.0,
+        fade: Some(Fade {
+            started: Instant::now(),
+            from: 0.0,
+            to: 1.0,
+        }),
     };
     ctx.open_window(options, app)
         .map(|window| Session { window, changed })
@@ -103,9 +118,33 @@ struct Downloader {
     dir: PathBuf,
     current: String,
     cache: Option<PathBuf>,
+    /// 当前窗口不透明度（0–1）。
+    opacity: f32,
+    /// 正在跑的淡入。
+    fade: Option<Fade>,
+}
+
+/// 一次淡入：在 [`FADE_DURATION`] 内从 `from` 插值到 `to`。
+struct Fade {
+    started: Instant,
+    from: f32,
+    to: f32,
 }
 
 impl Downloader {
+    /// 推进出现时的透明淡入。
+    fn advance(&mut self, ctx: &Context) {
+        let Some(fade) = &self.fade else {
+            return;
+        };
+        let t = (fade.started.elapsed().as_secs_f32() / FADE_DURATION.as_secs_f32()).min(1.0);
+        self.opacity = fade.from + (fade.to - fade.from) * t;
+        ctx.set_opacity(self.opacity);
+        if t >= 1.0 {
+            self.fade = None;
+        }
+    }
+
     fn refresh(&mut self, ctx: &Context) {
         self.loading = true;
         self.error = None;
@@ -281,6 +320,12 @@ impl Drop for Downloader {
 
 impl Application for Downloader {
     fn update(&mut self, ctx: &mut Context) {
+        // 出现时由应用自己淡入；关闭时由窗口壳淡出（标题栏关闭、Esc、Alt+F4 都走同一条路）。
+        ctx.set_close_fade(true);
+        self.advance(ctx);
+        if self.fade.is_some() {
+            ctx.request_redraw_after(FADE_FRAME);
+        }
         if !self.loaded_once {
             self.loaded_once = true;
             self.refresh(ctx);
@@ -321,6 +366,8 @@ impl Application for Downloader {
             }
         }
         if close {
+            // 关闭后由窗口壳淡出；别再让淡入改不透明度。
+            self.fade = None;
             ctx.close();
         }
     }
@@ -359,14 +406,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_window_shows_only_the_close_button() {
+    fn the_window_fades_instead_of_resizing() {
         let layout = AppLayout::parse(LAYOUT).unwrap();
         let options = layout.window();
         assert!(options.show_close);
         assert!(!options.show_maximize);
         assert!(!options.show_minimize);
         assert!(!options.allow_resize);
-        assert!(options.use_window_animation);
+        assert!(!options.use_window_animation);
     }
 
     #[test]

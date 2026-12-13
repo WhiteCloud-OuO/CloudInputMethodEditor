@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-13T05:16:32Z",
+  "updated": "2026-12-13T06:04:01Z",
   "glossaries": [
     {
       "id": "glossary-de",
@@ -32,6 +32,38 @@
       ],
       "license": "GPL-3.0-or-later",
       "author": "Tofuzhu",
+      "source": "https://github.com/qingjian-team/qingjian-dicts"
+    },
+    {
+      "id": "glossary-ja",
+      "name": "日语词典",
+      "language": "ja",
+      "description": "中文词的日语释义与假名，显示在候选词右侧。",
+      "version": "1.0.0",
+      "bytes": 7890022,
+      "sha256": "68a42c076e2f5fcedf3625847639cc9b00f6aef941ea25652b9a6e918fa3a1f8",
+      "urls": [
+        "https://gitee.com/qingjian-team/qingjian-dicts/releases/download/glossary-ja-v1.0.0/glossary-ja.qjz",
+        "https://github.com/qingjian-team/qingjian-dicts/releases/download/glossary-ja-v1.0.0/glossary-ja.qjz"
+      ],
+      "license": "CC-BY-SA-4.0",
+      "author": "青简",
+      "source": "https://github.com/qingjian-team/qingjian-dicts"
+    },
+    {
+      "id": "glossary-vi",
+      "name": "越南语词典",
+      "language": "vi",
+      "description": "中文词的越南语释义，显示在候选词右侧。",
+      "version": "1.0.0",
+      "bytes": 2597041,
+      "sha256": "b24ebcd699eb4f6f4fb582a4671a0b7064681b1205f15bf17b180fe07ed506ee",
+      "urls": [
+        "https://gitee.com/qingjian-team/qingjian-dicts/releases/download/glossary-vi-v1.0.0/glossary-vi.qjz",
+        "https://github.com/qingjian-team/qingjian-dicts/releases/download/glossary-vi-v1.0.0/glossary-vi.qjz"
+      ],
+      "license": "GPL-3.0-or-later",
+      "author": "Joelee",
       "source": "https://github.com/qingjian-team/qingjian-dicts"
     }
   ]

@@ -12,10 +12,10 @@ python tools/release/glossary-index.py
 python tools/release/glossary-index.py --check
 ```
 
-缺省收德语、西语；要加日语 / 越南语：
+缺省收德语、西语、日语、越南语；要只收其中几门：
 
 ```powershell
-python tools/release/glossary-index.py --languages de es ja vi
+python tools/release/glossary-index.py --languages de es
 ```
 
 工具会读青简的 `index.json` 与各 Release 的 `manifest.json`，重写本目录的 `index.json`。
@@ -34,5 +34,5 @@ python tools/release/glossary-index.py --languages de es ja vi
 
 ## 许可
 
-逐条看 `license` 字段；目前德语 / 西语是 GPL-3.0-or-later，日语 / 英语是 CC-BY-SA-4.0。
+逐条看 `license` 字段；目前德语 / 西语 / 越南语是 GPL-3.0-or-later，日语 / 英语是 CC-BY-SA-4.0。
 云朵只下载青简的原始 `.qj`，不转 `.db`、不重新翻译；署名与来源链接必须保留。

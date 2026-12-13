@@ -148,8 +148,8 @@ def main():
     parser.add_argument(
         "--languages",
         nargs="+",
-        default=["de", "es"],
-        help="要收进索引的语言代码（缺省 de es）",
+        default=["de", "es", "ja", "vi"],
+        help="要收进索引的语言代码（缺省 de es ja vi）",
     )
     parser.add_argument("--check", action="store_true", help="只校验已有索引")
     args = parser.parse_args()

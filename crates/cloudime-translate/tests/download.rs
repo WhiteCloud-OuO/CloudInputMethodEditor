@@ -8,7 +8,7 @@ use cloudime_glossary_store as store;
 use cloudime_translate::Glossary;
 
 #[test]
-#[ignore = "联网下载青简德语 / 西语释义表"]
+#[ignore = "联网下载青简德语 / 西语 / 日语 / 越南语释义表"]
 fn a_downloaded_glossary_opens_and_looks_up_words() {
     let dir = std::env::temp_dir().join(format!(
         "cloudime-downloaded-glossary-{}",
@@ -16,7 +16,7 @@ fn a_downloaded_glossary_opens_and_looks_up_words() {
     ));
     let _ = std::fs::remove_dir_all(&dir);
     let index = store::builtin_index();
-    for id in ["glossary-de", "glossary-es"] {
+    for id in ["glossary-de", "glossary-es", "glossary-ja", "glossary-vi"] {
         let entry = index.entry(id).expect("下载索引里的词典").clone();
         let installed = store::install(&entry, &dir, &AtomicBool::new(false)).expect("下载并安装");
         let glossary = Glossary::open(&installed.path).expect("打开下载的 .qj");
