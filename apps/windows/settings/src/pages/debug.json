@@ -5,11 +5,11 @@
     "children": [
       {
         "type": "panel",
-        "background": "card",
+        "background": "#00000000",
         "radius": 6,
         "border_width": 1,
         "border_color": "divider",
-        "padding": 12,
+        "padding": 16,
         "children": [
           { "type": "label", "text": "输入统计面板", "weight": 600 },
           {
@@ -18,68 +18,187 @@
             "header": ["", "汉字", "中文词", "英文词", "上屏次数"],
             "rows": "{{debug_usage_rows}}"
           },
-          { "type": "label", "text": "{{debug_since}}", "style": "muted" },
+          { "type": "label", "text": "{{debug_since}}", "style": "muted", "size": 13 },
           {
             "type": "text_block",
             "text": "数的是上屏的文字：选一个词算一个中文词，整句按词切开数；英文候选、回车原样上屏的英文词算英文词。只在这台电脑上数，与输入日志无关。",
             "style": "muted",
+            "size": 13,
             "auto_wrap": true
           },
           { "type": "label", "text": "词汇", "weight": 600 },
-          { "type": "label", "text": "{{debug_vocabulary}}", "style": "muted" },
+          { "type": "label", "text": "{{debug_vocabulary}}", "style": "muted", "size": 13 },
           { "type": "label", "text": "数据与组件", "weight": 600 },
           {
             "type": "text_block",
             "text": "{{debug_data_text}}",
             "style": "muted",
+            "size": 13,
             "auto_wrap": true,
             "line_spacing": 3
           }
         ]
       },
       {
-        "type": "stem",
-        "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "type": "panel",
+        "border_width": 1,
+        "border_color": "#00000000",
+        "background": "#00000000",
+        "height": 44,
+        "padding": 5,
         "children": [
-          { "type": "label", "text": "不处于输入状态时自动禁用输入法（实验性功能）"},
           {
-            "type": "hint_box",
-            "name": "hint-auto-disable",
-            "hint_text": "焦点不在可输入文本区域（只读视图、密码框、没有文本焦点）时自动禁用，回到文本区域再启用；自己手动按 Ctrl + Space 禁用不受影响。"
-          },
-          { "type": "flex_spacer" },
-          { "type": "switch", "name": "auto-disable", "value": "{{auto_disable}}" }
+            "type": "stem",
+            "height": "100%",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "不处于输入状态时自动禁用输入法（实验性功能）" },
+              {
+                "type": "hint_box",
+                "name": "hint-auto-disable",
+                "hint_text": "焦点不在可输入文本区域（只读视图、密码框、没有文本焦点）时自动禁用，回到文本区域再启用；自己手动按 Ctrl + Space 禁用不受影响。"
+              },
+              { "type": "flex_spacer" },
+              { "type": "switch", "name": "auto-disable", "value": "{{auto_disable}}" }
+            ],
+            "grow": 1
+          }
         ]
       },
       {
-        "type": "stem",
-        "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "type": "panel",
+        "border_width": 1,
+        "border_color": "#00000000",
+        "background": "#00000000",
+        "height": 44,
+        "padding": 5,
         "children": [
-          { "type": "label", "text": "在屏幕上显示悬浮工具栏"},
           {
-            "type": "hint_box",
-            "name": "hint-show-bar",
-            "hint_text": "关掉后桌面上不再出现这条工具条（任务栏的语言栏按钮不受影响）。"
-          },
-          { "type": "flex_spacer" },
-          { "type": "switch", "name": "show-bar", "value": "{{show_bar}}" }
+            "type": "stem",
+            "height": "100%",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "在屏幕上显示悬浮工具栏" },
+              {
+                "type": "hint_box",
+                "name": "hint-show-bar",
+                "hint_text": "关掉后桌面上不再出现这条工具条（任务栏的语言栏按钮不受影响）。"
+              },
+              { "type": "flex_spacer" },
+              { "type": "switch", "name": "show-bar", "value": "{{show_bar}}" }
+            ],
+            "grow": 1
+          }
         ]
       },
       {
-        "type": "stem",
-        "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "type": "panel",
+        "border_width": 1,
+        "border_color": "#00000000",
+        "background": "#00000000",
+        "height": 44,
+        "padding": 5,
         "children": [
-          { "type": "label", "text": "自动隐藏悬浮工具栏（实验性功能）"},
           {
-            "type": "hint_box",
-            "name": "hint-auto-hide-bar",
-            "hint_text": "启用后，当处于全屏幕状态，或者用户切换输入法为其他输入法，或者禁用输入法时自动隐藏。"
-          },
-          { "type": "flex_spacer" },
-          { "type": "switch", "name": "auto-hide-bar", "value": "{{auto_hide_bar}}" }
+            "type": "stem",
+            "height": "100%",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "自动隐藏悬浮工具栏（实验性功能）" },
+              {
+                "type": "hint_box",
+                "name": "hint-auto-hide-bar",
+                "hint_text": "启用后，当处于全屏幕状态，或者用户切换输入法为其他输入法，或者禁用输入法时自动隐藏。"
+              },
+              { "type": "flex_spacer" },
+              { "type": "switch", "name": "auto-hide-bar", "value": "{{auto_hide_bar}}" }
+            ],
+            "grow": 1
+          }
+        ]
+      },
+      {
+        "type": "panel",
+        "border_width": 1,
+        "border_color": "#00000000",
+        "background": "#00000000",
+        "height": 44,
+        "padding": 5,
+        "children": [
+          {
+            "type": "stem",
+            "height": "100%",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "启用详细日志" },
+              {
+                "type": "hint_box",
+                "name": "hint-verbose-log",
+                "hint_text": "排查问题时打开，会记下敲的拼音与上屏文字。"
+              },
+              { "type": "flex_spacer" },
+              { "type": "switch", "name": "verbose-log", "value": "{{verbose_log}}" }
+            ],
+            "grow": 1
+          }
+        ]
+      },
+      {
+        "type": "panel",
+        "border_width": 1,
+        "border_color": "#00000000",
+        "background": "#00000000",
+        "height": 44,
+        "padding": 5,
+        "children": [
+          {
+            "type": "stem",
+            "height": "100%",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "记忆输入习惯" },
+              {
+                "type": "hint_box",
+                "name": "hint-learning",
+                "hint_text": "按你的输入习惯自动调整候选顺序、记新词与敲错纠正。关闭后不再记忆，已记忆的仍参与排序。"
+              },
+              { "type": "flex_spacer" },
+              { "type": "switch", "name": "learning", "value": "{{learning}}" }
+            ],
+            "grow": 1
+          }
+        ]
+      },
+      {
+        "type": "panel",
+        "border_width": 1,
+        "border_color": "#00000000",
+        "background": "#00000000",
+        "height": 44,
+        "padding": 5,
+        "children": [
+          {
+            "type": "stem",
+            "height": "100%",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "label", "text": "记录输入日志" },
+              {
+                "type": "hint_box",
+                "name": "hint-input-log",
+                "hint_text": "每次上屏记一行，只写本机、不上传，用于离线评测与个人模型。"
+              },
+              { "type": "flex_spacer" },
+              { "type": "switch", "name": "input-log", "value": "{{input_log}}" }
+            ],
+            "grow": 1
+          }
         ]
       },
       {
@@ -101,51 +220,6 @@
           { "type": "text_button", "name": "open-manual", "text": "帮助手册" },
           { "type": "text_button", "name": "open-thanks", "text": "致谢清单" },
           { "type": "flex_spacer" }
-        ]
-      },
-      {
-        "type": "stem",
-        "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
-        "children": [
-          { "type": "label", "text": "启用详细日志"},
-          {
-            "type": "hint_box",
-            "name": "hint-verbose-log",
-            "hint_text": "排查问题时打开，会记下敲的拼音与上屏文字。"
-          },
-          { "type": "flex_spacer" },
-          { "type": "switch", "name": "verbose-log", "value": "{{verbose_log}}" }
-        ]
-      },
-      {
-        "type": "stem",
-        "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
-        "children": [
-          { "type": "label", "text": "记忆输入习惯"},
-          {
-            "type": "hint_box",
-            "name": "hint-learning",
-            "hint_text": "按你的输入习惯自动调整候选顺序、记新词与敲错纠正。关闭后不再记忆，已记忆的仍参与排序。"
-          },
-          { "type": "flex_spacer" },
-          { "type": "switch", "name": "learning", "value": "{{learning}}" }
-        ]
-      },
-      {
-        "type": "stem",
-        "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
-        "children": [
-          { "type": "label", "text": "记录输入日志"},
-          {
-            "type": "hint_box",
-            "name": "hint-input-log",
-            "hint_text": "每次上屏记一行，只写本机、不上传，用于离线评测与个人模型。"
-          },
-          { "type": "flex_spacer" },
-          { "type": "switch", "name": "input-log", "value": "{{input_log}}" }
         ]
       },
       { "type": "label", "text": "{{debug_status}}", "style": "muted" }
