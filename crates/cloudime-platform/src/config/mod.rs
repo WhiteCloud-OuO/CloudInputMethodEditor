@@ -160,6 +160,9 @@ candidate_box_minimum_width = 180
 show_more_candidate_items = false
 # 使用鼠标选词：off 关闭（新用户缺省）/ more_candidates 仅「展示更多候选项」展开时 / always 全部开启
 mouse_word_selection = "off"
+# 候选窗口显示时主键区翻页 / 输入光标键的分工：false = [ ] 移输入光标、- = 翻页（缺省）；
+# true = [ ] 翻页、- = 移输入光标
+candidate_brackets_page = false
 # 展开后每个候选项的最大宽度（物理像素，0 表示不限）：展开成网格时每格不超过它，太长的截断并显示 …
 candidate_item_maximum_width = 420
 # 在下列程序中不显示候选框：这些程序里输入法完全不接管、按键原样交给应用（写 exe 文件名，不区分大小写）

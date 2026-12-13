@@ -49,6 +49,8 @@ pub(crate) struct CandidatePage {
     pub(crate) min_width: String,
     pub(crate) item_max_width: String,
     pub(crate) show_more: bool,
+    /// 候选窗显示时 `[` / `]` 是否用于翻页（否则移输入光标）；`false` 是缺省。
+    pub(crate) brackets_page: bool,
     /// 只有全键拼音的普通候选窗认「展示更多候选项 / 鼠标选词 / 展开宽度」。
     pub(crate) full_pinyin: bool,
     pub(crate) fonts: Vec<FontState>,
@@ -108,6 +110,7 @@ impl CandidatePage {
             min_width: candidate.candidate_box_minimum_width.to_string(),
             item_max_width: candidate.candidate_item_maximum_width.to_string(),
             show_more: candidate.show_more_candidate_items,
+            brackets_page: candidate.candidate_brackets_page,
             full_pinyin: config.input.input_schemes == InputScheme::FullPinyin,
             fonts: vec![
                 font(&candidate.pinyin_font),
@@ -213,6 +216,10 @@ impl CandidatePage {
         if self.save_key("preedit", mode.key()) {
             self.preedit = index;
         }
+    }
+
+    pub(crate) fn set_brackets_page(&mut self, value: bool) {
+        self.brackets_page = save_bool("candidate_brackets_page", value, &mut self.notice);
     }
 
     pub(crate) fn set_local_model(&mut self, index: usize) {

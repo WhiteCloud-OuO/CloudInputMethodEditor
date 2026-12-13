@@ -725,6 +725,52 @@
                 "grow": 1
               }
             ]
+          },
+          {
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "padding": 5,
+            "children": [
+              {
+                "type": "stem",
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "主键区翻页和输入光标移动" },
+                  {
+                    "type": "hint_box",
+                    "name": "hint-candidate-brackets",
+                    "hint_text": "候选窗口显示时，主键区方括号与减号 / 等号的分工。方括号移输入光标时，减号 / 等号翻页；调换后则相反。"
+                  },
+                  { "type": "flex_spacer" }
+                ]
+              },
+              {
+                "type": "stem",
+                "width": "100%",
+                "layout": { "direction": "column", "gap": 4 },
+                "children": [
+                  {
+                    "type": "radio_button_with_label",
+                    "name": "candidate-brackets-cursor",
+                    "group": "candidate-brackets",
+                    "index": 0,
+                    "value": "{{candidate_brackets_cursor}}",
+                    "text": "方括号 [ / ] 移动输入光标，减号 - 和等号 = 翻页"
+                  },
+                  {
+                    "type": "radio_button_with_label",
+                    "name": "candidate-brackets-page",
+                    "group": "candidate-brackets",
+                    "index": 1,
+                    "value": "{{candidate_brackets_page}}",
+                    "text": "方括号 [ / ] 翻页，减号 - 和等号 = 移动输入光标"
+                  }
+                ]
+              }
+            ]
           }
         ]
       },

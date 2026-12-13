@@ -260,6 +260,10 @@ pub struct CandidateConfig {
     /// `off` 关闭（缺省）/ `more_candidates` 仅「展示更多候选项」展开时 / `always` 全部开启。
     pub mouse_word_selection: MouseWordSelection,
 
+    /// 候选窗口显示时主键区翻页 / 输入光标键的分工：`false`（缺省）`[` / `]` 移输入光标、
+    /// `-` / `=` 翻页；`true` 反过来（`[` / `]` 翻页、`-` / `=` 移输入光标）。
+    pub candidate_brackets_page: bool,
+
     /// 展开（「展示更多候选项」）后每个候选项的最大宽度（物理像素，`0` 表示不限）：
     /// 展开成网格时每格不超过它，太长的候选项截断并显示 `…`。
     pub candidate_item_maximum_width: u32,
@@ -349,6 +353,7 @@ impl Default for CandidateConfig {
             candidate_box_minimum_width: DEFAULT_CANDIDATE_BOX_MINIMUM_WIDTH,
             show_more_candidate_items: false,
             mouse_word_selection: MouseWordSelection::default(),
+            candidate_brackets_page: false,
             candidate_item_maximum_width: DEFAULT_CANDIDATE_ITEM_MAXIMUM_WIDTH,
             program_list_of_hiding_candidate: Vec::new(),
             program_list_of_hiding_candidate_disabled: Vec::new(),
@@ -466,6 +471,10 @@ mod tests {
         let config = CandidateConfig::default();
         assert!(!config.auto_reverse_candidate_order);
         assert!(!config.compact_candidate_window);
+        assert!(
+            !config.candidate_brackets_page,
+            "缺省方括号移光标、减号等号翻页"
+        );
     }
 
     #[test]

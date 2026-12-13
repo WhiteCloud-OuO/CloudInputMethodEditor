@@ -756,9 +756,17 @@ impl Router {
                 return Effect::Changed(None);
             }
         }
-        // 拼音光标：收起态与展开态都由 `[` `]` 两键移（方向键在候选窗里让给了高亮与翻页）。
+        // 主键区这两组键的分工可在设置里交换（`[candidate] candidate_brackets_page`）：
+        // 缺省 `[` `]` 移拼音光标、`-` `=` 翻页；交换后反过来。表达式面板固定让方括号移光标。
         // 没在组句时走不到这里（`apply_chinese` 那条路直接按标点处理），所以不组句时 `[` 仍是 `【`。
+        let brackets_page = self.config.candidate_brackets_page
+            && !self.engine.calculator()
+            && !self.engine.expression_mode();
         if matches!(c, '[' | ']') {
+            if brackets_page {
+                self.page(if c == '[' { -1 } else { 1 });
+                return Effect::Navigated;
+            }
             if c == '[' {
                 self.engine.move_cursor_left();
             } else {
@@ -780,6 +788,14 @@ impl Router {
             return Effect::Changed(self.commit_index(index));
         }
         if let Some(step) = codes::page_key(event) {
+            if brackets_page {
+                if step < 0 {
+                    self.engine.move_cursor_left();
+                } else {
+                    self.engine.move_cursor_right();
+                }
+                return Effect::Changed(None);
+            }
             self.page(step);
             return Effect::Navigated;
         }

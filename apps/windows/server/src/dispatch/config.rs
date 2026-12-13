@@ -61,6 +61,10 @@ pub struct RouterConfig {
     /// `off` 一律不能（缺省）/ `more_candidates` 只有「展示更多候选项」展开成网格时能 / `always` 都能。
     pub mouse_word_selection: MouseWordSelection,
 
+    /// 候选窗口显示时主键区翻页 / 输入光标键的分工（`[candidate] candidate_brackets_page`）：
+    /// `false`（缺省）`[` / `]` 移输入光标、`-` / `=` 翻页；`true` 反过来。
+    pub candidate_brackets_page: bool,
+
     /// 在候选项显示辅助码（`use_input_scheme.cfg` 的 `candidate_auxiliary`，缺省关）：
     /// 候选词右边隔一个空格显示**光标前那个音节**对应的那个字的辅助码。只在双键拼音下有效。
     pub candidate_auxiliary: bool,
@@ -455,6 +459,7 @@ impl From<&Config> for RouterConfig {
             preedit: candidate.preedit,
             show_more_candidate_items: candidate.show_more_candidate_items,
             mouse_word_selection: candidate.mouse_word_selection,
+            candidate_brackets_page: candidate.candidate_brackets_page,
             // 值在方案目录的 `.cfg` 里（与辅助码方案同一处），不走 `config.toml`；只有双键拼音才认它。
             // 形码恒开：z 模式的五笔反查与一级简码的 [①] 都靠候选右侧的辅助码那一段画。
             candidate_auxiliary: match input.input_schemes {

@@ -165,8 +165,8 @@ fn commit_from_other_session_does_not_take_buffer() {
 }
 
 #[test]
-fn page_keys_are_fixed_to_minus_and_equals() {
-    // 每页 1 条保证多页；固定的翻页键是主键盘 `-` 上一页、`=` 下一页。
+fn page_keys_default_to_minus_and_equals() {
+    // 每页 1 条保证多页；缺省的翻页键是主键盘 `-` 上一页、`=` 下一页。
     let mut router = router_with(RouterConfig {
         page_size: 1,
         ..RouterConfig::default()
@@ -201,7 +201,7 @@ fn page_keys_are_fixed_to_minus_and_equals() {
     );
     assert_eq!(frame.page, 0);
     assert!(preedit(&frame).is_empty(), "标点把整段拼音一起上屏了");
-    // 方括号也不上屏标点了：它是挪拼音光标的键（收起 / 展开都一样），组句还在
+    // 方括号也不上屏标点了：缺省它是挪拼音光标的键（收起 / 展开都一样），组句还在
     type_letters(&mut router, "ni");
     let (outcome, commit, frame) = press(&mut router, punct(']'));
     assert_eq!((outcome, commit), (KeyOutcome::Consumed, None));

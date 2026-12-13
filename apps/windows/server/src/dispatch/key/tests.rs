@@ -895,6 +895,31 @@ fn brackets_move_the_preedit_cursor_in_every_state() {
     compose(&mut r, "ni'hao", normal);
     cursor_after_brackets(&mut r);
 }
+/// `[candidate] candidate_brackets_page = true`：`-` / `=` 改成移拼音光标，`[` / `]` 改成翻页。
+#[test]
+fn candidate_brackets_page_swaps_page_and_cursor_keys() {
+    let normal = KeyModifiers::default();
+    let mut r = router(5);
+    compose(&mut r, "ni'hao", normal);
+    r.config.candidate_brackets_page = true;
+
+    let end = key(&mut r, 0x23, None, normal).2.cursor; // End：光标到末尾
+    let left = key(&mut r, 0xBD, Some('-'), normal);
+    assert_eq!(left.0, KeyOutcome::Consumed);
+    assert_eq!(left.1, None, "`-` 改成移光标、不上屏标点");
+    assert_ne!(left.2.cursor, end, "`-` 把拼音光标往左挪");
+    assert_eq!(
+        key(&mut r, 0xBB, Some('='), normal).2.cursor,
+        end,
+        "`=` 挪回来"
+    );
+
+    let bracket = key(&mut r, 0xDB, Some('['), normal);
+    assert_eq!(bracket.0, KeyOutcome::Consumed);
+    assert_eq!(bracket.1, None);
+    assert_eq!(bracket.2.cursor, end, "`[` 改成翻页、不挪拼音光标");
+}
+
 /// 鼠标点在候选窗上：**收起态与展开态都能点着上屏、都能悬停跟手**。
 #[test]
 fn mouse_click_and_hover_work_in_both_states() {

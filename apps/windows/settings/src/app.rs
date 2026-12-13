@@ -332,6 +332,8 @@ impl SettingsApp {
             "candidate_min_width": self.candidate.min_width,
             "candidate_item_max_width": self.candidate.item_max_width,
             "candidate_show_more": self.candidate.show_more,
+            "candidate_brackets_page": self.candidate.brackets_page,
+            "candidate_brackets_cursor": !self.candidate.brackets_page,
             "candidate_full_pinyin": self.candidate.full_pinyin,
             "candidate_full_pinyin_accessibility": if self.candidate.full_pinyin {
                 "full"
@@ -522,6 +524,8 @@ impl SettingsApp {
                 let index = usize::try_from(index).unwrap_or(0);
                 if name.starts_with("candidate-arrangement-") {
                     self.candidate.set_arrangement(index);
+                } else if name.starts_with("candidate-brackets-") {
+                    self.candidate.set_brackets_page(index == 1);
                 } else if name.starts_with("candidate-local-model-") {
                     self.candidate.set_local_model(index);
                 } else if name.starts_with("candidate-zhiyi-tier-") {
