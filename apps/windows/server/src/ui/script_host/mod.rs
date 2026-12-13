@@ -15,8 +15,9 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
 
 use cloud_ui::{
-    AppEvent, AppHost, AppLayout, Application, Context, HostWake, LayoutEvent, Theme, View,
-    WindowId as HostWindowId, WindowOptions, run_host,
+    AppEvent, AppHost, AppLayout, Application, Context, DialogStyle as CloudDialogStyle, HostWake,
+    LayoutEvent, MessageDialog, TextInputDialog, Theme, View, WindowId as HostWindowId,
+    WindowOptions, run_host,
 };
 use cloud_ui_render::{Document, Shadow};
 use cloudime_script::{
@@ -36,6 +37,16 @@ use crate::ui::{dpi_near, work_area_near};
 /// 交给脚本窗口宿主线程的一条命令。
 enum HostCommand {
     Request(Box<WindowRequest>),
+    MessageDialog {
+        owner: WindowId,
+        request: MessageDialogRequest,
+        reply: Sender<u8>,
+    },
+    TextInputDialog {
+        owner: WindowId,
+        request: TextInputDialogRequest,
+        reply: Sender<String>,
+    },
     Shutdown,
 }
 
@@ -67,6 +78,14 @@ enum WindowUpdate {
         find: String,
         text: String,
     },
+    MessageDialog {
+        request: MessageDialogRequest,
+        reply: Sender<u8>,
+    },
+    TextInputDialog {
+        request: TextInputDialogRequest,
+        reply: Sender<String>,
+    },
 }
 
 /// 宿主线程记的一块已打开窗口：CloudUI 句柄 + 往窗口应用投更新的发送端。
@@ -87,13 +106,11 @@ impl OpenWindow {
 pub struct ScriptHostHandle {
     sender: Sender<HostCommand>,
     wake: HostWake,
-    /// 对话框仍是旧 IME UI 栈的资产（任务 5 再迁）。
-    dialogs: Box<dyn ScriptWindowSink>,
 }
 
 impl ScriptHostHandle {
-    /// 起宿主线程；`dialogs` 接手同步对话框。
-    pub fn spawn(events: ScriptWindowEvents, dialogs: Box<dyn ScriptWindowSink>) -> Option<Self> {
+    /// 起宿主线程。
+    pub fn spawn(events: ScriptWindowEvents) -> Option<Self> {
         let (sender, receiver) = mpsc::channel::<HostCommand>();
         let (ready_tx, ready_rx) = mpsc::channel::<Option<HostWake>>();
         let fallback = ready_tx.clone();
@@ -125,11 +142,7 @@ impl ScriptHostHandle {
                 return None;
             }
         };
-        Some(Self {
-            sender,
-            wake,
-            dialogs,
-        })
+        Some(Self { sender, wake })
     }
 
     fn post(&self, command: HostCommand) {
@@ -152,11 +165,25 @@ impl ScriptWindowSink for ScriptHostHandle {
     }
 
     fn message_dialog(&self, request: &MessageDialogRequest) -> u8 {
-        self.dialogs.message_dialog(request)
+        let (reply, receiver) = mpsc::channel();
+        self.post(HostCommand::MessageDialog {
+            owner: request.owner,
+            request: request.clone(),
+            reply,
+        });
+        receiver.recv().unwrap_or(0)
     }
 
     fn text_input_dialog(&self, request: &TextInputDialogRequest) -> String {
-        self.dialogs.text_input_dialog(request)
+        let (reply, receiver) = mpsc::channel();
+        self.post(HostCommand::TextInputDialog {
+            owner: request.owner,
+            request: request.clone(),
+            reply,
+        });
+        receiver
+            .recv()
+            .unwrap_or_else(|_| request.default_text.clone())
     }
 }
 
@@ -183,6 +210,29 @@ fn host_tick(
         match receiver.try_recv() {
             Ok(HostCommand::Request(request)) => {
                 apply_request(host, events, table, open, *request);
+            }
+            Ok(HostCommand::MessageDialog {
+                owner,
+                request,
+                reply,
+            }) => {
+                if let Some(window) = open.get(&owner) {
+                    window.send(WindowUpdate::MessageDialog { request, reply });
+                } else {
+                    let _ = reply.send(0);
+                }
+            }
+            Ok(HostCommand::TextInputDialog {
+                owner,
+                request,
+                reply,
+            }) => {
+                let fallback = request.default_text.clone();
+                if let Some(window) = open.get(&owner) {
+                    window.send(WindowUpdate::TextInputDialog { request, reply });
+                } else {
+                    let _ = reply.send(fallback);
+                }
             }
             Ok(HostCommand::Shutdown) => {
                 host.quit();
@@ -707,6 +757,14 @@ impl ScriptWindowApp {
                         }
                     }
                 }
+                WindowUpdate::MessageDialog { request, reply } => {
+                    let result = show_message_dialog(&request);
+                    let _ = reply.send(result);
+                }
+                WindowUpdate::TextInputDialog { request, reply } => {
+                    let result = show_text_input_dialog(&request);
+                    let _ = reply.send(result);
+                }
             }
         }
     }
@@ -978,6 +1036,47 @@ impl Drop for ScriptWindowApp {
     }
 }
 
+fn show_message_dialog(request: &MessageDialogRequest) -> u8 {
+    let buttons = request
+        .buttons
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let mut dialog = MessageDialog::new(
+        request.title.clone(),
+        request.text.clone(),
+        request.icon.clone(),
+        &buttons,
+    );
+    dialog.style = cloud_dialog_style(&request.style);
+    dialog.show()
+}
+
+fn show_text_input_dialog(request: &TextInputDialogRequest) -> String {
+    let mut dialog = TextInputDialog::new(
+        request.title.clone(),
+        request.text.clone(),
+        request.allow_multiline,
+        request.default_text.clone(),
+    );
+    dialog.style = cloud_dialog_style(&request.style);
+    dialog.show()
+}
+
+fn cloud_dialog_style(style: &cloudime_script::DialogStyle) -> CloudDialogStyle {
+    CloudDialogStyle {
+        font: style.font,
+        text_size: style.text_size,
+        title_size: style.title_size,
+        background: style.background,
+        title_color: style.title_color,
+        text_color: style.text_color,
+        button_background: style.button_background,
+        button_text_color: style.button_text_color,
+        ..CloudDialogStyle::default()
+    }
+}
+
 fn emit(events: &ScriptWindowEvents, event: ScriptWindowEvent) {
     events(event);
 }
@@ -1197,8 +1296,7 @@ mod tests {
         assert_eq!(parsed.window().title, "附注窗口");
 
         let (events, received) = event_sink();
-        let host = ScriptHostHandle::spawn(events, Box::new(crate::dispatch::NoopScriptWindowSink))
-            .expect("宿主线程");
+        let host = ScriptHostHandle::spawn(events).expect("宿主线程");
         host.script_window(WindowRequest::Create(1, spec("宿主验证")));
         host.script_window(WindowRequest::Show(1, Some((260.0, 180.0))));
         host.script_window(WindowRequest::CreateAuxiliary(
@@ -1286,8 +1384,7 @@ mod tests {
             .join("../../..")
             .join("Scripts/notepad/layouts/notepad.json");
         let (events, received) = event_sink();
-        let host = ScriptHostHandle::spawn(events, Box::new(crate::dispatch::NoopScriptWindowSink))
-            .expect("宿主线程");
+        let host = ScriptHostHandle::spawn(events).expect("宿主线程");
         let mut notepad = spec("云朵记事本");
         notepad.width = 960.0;
         notepad.height = 640.0;
@@ -1388,6 +1485,30 @@ mod tests {
     }
 
     #[test]
+    fn dialogs_without_an_open_owner_return_defaults() {
+        let (events, _received) = event_sink();
+        let host = ScriptHostHandle::spawn(events).expect("宿主线程");
+        let message = MessageDialogRequest {
+            owner: 99,
+            title: "T".to_owned(),
+            text: "".to_owned(),
+            icon: String::new(),
+            buttons: vec!["确定".to_owned()],
+            style: cloudime_script::DialogStyle::default(),
+        };
+        assert_eq!(host.message_dialog(&message), 0);
+        let input = TextInputDialogRequest {
+            owner: 99,
+            title: "T".to_owned(),
+            text: "".to_owned(),
+            allow_multiline: false,
+            default_text: "原值".to_owned(),
+            style: cloudime_script::DialogStyle::default(),
+        };
+        assert_eq!(host.text_input_dialog(&input), "原值");
+    }
+
+    #[test]
     fn closing_a_pending_window_emits_once() {
         let (events, received) = event_sink();
         let host = AppHost;
@@ -1424,8 +1545,7 @@ mod tests {
         use windows::core::{HSTRING, w};
 
         let (events, received) = event_sink();
-        let host = ScriptHostHandle::spawn(events, Box::new(crate::dispatch::NoopScriptWindowSink))
-            .expect("宿主线程");
+        let host = ScriptHostHandle::spawn(events).expect("宿主线程");
         host.script_window(WindowRequest::Create(1, spec("宿主验证")));
         host.script_window(WindowRequest::Show(1, Some((240.0, 160.0))));
 
@@ -1518,8 +1638,7 @@ mod tests {
         .expect("写布局");
 
         let (events, received) = event_sink();
-        let host = ScriptHostHandle::spawn(events, Box::new(crate::dispatch::NoopScriptWindowSink))
-            .expect("宿主线程");
+        let host = ScriptHostHandle::spawn(events).expect("宿主线程");
         host.script_window(WindowRequest::Create(2, spec("绑定验证")));
         host.script_window(WindowRequest::LoadLayout(
             2,

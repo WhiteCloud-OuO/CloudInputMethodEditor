@@ -291,8 +291,14 @@ AppLayout 的窗口字段（`title` / `size` / `title_bar` / `show_*` / `allow_r
   - 宿主关闭 / 用户关掉宿主时，名下辅助窗口一起关闭并回 `Closed`；
   - `create_auxiliary` 的 `layout` 也支持 AppLayout（送 `LoadLayout`），旧布局仍走 `SetContent`。
 - 真机忽略测试：宿主 480×320、辅助 200×120，辅助外框贴在宿主右侧；关闭宿主后辅助收到 `Closed`。
-- 同步消息 / 文本输入对话框仍委托原 UI 线程（`ScriptHostHandle.dialogs`），行为不变；
-  `create_dialog` 资产与文本列表对话框尚未迁移。
+- 同步消息 / 文本输入对话框已迁到宿主：
+  - `ScriptHostHandle::message_dialog` / `text_input_dialog` 投 `HostCommand`，等窗口回信；
+  - 宿主把请求作为 `WindowUpdate` 发给所有者窗口，在 `Application::update` 的当前窗口上下文里调
+    `cloud-ui::MessageDialog` / `TextInputDialog`，同步返回结果；
+  - 所有者已关闭时分别回 `0` / `default_text`；
+  - 真机截图确认文本输入对话框在宿主窗口上方弹出，默认文本全选；
+  - 自动化测试覆盖所有者不存在时的回退值。
+- `create_dialog` 资产与文本列表对话框尚未迁移（脚本里很少用）。
 
 ### 任务 6：示例与文档
 

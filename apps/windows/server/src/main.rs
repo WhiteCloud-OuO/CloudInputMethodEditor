@@ -476,7 +476,7 @@ fn serve(mut router: Router) {
             router.set_candidate_sink(Box::new(ui.clone()));
             router.set_status_sink(Box::new(ui.clone()));
             // 脚本独立窗口走专用 CloudUI 宿主线程；候选窗 / 状态条 / 对话框仍是上面这条 UI 线程。
-            match ScriptHostHandle::spawn(script_window_events, Box::new(ui.clone())) {
+            match ScriptHostHandle::spawn(script_window_events) {
                 Some(host) => router.set_script_window_sink(Box::new(host)),
                 None => {
                     tracing::error!("脚本窗口宿主线程启动失败，退回旧脚本窗口");

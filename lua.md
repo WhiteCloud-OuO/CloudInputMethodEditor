@@ -598,7 +598,7 @@ CloudUI 会把处理器名放进 `window` 事件的 `event.handler`；脚本仍�
 
 辅助窗口同样支持 AppLayout：`cloudime.window.create_auxiliary{ layout = … }` 的布局在宿主线程加载，
 但宿主会忽略 `window` 里的标题栏字段，按 `gap` 自动贴在宿主窗口右侧（放不下改左侧），并保持置顶。
-辅助窗口跟随宿主关闭；同步消息 / 文本输入对话框仍由原 UI 线程处理。
+辅助窗口跟随宿主关闭；`message_dialog` / `text_input_dialog` 也由宿主在所有者窗口上方同步弹出。
 
 `background = false` 只对旧元素表窗口生效：AppLayout 窗口的底色 / 圆角 / 阴影由 CloudUI
 窗口壳负责；脚本要改外观请改 `window` 里的字段或主题。

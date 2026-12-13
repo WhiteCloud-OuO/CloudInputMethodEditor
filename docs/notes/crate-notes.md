@@ -2163,8 +2163,9 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
   `cloud_ui::run_host` 的消息循环，用 `AppHost::open_window` 建 `CloudUIAppWindow`。
   已接生命周期、AppLayout / 数据绑定、文本 / 列表 API、控件事件、辅助窗口（贴宿主右侧 / 置顶 /
   随宿主关闭）；窗口事件回 `clicked` / `text_changed` / `selected_index_changed` / `value_changed` /
-  `focused` / `unfocused` / `key_pressed`。同步消息 / 文本输入对话框仍由 `ScriptHostHandle`
-  委托给原 UI 线程，`create_dialog` 资产未迁；旧 `script_window` 代码暂留作启动失败退路，迁完后删除。
+  `focused` / `unfocused` / `key_pressed`。同步消息 / 文本输入对话框也由宿主转成窗口级
+  `WindowUpdate`，在所有者 `Application::update` 的当前窗口上下文里调 CloudUI dialog 并回信；
+  `create_dialog` 资产未迁。旧 `script_window` 代码暂留作启动失败退路，迁完后删除。
 - **区域**（`region`，2026-10-17）：窗口内容里可以被鼠标**点击 / 拖拽**的范围，数据在
   `cloud_ui_render::document::Region`（名字 / `HitShape` / `draggable` + 合并 / 剪除形状），命中在
   `cloudime_ui::region::hit`（后写的盖住先写的）。形状不限于矩形：`HitShape` 支持矩形 / 圆角 / 圆 / 线段 / 路径，
