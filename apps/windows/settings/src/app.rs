@@ -443,7 +443,6 @@ impl SettingsApp {
             "theme_colors": self.theme.colors,
             "theme_status": self.theme.status,
             "theme_delete_enabled": self.theme.can_delete(),
-            "script_dir": self.scripts.directory().display().to_string(),
             "script_rows": script_rows,
             "script_page_label": self.scripts.page_label(),
             "script_pages": self.scripts.page_count(),

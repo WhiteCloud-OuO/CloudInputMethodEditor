@@ -10,12 +10,6 @@
         "weight": 700,
         "auto_wrap": true
       },
-      {
-        "type": "text_block",
-        "text": "脚本放 {{script_dir}}，一个脚本一个文件夹（文件夹名就是脚本名）：入口 .lua 直接放文件夹根部、只能有一个；共享 Lua 放 shared，JSON 布局放 layouts，动态链接库放 dlls，脚本数据用 cloudime.saved_path 放到 saved。删除 / 开关都写在这里或配置的 [script] disabled，重启输入法服务后生效。",
-        "style": "muted",
-        "auto_wrap": true
-      },
       { "type": "spacer", "height": 6 },
 
       {
@@ -67,6 +61,11 @@
           { "type": "text_button", "name": "script-online-open", "text": "在线脚本" },
           { "type": "text_button", "name": "script-open-dir", "text": "打开脚本目录" },
           { "type": "text_button", "name": "script-restart", "text": "重启输入法服务" },
+          {
+            "type": "hint_box",
+            "name": "hint-script-restart",
+            "hint_text": "修改/安装/开启/关闭脚本后需要重启云朵输入法服务才能让脚本生效。"
+          },
           { "type": "flex_spacer" }
         ]
       },
