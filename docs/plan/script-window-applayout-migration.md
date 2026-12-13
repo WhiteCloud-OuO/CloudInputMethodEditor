@@ -1,0 +1,245 @@
+# 脚本窗口迁到 Cloud UI 应用窗口宿主（AppLayout）
+
+状态：计划（2026-12-13），基于 `0.2.1-dev`；迁移分支 `feat/script-window-applayout`。
+
+## 1. 目标与边界
+
+把 `cloudime.window.create` 建出来的**脚本独立窗口**从 IME 旧 UI 栈
+（`crates/cloudime-ui/src/script_window/`）整体迁到 `cloud-ui` 的应用窗口宿主：
+
+- 窗口由 `cloud-ui` 的 `WindowOptions` / `Application` / `Context` 管理；
+- 窗口内容改为 Cloud UI `AppLayout`（`app.json` + `pages/*.json` + `View` / `Document`）；
+- 标题栏、最小化 / 最大化 / 还原 / 关闭、拖动、边缘缩放、任务栏图标都由
+  `cloud-ui` 应用窗口宿主提供，不再由脚本 JSON 自己画；
+- 文本编辑、列表、滚动、焦点、IME 尽量复用 `cloud-ui` 现有控件和文本宿主。
+
+**明确接受的不兼容**：
+
+- 旧的脚本 v2 页面树（`version: 2` + `page` + 自定义 `window_icon` /
+  `flat_svg_button` 标题栏）不再作为脚本窗口布局格式；
+- 依赖旧脚本窗口控件细节的脚本需要改写布局；
+- `cloudime.window.*` 的 Lua API 尽量保留同名入口，但内部改为 AppLayout 语义；
+- 旧 `cloudime-ui::ScriptWindow` 在迁移完成后删除，不做长期双栈。
+
+不做：
+
+- 不把候选窗 / 状态条 / 状态提示迁到 Cloud UI 应用宿主；它们继续走 IME 旧栈；
+- 不做跨平台；
+- 不在这一轮迁辅助窗口 / 内置对话框以外的 IME 资产（可作为后续阶段）。
+
+## 2. 现状与所有者
+
+| 位置 | 当前职责 |
+|---|---|
+| `crates/cloudime-script/src/window.rs` | Lua 参数 → `WindowRequest` / `Document`；窗口句柄方法 |
+| `crates/cloudime-script/src/page_layout.rs` | 脚本 v2 页面树 → `Document`（本次迁移后退役） |
+| `apps/windows/server/src/dispatch/script.rs` | 脚本事件派发、窗口请求取走 |
+| `apps/windows/server/src/ui/` | Server UI 线程：候选窗、状态条、脚本窗口请求 |
+| `crates/cloudime-ui/src/script_window/` | 旧脚本窗口壳：分层窗、文本宿主、列表、滚动、区域、拖拽 |
+| `crates/cloud-ui/src/app/` | Cloud UI 应用窗口宿主：`run_native` / `Application` / `Context` / `WindowOptions` |
+| `crates/cloud-ui/src/app_layout.rs` | AppLayout JSON、`LayoutEvent`、文本字段 / 列表状态 |
+| `crates/cloud-ui/src/view/` | 控件树、主题、标题栏、文本编辑、列表、滚动页 |
+
+CloudUI 是主仓库；凡涉及 `cloud-ui` / `cloud-ui-render` / `cloud-ui-core` 的改动，
+先在 `D:\Programming\RUST\CloudUI` 完成并验证，再同步本仓库副本。
+
+## 3. 宿主架构（先做 Phase 0 决策）
+
+`cloud-ui` 的 `run_native` 自带消息循环，而 Server 已经有一条 UI 线程消息循环
+（候选窗 / 状态条 / 状态提示也在上面）。二选一，不能靠嵌套 `run_native` 混过去：
+
+### 方案 A：专用 CloudUI 脚本宿主线程（推荐先验证）
+
+- Server 启动一个 `ScriptUiHost` 线程，线程内跑 `cloud-ui` 的消息循环；
+- Lua 工人线程的 `WindowRequest` 经通道送到宿主线程；
+- 宿主线程用 `Context::open_window` 建每个脚本窗口；
+- 窗口鼠标 / 键盘 / 文本事件经通道回到 Lua 工人线程；
+- 候选窗 / 状态条仍在原 Server UI 线程，互不改动。
+
+风险：TSF / COM 每线程 STA、IME 光标与候选窗跨线程、窗口焦点与 z-order。
+Phase 0 先做一个最小窗口 + 自绘文本编辑 + IME 输入的 spike 验证。
+
+### 方案 B：让 CloudUI 使用 Server 现有消息循环
+
+- 给 `cloud-ui` 抽出 `AppHost::create_window` / `pump`，不强制自带 `run_native` 循环；
+- Server UI 线程继续自己的 `MsgWaitForMultipleObjects` 循环，同时 pump CloudUI；
+- 需要把 CloudUI 的动画定时器 / 重绘 / 文本光标接入 Server 循环。
+
+风险：修改 CloudUI 公共宿主接口，影响设置程序；只有在方案 A 的 TSF/焦点问题无法接受时采用。
+
+Phase 0 结论写入本文件后再进入任务 1。
+
+## 4. 迁移后的脚本契约
+
+### 4.1 布局
+
+脚本窗口的 `layout` 指向 Cloud UI `AppLayout` JSON，而不是脚本 v2 页面树：
+
+```lua
+local win = cloudime.window.create{
+    name = "记事本",
+    width = 960,
+    height = 640,
+    layout = cloudime.layout_path("notepad.json"), -- AppLayout
+    data = { notes = { ... } },
+}
+```
+
+AppLayout 的窗口字段（`title` / `size` / `title_bar` / `show_*` / `allow_resize` /
+`corner_radius`）直接决定窗口壳。脚本不再手写标题栏按钮。
+
+### 4.2 Lua API 映射
+
+保留入口，语义改为 AppLayout：
+
+| 现有 API | 迁移后 |
+|---|---|
+| `cloudime.window.create` | 建 CloudUI 应用窗口；`layout` 为 AppLayout |
+| `win:create_auxiliary` / `create_dialog` / `message_dialog` / `text_input_dialog` | 用 `Context::open_window` / `cloud-ui::dialog` |
+| `win:show` / `hide` / `close` / `focus` | `WindowId` / `Context` 等价方法 |
+| `win:set_content` | **移除或降级为测试专用**；布局走 AppLayout |
+| `win:load_layout` / `set_data` | `AppLayout` 重载 / 数据重建 |
+| `win:update_content` / `*_at` | `AppLayout` 数据绑定或静态内容更新 |
+| `win:set_text` / `get_text` / `*_at` | `AppLayout` 文本字段状态 |
+| `text_list` / `list_box` 方法 | AppLayout 列表状态；`text_list` 用单列 list_box |
+| `set_visible` / `set_scroll` / `draw` | AppLayout 节点 API |
+| 窗口事件 | `AppEvent` / `LayoutEvent` → 现有 Lua `window` 事件载荷（`action` / `handler` / `control` / `index` / `text` …） |
+
+旧脚本里直接用 v2 `events` / `regions` 的位置需要改成 AppLayout 的控件事件；
+事件载荷形状尽量不变，减少 Lua 代码改动。
+
+### 4.3 控件
+
+优先用 Cloud UI 已有控件：
+
+- `text_edit` / `text_box`：`TextEditField` / AppLayout 自绘文本；
+- `text_list`：单列 `list_box`（AppLayout 的 `list_box` / 行模板）；
+- `list_box`：AppLayout 列表；
+- 滚动：`scrollable_page` / list 内部滚动；
+- 按钮：`button` / `text_button`；
+- 标题栏：`WindowOptions` + `View::title_bar`，脚本不再画。
+
+## 5. 分阶段任务
+
+### Phase 0：宿主 spike（不合并业务改动）
+
+- 在 CloudUI 做最小 Application：无边框标题栏 + 一个 `text_edit` + 一个 `list_box`；
+- 跑在**独立线程**，用通道收事件；验证：
+  - 标题栏拖动 / 最大化 / 最小化 / 关闭；
+  - 自绘文本编辑的 IME 组句、候选窗、光标位置；
+  - 多窗口 / 焦点 / z-order；
+  - 关闭后线程退出与资源释放。
+- 结论写回本文件，确定方案 A 或 B。
+
+### 任务 1：CloudUI 脚本宿主线程
+
+文件：
+- `apps/windows/server/src/ui/`（启动 / 生命周期）
+- 新模块 `apps/windows/server/src/ui/script_host.rs`（或等价）
+- `crates/cloudime-script/src/window.rs`（请求 / 事件类型）
+- `crates/cloud-ui/src/app/`（若需要公开 `AppHost`）
+
+最小改动：
+- 宿主线程拥有 CloudUI 消息循环和 `WindowId` 表；
+- `WindowRequest::Create` → CloudUI `WindowOptions` + `Application`；
+- `Show` / `Hide` / `Close` / `Focus` → `WindowId` 方法；
+- 窗口事件回传 Lua 工人线程；
+- Server 原有候选 / 状态条 UI 线程不动。
+
+验证：脚本建窗、显示、关闭；日志无泄漏；窗口只出现一个。
+
+### 任务 2：AppLayout 加载与数据绑定
+
+文件：
+- `crates/cloudime-script/src/window.rs`
+- 新模块 `crates/cloudime-script/src/app_layout_bridge.rs`
+- `crates/cloud-ui/src/app_layout.rs`（仅缺能力时）
+
+最小改动：
+- 脚本 `layout` 用 `AppLayout::parse` / `parse_with_sources`；
+- `data` → AppLayout 数据；
+- `set_data` / `load_layout` / `set_visible` / `set_scroll` 映射；
+- `set_content` 停止作为脚本窗口主路径。
+
+验证：静态 AppLayout 窗口、`{{...}}` 绑定、列表重复、可见性、滚动。
+
+### 任务 3：文本 / 列表 API
+
+文件：
+- `crates/cloudime-script/src/window.rs`
+- `crates/cloud-ui/src/app_layout.rs` / `view/text_edit.rs`（缺字段时）
+- `lua.md` / `docs/design/script.md`
+
+最小改动：
+- `win:set_text` / `get_text` / `*_at` / `focus_text` / `select_all` /
+  `replace` / `clear` 接 AppLayout 文本字段；
+- `add_item` / `remove_item` / `find_item` / `get_selected_index` 等接列表状态；
+- 文本事件语义与旧载荷对齐。
+
+验证：记事本单行 / 多行编辑、列表增删、选中切换、IME 输入、复制粘贴。
+
+### 任务 4：窗口事件与动作
+
+- `AppEvent` / `LayoutEvent` → Lua `window` 事件；
+- 控件 `events` → `event.handler`；
+- 窗口按钮 / Esc / 关闭 / 焦点 / 失焦；
+- 候选窗需要的 `caret` / `focus` 与脚本窗口焦点桥接。
+
+验证：点击按钮、列表、文本、关闭、最大化、最小化全链路。
+
+### 任务 5：辅助窗口与对话框
+
+- `create_auxiliary` → `Context::open_window`（`top_most` / owner / position）；
+- 消息 / 文本输入 / 文本列表对话框 → `cloud-ui::dialog`；
+- 脚本同步返回语义保持。
+
+验证：在线翻译窗口、消息框、文本输入框、焦点返回。
+
+### 任务 6：示例与文档
+
+- 重写 `Scripts/test-caret-window/layouts/*.json` 为 AppLayout；
+- 重写 `Scripts/notepad/layouts/notepad.json` 为 AppLayout；
+- 更新 `lua.md`、`docs/design/script.md`、`docs/notes/crate-notes.md`、
+  `Scripts/template.lua`；
+- 旧 v2 脚本窗口字段标注退役。
+
+验证：i 模式运行两个示例；记事本编辑 / 自动保存 / 关闭。
+
+### 任务 7：退役旧脚本窗口
+
+- 删除 `crates/cloudime-ui/src/script_window/` 中独立窗口路径与相关测试；
+- `cloudime-ui` 只保留辅助窗口 / 候选窗 / 状态条需要的部分；
+- 删除脚本 v2 页面树解析器（`page_layout.rs`）或降级为内部过渡；
+- 更新架构图与 `docs/design/cloud-ui-app.md`。
+
+验证：workspace 测试、clippy、fmt；安装包与真机。
+
+## 6. TDD Route
+
+- 模式：`auto`；决定：`strict`。
+- 理由：跨 crate 架构迁移、公共脚本 API、窗口宿主、文本/IME、兼容性破坏。
+- 验证：每个任务先有失败用例（宿主创建、AppLayout 绑定、文本/列表 API、
+  窗口事件），再实现；真机验证作为完成门槛。
+
+## 7. 验收
+
+- `cargo test --workspace --locked`（除已知基线失败外）与 clippy / fmt 通过；
+- 真机：
+  - `Ctrl+Alt+N` 打开记事本，窗口由 CloudUI 标题栏管理；
+  - 编辑标题 / 正文，IME 组句、候选窗、光标、复制粘贴正常；
+  - 最小化 / 最大化 / 还原 / 关闭，关闭自动保存；
+  - 列表选择 / 搜索 / 新建 / 删除；
+  - 多个脚本窗口并存，焦点切换正确；
+  - 辅助窗口 / 对话框（如在线翻译）仍可用。
+- 退役证据：旧 `script_window` 独立窗口代码不再被 Server 调用，文档与示例已改。
+
+## 8. 风险
+
+- **消息循环所有权**：`run_native` 与 Server 现有 UI 循环冲突；Phase 0 先定方案。
+- **TSF / IME 跨线程**：自绘文本在宿主线程，候选窗在 Server 线程；需验证光标与
+  组句事件。
+- **焦点 / z-order**：CloudUI 应用窗口是普通窗口，脚本窗口原本是 `NOACTIVATE`
+  工具窗；可能与输入法焦点模型冲突。
+- **兼容性**：AppLayout 是破坏性布局迁移，旧脚本必须改写；需要明确版本门禁。
+- **双栈窗口**：迁移期间候选窗 / 状态条仍走旧栈，脚本窗口走新宿主；避免两者
+  共用焦点 / 拖拽 / 阴影资源时互相踩。
