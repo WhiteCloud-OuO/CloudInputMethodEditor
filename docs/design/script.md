@@ -572,6 +572,9 @@ win:set_content{
   ```
 
   没声明 `events` 时仍按 `event.region` / `event.element` + `event.action` 分发，完全兼容旧脚本。
+  AppLayout 节点也支持 `events`，事件名沿用同一套（`clicked` / `text_changed` /
+  `selected_index_changed` / `value_changed` / `focused` / `unfocused` / `key_pressed`）；
+  宿主从 `AppLayout::handler(control, action)` 取处理器名并放进 `event.handler`。
 - **路径**：JSON 里的 `svg_path` / `img.path` 先按布局文件所在目录找，再逐级向上找；放在
   `Scripts/<脚本>/layouts/` 的布局可以直接引用安装根目录的 `Images/...`，也可以把素材放在布局旁边。
 - **限额**：布局文件最大 **4 MB**；控件沿用内容限额（512 个元素、文字 4096 字符等）。

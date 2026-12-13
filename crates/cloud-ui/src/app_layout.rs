@@ -311,6 +311,8 @@ struct LayoutState {
     list_overrides: HashMap<String, Vec<ListItemSpec>>,
     /// 最近一帧列表实际解析出来的行，`list_items` 查询用。
     list_cache: HashMap<String, Vec<ListItemSpec>>,
+    /// 控件事件表：控件名 → (事件名 → 处理器名)。
+    event_handlers: HashMap<String, HashMap<String, String>>,
     pages: HashMap<String, ScrollablePageState>,
     combos: HashMap<String, ComboBox>,
     calendars: HashMap<String, CalendarBox>,
@@ -1032,6 +1034,8 @@ struct ParsedNode {
     attrs: LayoutAttrs,
     /// 通用显隐；`false` 时整棵子树不参与布局。
     visible: BoolSpec,
+    /// 控件的事件名 → 脚本处理器名（`events` 表）。
+    events: Vec<(String, String)>,
     /// JSON 里的节点类型，用于错误与绑定位置提示。
     kind: String,
     node: Node,
@@ -4858,6 +4862,22 @@ impl AppLayout {
         self.state.list_overrides.clear();
     }
 
+    /// 控件在 JSON `events` 里声明的处理器名；没声明返回 `None`。
+    pub fn handler(&self, control: &str, action: &str) -> Option<String> {
+        let qualified = self.qualified(control);
+        let handlers = self
+            .state
+            .event_handlers
+            .get(control)
+            .or_else(|| self.state.event_handlers.get(&qualified))?;
+        handlers.get(action).cloned()
+    }
+
+    /// 当前持有键盘焦点的自绘文本控件名。
+    pub fn focused_text(&self) -> Option<&str> {
+        self.state.focused_text.as_deref()
+    }
+
     /// `scrollable_page` 当前垂直偏移；找不到时为 `None`。
     pub fn scroll_offset(&self, name: &str) -> Option<f32> {
         self.state
@@ -6519,7 +6539,42 @@ fn panel_changed_event(name: &str, rect: Rect, collapsed: bool) -> LayoutEvent {
     }
 }
 
+/// 节点自己的控件名（容器 / 静态文字没有名字）。
+fn node_control_name(node: &Node) -> Option<&str> {
+    match node {
+        Node::Button { name, .. }
+        | Node::TextEdit { name, .. }
+        | Node::TextBox { name, .. }
+        | Node::CheckBox { name, .. }
+        | Node::Switch { name, .. }
+        | Node::CheckBoxWithLabel { name, .. }
+        | Node::SwitchWithLabel { name, .. }
+        | Node::NumericSlideRail { name, .. }
+        | Node::ButtonSlideRail { name, .. }
+        | Node::HintBox { name, .. }
+        | Node::DropDownButton { name, .. }
+        | Node::Custom { name }
+        | Node::ListBox { name, .. }
+        | Node::ScrollablePage { name, .. }
+        | Node::ComboBox { name, .. }
+        | Node::CalendarBox { name, .. }
+        | Node::ColorBox { name, .. }
+        | Node::FontBox { name, .. }
+        | Node::RadioButton { name, .. }
+        | Node::RadioButtonWithLabel { name, .. } => Some(name),
+        Node::ActivePanel(spec) => Some(&spec.name),
+        _ => None,
+    }
+}
+
 fn collect_state(node: &ParsedNode, state: &mut LayoutState) {
+    if !node.events.is_empty()
+        && let Some(name) = node_control_name(&node.node)
+    {
+        state
+            .event_handlers
+            .insert(name.to_owned(), node.events.iter().cloned().collect());
+    }
     match &node.node {
         Node::ListBox {
             name,
@@ -7607,6 +7662,11 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
     } else {
         LayoutAttrs::default()
     };
+    let events = if allow_common {
+        parse_events(object)?
+    } else {
+        Vec::new()
+    };
     let visible = if allow_common {
         bool_spec_or(object, "visible", true)?
     } else {
@@ -7752,9 +7812,31 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
     Ok(ParsedNode {
         attrs,
         visible,
+        events,
         kind: kind.to_owned(),
         node,
     })
+}
+
+/// 节点上的 `events` 表：事件名 → 脚本处理器名。
+fn parse_events(
+    object: &serde_json::Map<String, Value>,
+) -> Result<Vec<(String, String)>, LayoutError> {
+    let Some(value) = object.get("events") else {
+        return Ok(Vec::new());
+    };
+    let events = value
+        .as_object()
+        .ok_or_else(|| LayoutError::new("events 必须是对象"))?;
+    events
+        .iter()
+        .map(|(name, handler)| {
+            let handler = handler
+                .as_str()
+                .ok_or_else(|| LayoutError::new(format!("events.{name} 必须是字符串")))?;
+            Ok((name.clone(), handler.to_owned()))
+        })
+        .collect()
 }
 
 fn allow_fields(
@@ -9365,6 +9447,7 @@ fn parse_children(object: &serde_json::Map<String, Value>) -> Result<Vec<ParsedN
 /// 所有流式节点都允许的尺寸 / flex 字段。
 const COMMON_NODE_FIELDS: &[&str] = &[
     "visible",
+    "events",
     "width",
     "height",
     "min_width",

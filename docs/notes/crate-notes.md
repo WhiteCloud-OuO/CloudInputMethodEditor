@@ -1466,6 +1466,9 @@ v2 布局另存 `PageLayout`（页面树 + 路径索引 + 滚动偏移），`set
 `set_list_items`：宿主把 `SetText` / `ClearText` / `FocusText` / `SelectAll` / `ReplaceText` /
 `ListBoxSelect` / `SetListItems` 落到窗口状态；`set_text` 不改 `last_external`，脚本写入能留到下一帧，
 但绑定数据变化仍由数据接管。`win:set_list_items(name, items)` 是运行时换 `list_box` 行的新入口。
+节点上的 `events` 表由 `AppLayout` 解析成 `handler(control, action)`；宿主把 `LayoutEvent` 翻成
+`ScriptWindowEvent`（`clicked` / `text_changed` / `selected_index_changed` / `value_changed` /
+`focused` / `unfocused` / `key_pressed`），文本控件聚焦时额外发 `key_pressed`（带修饰键位）。
 `update_content` 只改静态 `label` / `text_block`；`set_button_background(name, color)` 改
 `flat_svg_button` 三个状态的背景色（主题色动态套用时用它）。`focus_text(name)` 把键盘焦点交给
 对应 文本宿主（面板打开后自动聚焦输入框）；`set_selection_background(name, color)` 改编辑框

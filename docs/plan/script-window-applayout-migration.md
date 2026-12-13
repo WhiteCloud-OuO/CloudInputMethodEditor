@@ -251,6 +251,28 @@ AppLayout 的窗口字段（`title` / `size` / `title_bar` / `show_*` / `allow_r
 
 验证：点击按钮、列表、文本、关闭、最大化、最小化全链路。
 
+**完成（2026-12-13，第一批）**
+
+- CloudUI `AppLayout` 解析节点上的 `events`（事件名 → 处理器名），并提供
+  `handler(control, action)` / `focused_text()`；事件名沿用旧脚本窗口写法。
+- 宿主把 `LayoutEvent` 映射成 `ScriptWindowEvent`：
+  - `ButtonClicked` → `clicked`（`control` / `region` / `handler`）；
+  - `TextChanged` → `text_changed`（`text`）；
+  - `TextFocusChanged` / `FocusChanged` → `focused` / `unfocused`；
+  - `ListSelected` / `ListSelectionChanged` → `selected_index_changed`（`index`）；
+  - `CheckBoxChanged` / `SwitchChanged` / `RadioButtonChanged` / `NumericSlideRailChanged` /
+    `ButtonSlideRailSelectedIndexChanged` / `ComboChanged` / `ControlStep` → `value_changed`；
+  - `ComboTextChanged` → `text_changed`；
+  - 文本控件有焦点时 `AppEvent::Key`（按下）→ `key_pressed`（`key` + `modifier`）。
+- 窗口获得 / 失去焦点继续回 `focus` / `blur`；标题栏关闭由 CloudUI 窗口壳处理，销毁后回
+  `closed`；脚本按钮名 `close` 仍可直接关窗。
+- `AppLayout` 的 `events` 表在子页面 / 列表行模板里同样按完整控件名记录。
+- 真机忽略测试：`SetText` 后发 `WM_CHAR`，收到 `text_changed`（control = `title`）；
+  两次 Tab + Space 激活「保存」按钮，收到 `clicked` 且 `handler = "on_save"`。
+
+剩余：`calendar_box` / `color_box` / `font_box` / `ActivePanel` 的事件暂未映射；原始鼠标
+点击 / 悬停仍由 AppLayout 内部消费，不额外回 Lua。
+
 ### 任务 5：辅助窗口与对话框
 
 - `create_auxiliary` → `Context::open_window`（`top_most` / owner / position）；

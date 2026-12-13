@@ -591,6 +591,11 @@ AppLayout 文件最小示例：
 }
 ```
 
+AppLayout 的控件可以写 `"events": { "clicked": "on_save", "text_changed": "on_title" }`，
+CloudUI 会把处理器名放进 `window` 事件的 `event.handler`；脚本仍用同一个 `window` 处理器按
+`handler` / `action` 分派。按钮是 `clicked`，文本是 `text_changed`，列表选中是
+`selected_index_changed`，开关 / 复选 / 滑轨是 `value_changed`。
+
 `background = false` 只对旧元素表窗口生效：AppLayout 窗口的底色 / 圆角 / 阴影由 CloudUI
 窗口壳负责；脚本要改外观请改 `window` 里的字段或主题。
 

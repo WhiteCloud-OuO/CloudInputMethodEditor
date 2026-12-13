@@ -15,7 +15,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
 
 use cloud_ui::{
-    AppEvent, AppHost, AppLayout, Application, Context, HostWake, Theme, View,
+    AppEvent, AppHost, AppLayout, Application, Context, HostWake, LayoutEvent, Theme, View,
     WindowId as HostWindowId, WindowOptions, run_host,
 };
 use cloud_ui_render::Document;
@@ -26,6 +26,7 @@ use cloudime_script::{
 use cloudime_ui::script_window::ScriptWindowEvents;
 use serde_json::json;
 use windows::Win32::Foundation::POINT;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_LWIN, VK_MENU, VK_RWIN};
 
 use self::model::{ClosePlan, CreatePlan, ScriptWindowTable, ShowPlan};
 use crate::dispatch::ScriptWindowSink;
@@ -614,6 +615,27 @@ impl ScriptWindowApp {
             }
         }
     }
+
+    /// 以控件名 + 动作拼一条 Lua `window` 事件；`handler_keys` 是 `events` 表里可能写的键。
+    fn control_event(
+        &self,
+        layout: &AppLayout,
+        control: &str,
+        action: WindowAction,
+        handler_keys: &[&str],
+    ) -> ScriptWindowEvent {
+        let mut event = window_event(self.id, &self.name, action);
+        if let Some((x, y)) = self.pointer {
+            event.x = x;
+            event.y = y;
+        }
+        event.region = Some(control.to_owned());
+        event.control = Some(control.to_owned());
+        event.handler = handler_keys
+            .iter()
+            .find_map(|key| layout.handler(control, key));
+        event
+    }
 }
 
 impl Application for ScriptWindowApp {
@@ -635,16 +657,192 @@ impl Application for ScriptWindowApp {
                     };
                     emit(&self.events, window_event(self.id, &self.name, action));
                 }
+                AppEvent::Key { vk, pressed: true } => {
+                    let Some(layout) = &self.layout else {
+                        continue;
+                    };
+                    let Some(control) = layout.focused_text().map(str::to_owned) else {
+                        continue;
+                    };
+                    let mut event = self.control_event(
+                        layout,
+                        &control,
+                        WindowAction::KeyPressed,
+                        &["key_pressed", "on_key_pressed"],
+                    );
+                    event.key = Some(*vk);
+                    event.modifier = Some(modifier_bits(ctx));
+                    emit(&self.events, event);
+                }
                 _ => {}
             }
         }
         for event in layout_events {
-            if let cloud_ui::LayoutEvent::ButtonClicked { name } = &event
-                && name == "close"
-            {
-                ctx.close();
+            let Some(layout) = &self.layout else {
+                break;
+            };
+            match event {
+                LayoutEvent::ButtonClicked { name } => {
+                    if name == "close" {
+                        ctx.close();
+                    }
+                    let event = self.control_event(
+                        layout,
+                        &name,
+                        WindowAction::Clicked,
+                        &["clicked", "mouse_clicked", "click"],
+                    );
+                    emit(&self.events, event);
+                }
+                LayoutEvent::TextChanged { name, text } => {
+                    let mut event = self.control_event(
+                        layout,
+                        &name,
+                        WindowAction::TextChanged,
+                        &["text_changed"],
+                    );
+                    event.text = Some(text);
+                    emit(&self.events, event);
+                }
+                LayoutEvent::TextFocusChanged { name, focused } => {
+                    let (action, keys) = if focused {
+                        (WindowAction::Focused, &["focused", "focus"][..])
+                    } else {
+                        (WindowAction::Unfocused, &["unfocused", "blur"][..])
+                    };
+                    let event = self.control_event(layout, &name, action, keys);
+                    emit(&self.events, event);
+                }
+                LayoutEvent::FocusChanged { name, focused } => {
+                    let (action, keys) = if focused {
+                        (WindowAction::Focused, &["focused", "focus"][..])
+                    } else {
+                        (WindowAction::Unfocused, &["unfocused", "blur"][..])
+                    };
+                    let event = self.control_event(layout, &name, action, keys);
+                    emit(&self.events, event);
+                }
+                LayoutEvent::ListSelected { name, index } => {
+                    let mut event = self.control_event(
+                        layout,
+                        &name,
+                        WindowAction::SelectedIndexChanged,
+                        &["selected_index_changed"],
+                    );
+                    event.index = i32::try_from(index).ok();
+                    emit(&self.events, event);
+                }
+                LayoutEvent::ListSelectionChanged { name, selected } => {
+                    let mut event = self.control_event(
+                        layout,
+                        &name,
+                        WindowAction::SelectedIndexChanged,
+                        &["selected_index_changed"],
+                    );
+                    event.index = selected
+                        .first()
+                        .and_then(|index| i32::try_from(*index).ok());
+                    emit(&self.events, event);
+                }
+                LayoutEvent::ButtonSlideRailSelectedIndexChanged {
+                    name,
+                    selected_index,
+                } => {
+                    let mut event = self.control_event(
+                        layout,
+                        &name,
+                        WindowAction::ValueChanged,
+                        &["value_changed"],
+                    );
+                    event.value = Some(u64::from(selected_index));
+                    emit(&self.events, event);
+                }
+                LayoutEvent::ComboChanged { name, index } => {
+                    let mut event = self.control_event(
+                        layout,
+                        &name,
+                        WindowAction::ValueChanged,
+                        &["value_changed"],
+                    );
+                    event.index = i32::try_from(index).ok();
+                    emit(&self.events, event);
+                }
+                LayoutEvent::ComboTextChanged { name, text } => {
+                    let mut event = self.control_event(
+                        layout,
+                        &name,
+                        WindowAction::TextChanged,
+                        &["text_changed"],
+                    );
+                    event.text = Some(text);
+                    emit(&self.events, event);
+                }
+                LayoutEvent::CheckBoxChanged { name, value } => {
+                    let mut event = self.control_event(
+                        layout,
+                        &name,
+                        WindowAction::ValueChanged,
+                        &["value_changed"],
+                    );
+                    event.value = Some(u64::from(value));
+                    emit(&self.events, event);
+                }
+                LayoutEvent::SwitchChanged { name, value } => {
+                    let mut event = self.control_event(
+                        layout,
+                        &name,
+                        WindowAction::ValueChanged,
+                        &["value_changed"],
+                    );
+                    event.value = Some(u64::from(value));
+                    emit(&self.events, event);
+                }
+                LayoutEvent::RadioButtonChanged {
+                    name,
+                    group: _,
+                    index,
+                    value,
+                } => {
+                    let mut event = self.control_event(
+                        layout,
+                        &name,
+                        WindowAction::ValueChanged,
+                        &["value_changed"],
+                    );
+                    event.index = i32::try_from(index).ok();
+                    event.value = Some(u64::from(value));
+                    emit(&self.events, event);
+                }
+                LayoutEvent::NumericSlideRailChanged { name, value } => {
+                    let mut event = self.control_event(
+                        layout,
+                        &name,
+                        WindowAction::ValueChanged,
+                        &["value_changed"],
+                    );
+                    event.value = Some(value as u64);
+                    emit(&self.events, event);
+                }
+                LayoutEvent::ControlStep { name, delta } => {
+                    let mut event = self.control_event(
+                        layout,
+                        &name,
+                        WindowAction::ValueChanged,
+                        &["value_changed"],
+                    );
+                    event.value = Some(delta as u64);
+                    emit(&self.events, event);
+                }
+                LayoutEvent::TextPreedit { .. }
+                | LayoutEvent::CalendarChanged { .. }
+                | LayoutEvent::ColorChanged { .. }
+                | LayoutEvent::FontChanged { .. }
+                | LayoutEvent::ActivePanelChanged { .. }
+                | LayoutEvent::ActivePanelLayerChanged { .. }
+                | LayoutEvent::ControlActivated { .. } => {
+                    tracing::debug!(?event, id = self.id, "脚本窗口布局事件未映射到 Lua");
+                }
             }
-            tracing::debug!(?event, id = self.id, "脚本窗口布局事件（待接入 Lua）");
         }
     }
 
@@ -744,6 +942,28 @@ fn points_to_pixels(x: f32, y: f32, dpi: u32) -> (i32, i32) {
     ((x * scale).round() as i32, (y * scale).round() as i32)
 }
 
+/// `key` 载荷里的修饰键位：1 Shift / 2 Ctrl / 4 Alt / 8 Win。
+fn modifier_bits(ctx: &Context) -> u8 {
+    let mut bits = 0;
+    if ctx.shift_down() {
+        bits |= 1;
+    }
+    if ctx.ctrl_down() {
+        bits |= 2;
+    }
+    if key_down(VK_MENU.0 as i32) {
+        bits |= 4;
+    }
+    if key_down(VK_LWIN.0 as i32) || key_down(VK_RWIN.0 as i32) {
+        bits |= 8;
+    }
+    bits
+}
+
+fn key_down(vk: i32) -> bool {
+    unsafe { GetKeyState(vk) as u16 & 0x8000 != 0 }
+}
+
 fn system_dpi() -> u32 {
     unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96)
 }
@@ -809,6 +1029,54 @@ mod tests {
         assert_eq!((x, y), (120, 80));
         let (x, y) = points_to_pixels(120.0, 80.0, 192);
         assert_eq!((x, y), (240, 160));
+    }
+
+    #[test]
+    fn layout_events_carry_control_and_handler() {
+        let layout = AppLayout::parse(
+            r##"{
+                "version": 2,
+                "window": {
+                    "title": "T", "size": [320, 200],
+                    "show_close": true, "show_maximize": true,
+                    "show_minimize": true, "allow_resize": true
+                },
+                "page": {
+                    "layout": { "direction": "column" },
+                    "children": [
+                        { "type": "text_button", "name": "save", "text": "保存",
+                          "events": { "clicked": "on_save" } }
+                    ]
+                }
+            }"##,
+        )
+        .expect("layout");
+        let (events, _received) = event_sink();
+        let (_updates, receiver) = mpsc::channel();
+        let mut app = ScriptWindowApp {
+            id: 3,
+            name: "事件".to_owned(),
+            layout: Some(layout),
+            document: None,
+            data: serde_json::Value::Null,
+            updates: receiver,
+            pointer: Some((12.0, 34.0)),
+            events,
+            closed: false,
+        };
+        let event = app.control_event(
+            app.layout.as_ref().expect("布局"),
+            "save",
+            WindowAction::Clicked,
+            &["clicked", "mouse_clicked"],
+        );
+        assert_eq!(event.window, 3);
+        assert_eq!(event.action, WindowAction::Clicked);
+        assert_eq!(event.control.as_deref(), Some("save"));
+        assert_eq!(event.region.as_deref(), Some("save"));
+        assert_eq!(event.handler.as_deref(), Some("on_save"));
+        assert_eq!((event.x, event.y), (12.0, 34.0));
+        app.closed = true;
     }
 
     #[test]
@@ -895,7 +1163,10 @@ mod tests {
     #[test]
     #[ignore = "需要交互桌面"]
     fn script_host_loads_app_layout_and_updates_data() {
-        use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOSE};
+        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_SPACE, VK_TAB};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            FindWindowW, PostMessageW, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_KEYUP,
+        };
         use windows::core::{HSTRING, w};
 
         let dir = std::env::temp_dir().join(format!("cloudime-script-host-{}", std::process::id()));
@@ -925,6 +1196,12 @@ mod tests {
                             "name": "rows",
                             "height": 140,
                             "items": "{{rows}}"
+                        },
+                        {
+                            "type": "text_button",
+                            "name": "save",
+                            "text": "保存",
+                            "events": { "clicked": "on_save" }
                         }
                     ]
                 }
@@ -1002,6 +1279,62 @@ mod tests {
         unsafe {
             let _ = PostMessageW(
                 Some(hwnd),
+                WM_CHAR,
+                windows::Win32::Foundation::WPARAM('x' as usize),
+                windows::Win32::Foundation::LPARAM(0),
+            );
+        }
+        let mut text_event = None;
+        for _ in 0..20 {
+            if let Some((control, text)) = received
+                .lock()
+                .expect("事件队列")
+                .iter()
+                .find(|event| matches!(event.action, WindowAction::TextChanged))
+                .map(|event| (event.control.clone(), event.text.clone()))
+            {
+                text_event = Some((control, text));
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+
+        // 从标题编辑框按两次 Tab 到「保存」按钮，再按空格；检查事件回到宿主出口。
+        for vk in [VK_TAB, VK_TAB, VK_SPACE] {
+            unsafe {
+                let _ = PostMessageW(
+                    Some(hwnd),
+                    WM_KEYDOWN,
+                    windows::Win32::Foundation::WPARAM(vk.0 as usize),
+                    windows::Win32::Foundation::LPARAM(0),
+                );
+                let _ = PostMessageW(
+                    Some(hwnd),
+                    WM_KEYUP,
+                    windows::Win32::Foundation::WPARAM(vk.0 as usize),
+                    windows::Win32::Foundation::LPARAM(0),
+                );
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+        let mut clicked_handler = None;
+        for _ in 0..20 {
+            if let Some(handler) = received
+                .lock()
+                .expect("事件队列")
+                .iter()
+                .find(|event| matches!(event.action, WindowAction::Clicked))
+                .and_then(|event| event.handler.clone())
+            {
+                clicked_handler = Some(handler);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+
+        unsafe {
+            let _ = PostMessageW(
+                Some(hwnd),
                 WM_CLOSE,
                 windows::Win32::Foundation::WPARAM(0),
                 windows::Win32::Foundation::LPARAM(0),
@@ -1022,5 +1355,13 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
         assert!(closed, "关窗后没有收到 Closed 事件");
+        let (control, text) = text_event.expect("没有收到 TextChanged 事件");
+        assert_eq!(control.as_deref(), Some("title"));
+        assert_eq!(text.as_deref(), Some("脚本写入x"));
+        assert_eq!(
+            clicked_handler.as_deref(),
+            Some("on_save"),
+            "没有收到按钮事件"
+        );
     }
 }
