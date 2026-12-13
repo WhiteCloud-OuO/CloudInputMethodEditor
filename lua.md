@@ -839,6 +839,54 @@ icon:use_path_mask({ { "M", 0, 0 }, { "L", 16, 0 }, { "L", 16, 16 }, { "L", 0, 1
 - 文本方法、`text_changed` / `key_pressed` / `focused` / `unfocused` 事件与 `text_edit` 相同。
   嵌套在 `panel.children` 里的 `text_box` 也会建宿主并接收文本事件。
 
+### 文本列表（`text_list`）
+
+`text_list` 是 Cloud UI 的**叶子文本列表**：每行只有一段纯文本，不支持下挂按钮 / 编辑框；
+需要在行里放按钮、输入框等控件时用 `list_box`，不要用 `text_list`。
+
+```lua
+{ type = "text_list", name = "logs",
+  x = 24, y = 48, w = 320,
+  items = { "第一项", "第二项" },
+  item_height = 26, gap = 2, allow_select = true,
+  allow_text_wrapping = true,
+  events = {
+      clicked = "log_click",
+      double_clicked = "log_double_click",
+      selected_index_changed = "log_selected",
+  } }
+```
+
+- `x` / `y` / `w` 必给；`h` 可省，省略时按可见行数自动算高度（v2 页面树会写 `auto_height`）。
+- `items` 是字符串数组；数字 / 布尔会转成文本，其它类型跳过。
+- `query` 做模糊过滤；`sort` 按文本排序；`selected` 是初始选中项（`items` 原下标，0 起）；
+  `allow_select` 缺省 `true`，设为 `false` 时不能选中。
+- `scroll_offset` / `h_scroll_offset` 控制初始滚动；`allow_text_wrapping` 缺省 `true`，
+  一行放不下时截断并在末尾补「…」；设为 `false` 时底部出水平滚动条，可用 Shift+滚轮或拖滚动条横向滚。
+- 样式：`item_height`（缺省 26）、`gap`（项目间隙）、`auto_height`、`show_border`、`radius`、
+  `fill` / `back_color`、`edge_color`、`edge_width`、`padding_x`、`row_radius`、`size`、`font`、
+  `color`（文字）、`selection`、`selection_text`、`hover`。
+- 事件：
+  - `clicked` / `double_clicked`：鼠标单击 / 双击某一行；
+  - `selected_index_changed`：选中项变了；`event.index` 是当前可见行号，`event.item_key` 是行文本。
+- 脚本方法（增删改的序号一律 **1 起**，和 Lua 数组一致）：
+  - `win:add_item(name, text)`
+  - `win:add_items(name, { … })`
+  - `win:remove_item(name, index)`
+  - `win:find_item(name, text)` → 第一次出现的 1 起序号；没有返回 `nil`
+  - `win:query_item(name, text)` → 是否存在完全相同的文本
+  - `win:update_item(name, index, text)`
+  - `win:replace_item(name, old, new)` → 把第一处 `old` 换成 `new`
+  - `win:export_to_array(name)` → 当前全部项目组成的 Lua 数组
+  - `win:get_item_amount(name)`
+  - `win:get_selected_index(name)` / `win:set_selected_index(name, index)`：
+    选中项用 **0 起原下标**，`-1` 表示未选中 / 清空
+  - `win:clear(name)`
+  - `win:text_list(name)`：列表句柄，可读 `.item_amount`、`.selected_index`（0 起，`-1` 未选中），
+    也可写 `.selected_index`
+- `text_list` 的选中项和 `list_box` 的选中项不是同一套下标：`text_list` 用 0 起原下标，
+  `list_box` 沿用旧行为。
+
 **滚动条（`hscroll_bar` / `vscroll_bar`）**
 
 ```lua
@@ -979,8 +1027,8 @@ end)
   （焦点一组里只有一个：给了它，宿主那块窗就让开）。
 - 返回值按「没有按键的那一拍」处理：`notice` / `online` / `theme` / `adjust` 认，`passthrough` / `commit` 忽略。
 
-窗口活到 `close` 或输入法服务退出；`hide` 不销毁。还没有多行编辑、富文本，以及拖元素（滑块之类）；
-拖动只移动整块窗口。
+窗口活到 `close` 或输入法服务退出；`hide` 不销毁。已经有单行 / 多行编辑框与文本列表；
+还没有富文本和可自由拖动的元素（滑块之类），拖动只移动整块窗口。
 
 ## 7. 标准库与运行环境
 
