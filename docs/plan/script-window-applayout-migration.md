@@ -163,6 +163,22 @@ AppLayout 的窗口字段（`title` / `size` / `title_bar` / `show_*` / `allow_r
 
 验证：脚本建窗、显示、关闭；日志无泄漏；窗口只出现一个。
 
+**完成（2026-12-13）**
+
+- CloudUI 新增 `run_host` / `AppHost` / `HostWake`（无初始窗口的消息循环）与
+  `WindowId::show` / `hide`；同步进本仓库 `crates/cloud-ui`。
+- 新模块 `apps/windows/server/src/ui/script_host/`：
+  - `ScriptHostHandle` 实现 `ScriptWindowSink`，把 `Create` / `SetContent` / `Show` /
+    `Hide` / `Close` / `Focus` 投到专用宿主线程；
+  - 第一次 `Show` 才建 CloudUI 窗口（之前只登记），`Hide` 保留窗口状态；
+  - 窗口获得 / 失去焦点、关闭回传 `ScriptWindowEvent`（`Focus` / `Blur` / `Closed`）；
+  - 同步对话框仍委托给原 UI 线程（任务 5 再迁）。
+- 布局接入之前，没有 `Document` 的窗口先显示一块 AppLayout 占位页（CloudUI 标题栏 +
+  关闭按钮）；有旧 `Document` 的先按原内容显示，标题栏由脚本内容自己画。
+- 真机：忽略测试 `script_host_opens_and_closes_a_real_window` 建出 480×320 的
+  `CloudUIAppWindow`，标题栏 / 关闭正常，`WM_CLOSE` 后收到 `Closed`。
+- 本轮尚未迁移的请求（文本、列表、区域、辅助窗口等）只记 debug 日志。
+
 ### 任务 2：AppLayout 加载与数据绑定
 
 文件：

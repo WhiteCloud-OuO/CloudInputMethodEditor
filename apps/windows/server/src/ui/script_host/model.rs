@@ -1,0 +1,225 @@
+//! 脚本窗口在宿主线程上的登记表。
+//!
+//! 这里只记「脚本要一块什么窗口、内容送到哪一步、CloudUI 窗口建出来没有」，
+//! 真正的窗口操作由 [`super::apply_request`] 调 CloudUI。
+
+use std::collections::HashMap;
+
+use cloud_ui_render::Document;
+use cloudime_script::{WindowId, WindowSpec};
+
+/// 一块脚本窗口在宿主里的状态。
+struct Entry {
+    name: String,
+    spec: WindowSpec,
+    document: Option<Document>,
+    open: bool,
+    visible: bool,
+}
+
+/// 显示请求该做什么。
+pub(super) enum ShowPlan {
+    /// 还没建 CloudUI 窗口：按这份参数建一块。
+    Create {
+        spec: WindowSpec,
+        document: Option<Document>,
+    },
+    /// 已经建过：显示 / 提到前台。
+    Show,
+    /// 没有这块窗口（已经被关掉）。
+    Missing,
+}
+
+/// 关闭请求该做什么。
+pub(super) enum ClosePlan {
+    /// 交给 CloudUI 关；`Closed` 事件等窗口销毁时由窗口自己发。
+    Close,
+    /// 还没建过窗口：不会再有销毁回调，直接发 `Closed`。
+    Drop,
+}
+
+/// 一次关闭要带走的名字（事件载荷要用）。
+pub(super) struct Closing {
+    pub plan: ClosePlan,
+    pub name: String,
+}
+
+/// 脚本窗口登记表；只在 CloudUI 宿主线程上使用。
+pub(super) struct ScriptWindowTable {
+    windows: HashMap<WindowId, Entry>,
+}
+
+impl ScriptWindowTable {
+    pub(super) fn new() -> Self {
+        Self {
+            windows: HashMap::new(),
+        }
+    }
+
+    /// 登记一块新窗口；编号重复返回 `false`。
+    pub(super) fn create(&mut self, id: WindowId, spec: WindowSpec) -> bool {
+        if self.windows.contains_key(&id) {
+            return false;
+        }
+        self.windows.insert(
+            id,
+            Entry {
+                name: spec.name.clone(),
+                spec,
+                document: None,
+                open: false,
+                visible: false,
+            },
+        );
+        true
+    }
+
+    /// 换内容；窗口没登记 / 编号对不上返回 `false`。
+    pub(super) fn set_content(&mut self, id: WindowId, document: Document) -> bool {
+        let Some(entry) = self.windows.get_mut(&id) else {
+            return false;
+        };
+        entry.document = Some(document);
+        true
+    }
+
+    /// 显示请求：第一次显示要建 CloudUI 窗口，之后只显示 / 提前台。
+    pub(super) fn show(&mut self, id: WindowId) -> ShowPlan {
+        let Some(entry) = self.windows.get_mut(&id) else {
+            return ShowPlan::Missing;
+        };
+        entry.visible = true;
+        if entry.open {
+            return ShowPlan::Show;
+        }
+        ShowPlan::Create {
+            spec: entry.spec.clone(),
+            document: entry.document.clone(),
+        }
+    }
+
+    /// 记下 CloudUI 建出来的窗口。
+    pub(super) fn mark_open(&mut self, id: WindowId) {
+        if let Some(entry) = self.windows.get_mut(&id) {
+            entry.open = true;
+        }
+    }
+
+    /// 用户从标题栏关掉 / 进程收尾销毁了窗口：登记表里同步删掉。
+    pub(super) fn closed(&mut self, id: WindowId) {
+        self.windows.remove(&id);
+    }
+
+    /// 收起窗口；`true` 表示这次要真的发一次 hide。
+    pub(super) fn hide(&mut self, id: WindowId) -> bool {
+        let Some(entry) = self.windows.get_mut(&id) else {
+            return false;
+        };
+        let was_visible = entry.visible;
+        entry.visible = false;
+        was_visible
+    }
+
+    /// 取走一块窗口的关闭计划；登记表里同样删掉它。
+    pub(super) fn take_close(&mut self, id: WindowId) -> Option<Closing> {
+        let entry = self.windows.remove(&id)?;
+        let plan = if entry.open {
+            ClosePlan::Close
+        } else {
+            ClosePlan::Drop
+        };
+        Some(Closing {
+            plan,
+            name: entry.name,
+        })
+    }
+
+    /// 还登记着几块窗口。
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.windows.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(name: &str) -> WindowSpec {
+        WindowSpec {
+            name: name.to_owned(),
+            width: 640.0,
+            height: 420.0,
+            interactive: true,
+            shadow: true,
+            background: true,
+        }
+    }
+
+    fn document() -> Document {
+        Document {
+            width: 640.0,
+            height: 420.0,
+            elements: Vec::new(),
+            regions: Vec::new(),
+            control_names: Vec::new(),
+            instances: HashMap::new(),
+            scroll_targets: Vec::new(),
+            animating: false,
+        }
+    }
+
+    #[test]
+    fn create_registers_once_and_keeps_content_for_the_first_show() {
+        let mut table = ScriptWindowTable::new();
+        assert!(table.create(1, spec("记事本")));
+        assert!(!table.create(1, spec("重复")), "同一个编号只认第一次");
+        assert_eq!(table.len(), 1);
+
+        assert!(table.set_content(1, document()));
+        match table.show(1) {
+            ShowPlan::Create { spec, document } => {
+                assert_eq!(spec.name, "记事本");
+                assert_eq!(document.expect("内容").width, 640.0);
+            }
+            _ => panic!("第一次显示应该建窗口"),
+        }
+    }
+
+    #[test]
+    fn second_show_reuses_the_cloud_window() {
+        let mut table = ScriptWindowTable::new();
+        table.create(7, spec("面板"));
+        table.mark_open(7);
+
+        assert!(matches!(table.show(7), ShowPlan::Show));
+        // 收起之后再显示还是同一块窗口。
+        assert!(table.hide(7));
+        assert!(!table.hide(7), "已经收起就不要再发一次 hide");
+        assert!(matches!(table.show(7), ShowPlan::Show));
+    }
+
+    #[test]
+    fn closing_a_window_that_never_opened_does_not_wait_for_destroy() {
+        let mut table = ScriptWindowTable::new();
+        table.create(3, spec("未显示"));
+        let closing = table.take_close(3).expect("登记过");
+        assert_eq!(closing.name, "未显示");
+        assert!(matches!(closing.plan, ClosePlan::Drop));
+        assert!(table.take_close(3).is_none(), "取走一次就删掉");
+
+        table.create(4, spec("已显示"));
+        table.mark_open(4);
+        let closing = table.take_close(4).expect("登记过");
+        assert!(matches!(closing.plan, ClosePlan::Close));
+    }
+
+    #[test]
+    fn unknown_ids_are_reported_instead_of_panicking() {
+        let mut table = ScriptWindowTable::new();
+        assert!(matches!(table.show(99), ShowPlan::Missing));
+        assert!(!table.set_content(99, document()));
+        assert!(!table.hide(99));
+        assert!(table.take_close(99).is_none());
+    }
+}

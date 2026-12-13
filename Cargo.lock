@@ -833,6 +833,7 @@ dependencies = [
 name = "cloudime-windows-server"
 version = "0.2.1-dev"
 dependencies = [
+ "cloud-ui",
  "cloud-ui-render",
  "cloudime-core",
  "cloudime-dictionary",

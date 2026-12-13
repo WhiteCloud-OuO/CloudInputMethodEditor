@@ -41,12 +41,14 @@ mod command;
 mod key_map;
 mod measure;
 pub(crate) use cloudime_ui::monitor::{dpi_near, work_area_near};
+mod script_host;
 mod status;
 mod status_tip;
 pub(crate) mod v_mode;
 mod viewport;
 
 pub(crate) use measure::SharedMeasurer;
+pub use script_host::ScriptHostHandle;
 pub(crate) use viewport::Viewport;
 
 use std::cell::RefCell;

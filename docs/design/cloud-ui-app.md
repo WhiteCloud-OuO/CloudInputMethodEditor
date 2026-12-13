@@ -496,10 +496,13 @@ Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
 - 所有窗口共用一个 `run_native` 消息循环；线程本地表是 `WINDOWS`（HWND → `AppWindow`），
   窗口过程按 HWND 找自己那块，不再假设线程上只有一个窗口；
 - 每块窗口有自己的 `Application`、`Painter`、`Document`、RichEdit 宿主、标题栏和窗口命令；
-- `open_window` 返回 `WindowId`，可用 `is_open` / `close` / `focus` / `is_maximized`；
+- `open_window` 返回 `WindowId`，可用 `is_open` / `close` / `focus` / `show` / `hide` / `is_maximized`；
+- 不需要初始窗口的宿主用 `run_host(init, on_idle)`：消息循环由库跑，`init` 拿到可跨线程的
+  `HostWake`，每次 `wake()` 在宿主线程调一次 `on_idle`；`AppHost::open_window` 建窗口，
+  `AppHost::quit()` 退出。Server 的脚本窗口线程用这条入口；
 - `WindowId::scroll_by(delta)` 让辅助窗口按格平滑滚自己的竖向滚动条（owner 不能直接碰它的 `AppWindow`）；
   新窗口先登记，等调用它的那一帧 `WM_PAINT` 借用结束再统一 `ShowWindow`（`PENDING_SHOW`），
-  避免同步焦点消息重入父窗口的 `RefCell`；
+  避免同步焦点消息重入父窗口的 `RefCell`；`run_host` 的回调不在绘制里，`AppHost::open_window` 直接显示；
 - 新窗口按父窗口所在显示器的工作区居中，DPI 跟父窗口；不设 owner，任务栏各自一项；
 - `WM_NCDESTROY` 把自己的表项摘掉，最后一个窗口销毁时才 `PostQuitMessage`；
 - 窗口销毁时先把 `edits` / `retired` 宿主摘出来，离开借用后再析构；`text_edit` 的宿主注册表

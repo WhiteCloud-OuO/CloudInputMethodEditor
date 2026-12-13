@@ -449,7 +449,7 @@ fn grant_appcontainer_log_access() {
 #[cfg(windows)]
 fn serve(mut router: Router) {
     use cloudime_windows_server::ipc::{Work, pipe};
-    use cloudime_windows_server::ui::UiHandle;
+    use cloudime_windows_server::ui::{ScriptHostHandle, UiHandle};
     grant_appcontainer_log_access();
     // 工人循环的活：各连接的消息 + UI 线程发来的状态条操作与候选窗鼠标操作。
     let (work_tx, work_rx) = std::sync::mpsc::channel::<Work>();
@@ -471,11 +471,18 @@ fn serve(mut router: Router) {
             }
         })
     };
-    match UiHandle::spawn(on_status, on_candidates, script_window_events) {
+    match UiHandle::spawn(on_status, on_candidates, script_window_events.clone()) {
         Ok(ui) => {
             router.set_candidate_sink(Box::new(ui.clone()));
             router.set_status_sink(Box::new(ui.clone()));
-            router.set_script_window_sink(Box::new(ui));
+            // 脚本独立窗口走专用 CloudUI 宿主线程；候选窗 / 状态条 / 对话框仍是上面这条 UI 线程。
+            match ScriptHostHandle::spawn(script_window_events, Box::new(ui.clone())) {
+                Some(host) => router.set_script_window_sink(Box::new(host)),
+                None => {
+                    tracing::error!("脚本窗口宿主线程启动失败，退回旧脚本窗口");
+                    router.set_script_window_sink(Box::new(ui));
+                }
+            }
         }
         Err(error) => tracing::error!(%error, "UI 线程启动失败，将不显示候选框 / 状态条"),
     }

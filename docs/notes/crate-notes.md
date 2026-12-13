@@ -2144,6 +2144,14 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
   （也可以再关掉，连阴影都不画）。随包的 `Scripts/test-caret-window/test-caret-window.lua` 就是这么画的
   （`background = false` / `shadow = false`，关闭按钮的悬停换色也全在 Lua 里），
   对应的行为测试在 `crates/cloudime-script/tests/caret_window_script.rs`，`runtime.rs` 只留宿主 API。
+- **脚本窗口宿主（2026-12-13 起）**：Server 不再把 Lua `cloudime.window.*` 的独立窗口请求送进
+  `cloudime_ui::script_window`；`Router::set_script_window_sink` 装的是
+  `apps/windows/server/src/ui/script_host/ScriptHostHandle`，专用线程跑
+  `cloud_ui::run_host` 的消息循环，用 `AppHost::open_window` 建 `CloudUIAppWindow`。
+  当前只接生命周期（`Create` / `SetContent` / `Show` / `Hide` / `Close` / `Focus`）与
+  `Focus` / `Blur` / `Closed` 事件；文本、列表、区域、辅助窗口、同步对话框仍留在旧栈
+  （对话框由 `ScriptHostHandle` 委托给原 UI 线程），按迁移计划逐步替换。旧 `script_window`
+  代码暂留作启动失败时的退路与辅助窗口实现，迁完后删除。
 - **区域**（`region`，2026-10-17）：窗口内容里可以被鼠标**点击 / 拖拽**的范围，数据在
   `cloud_ui_render::document::Region`（名字 / `HitShape` / `draggable` + 合并 / 剪除形状），命中在
   `cloudime_ui::region::hit`（后写的盖住先写的）。形状不限于矩形：`HitShape` 支持矩形 / 圆角 / 圆 / 线段 / 路径，
@@ -2822,3 +2830,4 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 - 2026-12-12 设置页「词库」新增用户自造词表：列出 `UserWordBank.db` 每条（词 / 拼音 / 语言 / 当前权重），可改权重（`base = 新权重`、重选次数清 0）或删除；Server 在跑时走 `ClientMessage::UserWord` 改内存并立即 flush（`PROTOCOL_VERSION` 27→28），连不上才直接改文件。
 - 2026-12-12 设置页「导入词库」支持 `.qj` / `.tsv` / `.txt` / Rime `.dict.yaml` / 搜狗 `.scel` / 百度 `.bcd`：非 `.db` 先调随包的 `cloudime-dict-convert import` 转临时 `.db` 再导入（工具新增 `import` 子命令，随安装包分发；文本权重低于 100 抬到 100，缺拼音的词用内置 `Dict.db` 补读音）。
 - 2026-12-12 智能符号改为空格**松开时**才上屏：协议 `KeyEvent` 增加 `pressed`（`PROTOCOL_VERSION` 24→25），TSF `OnKeyUp` 只把输入法吃掉过的空格转给 Server；按住超过 1000ms 松开插入普通空格，≤1000ms 才按单 / 双击规则换符号。
+- 2026-12-13 新增无初始窗口的宿主入口 `run_host` / `AppHost` / `HostWake`：宿主线程跑消息循环，`AppHost::open_window` 建第一块窗口，`HostWake::wake()` 从别的线程唤醒并在宿主线程跑回调；`AppHost::quit()` 退出。`WindowId` 同时补了 `show(Option<(i32, i32)>)` / `hide()`，宿主可以操作别的窗口的显隐。Server 的脚本窗口线程用它（见 `apps/windows/server/src/ui/script_host/`）。

@@ -65,8 +65,9 @@ mod render_settings;
 
 #[cfg(windows)]
 pub use app::{
-    AppEvent, Application, Context, CursorKind, Dispatcher, MouseButton, TrayEvent, TrayMenuItem,
-    TrayOptions, UserEvent, WindowIcon, WindowId, WindowOptions, run_native,
+    AppEvent, AppHost, Application, Context, CursorKind, Dispatcher, HostWake, MouseButton,
+    TrayEvent, TrayMenuItem, TrayOptions, UserEvent, WindowIcon, WindowId, WindowOptions, run_host,
+    run_native,
 };
 #[cfg(windows)]
 pub use app_layout::{

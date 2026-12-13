@@ -41,7 +41,8 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::Threading::{
-    CancelWaitableTimer, CreateWaitableTimerExW, INFINITE, SetWaitableTimerEx, TIMER_ALL_ACCESS,
+    CancelWaitableTimer, CreateEventW, CreateWaitableTimerExW, INFINITE, SetEvent,
+    SetWaitableTimerEx, TIMER_ALL_ACCESS,
 };
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::{
@@ -865,6 +866,37 @@ impl WindowId {
         }
     }
 
+    /// 显示窗口并提到前台；`position` 是可见界面左上角（物理像素）。
+    ///
+    /// 和 [`Self::hide`] 配对，用于宿主从别的窗口 / 后台线程发起的显示请求。
+    /// 窗口最小化时先还原。
+    pub fn show(self, position: Option<(i32, i32)>) {
+        if !self.is_open() {
+            return;
+        }
+        if let Some(position) = position {
+            self.set_position(position);
+        }
+        unsafe {
+            if IsIconic(self.hwnd()).as_bool() {
+                let _ = ShowWindow(self.hwnd(), SW_RESTORE);
+            } else {
+                let _ = ShowWindow(self.hwnd(), SW_SHOW);
+            }
+            let _ = InvalidateRect(Some(self.hwnd()), None, false);
+            let _ = SetForegroundWindow(self.hwnd());
+        }
+    }
+
+    /// 收起窗口（保留窗口状态，之后可以再 [`Self::show`]）。
+    pub fn hide(self) {
+        if self.is_open() {
+            unsafe {
+                let _ = ShowWindow(self.hwnd(), SW_HIDE);
+            }
+        }
+    }
+
     /// 把窗口提到前台。
     pub fn focus(self) {
         if self.is_open() {
@@ -950,8 +982,9 @@ impl Dispatcher {
 
 /// 打开一个普通窗口并跑消息循环，直到所有窗口关闭。
 ///
-/// 必须在主线程调用；窗口和 `cloud-ui` 的状态都在这个线程上，不能跨线程移动。
-/// 用 [`Context::open_window`] 可以再开窗口，共用一个消息循环。
+/// 必须在要跑消息循环的那条线程上调用（主线程或专用 UI 线程）；窗口和 `cloud-ui`
+/// 的状态都在这个线程上，不能跨线程移动。用 [`Context::open_window`] 可以再开窗口，
+/// 共用一个消息循环；没有初始窗口的宿主用 [`run_host`]。
 pub fn run_native<A>(options: WindowOptions, app: A) -> Result<()>
 where
     A: Application + 'static,
@@ -973,17 +1006,154 @@ where
         let _ = UpdateWindow(hwnd);
     }
 
+    run_message_pump(None, || {});
+    shutdown_app_state();
+    Ok(())
+}
+
+/// 不预先建窗口的宿主线程入口：跑消息循环，窗口由 [`AppHost::open_window`] 建。
+///
+/// `init` 在消息循环开始前拿到 [`HostWake`]，交给别的线程后每次 `wake()` 都会让
+/// 消息循环跑一轮 `on_idle`；`on_idle` 在**宿主线程**上执行，可以建 / 显示 / 收起窗口。
+/// 关掉所有窗口或调用 [`AppHost::quit`] 后返回。
+///
+/// ```ignore
+/// std::thread::spawn(move || {
+///     run_host(
+///         |wake| ready.send(wake),
+///         |host| {
+///             while let Ok(task) = tasks.try_recv() {
+///                 task(host);
+///             }
+///         },
+///     )
+/// });
+/// ```
+pub fn run_host<I, F>(init: I, mut on_idle: F) -> Result<()>
+where
+    I: FnOnce(HostWake),
+    F: FnMut(&AppHost),
+{
+    let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    // TSF 需要 STA；已经初始化成别的 apartment 时不让启动失败，窗口本身照常能跑。
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+
+    let event = unsafe { CreateEventW(None, false, false, PCWSTR::null())? };
+    let wake = HostWake {
+        event: Arc::new(HostWakeInner(event)),
+    };
+    init(wake.clone());
+
+    let host = AppHost;
+    run_message_pump(Some(event), || on_idle(&host));
+    drop(wake);
+    shutdown_app_state();
+    Ok(())
+}
+
+/// 宿主线程上的窗口入口：`run_host` 的回调里用，不绑定某一块具体窗口。
+///
+/// 只能在 `run_host` 的 `on_idle` 里使用；窗口的生命周期仍由 CloudUI 的消息循环管理。
+pub struct AppHost;
+
+impl AppHost {
+    /// 在宿主线程上新建一块应用窗口并显示。
+    ///
+    /// 和 [`Context::open_window`] 的区别：不依赖某一块已存在的窗口，宿主可以在
+    /// 一个窗口都没有时建第一块。失败只记日志并返回 `None`。
+    pub fn open_window<A>(&self, options: WindowOptions, app: A) -> Option<WindowId>
+    where
+        A: Application + 'static,
+    {
+        let no_activate = options.no_activate;
+        let (hwnd, window) = match create_window(options, Box::new(app), None) {
+            Ok(created) => created,
+            Err(error) => {
+                tracing::warn!(%error, "宿主线程打开窗口失败");
+                return None;
+            }
+        };
+        let id = WindowId(hwnd.0 as isize);
+        register_window(hwnd, window);
+        // 宿主回调不在窗口绘制里，可以当场显示；不需要等别的窗口的 WM_PAINT 来 flush。
+        unsafe {
+            if no_activate {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            } else {
+                let _ = ShowWindow(hwnd, SW_SHOW);
+                let _ = SetForegroundWindow(hwnd);
+            }
+            let _ = UpdateWindow(hwnd);
+        }
+        Some(id)
+    }
+
+    /// 当前线程上还有没有打开的窗口。
+    pub fn is_empty(&self) -> bool {
+        WINDOWS.with(|windows| windows.borrow().is_empty())
+    }
+
+    /// 请求宿主消息循环退出。已经打开的窗口随消息循环结束一起清理。
+    pub fn quit(&self) {
+        unsafe { PostQuitMessage(0) };
+    }
+}
+
+/// 宿主线程的唤醒句柄：别的线程调用 [`HostWake::wake`] 让 `run_host` 回调再跑一遍。
+#[derive(Clone)]
+pub struct HostWake {
+    event: Arc<HostWakeInner>,
+}
+
+struct HostWakeInner(HANDLE);
+
+// 事件句柄本身可以跨线程调用 `SetEvent`；`Arc` 只负责进程内共享同一个内核对象。
+unsafe impl Send for HostWakeInner {}
+unsafe impl Sync for HostWakeInner {}
+
+impl Drop for HostWakeInner {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+impl HostWake {
+    /// 唤醒宿主线程；多次调用会合并成一轮 `on_idle`。
+    pub fn wake(&self) {
+        unsafe {
+            let _ = SetEvent(self.event.0);
+        }
+    }
+}
+
+/// 宿主 / 独立应用共用的一条消息循环。
+///
+/// `wake` 有值时等它唤醒后跑 `on_idle`；`None` 时只处理窗口消息与动画定时器。
+fn run_message_pump(wake: Option<HANDLE>, mut on_idle: impl FnMut()) {
     let mut message = MSG::default();
     loop {
         let timer = ANIMATION_TIMER.with(|timer| *timer.borrow());
-        let handles = timer.map(|timer| [timer]);
-        let handles = handles.as_ref().map(|handles| handles.as_slice());
-        let count = handles.map_or(0, |handles| handles.len()) as u32;
+        let mut handles = Vec::with_capacity(2);
+        if let Some(wake) = wake {
+            handles.push(wake);
+        }
+        if let Some(timer) = timer {
+            handles.push(timer);
+        }
+        let count = handles.len() as u32;
         let wait = unsafe {
-            MsgWaitForMultipleObjectsEx(handles, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+            MsgWaitForMultipleObjectsEx(Some(&handles), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
         };
-        if count > 0 && wait == WAIT_OBJECT_0 {
-            advance_animation_frames();
+        if wait != WAIT_FAILED && wait.0 < WAIT_OBJECT_0.0 + count {
+            let signaled = handles[(wait.0 - WAIT_OBJECT_0.0) as usize];
+            if Some(signaled) == wake {
+                on_idle();
+            } else {
+                advance_animation_frames();
+            }
             continue;
         }
         if wait.0 == WAIT_OBJECT_0.0 + count {
@@ -1001,12 +1171,16 @@ where
             if quit {
                 break;
             }
+            on_idle();
             continue;
         }
         if wait == WAIT_FAILED {
             break;
         }
     }
+}
+
+fn shutdown_app_state() {
     ANIMATION_TIMER.with(|timer| {
         if let Some(timer) = timer.borrow_mut().take() {
             unsafe {
@@ -1014,11 +1188,9 @@ where
             }
         }
     });
-
     WINDOWS.with(|windows| windows.borrow_mut().clear());
     SHADOW_MARGINS.with(|margins| margins.borrow_mut().clear());
     PENDING_SHOW.with(|pending| pending.borrow_mut().clear());
-    Ok(())
 }
 
 /// 让窗口高度动画按 [`WINDOW_ANIMATION_FRAME_MS`] 继续推进。
