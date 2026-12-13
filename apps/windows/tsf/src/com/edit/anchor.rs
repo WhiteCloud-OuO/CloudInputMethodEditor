@@ -57,8 +57,19 @@ pub(crate) fn candidate_anchor(
     range: Option<&ITfRange>,
 ) -> Option<ScreenRect> {
     let rect = match range {
-        Some(range) => range_rect(context, ec, range),
-        None => selection_range(context, ec).and_then(|range| range_rect(context, ec, &range)),
+        Some(range) => match range_rect(context, ec, range) {
+            Some(rect) => Some(rect),
+            None => {
+                // Firefox 等宿主对组句范围不给 `GetTextExt`，但选区插入点仍然量得到；
+                // 组句范围量不到时先退到选区末端，别直接掉到鼠标。
+                let rect = caret_rect(context, ec);
+                if rect.is_some() {
+                    log::log("候选锚点：组句范围量不到，改用选区插入点");
+                }
+                rect
+            }
+        },
+        None => caret_rect(context, ec),
     };
     if let Some(rect) = rect {
         remember(context, rect);
@@ -148,6 +159,13 @@ pub(crate) fn insertion_rect(context: &ITfContext, ec: u32) -> ScreenRect {
         }
         None => to_screen(fallback_rect(context)),
     }
+}
+
+/// 选区末端（插入点）的屏幕矩形；组句范围量不到时用它兜底。
+fn caret_rect(context: &ITfContext, ec: u32) -> Option<RECT> {
+    let range = selection_range(context, ec)?;
+    let _ = unsafe { range.Collapse(ec, TF_ANCHOR_END) };
+    range_rect(context, ec, &range)
 }
 
 /// 当前选区的范围；`GetSelection` 移交所有权，由调用方释放。
@@ -273,8 +291,17 @@ fn keep_larger(slot: &mut Option<(i64, RECT)>, area: i64, rect: RECT) {
 fn range_rect(context: &ITfContext, ec: u32, range: &ITfRange) -> Option<RECT> {
     let mut rect = RECT::default();
     let mut clipped = BOOL(0);
-    let view = unsafe { context.GetActiveView().ok()? };
-    unsafe { view.GetTextExt(ec, range, &mut rect, &mut clipped).ok()? };
+    let view = match unsafe { context.GetActiveView() } {
+        Ok(view) => view,
+        Err(error) => {
+            log::log(&format!("候选锚点：GetActiveView 失败：{error}"));
+            return None;
+        }
+    };
+    if let Err(error) = unsafe { view.GetTextExt(ec, range, &mut rect, &mut clipped) } {
+        log::log(&format!("候选锚点：GetTextExt 失败：{error}"));
+        return None;
+    }
     let physical = to_physical(rect, unsafe { view.GetWnd().ok() });
     if physical.bottom <= physical.top {
         // 只有宽度没有高度量不出光标行，摆候选窗没有意义；按取不到处理。

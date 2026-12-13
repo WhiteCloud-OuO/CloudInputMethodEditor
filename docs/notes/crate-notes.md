@@ -958,6 +958,11 @@ cosmic-text 打了 `opsz` 光学字号补丁（qingjian-team/cosmic-text 分支 
 （`retry_pending_candidate`，组句期间本来就在跑）；等满 500ms 还没等到小窗才退回鼠标。等待/补报都写 TSF 日志
 （`候选锚点：…`），方便对照不同宿主。
 
+**Firefox 的插入点**（2026-12-13）：新开的 Firefox 对**组句范围** `GetTextExt` 直接返回失败（不是零高度），
+只看组句范围会一路退到鼠标，候选窗跟着鼠标跑。组句范围量不到时先退到**当前选区末端**：`caret_rect` 克隆选区、
+`Collapse(TF_ANCHOR_END)` 后再 `GetTextExt`；Firefox 的选区插入点能量到，候选窗就回到输入位置。
+完整顺序：组句范围 → 选区插入点 → `CiceroUIWndFrame` → 上次有效位置 → 鼠标。
+
 **文本列表**（2026-11-16，`text_list.rs`）：`TextListStyle` + `visible_items` + `build_text_list`。
 数据只有一组字符串，**没有子页面 / 行内控件**；行照样装进 `ListBox`，所以裁剪、滚动条、选中 / 悬停
 都复用渲染器那一套。`visible_items` 做模糊过滤（子序列，大小写不敏感；整串相等 > 前缀 > 子串 >
