@@ -22,7 +22,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOZORDER, SetWindowPos, ShowCursor,
 };
 
-const BUTTON_WIDTH: f32 = 300.0;
+const BUTTON_WIDTH: f32 = 162.0;
+/// 主按钮左边实色预览框的边长 / 圆角 / 与按钮的间距（点）。
+const SWATCH_SIZE: f32 = 30.0;
+const SWATCH_RADIUS: f32 = 4.0;
+const SWATCH_GAP: f32 = 8.0;
+const SWATCH_BORDER: f32 = 1.0;
 /// 辅助窗口与按钮之间的垂直间隔（物理像素）。
 const POPUP_GAP: i32 = 8;
 const POPUP_PADDING: f32 = 12.0;
@@ -268,14 +273,25 @@ impl QuickColorBox {
         self.expanded
     }
 
-    /// 给 `AppLayout` 的 custom 节点画按钮。
+    /// 给 `AppLayout` 的 custom 节点画按钮：左边实色预览框，右边颜色值下拉按钮。
     pub fn view(&self, view: &mut View, theme: &Theme, name: &str) -> NodeId {
         let mut style = theme.drop_down_button();
         style.width = BUTTON_WIDTH;
         style.editable = false;
         style.text = self.summary();
         style.expanded = self.expanded;
-        view.drop_down_button(name, style)
+        let color = *self.color.borrow();
+        let swatch_name = format!("{name}/swatch");
+        view.row(StackStyle::gap(SWATCH_GAP), |row| {
+            let swatch = row.self_drawing_panel(
+                swatch_name,
+                SelfDrawingPanelStyle::default(),
+                move |panel| draw_swatch(panel, color),
+            );
+            row.set_width(swatch, SWATCH_SIZE);
+            row.set_height(swatch, SWATCH_SIZE);
+            row.drop_down_button(name, style);
+        })
     }
 
     pub fn sync(&mut self, ctx: &Context) {
@@ -736,6 +752,28 @@ impl Application for ColorPopup {
     }
 }
 
+/// 主按钮左边的实色预览框：黑边、圆角 4、内部填充当前颜色。
+fn draw_swatch(panel: &mut SelfDrawingPanelContext<'_>, color: Rgba) {
+    let size = panel.width().min(panel.height()).max(1.0);
+    panel.rect(
+        Rect::new(0.0, 0.0, size, size),
+        SWATCH_RADIUS,
+        Color::rgb(0, 0, 0),
+    );
+    let inset = SWATCH_BORDER.min(size * 0.25);
+    let inner = (size - inset * 2.0).max(0.0);
+    panel.rect(
+        Rect::new(inset, inset, inner, inner),
+        (SWATCH_RADIUS - inset).max(0.0),
+        Color::rgb(255, 255, 255),
+    );
+    panel.rect(
+        Rect::new(inset, inset, inner, inner),
+        (SWATCH_RADIUS - inset).max(0.0),
+        color.color(),
+    );
+}
+
 /// 右上角颜色预览：透明栅格 + 叠在上面的 RGBA 颜色 + 居中十六进制文字。
 fn draw_preview(
     panel: &mut SelfDrawingPanelContext<'_>,
@@ -893,6 +931,13 @@ mod tests {
             color.set_channel(channel, 9);
             assert_eq!(color.channel(channel), 9);
         }
+    }
+
+    #[test]
+    fn the_swatch_and_button_fit_the_theme_page_slot() {
+        assert_eq!(SWATCH_SIZE + SWATCH_GAP + BUTTON_WIDTH, 200.0);
+        assert_eq!(SWATCH_SIZE, 30.0);
+        assert_eq!(SWATCH_RADIUS, 4.0);
     }
 
     #[test]

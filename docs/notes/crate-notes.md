@@ -1598,8 +1598,10 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
   每次改完把 `input_schemes` 原样再写一次触发 Server 重读；「应用方案」双键会重启服务。
   输入页的下拉分散在按方案出现的面板里，用 `input_seeded` 记录已同步过的控件名。
 - 主题页（`src/theme/`）：21 个槽位与 `ThemeFile` 一一对应，颜色框改动只进草稿并重渲染预览；
-  「确认保存」写 `%APPDATA%\CloudIME\Themes\<名字>.json`，「应用主题」写 `[theme] curr_theme` 并重启服务；
-  预览复用 `cloud-ui-render` 的 `Renderer`，字体取 `[candidate]` 四项配置，渲染器与字体库缓存复用。
+  选中的主题会立即写回 `%APPDATA%\CloudIME\Themes\<名字>.json`，「应用主题」写 `[theme] curr_theme` 并重启服务；
+  「删除主题」只删用户目录里的自定义主题（Default / Panic 禁用），删到正在应用的主题时配置切回 `Default.json`；
+  预览复用 `cloud-ui-render` 的 `Renderer`，字体取 `[candidate]` 四项配置，渲染器与字体库缓存复用；
+  预览底与三个窗口背景强制纯白，窗口标题标签用黑色。
   预览的工具栏 / 提示图标直接 `include_str!` 自 `apps/windows/server/src/ui/status/icons/`。
 - 脚本页（`src/scripts.rs`）：列 `Scripts\<id>\`（根部正好一个 .lua，扫 `name` / `description`）；开关写
   `[script] disabled`，删除先 `MessageDialog` 确认再删目录并从名单里清掉，编辑用记事本打开入口。
@@ -2790,6 +2792,7 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 - 2026-12-11 窗口高度动画帧率提到约 72fps：`WM_TIMER` 按 15.6ms 对齐且会被系统合并，实测只有 45–64fps；改用消息循环里的可等待定时器（`SetWaitableTimerEx` 容差传 0 不参与合并，14ms 一帧），动画期间 `timeBeginPeriod(1)` 提升系统时钟精度。`run_native` 的消息循环相应改成 `MsgWaitForMultipleObjectsEx` + `PeekMessage`，窗口壳不再用 `WM_TIMER` 推进高度动画。`cloud-ui` 的 windows features 增加 `Win32_Media` / `Win32_Security`。
 - 2026-12-12 窗口高度动画期间不画阴影：新增 `Shadow::invisible()`（留白 / 圆角与 `Shadow::panel()` 一致，颜色全透明），`cloud-ui` 的 app 窗口在 `height_animation` 期间用它出图，动画结束后的那一帧恢复 `Shadow::panel()`。三类对话框（`MessageDialog` / `TextInputDialog` / `TextListDialog`）走 `AuxiliaryWindowTemplate::set_shadow_hidden`：展开前隐藏、结束后恢复并重画这一帧，收起动画也先隐藏；四类下拉复合控件（`ComboBox` / `CalendarBox` / `QuickColorBox` / `QuickFontBox`）走 app 窗口自动生效。详见 CloudUI `docs/design/app-host.md` §2.1.1 与 `dialog.md`。
 - 2026-12-13 新增关闭透明淡出：`Context::set_close_fade(true)`，标题栏 × / Alt+F4 / `Context::close()` 都由窗口壳把不透明度在 220ms 内淡到 0 再销毁（与短语编辑窗口的淡入淡出一致，不改窗口高度）。「下载其他词典」窗口用 `WindowOptions::opacity = 0.0` + 应用逐帧 `ctx.set_opacity` 淡入，关闭走窗口壳淡出；设置页遮罩在窗口真正消失后再 0.35→0 淡掉。CloudUI 同步新增 `Context::set_opacity` 与 `set_close_fade`。
+- 2026-12-13 QuickColorBox 主按钮左侧加 30pt 实色预览框（圆角 4、1pt 黑边，白底叠当前颜色）；按钮宽度收到 162，加上 8pt 间距正好占主题页 `color_box` 的 200pt 槽，不再被右侧滚动条压住。颜色绑定每帧同步，切主题 / 改色时预览框跟着变。
 - 2026-12-12 形码新增「在候选项显示剩余编码」：`use_input_scheme.cfg` 的 `remaining_codes`（缺省 on），能力位 `[Options] RemainingCodes`。纯五笔候选的完整编码比已敲前缀长时，把剩余那一段填进 `Candidate::auxiliary`，候选窗按来源角标样式画成 `[ms]`。
 - 2026-12-12 形码新增「Z 模式自动造词」：`use_input_scheme.cfg` 的 `z_auto_learn` / `z_auto_learn_weight`（缺省 off / 2000，权重 10–65535），能力位 `[Options] ZModeAutoLearn`。z 模式上屏的两字及以上词语，五笔码表没有的按五笔词组规则（二字各取前两码、三字 1+1+2、四字各取一码、多字前三 + 末）算码，写进当前方案的 `WordBank\ShapeCode\<方案>\user-words.tsv`（按方案分家）；已有词不重复造。
 - 2026-12-12 形码用户词按方案分家：`FrequencyLearner::from_path_with_banks` 第三个参数给 `shape` 路径，`Learner::set_shape_words_path` 切方案时写回旧文件、读新文件；旧的共享 `%APPDATA%\CloudIME\user-shape-words.tsv` 启动时复制给每个现有方案并改名 `.legacy`。形码的导入词库放方案目录 `banks\*.tsv|*.txt`，跟 `table.tsv` 合并解析，设置页「形码输入」面板能导入 / 移除。

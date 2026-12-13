@@ -5,7 +5,9 @@
 
 use std::collections::HashSet;
 
-use cloud_ui::{AppEvent, AppLayout, Application, Context, LayoutEvent, TextInputDialog, View};
+use cloud_ui::{
+    AppEvent, AppLayout, Application, Context, LayoutEvent, MessageDialog, TextInputDialog, View,
+};
 use cloud_ui_render::Document;
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
@@ -468,6 +470,7 @@ impl SettingsApp {
             "theme_names": self.theme.names,
             "theme_colors": self.theme.colors,
             "theme_status": self.theme.status,
+            "theme_delete_enabled": self.theme.can_delete(),
             "script_dir": self.scripts.directory().display().to_string(),
             "script_rows": script_rows,
             "script_hotkeys": self.scripts.global_hotkeys,
@@ -765,11 +768,45 @@ impl SettingsApp {
                         let name = name.trim();
                         if !name.is_empty() {
                             self.theme.create(name.to_owned());
+                            self.theme_combo_seeded = false;
                         }
                     }
                     "theme-refresh" => self.theme.refresh(),
+                    "theme-delete" => {
+                        if let Some(name) = self.theme.selected_name().map(str::to_owned) {
+                            let mut dialog = MessageDialog::new(
+                                "删除主题",
+                                format!(
+                                    "确定删除主题「{name}」吗？文件会从用户主题目录删掉，找不回来。"
+                                ),
+                                "query",
+                                &["取消", "删除"],
+                            );
+                            crate::ui_theme::style_dialog(&mut dialog.style);
+                            dialog.style.button_background =
+                                Some(crate::ui_theme::BUTTON_BACKGROUND_COLOR);
+                            dialog.style.button_border = Some(crate::ui_theme::BUTTON_BORDER);
+                            dialog.style.button_text_color =
+                                Some(crate::ui_theme::BUTTON_TEXT_COLOR);
+                            dialog.style.button_background_hovered = Some(crate::ui_theme::ACCENT);
+                            dialog.style.button_text_color_hovered =
+                                Some(crate::ui_theme::BUTTON_TEXT_COLOR_HOVERED);
+                            dialog.style.button_border_hovered =
+                                Some(crate::ui_theme::BUTTON_BORDER);
+                            if dialog.show() == 1 {
+                                self.theme.status = match self.theme.delete_selected() {
+                                    Ok(message) => message,
+                                    Err(error) => error,
+                                };
+                                self.theme_combo_seeded = false;
+                            }
+                        }
+                    }
                     "theme-apply" => self.theme.apply(),
-                    "theme-import" => self.theme.import(ctx.hwnd()),
+                    "theme-import" => {
+                        self.theme.import(ctx.hwnd());
+                        self.theme_combo_seeded = false;
+                    }
                     "theme-export" => self.theme.export(ctx.hwnd()),
                     "script-refresh-online" => self.scripts.fetch_online(ctx),
                     "script-open-dir" => self.scripts.open_dir(),

@@ -200,6 +200,66 @@ impl ThemePage {
             .map(String::as_str)
     }
 
+    /// 当前选中的是用户自己创建、且不是 Default / Panic 的主题：可以删除。
+    pub(crate) fn can_delete(&self) -> bool {
+        self.selected_name().is_some_and(|name| {
+            !is_reserved_theme_name(name) && find_named(name).is_some_and(|entry| entry.user)
+        })
+    }
+
+    /// 删除当前选中的用户主题；如果它是正在应用的主题，切回 Default。
+    pub(crate) fn delete_selected(&mut self) -> Result<String, String> {
+        let name = self
+            .selected_name()
+            .map(str::to_owned)
+            .ok_or_else(|| "先选一份主题再删除。".to_owned())?;
+        if is_reserved_theme_name(&name) {
+            return Err("「Default」「Panic」是随包内置主题，不能删除。".to_owned());
+        }
+        let entry = find_named(&name).ok_or_else(|| format!("找不到主题「{name}」。"))?;
+        if !entry.user {
+            return Err(format!("「{name}」是随包主题，不能删除。"));
+        }
+        std::fs::remove_file(&entry.path)
+            .map_err(|error| format!("删除 {} 失败：{error}", entry.path.display()))?;
+
+        let applied = config::load()
+            .theme
+            .curr_theme
+            .trim()
+            .trim_end_matches(".json")
+            .to_owned();
+        let switched = applied.eq_ignore_ascii_case(&name);
+        let mut warning = None;
+        if switched && let Err(error) = config::set_value("theme", "curr_theme", DEFAULT_THEME_FILE)
+        {
+            warning = Some(format!("但切回 Default 失败：{error}"));
+        }
+
+        self.names = list_names();
+        self.selected = self
+            .names
+            .iter()
+            .position(|item| item.eq_ignore_ascii_case(DEFAULT_THEME_FILE))
+            .or_else(|| (!self.names.is_empty()).then_some(0));
+        self.draft = self
+            .selected_name()
+            .and_then(load_named)
+            .unwrap_or_else(default_draft);
+        self.colors = colors_of(&self.draft);
+        self.previews = None;
+        self.new_name.clear();
+        let mut message = format!("已删除主题「{name}」");
+        if switched {
+            message.push_str("，已切回 Default");
+        }
+        if let Some(warning) = warning {
+            message.push('；');
+            message.push_str(&warning);
+        }
+        Ok(message)
+    }
+
     /// 页面可见时才渲染预览，避免启动时为一个可能不打开的页面加载字体库。
     pub(crate) fn ensure_previews(&mut self) {
         if self.previews.is_none() {
@@ -418,10 +478,14 @@ fn theme_stem(typed: &str, selected: Option<&str>) -> Result<String, String> {
     if stem.is_empty() {
         return Err("先给主题起个名字。".to_owned());
     }
-    if stem.eq_ignore_ascii_case("default") || stem.eq_ignore_ascii_case("panic") {
+    if is_reserved_theme_name(stem) {
         return Err("「Default」「Panic」是随包内置主题的名字，换一个。".to_owned());
     }
     Ok(stem.to_owned())
+}
+
+fn is_reserved_theme_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case("default") || name.eq_ignore_ascii_case("panic")
 }
 
 fn root() -> Option<PathBuf> {
@@ -490,6 +554,7 @@ mod tests {
     fn the_reserved_names_are_rejected() {
         for name in ["default", "default.json", "Default", "panic", "PANIC.json"] {
             assert!(theme_stem(name, None).is_err(), "{name} 应该被拒");
+            assert!(is_reserved_theme_name(name.trim_end_matches(".json")));
         }
     }
 

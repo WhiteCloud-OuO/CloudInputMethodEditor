@@ -170,6 +170,11 @@ fn theme(file: &ThemeFile, config: &CandidateConfig) -> Theme {
     );
     theme.min_width_pixels = MIN_WIDTH;
     apply_colors(&mut theme, file);
+    // 预览统一放在纯白背景上：三个窗口的底色不跟主题里的背景色，方便看文字/高亮/图标。
+    let white = Color::rgb(255, 255, 255);
+    theme.colors.background = white;
+    theme.colors.bar_background = white;
+    theme.colors.tip_background = white;
     theme
 }
 

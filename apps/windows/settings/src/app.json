@@ -91,31 +91,31 @@
                 "children": [
                   {
                     "type": "panel",
-                    "background": "surface",
+                    "background": "#FFFFFF",
                     "radius": 6,
                     "padding": 8,
                     "children": [
-                      { "type": "label", "text": "候选窗口", "style": "muted" },
+                      { "type": "label", "text": "候选窗口", "color": "#000000" },
                       { "type": "image", "name": "theme-preview-candidate" }
                     ]
                   },
                   {
                     "type": "panel",
-                    "background": "surface",
+                    "background": "#FFFFFF",
                     "radius": 6,
                     "padding": 8,
                     "children": [
-                      { "type": "label", "text": "悬浮工具栏", "style": "muted" },
+                      { "type": "label", "text": "悬浮工具栏", "color": "#000000" },
                       { "type": "image", "name": "theme-preview-bar" }
                     ]
                   },
                   {
                     "type": "panel",
-                    "background": "surface",
+                    "background": "#FFFFFF",
                     "radius": 6,
                     "padding": 8,
                     "children": [
-                      { "type": "label", "text": "状态切换提示", "style": "muted" },
+                      { "type": "label", "text": "状态切换提示", "color": "#000000" },
                       { "type": "image", "name": "theme-preview-tip" }
                     ]
                   }

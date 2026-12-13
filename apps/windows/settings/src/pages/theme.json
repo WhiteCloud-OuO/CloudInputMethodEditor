@@ -8,15 +8,6 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "text_button", "name": "theme-new", "text": "新建主题" },
-          { "type": "flex_spacer" }
-        ]
-      },
-      {
-        "type": "stem",
-        "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
-        "children": [
           { "type": "label", "text": "选择主题", "width": 80 },
           {
             "type": "combo_box",
@@ -28,6 +19,13 @@
           },
           { "type": "text_button", "name": "theme-refresh", "text": "刷新主题" },
           { "type": "text_button", "name": "theme-apply", "text": "应用主题" },
+          { "type": "text_button", "name": "theme-new", "text": "新建主题" },
+          {
+            "type": "text_button",
+            "name": "theme-delete",
+            "text": "删除主题",
+            "enabled": "{{theme_delete_enabled}}"
+          },
           { "type": "text_button", "name": "theme-import", "text": "导入主题" },
           { "type": "text_button", "name": "theme-export", "text": "导出当前主题" }
         ]
