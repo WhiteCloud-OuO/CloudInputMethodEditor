@@ -138,9 +138,8 @@ fn special_router() -> Router {
     router
 }
 
-/// 发一个按键事件；空格额外补一次松开（智能符号现在松开时才出）。
-fn send_key(router: &mut Router, event: KeyEvent) -> (KeyOutcome, Option<String>, i16, u16, Frame) {
-    let read = |message: ServerMessage| match message {
+fn read_key_result(message: ServerMessage) -> (KeyOutcome, Option<String>, i16, u16, Frame) {
+    match message {
         ServerMessage::KeyResult {
             outcome,
             commit,
@@ -150,8 +149,30 @@ fn send_key(router: &mut Router, event: KeyEvent) -> (KeyOutcome, Option<String>
             ..
         } => (outcome, commit, caret_shift, delete_before, frame),
         _ => panic!("key result"),
-    };
-    let down = read(
+    }
+}
+
+/// 只发按下这一拍；空格需要看“按下就收起”的场景用它（例如 i 模式跑脚本）。
+fn key_down(
+    router: &mut Router,
+    code: u32,
+    character: Option<char>,
+    modifiers: KeyModifiers,
+) -> (KeyOutcome, Option<String>, Frame) {
+    let (outcome, commit, _, _, frame) = read_key_result(
+        router
+            .handle(ClientMessage::Key {
+                session: SessionId(1),
+                event: KeyEvent::new(code, character, modifiers),
+            })
+            .unwrap(),
+    );
+    (outcome, commit, frame)
+}
+
+/// 发一个按键事件；空格额外补一次松开（智能符号现在松开时才出）。
+fn send_key(router: &mut Router, event: KeyEvent) -> (KeyOutcome, Option<String>, i16, u16, Frame) {
+    let down = read_key_result(
         router
             .handle(ClientMessage::Key {
                 session: SessionId(1),
@@ -160,7 +181,7 @@ fn send_key(router: &mut Router, event: KeyEvent) -> (KeyOutcome, Option<String>
             .unwrap(),
     );
     if event.virtual_key == 0x20 && event.pressed {
-        let up = read(
+        let up = read_key_result(
             router
                 .handle(ClientMessage::Key {
                     session: SessionId(1),
@@ -2929,7 +2950,7 @@ fn i_mode_run_without_commit_closes_the_candidate_window() {
     let normal = KeyModifiers::default();
 
     key(&mut r, 0x49, Some('i'), normal);
-    let (outcome, commit, frame) = key(&mut r, 0x20, Some(' '), normal);
+    let (outcome, commit, frame) = key_down(&mut r, 0x20, Some(' '), normal);
     assert_eq!(outcome, KeyOutcome::Consumed);
     assert_eq!(commit, None);
     assert!(!r.i_mode);
