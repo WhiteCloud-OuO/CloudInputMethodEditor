@@ -1,14 +1,12 @@
--- 云朵记事本：Ctrl+Alt+N 打开独立窗口，也可以从 i 模式运行。
+-- 云朵记事本：Ctrl+Alt+N 打开独立窗口，也可以在 i 模式运行。
 --
--- 界面全部在 `layouts\notepad.json`（v2 页面树 / 弹性布局）：
---   * 左侧：检索单行编辑框 + 文本列表（标题）；
---   * 右侧：标题单行编辑框 + 新建 / 删除按钮 + 多行编辑框；
---   * 右上角：最小化 / 最大化 / 关闭三个按钮。最小化 / 最大化 / 还原用设置页标题栏同款的
---     `window_icon`（`WindowGlyph` 设备像素字形），关闭用同一套 `打叉.svg`；
---     最小化 = 隐藏（再按一次 Ctrl+Alt+N 恢复），最大化 = 铺满光标所在显示器工作区。
+-- 界面全部来自 layouts/notepad.json（Cloud UI AppLayout）：
+--   * 左侧：检索编辑框 + list_box（标题列）；
+--   * 右侧：标题编辑框 + 新建 / 删除按钮 + 多行正文；
+--   * 标题栏、最小化 / 最大化 / 关闭由 CloudUI 窗口壳提供。
 --
--- 数据写在脚本自己的 `saved\notes.json`（`cloudime.saved_path` 自动建目录）。
--- `cloudime.every` 每秒看一次脏标记，距上次保存满 10 秒才真正写盘；关闭 / 切走时再强制存一次。
+-- 数据写在脚本自己的 saved/notes.json；每秒检查脏标记，距上次保存满 10 秒才写盘，
+-- 切换 / 关闭窗口时再强制存一次。
 
 cloudime.script{
     name              = "云朵记事本",
@@ -36,16 +34,9 @@ local CURRENT_ID = nil
 local FILTERED = {}
 local QUERY = ""
 local WIN = nil
-local VISIBLE = false
-local MAXIMIZED = false
-local NORMAL_W = 960
-local NORMAL_H = 640
 local NORMAL_X = 240
 local NORMAL_Y = 140
-local WORK_X = nil
-local WORK_Y = nil
-local WORK_W = nil
-local WORK_H = nil
+local ROWS = {}
 local LAST_SAVE = 0
 local DIRTY = false
 local STATUS = "就绪"
@@ -295,7 +286,7 @@ end
 local function status_text(text)
     STATUS = text or ""
     if WIN then
-        WIN:update_content("status", STATUS)
+        WIN:set_data{ rows = ROWS, status = STATUS }
     end
 end
 
@@ -425,31 +416,24 @@ local function refresh_list()
     end
     local query = QUERY:lower()
     FILTERED = {}
+    ROWS = {}
     for _, note in ipairs(NOTES) do
         if query == "" or note_title(note):lower():find(query, 1, true) then
             FILTERED[#FILTERED + 1] = note
+            ROWS[#ROWS + 1] = note_title(note)
         end
     end
 
     REFRESHING = true
-    WIN:clear("note_list")
-    if #FILTERED > 0 then
-        local titles = {}
-        for index, note in ipairs(FILTERED) do
-            titles[index] = note_title(note)
-        end
-        WIN:add_items("note_list", titles)
-        local selected = -1
-        for index, note in ipairs(FILTERED) do
-            if note.id == CURRENT_ID then
-                selected = index - 1
-                break
-            end
-        end
-        if selected >= 0 then
-            WIN:text_list("note_list").selected_index = selected
+    WIN:set_data{ rows = ROWS, status = STATUS }
+    local selected = -1
+    for index, note in ipairs(FILTERED) do
+        if note.id == CURRENT_ID then
+            selected = index - 1
+            break
         end
     end
+    WIN:list_box("note_list"):set_selected_index(selected)
     REFRESHING = false
 end
 
@@ -466,90 +450,12 @@ local function select_note(id)
     end
 end
 
-local function sync_window_content()
-    if not WIN then
-        return
-    end
-    WIN:set_text("search", QUERY)
-    refresh_list()
-    local note = find_note(CURRENT_ID)
-    if note then
-        show_note(note)
-    end
-    status_text(STATUS)
-end
-
-local function apply_size(width, height)
-    if not WIN then
-        return
-    end
-    -- 脚本窗口内容区上限是 2048 点；超过时按钮会被裁到外面，先夹住。
-    width = math.min(width, 2048)
-    height = math.min(height, 2048)
-    WIN.width = width
-    WIN.height = height
-    local path = cloudime.layout_path(LAYOUT_FILE)
-    if not path then
-        cloudime.log("云朵记事本：找不到 layouts/notepad.json")
-        return
-    end
-    WIN:load_layout(path, {})
-    sync_window_content()
-    return width, height
-end
-
-local function toggle_maximize()
-    if not WIN then
-        return
-    end
-    if MAXIMIZED then
-        MAXIMIZED = false
-        apply_size(NORMAL_W, NORMAL_H)
-        WIN:show{ x = NORMAL_X, y = NORMAL_Y }
-    else
-        MAXIMIZED = true
-        local width = WORK_W
-        local height = WORK_H
-        if not width or width <= 0 then
-            width = 1440
-        end
-        if not height or height <= 0 then
-            height = 900
-        end
-        local actual_w, actual_h = apply_size(width, height)
-        -- 和设置页一样：最大化后按钮换成「还原」图标。
-        WIN:set_visible("titlebar.maximize_icon", false)
-        WIN:set_visible("titlebar.restore_icon", true)
-        sync_window_content()
-        local x = WORK_X or 80
-        local y = WORK_Y or 60
-        if WORK_X and WORK_W and actual_w and actual_w < WORK_W then
-            x = WORK_X + math.floor((WORK_W - actual_w) / 2)
-        end
-        if WORK_Y and WORK_H and actual_h and actual_h < WORK_H then
-            y = WORK_Y + math.floor((WORK_H - actual_h) / 2)
-        end
-        WIN:show{ x = x, y = y }
-    end
-end
-
-local function minimize_window()
-    if not WIN then
-        return
-    end
-    maybe_save(true)
-    WIN:hide()
-    VISIBLE = false
-end
-
 local function close_window()
     maybe_save(true)
     if WIN then
         WIN:close()
         WIN = nil
     end
-    VISIBLE = false
-    MAXIMIZED = false
 end
 
 local function new_note()
@@ -608,19 +514,8 @@ end
 
 local function open_window()
     if WIN then
-        if VISIBLE then
-            minimize_window()
-        else
-            local x = NORMAL_X
-            local y = NORMAL_Y
-            if MAXIMIZED then
-                x = WORK_X or 80
-                y = WORK_Y or 60
-            end
-            WIN:show{ x = x, y = y }
-            VISIBLE = true
-            WIN:focus_text("body")
-        end
+        WIN:show()
+        WIN:focus_text("body")
         return
     end
 
@@ -639,17 +534,14 @@ local function open_window()
     LAST_SAVE = 0
 
     WIN = cloudime.window.create{
-        name        = "云朵记事本",
-        width       = NORMAL_W,
-        height      = NORMAL_H,
-        layout      = path,
+        name = "云朵记事本",
+        layout = path,
+        data = { rows = {}, status = STATUS },
         interactive = true,
     }
     if not WIN then
         return
     end
-    VISIBLE = true
-    MAXIMIZED = false
     WIN:show{ x = NORMAL_X, y = NORMAL_Y }
     WIN:set_text("search", QUERY)
     refresh_list()
@@ -688,18 +580,8 @@ local function handle_text_changed(event)
 end
 
 cloudime.on("key", function()
-    cloudime.caret()
     open_window()
     return {}
-end)
-
-cloudime.on("caret", function(position)
-    if position.work_left and position.work_top and position.work_right and position.work_bottom then
-        WORK_X = position.work_left
-        WORK_Y = position.work_top
-        WORK_W = position.work_right - position.work_left
-        WORK_H = position.work_bottom - position.work_top
-    end
 end)
 
 cloudime.on("window", function(event)
@@ -707,11 +589,7 @@ cloudime.on("window", function(event)
         return {}
     end
     local handler = event.handler
-    if handler == "minimize" then
-        minimize_window()
-    elseif handler == "maximize" then
-        toggle_maximize()
-    elseif handler == "close" then
+    if handler == "close" then
         close_window()
     elseif handler == "new_note" then
         new_note()
@@ -726,6 +604,9 @@ cloudime.on("window", function(event)
         end
     elseif event.action == "text_changed" then
         handle_text_changed(event)
+    elseif event.action == "closed" then
+        WIN = nil
+        maybe_save(true)
     elseif event.action == "unfocused" or event.action == "blur" then
         maybe_save(true)
     end

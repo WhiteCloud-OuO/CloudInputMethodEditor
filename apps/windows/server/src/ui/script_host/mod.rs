@@ -1031,6 +1031,73 @@ mod tests {
         assert_eq!((x, y), (240, 160));
     }
 
+    /// 真机观察：随包记事本的 AppLayout 在 CloudUI 宿主里长什么样。
+    ///
+    /// 需要交互桌面，CI 不跑；手工执行：
+    /// `cargo test -p cloudime-windows-server --lib -- --ignored script_host_shows_bundled_notepad`
+    #[test]
+    #[ignore = "需要交互桌面"]
+    fn script_host_shows_bundled_notepad() {
+        use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOSE};
+        use windows::core::{HSTRING, w};
+
+        let layout_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join("Scripts/notepad/layouts/notepad.json");
+        let (events, received) = event_sink();
+        let host = ScriptHostHandle::spawn(events, Box::new(crate::dispatch::NoopScriptWindowSink))
+            .expect("宿主线程");
+        let mut notepad = spec("云朵记事本");
+        notepad.width = 960.0;
+        notepad.height = 640.0;
+        host.script_window(WindowRequest::Create(9, notepad));
+        host.script_window(WindowRequest::LoadLayout(
+            9,
+            LayoutSpec {
+                path: layout_path,
+                data: serde_json::json!({
+                    "rows": ["欢迎使用云朵记事本", "买牛奶"],
+                    "status": "就绪"
+                }),
+            },
+        ));
+        host.script_window(WindowRequest::Show(9, Some((520.0, 160.0))));
+
+        let title = HSTRING::from("云朵记事本");
+        let mut hwnd = None;
+        for _ in 0..30 {
+            let found = unsafe { FindWindowW(w!("CloudUIAppWindow"), &title) }.unwrap_or_default();
+            if !found.is_invalid() {
+                hwnd = Some(found);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let hwnd = hwnd.expect("记事本窗口没出现");
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+        unsafe {
+            let _ = PostMessageW(
+                Some(hwnd),
+                WM_CLOSE,
+                windows::Win32::Foundation::WPARAM(0),
+                windows::Win32::Foundation::LPARAM(0),
+            );
+        }
+        let _ = received;
+    }
+
+    #[test]
+    fn the_bundled_notepad_layout_parses() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join("Scripts/notepad/layouts/notepad.json");
+        let layout = AppLayout::load(&path).expect("记事本 AppLayout");
+        let options = layout.window();
+        assert_eq!(options.title, "云朵记事本");
+        assert_eq!(options.size, (960.0, 640.0));
+        assert!(options.show_close && options.show_maximize && options.show_minimize);
+    }
+
     #[test]
     fn layout_events_carry_control_and_handler() {
         let layout = AppLayout::parse(

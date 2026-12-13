@@ -291,6 +291,18 @@ AppLayout 的窗口字段（`title` / `size` / `title_bar` / `show_*` / `allow_r
 
 验证：i 模式运行两个示例；记事本编辑 / 自动保存 / 关闭。
 
+**完成（2026-12-13，第一批）**
+
+- `Scripts/notepad` 已整体迁到 AppLayout：
+  - 布局改为 `window` + `page`：左侧搜索 + `list_box`，右侧标题 / 新建 / 删除 / 正文 / 状态；
+  - 标题栏、最小化、最大化、关闭交给 CloudUI 窗口壳，脚本不再画三个自定义按钮；
+  - 列表行改走 `{{rows}}` 数据绑定 + `list_box` 选中，不再用 `text_list` 增删；
+  - 保存 / 搜索 / 新建 / 删除 / 自动保存逻辑保留；`closed` / `unfocused` 继续强制保存；
+  - `notepad_script` 测试改成检查 `LoadLayout` / `Show`，保存测试去掉图标依赖；
+  - 真机：随包布局在宿主里正常显示双栏记事本。
+- `lua.md` / `docs/design/script.md` / crate-notes 的 AppLayout、事件表、数据绑定规则已同步。
+- 剩余：`Scripts/test-caret-window` 的 AppLayout 重写放在第二批；旧 v2 解析器删掉前它仍走兼容路径。
+
 ### 任务 7：退役旧脚本窗口
 
 - 删除 `crates/cloudime-ui/src/script_window/` 中独立窗口路径与相关测试；

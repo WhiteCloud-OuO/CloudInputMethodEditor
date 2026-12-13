@@ -1,4 +1,4 @@
-//! 随包的记事本脚本：清单、v2 布局、窗口事件与保存都能一起通过。
+//! 随包的记事本脚本：清单、AppLayout、窗口事件与保存都能一起通过。
 
 use std::path::{Path, PathBuf};
 
@@ -38,29 +38,29 @@ fn notepad_script_loads_and_opens_its_window() {
     assert!(
         requests
             .iter()
-            .any(|request| matches!(request, WindowRequest::SetContent(_, _))),
-        "应把 JSON 布局解析成第一份内容"
+            .any(|request| matches!(request, WindowRequest::LoadLayout(_, _))),
+        "应把 AppLayout 文件交给宿主加载"
     );
-
-    // 标题栏按钮走 window 事件的 handler；最大化会按新尺寸重新加载布局。
-    let event = runtime.lua().create_table().unwrap();
-    event.set("id", id).unwrap();
-    event.set("action", "mouse_clicked").unwrap();
-    event.set("handler", "maximize").unwrap();
-    assert_eq!(runtime.dispatch("window", event, None).len(), 1);
     assert!(
-        !runtime.take_window_requests().is_empty(),
-        "最大化后要重排并更新列表"
+        requests
+            .iter()
+            .any(|request| matches!(request, WindowRequest::Show(..))),
+        "应该显示窗口"
     );
 
-    // 再按一次快捷键收起，再按一次恢复：恢复时 show 必须带坐标。
-    for _ in 0..2 {
-        let key = runtime.lua().create_table().unwrap();
-        key.set("vk", 0x4E).unwrap();
-        key.set("ctrl", true).unwrap();
-        key.set("alt", true).unwrap();
-        assert_eq!(runtime.dispatch("key", key, None).len(), 1);
-    }
+    // 再按快捷键：窗口已经存在，只重新显示并聚焦正文。
+    let key = runtime.lua().create_table().unwrap();
+    key.set("vk", 0x4E).unwrap();
+    key.set("ctrl", true).unwrap();
+    key.set("alt", true).unwrap();
+    assert_eq!(runtime.dispatch("key", key, None).len(), 1);
+    let requests = runtime.take_window_requests();
+    assert!(
+        requests
+            .iter()
+            .any(|request| matches!(request, WindowRequest::Show(shown, None) if *shown == id)),
+        "已有窗口时应该直接显示"
+    );
 }
 
 /// 标题 / 正文改动会写进脚本自己的 `saved/notes.json`；这里用临时安装目录跑一遍。
@@ -76,12 +76,6 @@ fn notepad_saves_title_and_body_to_saved_notes_json() {
         &repo_root().join("Scripts/notepad/layouts/notepad.json"),
         &script.join("layouts/notepad.json"),
     );
-    for icon in ["减号.svg", "最大化.svg", "打叉.svg"] {
-        copy_file(
-            &repo_root().join("Images/SVG").join(icon),
-            &root.join("Images/SVG").join(icon),
-        );
-    }
 
     let runtime = Runtime::load_file(&script.join("notepad.lua"));
     let key = runtime.lua().create_table().unwrap();
@@ -100,7 +94,7 @@ fn notepad_saves_title_and_body_to_saved_notes_json() {
 
     let new_note = runtime.lua().create_table().unwrap();
     new_note.set("id", id).unwrap();
-    new_note.set("action", "click").unwrap();
+    new_note.set("action", "clicked").unwrap();
     new_note.set("handler", "new_note").unwrap();
     assert_eq!(runtime.dispatch("window", new_note, None).len(), 1);
 
@@ -118,7 +112,7 @@ fn notepad_saves_title_and_body_to_saved_notes_json() {
     // 正文是在 10 秒窗口内改的，关闭时必须强制再存一次。
     let close = runtime.lua().create_table().unwrap();
     close.set("id", id).unwrap();
-    close.set("action", "mouse_clicked").unwrap();
+    close.set("action", "clicked").unwrap();
     close.set("handler", "close").unwrap();
     assert_eq!(runtime.dispatch("window", close, None).len(), 1);
 
