@@ -831,7 +831,7 @@ dependencies = [
 
 [[package]]
 name = "cloudime-windows-server"
-version = "0.1.4-beta.2"
+version = "0.2.0"
 dependencies = [
  "cloud-ui-render",
  "cloudime-core",
@@ -863,7 +863,7 @@ dependencies = [
 
 [[package]]
 name = "cloudime-windows-settings"
-version = "0.1.4-beta.2"
+version = "0.2.0"
 dependencies = [
  "cloud-ui",
  "cloud-ui-render",
@@ -898,7 +898,7 @@ dependencies = [
 
 [[package]]
 name = "cloudime-windows-tsf"
-version = "0.1.4-beta.2"
+version = "0.2.0"
 dependencies = [
  "cloudime-core",
  "cloudime-platform",
