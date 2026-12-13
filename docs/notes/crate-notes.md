@@ -1601,7 +1601,7 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
   选中的主题会立即写回 `%APPDATA%\CloudIME\Themes\<名字>.json`，「应用主题」写 `[theme] curr_theme` 并重启服务；
   「删除主题」只删用户目录里的自定义主题（Default / Panic 禁用），删到正在应用的主题时配置切回 `Default.json`；
   预览复用 `cloud-ui-render` 的 `Renderer`，字体取 `[candidate]` 四项配置，渲染器与字体库缓存复用；
-  预览底与三个窗口背景强制纯白，窗口标题标签用黑色。
+  预览卡片是纯白底，三个窗口本身按主题背景色渲染（不要强制白色，否则 Panic 这类深色主题会丢背景）。
   预览的工具栏 / 提示图标直接 `include_str!` 自 `apps/windows/server/src/ui/status/icons/`。
 - 脚本页（`src/scripts.rs`）：列 `Scripts\<id>\`（根部正好一个 .lua，扫 `name` / `description`）；开关写
   `[script] disabled`，删除先 `MessageDialog` 确认再删目录并从名单里清掉，编辑用记事本打开入口。

@@ -170,11 +170,6 @@ fn theme(file: &ThemeFile, config: &CandidateConfig) -> Theme {
     );
     theme.min_width_pixels = MIN_WIDTH;
     apply_colors(&mut theme, file);
-    // 预览统一放在纯白背景上：三个窗口的底色不跟主题里的背景色，方便看文字/高亮/图标。
-    let white = Color::rgb(255, 255, 255);
-    theme.colors.background = white;
-    theme.colors.bar_background = white;
-    theme.colors.tip_background = white;
     theme
 }
 
@@ -252,6 +247,27 @@ fn apply_colors(theme: &mut Theme, file: &ThemeFile) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dark_theme_keeps_its_window_backgrounds() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Themes/Panic.json");
+        if !path.is_file() {
+            return;
+        }
+        let file = ThemeFile::load(&path).expect("Panic 主题");
+        let theme = theme(&file, &CandidateConfig::default());
+        for (name, color) in [
+            ("candidate", theme.colors.background),
+            ("bar", theme.colors.bar_background),
+            ("tip", theme.colors.tip_background),
+        ] {
+            assert_eq!(
+                (color.r, color.g, color.b),
+                (0x21, 0x21, 0x21),
+                "{name} 背景应保留 Panic 的深色"
+            );
+        }
+    }
 
     /// 预览这一路跑得通：拼主题 → 渲染三块 → 编码 PNG。
     /// 字体库建不起来（机器上没有配置的字族）就跳过。
