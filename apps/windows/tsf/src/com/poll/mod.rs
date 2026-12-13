@@ -46,7 +46,7 @@ pub(crate) struct PollTimer {
 
 impl PollTimer {
     /// 失败返回 `Err`，调用方降级为只在按键时收云结果。
-    pub(crate) fn new(engine: SharedClient, shared: Rc<Shared>) -> Result<Self> {
+    pub(crate) fn new(engine: SharedClient, shared: Rc<Shared>, client_id: u32) -> Result<Self> {
         CLASS.ensure(|| WNDCLASSEXW {
             lpfnWndProc: Some(wndproc),
             hInstance: super::dll_instance(),
@@ -79,6 +79,7 @@ impl PollTimer {
                 Rc::new(PollContext {
                     engine,
                     shared,
+                    client_id,
                     ticks: Cell::new(0),
                 }),
             )
@@ -133,6 +134,19 @@ fn poll_once(context: &PollContext) {
             super::service::with_active(|service| service.sync_auto_disable());
         }
         return;
+    }
+    // Firefox 的 GetTextExt 在按键编辑会话里返回 TF_E_NOLAYOUT，布局完成后才量得到；
+    // 先申请异步只读会话补量选区插入点（成功后会直接摆候选窗）。
+    // **必须在借引擎之前申请**：会话回调里要借引擎给 Server 发位置，这里正拿着借用就会把位置吞掉。
+    if pending_candidate()
+        && let Some(active) = context.shared.last_context()
+    {
+        super::edit::request_candidate_anchor_now(
+            &active,
+            context.client_id,
+            context.engine.clone(),
+            context.shared.clone(),
+        );
     }
     let Ok(mut guard) = context.engine.try_borrow_mut() else {
         return;

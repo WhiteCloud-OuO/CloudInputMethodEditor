@@ -19,7 +19,7 @@ use windows::Win32::UI::TextServices::{
 };
 use windows::core::{Interface, Result};
 
-use cloudime_platform::protocol::{Frame, PreeditKind};
+use cloudime_platform::protocol::{Frame, PreeditKind, ScreenRect};
 
 pub(crate) use self::shared::Shared;
 use self::sink::CompositionSink;
@@ -208,11 +208,20 @@ fn report_caret(shared: &Shared, engine: &SharedClient, context: &ITfContext, ec
         return;
     };
     // 引擎正被别处借着（罕见）就跳过这拍，Server 保持上次位置。
+    position_candidates_now(shared, engine, context, rect);
+}
+
+/// 把候选窗摆到 `rect`：z-band 宿主 / 名单内程序由本进程画，其余报给 Server。
+pub(crate) fn position_candidates_now(
+    shared: &Shared,
+    engine: &SharedClient,
+    context: &ITfContext,
+    rect: ScreenRect,
+) {
     crate::com::log::timing(format_args!(
         "时序 caret_rect l={} t={} r={} b={}",
         rect.left, rect.top, rect.right, rect.bottom
     ));
-    // z-band 宿主 / 名单内程序：由本进程画候选窗，Server 那扇会被盖住（也可能压根不该出现）。
     let host = super::edit::view_window(context).unwrap_or_default();
     let frame = shared.with_ui_frame(Frame::clone);
     let in_process = shared.sync_in_process_candidates(rect, host, &frame);

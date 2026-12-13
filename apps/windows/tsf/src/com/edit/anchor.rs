@@ -162,6 +162,11 @@ pub(crate) fn insertion_rect(context: &ITfContext, ec: u32) -> ScreenRect {
 }
 
 /// 选区末端（插入点）的屏幕矩形；组句范围量不到时用它兜底。
+/// 量不到返回 `None`（不退回鼠标），给异步会话判断布局是否已经就绪。
+pub(crate) fn caret_anchor(context: &ITfContext, ec: u32) -> Option<ScreenRect> {
+    caret_rect(context, ec).map(to_screen)
+}
+
 fn caret_rect(context: &ITfContext, ec: u32) -> Option<RECT> {
     let range = selection_range(context, ec)?;
     let _ = unsafe { range.Collapse(ec, TF_ANCHOR_END) };
