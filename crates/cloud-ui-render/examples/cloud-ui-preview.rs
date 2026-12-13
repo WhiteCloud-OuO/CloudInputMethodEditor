@@ -607,5 +607,6 @@ fn annotated(index: usize, text: &str, annotation: &[(&str, Tone)], _cloud: bool
             .collect(),
         badge: None,
         auxiliary: None,
+        inline: None,
     }
 }

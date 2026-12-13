@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::LayoutMode;
+use super::ZhiyiTier;
 
 /// 候选个数的下限：CSV 规定滑轨是 5~9（数字键选词只有 1~9）。
 pub const MIN_CANDIDATE_COUNT: usize = 5;
@@ -22,6 +23,21 @@ pub const DEFAULT_CANDIDATE_BOX_MINIMUM_WIDTH: u32 = 180;
 /// 「展开后每个候选项的最大宽度」的缺省值（物理像素）：展开成网格时每格不超过它，
 /// 太长的候选项截断并显示 `…`。`0` 表示不限。
 pub const DEFAULT_CANDIDATE_ITEM_MAXIMUM_WIDTH: u32 = 420;
+
+/// 新用户缺省用 TSF 自绘候选窗的 Windows 10 / 11 系统界面宿主（搜索、开始菜单、Shell 浮层、设置等）：
+/// 它们的 z-band 比 Server 的 uiAccess 分层窗高，候选窗必须画在宿主进程里。
+pub const DEFAULT_IN_PROCESS_PROGRAMS: &[&str] = &[
+    "ApplicationFrameHost.exe",
+    "SearchApp.exe",
+    "SearchExperienceHost.exe",
+    "SearchHost.exe",
+    "SearchUI.exe",
+    "ShellExperienceHost.exe",
+    "ShellHost.exe",
+    "StartMenuExperienceHost.exe",
+    "SystemSettings.exe",
+    "TextInputHost.exe",
+];
 
 /// 知意模型 ONNX Runtime 的缺省线程数：2 线程偏省电，4 线程在这类 CPU 上快 20–25%。
 pub const DEFAULT_ZHIYI_THREADS: usize = 4;
@@ -176,6 +192,9 @@ pub struct CandidateConfig {
     #[serde(default = "default_zhiyi_threads")]
     pub zhiyi_threads: usize,
 
+    /// 知意的运行档位：比几条候选、看多长的前文；只影响知意，换档不重载模型。
+    pub zhiyi_tier: ZhiyiTier,
+
     /// 旧配置里的布尔开关（`use_local_sentence_organization_model`）：只读兼容，不再写回。
     /// `local_model` 不是「基本」时以它为准；是「基本」时旧值 `false` 仍按「关闭」读。
     #[serde(
@@ -248,9 +267,29 @@ pub struct CandidateConfig {
     /// 在下列程序中不显示候选框（完全不接管输入，按键原样交给应用）。
     pub program_list_of_hiding_candidate: Vec<String>,
 
+    /// 「不显示候选框」名单里被设置页每行开关关掉的程序（还在名单里，但输入法照常接管）。
+    #[serde(default)]
+    pub program_list_of_hiding_candidate_disabled: Vec<String>,
+
     /// 在下列程序中让出候选绘制权：宿主读走候选串（`GetString`）后收我们自己的候选窗。
     /// 只给 UI-less / IMM32 桥接这类真的会自己画候选的宿主用；普通宿主不要加（读候选串是常态）。
     pub host_drawn_candidates: Vec<String>,
+
+    /// 系统界面宿主（开始菜单 / 任务栏搜索 / 商店等）里使用文本服务框架（TSF）绘制候选窗口：
+    /// 这些宿主的 z-band 比 Server 的 uiAccess 分层窗高，Server 窗会被盖住。
+    #[serde(default = "default_in_process_candidates")]
+    pub in_process_candidates: bool,
+
+    /// 在下列程序中使用文本服务框架（TSF）绘制候选窗口（写 exe 文件名，不区分大小写）：
+    /// 给无边框全屏游戏这类宿主自己声明 UI-less、又画不出候选的程序用。
+    /// 新用户缺省带一份 Windows 10 / 11 的系统界面宿主名单。
+    #[serde(default = "default_in_process_programs")]
+    pub in_process_programs: Vec<String>,
+
+    /// 名单里被用户关掉的那些程序（仍留在名单里，但不再用 TSF 自绘候选窗）。
+    /// 设置页每行一个开关，关掉就记在这里；新加的程序缺省开启。
+    #[serde(default)]
+    pub in_process_disabled: Vec<String>,
 
     /// 停键多久之后才出整句候选（毫秒，`0` 立即出）。连着敲时只出词级候选，停下再补整句：
     /// 每键一次整句 Viterbi 在长输入上不划算，也免得候选窗边打边跳。
@@ -271,6 +310,17 @@ fn default_sentence_delay_ms() -> u64 {
     DEFAULT_SENTENCE_DELAY_MS
 }
 
+fn default_in_process_candidates() -> bool {
+    true
+}
+
+fn default_in_process_programs() -> Vec<String> {
+    DEFAULT_IN_PROCESS_PROGRAMS
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect()
+}
+
 fn default_zhiyi_threads() -> usize {
     DEFAULT_ZHIYI_THREADS
 }
@@ -280,6 +330,7 @@ impl Default for CandidateConfig {
         Self {
             local_model: LocalModelMode::default(),
             zhiyi_threads: DEFAULT_ZHIYI_THREADS,
+            zhiyi_tier: ZhiyiTier::default(),
             legacy_local_model_enabled: None,
             context_memory_seconds: cloudime_core::DEFAULT_FRESH_SECONDS,
             candidate_arrangement_direction: LayoutMode::default(),
@@ -300,7 +351,11 @@ impl Default for CandidateConfig {
             mouse_word_selection: MouseWordSelection::default(),
             candidate_item_maximum_width: DEFAULT_CANDIDATE_ITEM_MAXIMUM_WIDTH,
             program_list_of_hiding_candidate: Vec::new(),
+            program_list_of_hiding_candidate_disabled: Vec::new(),
             host_drawn_candidates: Vec::new(),
+            in_process_candidates: default_in_process_candidates(),
+            in_process_programs: default_in_process_programs(),
+            in_process_disabled: Vec::new(),
             sentence_delay_ms: default_sentence_delay_ms(),
         }
     }
@@ -337,12 +392,16 @@ impl CandidateConfig {
             .clamp(MIN_ZHIYI_THREADS, MAX_ZHIYI_THREADS)
     }
 
-    /// 这个程序（exe 文件名，不区分大小写）在不在「不显示候选框」名单里。
+    /// 这个程序（exe 文件名，不区分大小写）在不在「不显示候选框」名单里、且没被设置页开关关掉。
     pub fn hides_candidate_for(&self, program: &str) -> bool {
         let program = program.trim();
         !program.is_empty()
             && self
                 .program_list_of_hiding_candidate
+                .iter()
+                .any(|name| name.trim().eq_ignore_ascii_case(program))
+            && !self
+                .program_list_of_hiding_candidate_disabled
                 .iter()
                 .any(|name| name.trim().eq_ignore_ascii_case(program))
     }
@@ -353,6 +412,27 @@ impl CandidateConfig {
         !program.is_empty()
             && self
                 .host_drawn_candidates
+                .iter()
+                .any(|name| name.trim().eq_ignore_ascii_case(program))
+    }
+
+    /// 这个程序（exe 文件名，不区分大小写）在不在 `in_process_programs` 名单里、且没有被开关关掉。
+    pub fn in_process_candidates_for(&self, program: &str) -> bool {
+        let program = program.trim();
+        !program.is_empty()
+            && self
+                .in_process_programs
+                .iter()
+                .any(|name| name.trim().eq_ignore_ascii_case(program))
+            && !self.in_process_excluded_for(program)
+    }
+
+    /// 这个程序在名单里但被用户关掉了（设置页每行的开关）。
+    pub fn in_process_excluded_for(&self, program: &str) -> bool {
+        let program = program.trim();
+        !program.is_empty()
+            && self
+                .in_process_disabled
                 .iter()
                 .any(|name| name.trim().eq_ignore_ascii_case(program))
     }
@@ -452,6 +532,49 @@ mod tests {
     }
 
     #[test]
+    fn in_process_list_matches_program_names_case_insensitively() {
+        assert!(CandidateConfig::default().in_process_candidates);
+        let config = CandidateConfig {
+            in_process_programs: vec!["Game.exe".to_owned()],
+            ..CandidateConfig::default()
+        };
+        assert!(config.in_process_candidates_for("game.exe"));
+        assert!(config.in_process_candidates_for(" Game.EXE "));
+        assert!(!config.in_process_candidates_for("notepad.exe"));
+        assert!(!config.in_process_candidates_for(""));
+    }
+
+    #[test]
+    fn default_in_process_programs_cover_system_hosts() {
+        let config = CandidateConfig::default();
+        assert_eq!(
+            config.in_process_programs.len(),
+            DEFAULT_IN_PROCESS_PROGRAMS.len()
+        );
+        for name in DEFAULT_IN_PROCESS_PROGRAMS {
+            assert!(
+                config
+                    .in_process_programs
+                    .iter()
+                    .any(|program| program.eq_ignore_ascii_case(name)),
+                "缺省名单应包含 {name}"
+            );
+            assert!(config.in_process_candidates_for(name));
+        }
+    }
+
+    #[test]
+    fn disabled_in_process_program_is_not_used() {
+        let config = CandidateConfig {
+            in_process_disabled: vec!["searchhost.exe".to_owned()],
+            ..CandidateConfig::default()
+        };
+        assert!(!config.in_process_candidates_for("SearchHost.exe"));
+        assert!(config.in_process_excluded_for(" SEARCHHOST.EXE "));
+        assert!(config.in_process_candidates_for("SearchApp.exe"));
+    }
+
+    #[test]
     fn zhiyi_threads_default_to_four_and_clamp() {
         assert_eq!(CandidateConfig::default().zhiyi_threads(), 4);
         let config = CandidateConfig {
@@ -464,5 +587,16 @@ mod tests {
             ..CandidateConfig::default()
         };
         assert_eq!(config.zhiyi_threads(), MAX_ZHIYI_THREADS);
+    }
+
+    #[test]
+    fn zhiyi_tier_defaults_to_balanced_and_parses_from_config() {
+        assert_eq!(CandidateConfig::default().zhiyi_tier, ZhiyiTier::Balanced);
+        let config: CandidateConfig = toml::from_str("zhiyi_tier = \"smooth\"").unwrap();
+        assert_eq!(config.zhiyi_tier, ZhiyiTier::Smooth);
+        let config: CandidateConfig = toml::from_str("").unwrap();
+        assert_eq!(config.zhiyi_tier, ZhiyiTier::Balanced);
+        let config: CandidateConfig = toml::from_str("zhiyi_tier = \"precise\"").unwrap();
+        assert_eq!(config.zhiyi_tier, ZhiyiTier::Precise);
     }
 }

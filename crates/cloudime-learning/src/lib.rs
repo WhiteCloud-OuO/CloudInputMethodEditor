@@ -8,7 +8,7 @@ mod error;
 mod frequency_learner;
 mod input_log;
 mod usage_stats;
-mod user_word_bank;
+pub mod user_word_bank;
 mod vocabulary_book;
 
 pub use error::LearningError;

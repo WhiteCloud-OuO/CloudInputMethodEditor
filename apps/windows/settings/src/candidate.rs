@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use cloudime_platform::{
     FontChoice, InputScheme, ItemNumberStyle, LayoutMode, LocalModelMode, MAX_ASSOCIATION_COUNTS,
     MAX_CANDIDATE_COUNT, MIN_ASSOCIATION_COUNTS, MIN_CANDIDATE_COUNT, MouseWordSelection,
-    PreeditMode, SENTENCE_DELAY_STEP_MS, SENTENCE_DELAY_STEPS,
+    PreeditMode, SENTENCE_DELAY_STEP_MS, SENTENCE_DELAY_STEPS, ZhiyiTier,
 };
 
 use crate::config;
@@ -20,6 +20,9 @@ const FONT_SECTIONS: [&str; 4] = [
     "candidate.item_number_font",
     "candidate.translate_font",
 ];
+
+/// 知意线程数在设置页可选的四个值；缺省 4。
+const ZHIYI_THREAD_OPTIONS: [usize; 4] = [2, 4, 8, 16];
 
 pub(crate) struct FontState {
     pub(crate) family: String,
@@ -39,6 +42,10 @@ pub(crate) struct CandidatePage {
     pub(crate) mouse_word: usize,
     pub(crate) preedit: usize,
     pub(crate) local_model: usize,
+    /// 知意档位：0 = 流畅，1 = 均衡，2 = 精确。
+    pub(crate) zhiyi_tier: usize,
+    /// 知意模型最多用几个 ONNX Runtime 线程（设置页只列 2 / 4 / 8 / 16）。
+    pub(crate) zhiyi_threads: usize,
     pub(crate) min_width: String,
     pub(crate) item_max_width: String,
     pub(crate) show_more: bool,
@@ -49,6 +56,15 @@ pub(crate) struct CandidatePage {
     pub(crate) japanese_font: String,
     pub(crate) programs: Vec<String>,
     pub(crate) program_query: String,
+    /// 「不显示候选框」名单里被每行开关关掉的程序。
+    pub(crate) program_disabled: Vec<String>,
+    /// 系统界面宿主里由 DLL 自绘候选窗（`[candidate] in_process_candidates`）。
+    pub(crate) in_process: bool,
+    /// 额外由 DLL 自绘候选窗的程序（`[candidate] in_process_programs`）。
+    pub(crate) in_process_programs: Vec<String>,
+    /// 名单里被开关关掉的程序（`[candidate] in_process_disabled`）。
+    pub(crate) in_process_disabled: Vec<String>,
+    pub(crate) in_process_query: String,
     /// 本地模型文件缺失时的红字提示；空串表示没有提示。
     pub(crate) model_warning: String,
     pub(crate) notice: String,
@@ -63,6 +79,16 @@ impl CandidatePage {
             family: choice.family.clone(),
             size: choice.size.round().max(1.0) as u32,
         };
+        // 系统界面宿主（开始菜单 / 搜索 / Shell 浮层 / 设置等）固定列在名单里：老配置缺的补进来并写回。
+        // 行内开关才是「用不用」的开关（关掉记进 `in_process_disabled`），这几项不能从名单里删掉。
+        let mut in_process_programs = candidate.in_process_programs.clone();
+        let mut notice = String::new();
+        if add_missing_default_programs(&mut in_process_programs)
+            && let Err(error) =
+                config::set_array("candidate", "in_process_programs", &in_process_programs)
+        {
+            notice = error;
+        }
         Self {
             arrangement: match candidate.candidate_arrangement_direction {
                 LayoutMode::Vertical => 0,
@@ -77,6 +103,8 @@ impl CandidatePage {
             mouse_word: index_of(&MouseWordSelection::ALL, candidate.mouse_word_selection),
             preedit: index_of(&PreeditMode::ALL, candidate.preedit),
             local_model: index_of(&LocalModelMode::ALL, mode),
+            zhiyi_tier: index_of(&ZhiyiTier::ALL, candidate.zhiyi_tier),
+            zhiyi_threads: nearest_threads(candidate.zhiyi_threads()),
             min_width: candidate.candidate_box_minimum_width.to_string(),
             item_max_width: candidate.candidate_item_maximum_width.to_string(),
             show_more: candidate.show_more_candidate_items,
@@ -91,8 +119,13 @@ impl CandidatePage {
             japanese_font: candidate.japanese_font.clone(),
             programs: candidate.program_list_of_hiding_candidate.clone(),
             program_query: String::new(),
+            program_disabled: candidate.program_list_of_hiding_candidate_disabled.clone(),
+            in_process: candidate.in_process_candidates,
+            in_process_programs,
+            in_process_disabled: candidate.in_process_disabled.clone(),
+            in_process_query: String::new(),
             model_warning: model_warning(mode).unwrap_or_default().to_owned(),
-            notice: String::new(),
+            notice,
         }
     }
 
@@ -192,6 +225,24 @@ impl CandidatePage {
         }
     }
 
+    pub(crate) fn set_zhiyi_tier(&mut self, index: usize) {
+        let Some(tier) = ZhiyiTier::ALL.get(index).copied() else {
+            return;
+        };
+        if self.save_key("zhiyi_tier", tier.key()) {
+            self.zhiyi_tier = index;
+        }
+    }
+
+    pub(crate) fn set_zhiyi_threads(&mut self, index: usize) {
+        let Some(&threads) = ZHIYI_THREAD_OPTIONS.get(index) else {
+            return;
+        };
+        if self.save_value("zhiyi_threads", threads as i64) {
+            self.zhiyi_threads = threads;
+        }
+    }
+
     pub(crate) fn set_min_width(&mut self, text: String) {
         self.save_width("candidate_box_minimum_width", &text);
         self.min_width = text;
@@ -249,23 +300,128 @@ impl CandidatePage {
         {
             return;
         }
+        // 新加的程序缺省启用：从禁用名单里摘掉同名项。
+        self.program_disabled
+            .retain(|program| !program.eq_ignore_ascii_case(&name));
         self.programs.push(name);
         self.save_programs();
     }
 
     pub(crate) fn remove_program(&mut self, index: usize) {
-        if index >= self.programs.len() {
+        let Some(name) = self.programs.get(index).cloned() else {
             return;
-        }
+        };
         self.programs.remove(index);
+        self.program_disabled
+            .retain(|program| !program.eq_ignore_ascii_case(&name));
+        self.save_programs();
+    }
+
+    /// 每行开关：关 → 记进禁用名单（名字还留着，随时可以再打开）。
+    pub(crate) fn set_program_enabled(&mut self, index: usize, enabled: bool) {
+        let Some(name) = self.programs.get(index).cloned() else {
+            return;
+        };
+        if enabled {
+            self.program_disabled
+                .retain(|program| !program.eq_ignore_ascii_case(&name));
+        } else if !self
+            .program_disabled
+            .iter()
+            .any(|program| program.eq_ignore_ascii_case(&name))
+        {
+            self.program_disabled.push(name);
+        }
         self.save_programs();
     }
 
     fn save_programs(&mut self) {
-        match config::set_array(
+        if let Err(error) = config::set_array(
             "candidate",
             "program_list_of_hiding_candidate",
             &self.programs,
+        ) {
+            self.notice = error;
+            return;
+        }
+        match config::set_array(
+            "candidate",
+            "program_list_of_hiding_candidate_disabled",
+            &self.program_disabled,
+        ) {
+            Ok(()) => self.notice = "".to_owned(),
+            Err(error) => self.notice = error,
+        }
+    }
+
+    pub(crate) fn set_in_process(&mut self, value: bool) {
+        self.in_process = save_bool("in_process_candidates", value, &mut self.notice);
+    }
+
+    pub(crate) fn add_in_process_program(&mut self) {
+        let name = self.in_process_query.trim().to_owned();
+        self.in_process_query.clear();
+        if name.is_empty()
+            || self
+                .in_process_programs
+                .iter()
+                .any(|program| program.eq_ignore_ascii_case(&name))
+        {
+            return;
+        }
+        // 新加的程序缺省开启：从禁用名单里摘掉同名项。
+        self.in_process_disabled
+            .retain(|program| !program.eq_ignore_ascii_case(&name));
+        self.in_process_programs.push(name);
+        self.save_in_process_programs();
+    }
+
+    pub(crate) fn remove_in_process_program(&mut self, index: usize) {
+        let Some(name) = self.in_process_programs.get(index).cloned() else {
+            return;
+        };
+        if is_default_in_process_program(&name) {
+            // 系统界面宿主固定留在名单里：删除按钮等于把它关掉（老配置里缺的也正是这几项）。
+            self.set_in_process_enabled(index, false);
+            return;
+        }
+        self.in_process_programs.remove(index);
+        self.in_process_disabled
+            .retain(|program| !program.eq_ignore_ascii_case(&name));
+        self.save_in_process_programs();
+    }
+
+    /// 设置页每行的开关：开 → 从禁用名单里摘掉；关 → 记进禁用名单。
+    pub(crate) fn set_in_process_enabled(&mut self, index: usize, enabled: bool) {
+        let Some(name) = self.in_process_programs.get(index).cloned() else {
+            return;
+        };
+        if enabled {
+            self.in_process_disabled
+                .retain(|program| !program.eq_ignore_ascii_case(&name));
+        } else if !self
+            .in_process_disabled
+            .iter()
+            .any(|program| program.eq_ignore_ascii_case(&name))
+        {
+            self.in_process_disabled.push(name);
+        }
+        self.save_in_process_programs();
+    }
+
+    fn save_in_process_programs(&mut self) {
+        if let Err(error) = config::set_array(
+            "candidate",
+            "in_process_programs",
+            &self.in_process_programs,
+        ) {
+            self.notice = error;
+            return;
+        }
+        match config::set_array(
+            "candidate",
+            "in_process_disabled",
+            &self.in_process_disabled,
         ) {
             Ok(()) => self.notice = "".to_owned(),
             Err(error) => self.notice = error,
@@ -318,6 +474,37 @@ impl CandidatePage {
 
 fn index_of<T: PartialEq + Copy>(all: &[T], value: T) -> usize {
     all.iter().position(|item| *item == value).unwrap_or(0)
+}
+
+/// 配置里的线程数不一定在设置页的四个选项里（手改过配置），显示时取最接近的一个。
+fn nearest_threads(value: usize) -> usize {
+    ZHIYI_THREAD_OPTIONS
+        .iter()
+        .copied()
+        .min_by_key(|option| option.abs_diff(value))
+        .unwrap_or(4)
+}
+
+/// 把系统界面宿主名单补进列表（不区分大小写、保留原有顺序、追加在末尾）；返回是否补过。
+fn add_missing_default_programs(programs: &mut Vec<String>) -> bool {
+    let mut added = false;
+    for name in cloudime_platform::DEFAULT_IN_PROCESS_PROGRAMS {
+        if !programs
+            .iter()
+            .any(|program| program.eq_ignore_ascii_case(name))
+        {
+            programs.push((*name).to_owned());
+            added = true;
+        }
+    }
+    added
+}
+
+/// 是不是内置的系统界面宿主（这几项固定占一行，只能关开关、不能删）。
+fn is_default_in_process_program(name: &str) -> bool {
+    cloudime_platform::DEFAULT_IN_PROCESS_PROGRAMS
+        .iter()
+        .any(|program| program.eq_ignore_ascii_case(name.trim()))
 }
 
 /// 停键延时毫秒 → 档位（0–5）；手改过的非整百值按最近一档算。
@@ -430,6 +617,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn zhiyi_thread_options_cover_two_through_sixteen() {
+        assert_eq!(ZHIYI_THREAD_OPTIONS, [2, 4, 8, 16]);
+        assert_eq!(nearest_threads(1), 2);
+        assert_eq!(nearest_threads(6), 4);
+        assert_eq!(nearest_threads(12), 8);
+        assert_eq!(nearest_threads(32), 16);
+    }
+
+    #[test]
     fn sentence_delay_rounds_to_nearest_step() {
         assert_eq!(sentence_delay_step(0), 0);
         assert_eq!(sentence_delay_step(49), 0);
@@ -445,5 +641,28 @@ mod tests {
             index_of(&MouseWordSelection::ALL, MouseWordSelection::Off),
             0
         );
+    }
+
+    /// 系统界面宿主在设置页里固定占一行：老配置缺的补进来，大小写不重复；补齐后再补不变。
+    #[test]
+    fn system_hosts_are_merged_into_the_program_list() {
+        let mut programs = vec!["game.exe".to_owned(), "searchapp.exe".to_owned()];
+        assert!(add_missing_default_programs(&mut programs));
+        assert_eq!(programs[0], "game.exe", "原有顺序不动");
+        assert_eq!(programs[1], "searchapp.exe", "已有项不重复追加");
+        for name in cloudime_platform::DEFAULT_IN_PROCESS_PROGRAMS {
+            assert!(
+                programs
+                    .iter()
+                    .any(|program| program.eq_ignore_ascii_case(name)),
+                "名单里应有 {name}"
+            );
+        }
+        assert!(
+            !add_missing_default_programs(&mut programs),
+            "补齐后再补不变"
+        );
+        assert!(is_default_in_process_program("StartMenuExperienceHost.exe"));
+        assert!(!is_default_in_process_program("game.exe"));
     }
 }

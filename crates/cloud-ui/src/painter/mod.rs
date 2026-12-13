@@ -372,14 +372,21 @@ impl Painter {
         shadow: bool,
         background: bool,
     ) -> Option<cloud_ui_render::RenderedDocument> {
+        let shadow = shadow.then_some(self.candidate_shadow);
+        self.render_document_with(document, dpi, shadow.as_ref(), background)
+    }
+
+    /// 同 [`Self::render_document`]，但可以指定阴影本身：窗口动画期间传
+    /// [`cloud_ui_render::Shadow::invisible`] —— 留白（窗口几何）不变，只是不画阴影。
+    pub fn render_document_with(
+        &mut self,
+        document: &cloud_ui_render::Document,
+        dpi: u32,
+        shadow: Option<&cloud_ui_render::Shadow>,
+        background: bool,
+    ) -> Option<cloud_ui_render::RenderedDocument> {
         self.renderer
-            .render_document(
-                document,
-                &self.theme,
-                scale(dpi),
-                shadow.then_some(&self.candidate_shadow),
-                background,
-            )
+            .render_document(document, &self.theme, scale(dpi), shadow, background)
             .inspect_err(|error| tracing::warn!(%error, "脚本窗口渲染失败"))
             .ok()
     }

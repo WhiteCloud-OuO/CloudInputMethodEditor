@@ -8,6 +8,7 @@ mod update;
 
 pub(crate) use self::anchor::{
     candidate_anchor, clear_pending_candidate, pending_candidate, retry_pending_candidate,
+    view_window,
 };
 pub(crate) use self::caret::request_caret_now;
 pub(crate) use self::surrounding::{InputContext, input_context, request_surrounding_now};

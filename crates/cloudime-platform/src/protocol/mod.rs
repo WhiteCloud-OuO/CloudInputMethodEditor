@@ -86,7 +86,21 @@ mod session;
 /// [`ClientMessage::UiElementAction`]（宿主的选词 / 定稿 / 放弃），并给 [`InputSettings`] 加了
 /// `host_reads_opt_in`：老 DLL 不认识这两条消息、也不会创建 UIElement，表现成「UI-less 游戏里还是弹
 /// 我们自己的候选窗」；必须 +1 并重装 DLL。
-pub const PROTOCOL_VERSION: u32 = 25;
+///
+/// v26 给 [`InputSettings`] 加了 `in_process_candidates` / `in_process_for_app` 与 `candidate_style`
+/// （DLL 在 z-band 宿主 / 名单内程序里自己画候选窗用的开关与样式）：老 DLL 不认识它们，照旧把位置报给
+/// Server、由 Server 的 uiAccess 窗画——在开始菜单 / 搜索这类宿主里就是「窗口被盖住、看不见候选」，
+/// 静默少一个功能，+1 并重装 DLL。
+///
+/// v27 给 [`CandidateAction`] 加了 `Page`（特殊候选窗口滚轮翻页），并给 [`ClientMessage::UiElementState`]
+/// 加了 `reversed`（特殊窗口当前是否竖排反向，Server 据此翻转上下键）；同一版 `CandidateStyle` 加了
+/// 最小宽度 / 紧凑 / 反向 / 鼠标选词与拼音、Tip 等样式字段。老 DLL 不认识 `Page`、也不报 `reversed`，
+/// 滚轮翻不了页、反向时上下键方向相反，所以 +1 并重装 DLL。
+/// v28 给 [`ClientMessage`] 加了 `UserWord`（设置页直接改自造词权重 / 删除）与对应的
+/// [`ServerMessage::UserWord`]。这条只有设置页发、DLL 不发；协议枚举变了，按规矩 +1 并同源重装。
+/// v29 给 [`Candidate`] 加了 `syllable_correction`（中文音节纠错的字内标注）；DLL 不认识会静默丢掉
+/// 整条候选帧，所以后端与 DLL 必须同源重装。
+pub const PROTOCOL_VERSION: u32 = 29;
 
 /// 从哪个协议版本起 DLL 会在 `OpenSession` 后阻塞读一条 [`ServerMessage::SessionOpened`]。
 /// 门槛是固定值而不是当前版本：以后版本再升，没重启的应用里那些旧 DLL 仍在等这条回包，
@@ -102,12 +116,12 @@ pub mod key;
 
 pub use client::{CandidateAction, ClientMessage, DocumentText};
 pub use codec::{CodecError, DEFAULT_PIPE_NAME, read_message, write_message};
-pub use frame::{Frame, OnlineLine, OnlineState, PreeditKind, PreeditSegment, TipChoices};
+pub use frame::{Frame, OnlineLine, OnlineState, PreeditKind, PreeditSegment, TipChoices, VHelp};
 pub use indicator::{IndicatorCommand, IndicatorState};
 pub use key::{KeyEvent, KeyModifiers, KeyOutcome};
 pub use mode::InputMode;
 pub use screen_rect::ScreenRect;
-pub use server::{InputSettings, MAX_SCRIPT_HOTKEYS, ScriptHotkey, ServerMessage};
+pub use server::{CandidateStyle, InputSettings, MAX_SCRIPT_HOTKEYS, ScriptHotkey, ServerMessage};
 pub use session::SessionId;
 
 #[cfg(test)]
@@ -121,6 +135,8 @@ mod tests {
             host_draws: true,
             ui_less: false,
             host_reads: true,
+            reversed: true,
+            in_process: true,
         };
         let encoded = serde_json::to_vec(&state).expect("encode");
         assert_eq!(
@@ -148,5 +164,6 @@ mod tests {
     #[test]
     fn input_settings_host_reads_opt_in_defaults_to_false() {
         assert!(!InputSettings::default().host_reads_opt_in);
+        assert!(!InputSettings::default().in_process_excluded);
     }
 }

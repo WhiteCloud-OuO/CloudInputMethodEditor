@@ -29,6 +29,7 @@ README.md 只介绍项目，所有技术内容放在这里，分四类：前三�
 | [design/input-schemes.md](design/input-schemes.md) | 输入方案（2026-10-10）：三种方案单选、**永不混输**；双键拼音的方案文件格式（INI/TOML 双格式与「同名认 toml」、目录与 `use_input_scheme.cfg`、Info / Auxiliary / Shengmu / Exchange / Remapping 五节、零声母写死在 `[Shengmu]` 里、按键变换流水线、校验与报错）与内置样例（首道 / 小鹤 / 自然码） |
 | [design/windows.md](design/windows.md) | Server 侧自绘窗口的模型（2026-10-14）：两类窗口（独立窗口 / 辅助窗口）、所有者唯一且不转移、桥接（bridging）、焦点（focus，2026-10-17：一组里任何时刻恰好一个 / 默认不具备焦点 / 允许获取焦点 / 指定资产获取焦点 / 同一所有者的两件资产经桥接转移 / 聚焦与失焦 / 归还给所有者 / 克隆窃取来的不抢焦点）、画法：渲染（rendering）与取舍、资产克隆与资产窃取（暂不用，先定规则）、两个模板与实现落点 |
 | [design/game-compat-tsf-uielement.md](design/game-compat-tsf-uielement.md) | 游戏兼容（2026-11-10 设计，未实施）：P1 TSF UI-less（`ITfTextInputProcessorEx` / `ITfUIElement` / `ITfCandidateListUIElement` 与 Behavior、复用 DLL 的 Frame 缓存、状态/动作两条新协议、`host_drawn_candidates` per-app opt-in、本地测试宿主）；P2 系统目录部署 + 签名（**仅签名版**提供「推荐安装 / 完整安装」选择，完整安装才写 `System32\IME\CloudIME` / `SysWOW64\` 并注册，Program Files 兜底、`InstallDir`、安装/升级/卸载、杀软误报门槛、CS2 Trusted Mode）；Dota 2 兼容名不做 |
+| [design/in-process-candidate-window.md](design/in-process-candidate-window.md) | 进程内候选窗（2026-12-12）：在开始菜单 / 搜索 / Shell 浮层这类高 z-band 宿主与名单内全屏游戏里，由 TSF DLL 在宿主进程用 GDI 自绘分层窗，owner 跟宿主 HWND；协议 27 的 `CandidateStyle`、`in_process_candidates` / `in_process_programs`、与 UI-less P1 的优先级、失败回退 |
 | [plan/roadmap.md](plan/roadmap.md) | 分阶段路线图、各阶段的依赖关系与已完成项 |
 | [plan/todo.md](plan/todo.md) | 待办清单，按「从自用到能给别人用」排 |
 | [plan/mcp-server.md](plan/mcp-server.md) | 只读 stdio MCP Server（2026-10-28）：给外部 AI 客户端查询词库的边界、工具契约、数据来源、发布与验证 |

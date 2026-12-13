@@ -1,7 +1,7 @@
 ---
 title: 词库
 order: 2
-description: 词库目录（WordBank）：内置 Dict.db 与 UserWordBank.db 始终加载；导入第三方 .db 词库、移除，以及生僻项查询开关。
+description: 词库目录（WordBank）：内置 Dict.db 与 UserWordBank.db 始终加载；导入第三方词库（.db 之外自动转换 .qj / .tsv / .txt / Rime .yaml / 搜狗 .scel / 百度 .bcd）、移除，以及生僻项查询开关。
 ---
 
 ## 词库目录
@@ -9,7 +9,7 @@ description: 词库目录（WordBank）：内置 Dict.db 与 UserWordBank.db 始
 词库都在**程序目录下的 `WordBank\`** 里：
 
 - 随包的 `Dict.db` 中文与英文合在一个 SQLite 存档里，输入法按语言分别加载；它是内置词库，始终加载、不能移除，也不出现在下面的列表里。
-- 用户自造词库 `UserWordBank.db` 缺省也在 `WordBank\` 下（位置可在配置文件的 `[word_bank] user_file` 里改，相对安装目录、也可写绝对路径），同样是内置词库、始终加载，不能移除。
+- 用户自造词库 `UserWordBank.db` 缺省也在 `WordBank\` 下（位置可在配置文件的 `[word_bank] user_file` 里改，相对安装目录、也可写绝对路径），同样是内置词库、始终加载，不能移除。里面的每条自造词都能在设置页「词库」里看到：可以改当前权重或删除，改完立即生效，详见 [首选项](../settings/preferences.md)。**形码**方案学会的用户词不在这里：它们按方案分别存在 `WordBank\ShapeCode\<方案>\user-words.tsv`。
 - 你导入的第三方词库是 `WordBank\` 下另外的 `.db` 文件；**目录里有的全部加载**，没有启用清单，也不用改配置。列表只显示这些第三方词库。
 - 安装包给 `WordBank\` 开了普通用户可写，所以不用管理员权限就能导入 / 删除。
 
@@ -24,8 +24,13 @@ description: 词库目录（WordBank）：内置 Dict.db 与 UserWordBank.db 始
 
 「设置 → 词库」列出导入的每一本第三方词库，显示名称、条数、许可证：
 
-- **导入词库…** 只接受现成的 `.db` 词库存档（云朵输入法格式）：复制进 `WordBank\` 并自动加载，同名覆盖。
-  选到其它格式（TSV、Rime `.dict.yaml`、`.qj` 等）会给出提示并跳过，不导入。
+- **导入词库…** 支持这些格式：
+  - `.db`：云朵输入法词库存档，直接校验后复制进 `WordBank\`；
+  - `.qj`（云朵词库容器）、`.tsv` / `.txt`（制表符分隔的「词 + 拼音 + 权重」，也认空格分隔）、
+    Rime `.dict.yaml`、搜狗 `.scel`、百度 `.bcd` / `.bdict`：设置页先调随包的
+    `cloudime-dict-convert.exe` 转成 `.db`（临时文件在 `%TEMP%`，导入完就删），再按 `.db` 的路子放进 `WordBank\`。
+  文本里没有拼音、或只有「词 + 权重」两列的行，会用内置 `Dict.db` 查读音补上；查不到的行跳过。
+  导入的词权重低于 100 时会抬到 100，否则引擎会把它当生僻项、默认不显示。
 - **移除** 只把文件挪到 `WordBank\removed\`，不真删；输入法一秒内自动不再加载它。内置词库不能移除。
 
 文件选择窗口支持 Ctrl / Shift 多选，批量导入；单个文件失败不影响其余文件，完成后显示成功、失败数量及各文件结果。

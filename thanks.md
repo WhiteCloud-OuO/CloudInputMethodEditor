@@ -24,7 +24,7 @@
 - **CSpell software-terms**（[cspell-dicts](https://github.com/streetsidesoftware/cspell-dicts)，MIT）：英文技术词。
 - **typos**（[crate-ci/typos](https://github.com/crate-ci/typos)，MIT / Apache-2.0，本包采用 MIT）：误拼对照。
 - **wordfreq**（[rspeer/wordfreq](https://github.com/rspeer/wordfreq)，代码 MIT，词频数据按 CC BY-SA）：英文词频。
-- **AMZXYZ**（ https://github.com/amzxyz ）：**[万象拼音](https://amzxyz.github.io/rime-wanxiang/)** 作者。内置中文词库来自 [`rime-wanxiang-data`](https://github.com/amzxyz/rime-wanxiang-data) 的 14 个中文拼音词库（CC BY 4.0，协议主页 <https://creativecommons.org/licenses/by/4.0/>）；云朵去除了声调、合并词库、清洗权重并补了 `哼 hng`，其中的 2–4 字词条还用于生成五笔短语码表。修改说明见安装目录 `WordBank\WANXIANG.md`，许可证全文见 `WordBank\LICENSE-CC-BY-4.0.txt`；仓库源文件在 `assets/lexicon/`。
+- **AMZXYZ**（ https://github.com/amzxyz ）：**[万象拼音](https://amzxyz.github.io/rime-wanxiang/)** 作者。内置中文词库来自 [`rime-wanxiang-data`](https://github.com/amzxyz/rime-wanxiang-data) 的 14 个中文拼音词库（CC BY 4.0，协议主页 <https://creativecommons.org/licenses/by/4.0/>）；云朵去除了声调、合并词库、清洗权重并补了 `哼 hng`。修改说明见安装目录 `WordBank\WANXIANG.md`，许可证全文见 `WordBank\LICENSE-CC-BY-4.0.txt`；仓库源文件在 `assets/lexicon/`。
 - **王永民**：五笔输入作者。
 - **朱邦复**：仓颉输入作者。
 - **周志农**、**何海峰**：自然码双拼、小鹤双拼作者。
@@ -39,7 +39,7 @@
 ## 本地模型
 
 - **东南大学张厂军**：[知意输入法](https://github.com/dd1000001000/zhiyi_ime) 的作者，提供知意 1.4V2-Long-L12 模型权重（Apache-2.0），用于增强 / 混合档的候选重排与按音节出字。
-- **青简输入法**（[qingjian-team](https://github.com/qingjian-team/qingjian)，GPL-3.0-or-later）：含章·通变 / 含章·知微本地整句模型（[`qingjian-models`](https://github.com/qingjian-team/qingjian-models)，GPL-3.0-or-later）；以及翻译 Tip 的英 / 日 / 西释义表（青简用大语言模型离线生成、青简自建，云朵只做格式转换）。说明见安装目录 `Models\README.md` 与 `LocalDictionary\README.md`。
+- **青简输入法**（[qingjian-team](https://github.com/qingjian-team/qingjian)，GPL-3.0-or-later）：含章·通变 / 含章·知微本地整句模型（[`qingjian-models`](https://github.com/qingjian-team/qingjian-models)，GPL-3.0-or-later）；以及翻译 Tip 的英 / 日 / 西 / 德 / 越释义表（[`qingjian-dicts`](https://github.com/qingjian-team/qingjian-dicts)）。德语作者 Haoyu Xi、西语作者 Tofuzhu、越南语作者 Joelee，许可分别见下载页与 `LocalDictionary\README.md`。说明见安装目录 `Models\README.md` 与 `LocalDictionary\README.md`。
 - **ONNX Runtime**（[microsoft/onnxruntime](https://github.com/microsoft/onnxruntime)，MIT）：知意模型推理。
 - **Candle**（[huggingface/candle](https://github.com/huggingface/candle)，MIT / Apache-2.0）：含章·知微模型推理。
 - **Andrew West（魏安）/ BabelStone**（[babelstone.co.uk](https://babelstone.co.uk/CJK/IDS.TXT)）：CJK 汉字的 IDS 组字数据；上游声明为事实数据、可自由使用，云朵仍保留来源与维护者署名。

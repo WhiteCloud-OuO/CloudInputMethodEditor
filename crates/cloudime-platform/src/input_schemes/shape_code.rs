@@ -131,6 +131,42 @@ pub fn shape_code_dir() -> Option<PathBuf> {
     crate::resources::bundled_root().map(|root| root.join("InputSchemes").join("ShapeCode"))
 }
 
+/// 方案里的导入词库目录：`banks\`（用户导入的形码词表放这里，跟 `table.tsv` 一起当码表读）。
+pub const BANKS_DIR: &str = "banks";
+
+/// 一个方案目录下的导入词库目录。
+pub fn banks_dir(scheme_dir: &Path) -> PathBuf {
+    scheme_dir.join(BANKS_DIR)
+}
+
+/// 方案目录里能当码表读的导入词库文件（`banks\*.tsv` / `*.txt`，按文件名升序）。
+pub fn bank_files(scheme_dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(banks_dir(scheme_dir)) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| {
+                        extension.eq_ignore_ascii_case("tsv")
+                            || extension.eq_ignore_ascii_case("txt")
+                    })
+        })
+        .collect();
+    files.sort_by_key(|path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+    });
+    files
+}
+
 /// 目录里的一份形码方案。
 #[derive(Debug)]
 pub struct ShapeEntry {
@@ -203,6 +239,9 @@ pub struct ShapeScheme {
 
     /// 提示表（文字 → 其它编码，候选右侧提示缩减码 / 声声词）；没有就是 `None`。
     pub hints: Option<HintTable>,
+
+    /// 从 `banks\` 加载的导入词库文件名（按加载顺序；设置页列出来、可以移除）。
+    pub imported_banks: Vec<String>,
 }
 
 /// 读方案失败的原因。
@@ -334,18 +373,49 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
             .clamp(0, 6) as u8,
     };
     let table_path = dir.join(table_name.trim());
-    let source = std::fs::read_to_string(&table_path).map_err(|source| ShapeSchemeError::Read {
-        path: table_path.clone(),
-        source,
-    })?;
+    let mut source =
+        std::fs::read_to_string(&table_path).map_err(|source| ShapeSchemeError::Read {
+            path: table_path.clone(),
+            source,
+        })?;
+    // `banks\` 是用户导入的形码词表：跟主码表一起解析，权重照旧按第三列排。
+    let mut imported_banks = Vec::new();
+    for path in bank_files(dir) {
+        match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                if !source.ends_with('\n') {
+                    source.push('\n');
+                }
+                source.push_str(&text);
+                imported_banks.push(
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or_default()
+                        .to_owned(),
+                );
+            }
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "导入的形码词库读不出来，已跳过")
+            }
+        }
+    }
     let (mut table, problems) =
         Table::parse_with_options(&source, max_code_length, options.clone());
     if !problems.is_empty() {
         tracing::warn!(
             path = %table_path.display(),
+            banks = imported_banks.len(),
             skipped = problems.len(),
             first = %problems[0],
             "形码码表有格式不对的行，已跳过"
+        );
+    }
+    if !imported_banks.is_empty() {
+        tracing::info!(
+            path = %table_path.display(),
+            banks = imported_banks.len(),
+            entries = table.len(),
+            "形码导入词库已合并进码表"
         );
     }
     if table.is_empty() {
@@ -595,6 +665,7 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
         reverse,
         strokes,
         hints,
+        imported_banks,
     })
 }
 
@@ -951,6 +1022,35 @@ pub fn current() -> Option<ShapeScheme> {
     None
 }
 
+/// **当前方案 id**（方案目录名，如 `wubi`）：`use_input_scheme.cfg` 指的、或第一个可用方案。
+///
+/// Server 与设置页按它分家存用户数据（每个方案一份用户词、一份导入词库），没有方案时返回 `None`。
+pub fn current_id() -> Option<String> {
+    let dir = shape_code_dir()?;
+    current_scheme_id(&dir)
+}
+
+/// 当前方案的学习用户词文件：**安装目录** `WordBank\ShapeCode\<方案>\user-words.tsv`。
+///
+/// 与拼音自造词库分开：五笔 / 声笔各学各的，切换方案不串词。
+pub fn current_user_words_path() -> Option<PathBuf> {
+    let root = crate::resources::bundled_root()?;
+    let id = current_id()?;
+    Some(
+        root.join("WordBank")
+            .join("ShapeCode")
+            .join(id)
+            .join("user-words.tsv"),
+    )
+}
+
+/// 当前方案的导入词库目录（`InputSchemes\ShapeCode\<方案>\banks`）。
+pub fn current_banks_dir() -> Option<PathBuf> {
+    let dir = shape_code_dir()?;
+    let id = current_id()?;
+    Some(banks_dir(&dir.join(id)))
+}
+
 /// **当前方案**的码表（Server / CLI 挂到 Engine 上）；没有可用方案为 `None`（退回全键拼音）。
 pub fn current_table() -> Option<Table> {
     let scheme = current()?;
@@ -1112,9 +1212,14 @@ fn write_current(dir: &Path, id: &str) -> std::io::Result<()> {
         .lines()
         .filter(|line| {
             let line = line.trim();
-            !line
+            if line
                 .split_once('=')
                 .is_some_and(|(key, _)| key.trim().eq_ignore_ascii_case("scheme"))
+            {
+                return false;
+            }
+            // 自己加的说明行只留一份：以前每次写都往文件头叠一条，删掉旧的。
+            !(line.starts_with('#') && line.contains("当前使用的形码方案"))
         })
         .map(str::to_owned)
         .collect();
@@ -1250,6 +1355,29 @@ mod tests {
         assert!(!scheme.options.digits_as_code);
         assert!(scheme.options.name_plate);
         assert!(!scheme.options.pinyin_v_mode_shortcuts);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn imported_banks_are_merged_into_the_table() {
+        let root = temp_dir("banks");
+        let scheme_dir = root.join("wubi");
+        write_scheme(&scheme_dir, "五笔86");
+        let banks = banks_dir(&scheme_dir);
+        std::fs::create_dir_all(&banks).unwrap();
+        std::fs::write(banks.join("自定义词.tsv"), "ggll\t云朵\t900\n").unwrap();
+        std::fs::write(banks.join("ignore.md"), "ggll\t不要\t999\n").unwrap();
+
+        let scheme = load(&scheme_dir).unwrap();
+        assert_eq!(scheme.imported_banks, vec!["自定义词.tsv".to_owned()]);
+        // 导入词库跟 table.tsv 一起进码表：ggll 下「云朵」权重比原来的一高
+        let entry = scheme
+            .table
+            .exact("ggll")
+            .iter()
+            .find(|entry| entry.text.as_ref() == "云朵")
+            .expect("导入的词要能查到");
+        assert_eq!(entry.weight, 900);
         let _ = std::fs::remove_dir_all(&root);
     }
 

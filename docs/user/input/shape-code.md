@@ -10,7 +10,7 @@ description: 按字形编码打字：五笔 86 与声笔飞单码表、一级简
 不再走拼音切分与整句转换，`v` / `u` / `i` 也只是普通编码键（要那三种面板用 `Ctrl + Alt + V / U / I`）。
 唯一例外是 `z` 开头的 **z 模式**（临时拼音），见下面。
 
-当前内置的五笔 86 方案（单字与旧短语来自极点五笔社区词库，2–4 字新短语按五笔规则从万象拼音生成，单字 + 词组一张表）。打开输入法后照五笔的码打即可：
+当前内置的五笔 86 方案（极点五笔社区词库，单字 + 词组一张表）。打开输入法后照五笔的码打即可：
 
 | 输入 | 候选 |
 |---|---|
@@ -195,13 +195,18 @@ beta.1 只做单字 + 基础词组的静态码表，按前缀查询、手动选�
 
 - 只记纯形码候选；`a` 拼音反查、笔画反查、z 模式、`u` / `i` / `v` 面板里选的词不算；
 - 同一个词每再选一次，权重涨一档，排得更前；
-- 数据存在词频文件同目录的 `user-shape-words.tsv`（`编码<TAB>文字<TAB>权重`）；
+- **按方案分家**：每个形码方案学自己的词，存在安装目录
+  `WordBank\ShapeCode\<方案>\user-words.tsv`（`编码<TAB>文字<TAB>权重`）；
+  五笔 / 声笔飞单 / 声笔飞天各一份，换方案不串词，拼音自造词库（`WordBank\UserWordBank.db`）也不受影响；
+- 旧版所有方案共用的 `%APPDATA%\CloudIME\user-shape-words.tsv` 会在第一次启动时按方案各复制一份，
+  原名改成 `user-shape-words.tsv.legacy`，以后不再加载；
 - 在候选窗口里删掉这个词（修饰键 + 数字）会连用户词一起删；
-- 私密输入或关掉学习时不记；声笔与五笔共用这套用户词。
+- 私密输入或关掉学习时不记。
 
 ## 换方案 / 换码表
 
-形码方案放在**安装目录**的 `InputSchemes\ShapeCode\` 下，一个方案一个子目录：
+形码方案放在**安装目录**的 `InputSchemes\ShapeCode\` 下，一个方案一个子目录；每个方案学到的用户词在
+`WordBank\ShapeCode\<方案>\user-words.tsv`：
 
 ```text
 InputSchemes\ShapeCode\
@@ -209,13 +214,13 @@ InputSchemes\ShapeCode\
   wubi\
     scheme.toml
     table.tsv
+    banks\                  导入的形码词库（*.tsv / *.txt，跟 table.tsv 一起读；设置页「导入词库…」放进来）
     level1.tsv
     roots.tsv
     roots_pua.tsv           字根的 PUA 码位（配下面的字体）
     zigen.ttf               字根字体（更纱黑体子集，OFL.txt 同一目录）
     NOTICE.md               码表来源与改动说明
-    LICENSE-wubi86-jidian.txt  单字 / 旧短语的 MIT 许可证（极点五笔社区词库）
-    LICENSE-CC-BY-4.0.txt      新增短语的 CC BY 4.0 许可证（万象拼音）
+    LICENSE-wubi86-jidian.txt  码表的 MIT 许可证（极点五笔社区词库）
   shengbi-feidan\
     scheme.toml
     table.tsv
@@ -231,9 +236,11 @@ InputSchemes\ShapeCode\
 - 换方案：设置页的「形码输入」面板里选，或改 `use_input_scheme.cfg` 的 `scheme = wubi`。
 - 换码表：改 `wubi\scheme.toml` 的 `[Shape] Table`，或直接替换 `table.tsv`。
   码表是 UTF-8 的「编码 + 制表符 + 文字 + 制表符 + 权重」，一行一条；`#` 开头是注释。
-  单字与旧短语取自极点五笔社区词库（[KyleBing/rime-wubi86-jidian](https://github.com/KyleBing/rime-wubi86-jidian)，MIT）；
-  新增的 2–4 字短语由万象拼音按五笔规则生成（[amzxyz/rime-wanxiang-data](https://github.com/amzxyz/rime-wanxiang-data)，CC BY 4.0）。
-  来源与改动写在 `NOTICE.md`，两份许可证全文随码表保留。
+  单字与词组取自极点五笔社区词库（[KyleBing/rime-wubi86-jidian](https://github.com/KyleBing/rime-wubi86-jidian)，MIT）；
+  来源与改动写在 `NOTICE.md`，`LICENSE-wubi86-jidian.txt` 是许可证全文，随码表保留。
+- **导入词库**：设置页「形码输入」面板的「导入词库…」把 `.tsv` / `.txt` 复制进当前方案的 `banks\`，
+  跟 `table.tsv` 合并成一张码表（同一编码按权重排）；「移除」挪进 `banks\removed\`，不真删。
+  只影响当前方案，拼音词库不受影响。
 - 一级简码：`level1.tsv`，一行「键 + 制表符 + 字」。
 - 字根参考：`roots.tsv`，一行「键 + 制表符 + 字根（空格分隔）」；`[Shape] Roots` 指向它。
   五笔还带一份字根字体 `zigen.ttf`（更纱黑体子集，许可证见 `OFL.txt`），字根按理论字形画：

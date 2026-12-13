@@ -34,14 +34,80 @@
                     "hint_text": "关闭只用词库与短语匹配；基本使用含章整句模型；增强使用知意，读光标前文重排候选并按音节出字；混合启动只装知意，输入到 6 个音节才在后台补装含章。"
                   },
                   { "type": "flex_spacer" },
+                  { "type": "radio_button", "name": "candidate-local-model-0", "group": "candidate-local-model", "index": 0, "value": "{{candidate_local_model_off}}" },
+                  { "type": "label", "text": "关闭" },
+                  { "type": "radio_button", "name": "candidate-local-model-1", "group": "candidate-local-model", "index": 1, "value": "{{candidate_local_model_basic}}" },
+                  { "type": "label", "text": "基本（含章）" },
+                  { "type": "radio_button", "name": "candidate-local-model-2", "group": "candidate-local-model", "index": 2, "value": "{{candidate_local_model_enhanced}}" },
+                  { "type": "label", "text": "增强（知意）" },
+                  { "type": "radio_button", "name": "candidate-local-model-3", "group": "candidate-local-model", "index": 3, "value": "{{candidate_local_model_hybrid}}" },
+                  { "type": "label", "text": "混合（含章+知意）" }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "padding": 5,
+            "children": [
+              {
+                "type": "stem",
+                "height": "100%",
+                "grow": 1,
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "知意模型档位"},
                   {
-                    "type": "combo_box",
-                    "name": "local-model",
-                    "max_visible_items": 8,
-                    "items": ["关闭", "基本（含章）", "增强（知意）", "混合（含章+知意）"],
-                    "selected": 0,
-                    "width": 260
-                  }
+                    "type": "hint_box",
+                    "name": "hint-zhiyi-tier",
+                    "hint_text": "只影响知意：流畅只比前 5 条候选、看 32 字前文；均衡 9 条 / 64 字；精确 18 条 / 128 字。换档不用重新加载模型，下一次停键重排就按新档算。"
+                  },
+                  { "type": "flex_spacer" },
+                  { "type": "radio_button", "name": "candidate-zhiyi-tier-0", "group": "candidate-zhiyi-tier", "index": 0, "value": "{{candidate_zhiyi_tier_smooth}}", "enabled": "{{candidate_zhiyi_enabled}}" },
+                  { "type": "label", "text": "流畅" },
+                  { "type": "radio_button", "name": "candidate-zhiyi-tier-1", "group": "candidate-zhiyi-tier", "index": 1, "value": "{{candidate_zhiyi_tier_balanced}}", "enabled": "{{candidate_zhiyi_enabled}}" },
+                  { "type": "label", "text": "均衡" },
+                  { "type": "radio_button", "name": "candidate-zhiyi-tier-2", "group": "candidate-zhiyi-tier", "index": 2, "value": "{{candidate_zhiyi_tier_precise}}", "enabled": "{{candidate_zhiyi_enabled}}" },
+                  { "type": "label", "text": "精确" }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "padding": 5,
+            "children": [
+              {
+                "type": "stem",
+                "height": "100%",
+                "grow": 1,
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "知意模型最大允许线程数"},
+                  {
+                    "type": "hint_box",
+                    "name": "hint-zhiyi-threads",
+                    "hint_text": "知意推理最多用几个 ONNX Runtime 线程。线程多通常更快，但发热也更多；缺省 4。"
+                  },
+                  { "type": "flex_spacer" },
+                  { "type": "radio_button", "name": "candidate-zhiyi-threads-0", "group": "candidate-zhiyi-threads", "index": 0, "value": "{{candidate_zhiyi_thread_2}}", "enabled": "{{candidate_zhiyi_enabled}}" },
+                  { "type": "label", "text": "2" },
+                  { "type": "radio_button", "name": "candidate-zhiyi-threads-1", "group": "candidate-zhiyi-threads", "index": 1, "value": "{{candidate_zhiyi_thread_4}}", "enabled": "{{candidate_zhiyi_enabled}}" },
+                  { "type": "label", "text": "4" },
+                  { "type": "radio_button", "name": "candidate-zhiyi-threads-2", "group": "candidate-zhiyi-threads", "index": 2, "value": "{{candidate_zhiyi_thread_8}}", "enabled": "{{candidate_zhiyi_enabled}}" },
+                  { "type": "label", "text": "8" },
+                  { "type": "radio_button", "name": "candidate-zhiyi-threads-3", "group": "candidate-zhiyi-threads", "index": 3, "value": "{{candidate_zhiyi_thread_16}}", "enabled": "{{candidate_zhiyi_enabled}}" },
+                  { "type": "label", "text": "16" }
                 ]
               }
             ]
@@ -554,18 +620,15 @@
                   {
                     "type": "hint_box",
                     "name": "hint-mouse-word",
-                    "hint_text": "鼠标点候选窗里的候选来选词 / 上屏。关闭即不用鼠标选词；「仅更多候选项时」只在按 Tab 展开的网格里能点；「全部开启」常规候选窗与展开后的网格都能点。"
+                    "hint_text": "鼠标点候选窗里的候选来选词 / 上屏。关闭即不用鼠标选词；「仅更多候选项时」只在按 Tab 展开的网格里能点；「全部开启」常规候选窗与展开后的网格都能点。只对常规候选窗口生效，特殊候选窗口不响应鼠标。"
                   },
                   { "type": "flex_spacer" },
-                  {
-                    "type": "combo_box",
-                    "name": "mouse-word",
-                    "max_visible_items": 8,
-                    "items": ["关闭", "仅更多候选项时", "全部开启"],
-                    "selected": 0,
-                    "enabled": "{{candidate_full_pinyin}}",
-                    "width": 200
-                  }
+                  { "type": "radio_button", "name": "candidate-mouse-word-0", "group": "candidate-mouse-word", "index": 0, "value": "{{candidate_mouse_word_off}}", "enabled": "{{candidate_full_pinyin}}" },
+                  { "type": "label", "text": "关闭" },
+                  { "type": "radio_button", "name": "candidate-mouse-word-1", "group": "candidate-mouse-word", "index": 1, "value": "{{candidate_mouse_word_more}}", "enabled": "{{candidate_full_pinyin}}" },
+                  { "type": "label", "text": "仅更多候选项时" },
+                  { "type": "radio_button", "name": "candidate-mouse-word-2", "group": "candidate-mouse-word", "index": 2, "value": "{{candidate_mouse_word_always}}", "enabled": "{{candidate_full_pinyin}}" },
+                  { "type": "label", "text": "全部开启" }
                 ]
               }
             ]
@@ -626,14 +689,12 @@
                     "hint_text": "「只在候选窗口」时正在敲的拼音不显示在应用里，终端或行内拼音不正常的应用可以选它。"
                   },
                   { "type": "flex_spacer" },
-                  {
-                    "type": "combo_box",
-                    "name": "preedit",
-                    "max_visible_items": 8,
-                    "items": ["跟随光标 + 候选窗口", "只跟随光标", "只在候选窗口"],
-                    "selected": 0,
-                    "width": 220
-                  }
+                  { "type": "radio_button", "name": "candidate-preedit-0", "group": "candidate-preedit", "index": 0, "value": "{{candidate_preedit_both}}" },
+                  { "type": "label", "text": "跟随光标 + 候选窗口" },
+                  { "type": "radio_button", "name": "candidate-preedit-1", "group": "candidate-preedit", "index": 1, "value": "{{candidate_preedit_inline}}" },
+                  { "type": "label", "text": "只跟随光标" },
+                  { "type": "radio_button", "name": "candidate-preedit-2", "group": "candidate-preedit", "index": 2, "value": "{{candidate_preedit_window}}" },
+                  { "type": "label", "text": "只在候选窗口" }
                 ]
               }
             ]
@@ -675,10 +736,107 @@
         "border_color": "divider",
         "padding": 16,
         "children": [
+          {
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "padding": 5,
+            "children": [
+              {
+                "type": "stem",
+                "height": "100%",
+                "grow": 1,
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "使用文本服务框架绘制候选窗口", "weight": 600 },
+                  {
+                    "type": "hint_box",
+                    "name": "hint-in-process",
+                    "hint_text": "开始菜单、任务栏搜索、商店这类系统界面的层级比普通窗口高，原来的候选窗会被盖住。开启后改由文本服务框架（TSF）在应用进程内绘制候选窗口，跟着系统界面一起显示。这类特殊候选窗口不响应鼠标：点击 / 滚轮穿透给下面的界面，选词与翻页请用键盘。"
+                  },
+                  { "type": "flex_spacer" },
+                  {
+                    "type": "switch",
+                    "name": "candidate-in-process",
+                    "value": "{{candidate_in_process}}"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text_block",
+            "text": "下面这些程序里也使用文本服务框架（TSF）绘制候选窗口（写 exe 文件名，不区分大小写）：适合无边框全屏游戏这类自己声明不画候选、又画不出来的程序。每行的开关控制该程序是否使用 TSF（关闭后交回常规候选窗口）；新添加的程序缺省开启。开始菜单 / 任务栏搜索 / Shell 浮层 / 设置这类系统界面宿主固定列在下面（新用户缺省自带，老配置打开本页会自动补上），只能关开关、不能从名单里删除。独占全屏的游戏盖不上任何窗口，候选窗仍然不会出现。",
+            "style": "muted",
+            "auto_wrap": true
+          },
+          {
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "padding": 5,
+            "children": [
+              {
+                "type": "stem",
+                "height": "100%",
+                "grow": 1,
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  {
+                    "type": "text_edit",
+                    "name": "candidate-in-process-query",
+                    "text": "{{candidate_in_process_query}}",
+                    "placeholder": "例如 game.exe",
+                    "width": 260
+                  },
+                  { "type": "text_button", "name": "candidate-in-process-add", "text": "添加" },
+                  { "type": "flex_spacer" }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "table",
+            "columns": ["1fr", 180],
+            "cell_align": "center",
+            "header": ["程序名", "操作"],
+            "row_template": [
+              { "type": "label", "text": "{{name}}" },
+              {
+                "type": "stem",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  {
+                    "type": "switch",
+                    "name": "in-process-enabled",
+                    "value": "{{enabled}}"
+                  },
+                  { "type": "text_button", "name": "in-process-remove", "text": "删除" }
+                ]
+              }
+            ],
+            "rows": "{{candidate_in_process_rows}}"
+          }
+        ]
+      },
+      {
+        "type": "panel",
+        "background": "#00000000",
+        "radius": 6,
+        "border_width": 1,
+        "border_color": "divider",
+        "padding": 16,
+        "children": [
           { "type": "label", "text": "在下列程序中不显示候选框（使用原始输入）", "weight": 600 },
           {
             "type": "text_block",
-            "text": "开启后，在这些程序里输入法完全不接管、按键原样交给应用，候选框与拼音行都不出现，避免遮挡它们自己的补全列表。写 exe 文件名，不区分大小写。",
+            "text": "开启后，在这些程序里输入法完全不接管、按键原样交给应用，候选框与拼音行都不出现，避免遮挡它们自己的补全列表。写 exe 文件名，不区分大小写。每行的开关控制该程序是否应用这条规则（关掉只是不再拦截它，名字还留在名单里）；新添加的程序缺省开启。",
             "style": "muted",
             "auto_wrap": true
           },
@@ -712,11 +870,23 @@
           },
           {
             "type": "table",
-            "columns": ["1fr", 100],
+            "columns": ["1fr", 180],
+            "cell_align": "center",
             "header": ["程序名", "操作"],
             "row_template": [
               { "type": "label", "text": "{{name}}" },
-              { "type": "text_button", "name": "program-remove", "text": "删除" }
+              {
+                "type": "stem",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  {
+                    "type": "switch",
+                    "name": "program-enabled",
+                    "value": "{{enabled}}"
+                  },
+                  { "type": "text_button", "name": "program-remove", "text": "删除" }
+                ]
+              }
             ],
             "rows": "{{candidate_program_rows}}"
           },

@@ -440,6 +440,8 @@ pub struct Context {
     mask: Cell<Option<WindowMask>>,
     /// 本帧设置的光标；`None` = 箭头。
     cursor: Cell<Option<CursorKind>>,
+    /// 本帧设置的不透明度（0–1）；`None` = 不改。窗口壳在 update 之后应用。
+    opacity: Cell<Option<f32>>,
     /// 下一帧的延迟重绘请求（例如光标闪烁）。
     redraw_after: Cell<Option<Duration>>,
     /// 自绘文本编辑框的光标区域（窗口内容坐标、点）；IME 候选窗用。
@@ -647,6 +649,13 @@ impl Context {
     /// 设置鼠标指针；`None` 恢复箭头。`update` 返回后生效。
     pub fn set_cursor(&self, cursor: Option<CursorKind>) {
         self.cursor.set(cursor);
+    }
+
+    /// 设置窗口不透明度（0.0–1.0）。`update` 返回后、这一帧贴图前生效。
+    ///
+    /// 自己给自己做淡入 / 淡出用；给**别的**窗口改不透明度仍用 [`WindowId::set_opacity`]。
+    pub fn set_opacity(&self, opacity: f32) {
+        self.opacity.set(Some(opacity.clamp(0.0, 1.0)));
     }
 
     /// 请求在 `delay` 后重绘一次；用于光标闪烁等低频刷新。
@@ -1970,6 +1979,7 @@ impl AppWindow {
             command: Cell::new(None),
             mask: Cell::new(self.mask),
             cursor: Cell::new(self.cursor),
+            opacity: Cell::new(None),
             redraw_after: Cell::new(None),
             ime_caret: Cell::new(None),
             ime_disabled: Cell::new(false),
@@ -2001,6 +2011,9 @@ impl AppWindow {
         self.regions = document.regions.clone();
         self.mask = ctx.mask.get();
         self.cursor = ctx.cursor.get();
+        if let Some(opacity) = ctx.opacity.get() {
+            self.opacity = opacity_byte(opacity);
+        }
         self.ime_caret = ctx.ime_caret.get();
         // 输入法可能在上一次按键之后才异步写文本存储；每帧都收一次。
         self.drain_tsf_events(hwnd);
@@ -2030,12 +2043,17 @@ impl AppWindow {
         self.apply_cursor();
         self.schedule_caret_timer(hwnd, ctx.redraw_after.get());
         self.sync_mask(hwnd);
-        let shadow = (self.shadow && !zoomed).then_some(Shadow::panel());
-        if let Some(rendered) =
-            self.painter.borrow_mut().as_mut().and_then(|painter| {
-                painter.render_document(&document, dpi, shadow.is_some(), false)
-            })
-        {
+        // 窗口高度动画期间不画阴影：留白照旧（窗口几何不变），动画结束后的那一帧再画。
+        let shadow = (self.shadow && !zoomed).then(|| {
+            if self.height_animation.is_some() {
+                Shadow::invisible()
+            } else {
+                Shadow::panel()
+            }
+        });
+        if let Some(rendered) = self.painter.borrow_mut().as_mut().and_then(|painter| {
+            painter.render_document_with(&document, dpi, shadow.as_ref(), false)
+        }) {
             if self.height_animation.is_some() && !zoomed {
                 self.show_frame = Some(ShowFrame {
                     pixmap: rendered.rendered.pixmap,
@@ -2484,6 +2502,7 @@ impl AppWindow {
             command: Cell::new(None),
             mask: Cell::new(self.mask),
             cursor: Cell::new(self.cursor),
+            opacity: Cell::new(None),
             redraw_after: Cell::new(None),
             ime_caret: Cell::new(None),
             ime_disabled: Cell::new(false),
@@ -2506,6 +2525,9 @@ impl AppWindow {
         }
         self.mask = ctx.mask.get();
         self.cursor = ctx.cursor.get();
+        if let Some(opacity) = ctx.opacity.get() {
+            self.opacity = opacity_byte(opacity);
+        }
         self.ime_caret = ctx.ime_caret.get();
         self.apply_ime_caret(hwnd);
         self.apply_cursor();

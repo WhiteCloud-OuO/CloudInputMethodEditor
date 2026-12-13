@@ -68,6 +68,10 @@ pub trait CandidateSink: Send {
     /// u 模式符号窗口：`Some` 显示并换内容，`None` 收起。与配置的键位映射参考互不影响。
     /// 不画的实现（[`NoopSink`]）默认什么都不做。
     fn set_symbol_aux(&self, _layout: Option<KeyMapLayout>) {}
+
+    /// 焦点会话是不是由 DLL 在宿主进程内自绘候选窗（特殊候选窗口）：说明类资产让位。
+    /// 不画的实现（[`NoopSink`]）默认什么都不做。
+    fn set_in_process(&self, _in_process: bool) {}
 }
 
 /// 不画候选窗口的空实现。

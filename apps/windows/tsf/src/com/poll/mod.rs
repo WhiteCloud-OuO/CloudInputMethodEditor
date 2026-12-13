@@ -114,6 +114,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 fn poll_once(context: &PollContext) {
     let tick = context.ticks.get().wrapping_add(1);
     context.ticks.set(tick);
+    // 智能符号空格按住满 1000ms 就补普通空格，不等松开；每拍看一眼。
+    super::service::with_active(|service| service.flush_held_space());
     if !context.shared.composing() {
         clear_pending_candidate();
         // UIElement 的 Finalize 把上屏文本挂在这里：等这一拍再写文档，不在元素回调里开编辑会话。
@@ -123,6 +125,7 @@ fn poll_once(context: &PollContext) {
             });
         }
         // 组句结束：UI-less 宿主那边的候选元素也收掉（Finalize / Abort 后最多晚一拍）。
+        context.shared.hide_in_process_candidates();
         super::service::with_active(|service| service.sync_ui_element());
         if tick.is_multiple_of(MODE_SYNC_EVERY) && in_foreground(context) {
             sync_mode(context);
@@ -142,7 +145,18 @@ fn poll_once(context: &PollContext) {
         && let Some(active) = context.shared.last_context()
         && let Some(rect) = retry_pending_candidate(&active)
     {
-        let _ = client.position_candidates(rect);
+        let host = super::edit::view_window(&active).unwrap_or_default();
+        let frame = context
+            .shared
+            .with_ui_frame(cloudime_platform::protocol::Frame::clone);
+        if context
+            .shared
+            .sync_in_process_candidates(rect, host, &frame)
+        {
+            let _ = client.hide_candidates();
+        } else {
+            let _ = client.position_candidates(rect);
+        }
     }
     let reply = match client.poll() {
         Ok(reply) => reply,
@@ -155,6 +169,9 @@ fn poll_once(context: &PollContext) {
     };
     // 借出引擎的借用要先放掉：下面那个编辑会话会再用一次。
     drop(guard);
+    // 脚本异步回来的帧（在线翻译 / 提示）不跟着按键走：拿这一拍轮询补画进程内候选窗。
+    // 帧没变时窗口自己会跳过，不会每 80ms 白重绘。
+    context.shared.refresh_in_process_candidates(&reply.frame);
     // 鼠标点了 Server 自绘的候选窗：要上屏的文本搭这一拍 `Poll` 回来。候选窗收不到按键，
     // 没有别的路能把它送进文档。
     if reply.commit.is_some() {

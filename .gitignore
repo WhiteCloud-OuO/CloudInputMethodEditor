@@ -4,7 +4,10 @@
 *.app
 .env
 /logs
-/data
+/data/*
+# 随包的中文音节纠错表：只放这一份，其他 data/ 产物仍不进仓库
+!/data/proofreading/
+!/data/proofreading/**
 .playwright-mcp/
 /.idea
 /WordBank

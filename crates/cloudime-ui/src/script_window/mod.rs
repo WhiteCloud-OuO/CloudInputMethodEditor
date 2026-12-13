@@ -4052,6 +4052,7 @@ impl Bridge for ScriptWindow {
             rect: rect.filter(|_| self.shown.get()),
             layout: LayoutMode::Vertical,
             expanded: false,
+            in_process: false,
         }
     }
 

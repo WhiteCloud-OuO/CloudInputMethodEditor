@@ -9,6 +9,10 @@ pub struct Row {
     /// 候选词。
     pub text: String,
 
+    /// 候选词内部的分段（音节纠错把改过的字与读音换成不同颜色 / 字体）。
+    /// `None` 时按 `text` 一种样式画；`Some` 时按这些片段依次画，`text` 只用于兜底和宽度缓存。
+    pub inline: Option<Vec<InlineSpan>>,
+
     /// 右侧 annotation，按顺序绘制；没有译文时为空。
     pub annotation: Vec<(String, Tone)>,
 
@@ -18,6 +22,18 @@ pub struct Row {
     /// 紧跟候选词的辅助码（`[XH]` 这样），与候选词**隔一个空格**；字体与颜色跟角标一致。
     /// 没有为 `None`（见 `docs/design/input-schemes.md` §4）。
     pub auxiliary: Option<Auxiliary>,
+}
+
+/// 候选词内部的一段文字。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlineSpan {
+    pub text: String,
+
+    /// `None` 用候选词正常颜色；`Some` 按 [`Tone`] 取色（音节纠错用 [`Tone::TranslateFresh`]）。
+    pub tone: Option<Tone>,
+
+    /// 用翻译字体（音节纠错里补出来的正确读音）。
+    pub translate: bool,
 }
 
 /// 候选右侧那一段辅助码：`typed` 是**已经敲上**的那几位（画下划线），`rest` 是还差的那几位。
@@ -54,6 +70,7 @@ impl Row {
         Self {
             index: (index + 1).to_string(),
             text: text.into(),
+            inline: None,
             annotation: Vec::new(),
             badge: None,
             auxiliary: None,

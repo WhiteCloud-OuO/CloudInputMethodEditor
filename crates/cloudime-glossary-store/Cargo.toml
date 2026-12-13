@@ -1,0 +1,20 @@
+[package]
+name = "cloudime-glossary-store"
+description = "可下载释义表：索引、下载、校验与安装"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+cloudime-format.workspace = true
+flate2.workspace = true
+reqwest = { workspace = true, features = ["blocking", "native-tls", "system-proxy"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

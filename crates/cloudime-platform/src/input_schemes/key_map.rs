@@ -4,11 +4,13 @@
 //!
 //! 窗口里画什么（[`KeyMapLayout`]）也在这里：三排键盘格子 + 一张零声母表。
 
+use serde::{Deserialize, Serialize};
+
 /// 键盘三排（物理键，按键盘顺序）：第一、二排各 10 个，第三排 7 个。
 pub const KEYBOARD_ROWS: [&str; 3] = ["qwertyuiop", "asdfghjkl;", "zxcvbnm"];
 
 /// 键位映射参考里的一格。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyCap {
     /// 格子**左上角**那颗键：键盘格子里是一个字母（`Q` / `;`），零声母格子里是两个键（`AY`）。
     pub key: String,
@@ -26,7 +28,7 @@ pub struct KeyCap {
 }
 
 /// 键位映射参考的版面：三排键盘格子 + 一张零声母表。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyMapLayout {
     /// 三排键盘格子（顺序见 [`KEYBOARD_ROWS`]）。
     pub rows: Vec<Vec<KeyCap>>,

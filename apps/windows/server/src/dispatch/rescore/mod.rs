@@ -11,7 +11,7 @@ mod state;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use cloudime_core::CandidateLayout;
+use cloudime_core::{CandidateLayout, ChoiceTier};
 use cloudime_platform::LocalModelMode;
 use cloudime_platform::protocol::SessionId;
 
@@ -122,13 +122,11 @@ impl Router {
         zhiyi: Option<(PathBuf, PathBuf)>,
         mode: LocalModelMode,
         zhiyi_threads: usize,
-        prefer_gpu: bool,
     ) {
         self.model_path = model_path;
         self.zhiyi_model = zhiyi;
         self.applied_model = mode;
         self.zhiyi_threads = zhiyi_threads;
-        self.prefer_gpu_model = prefer_gpu;
         self.effective_model = LocalModelMode::Off;
         self.lazy_sentence = None;
         self.sentence_ready = false;
@@ -138,26 +136,35 @@ impl Router {
         }
     }
 
-    /// 热加载：模式、知意线程数或 GPU 偏好变了才重载 / 卸载。
+    /// 热加载：模式、知意档位或线程数变了才应用。
+    ///
+    /// 换档只改 Core 的参数（下一次停键重排按新档比），不卸载模型；
+    /// 模式和线程数变了才重新加载。
     pub(super) fn apply_model_config(
         &mut self,
         mode: LocalModelMode,
+        tier: ChoiceTier,
         zhiyi_threads: usize,
-        prefer_gpu: bool,
     ) {
-        if mode == self.applied_model
-            && zhiyi_threads == self.zhiyi_threads
-            && prefer_gpu == self.prefer_gpu_model
-        {
+        self.apply_choice_tier(tier);
+        if mode == self.applied_model && zhiyi_threads == self.zhiyi_threads {
             return;
         }
         self.applied_model = mode;
         self.zhiyi_threads = zhiyi_threads;
-        self.prefer_gpu_model = prefer_gpu;
         self.unload_local_model();
         if mode != LocalModelMode::Off {
             self.load_local_model();
         }
+    }
+
+    /// 换档：只改 Core 的候选窗与前文长度，不卸载模型。
+    fn apply_choice_tier(&mut self, tier: ChoiceTier) {
+        if tier == self.applied_tier {
+            return;
+        }
+        self.applied_tier = tier;
+        self.engine.set_choice_tier(tier);
     }
 
     /// 在后台线程加载模型；没有模型文件就按可用档位回退。
@@ -220,7 +227,6 @@ impl Router {
             dir,
             runtime,
             threads: self.zhiyi_threads,
-            prefer_gpu: self.prefer_gpu_model,
         });
         self.model_loader.is_some()
     }

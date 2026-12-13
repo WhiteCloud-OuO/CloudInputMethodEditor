@@ -68,6 +68,13 @@ impl Engine {
             candidate_owned.text = simp.clone();
         }
         let candidate = &candidate_owned;
+        // V 模式取名：这一下若是完整人名（不是中途选的姓 / 名字字），整段上屏后收进用户自造词库。
+        let name_word = (self.v_mode_name_word
+            && candidate.kind == CandidateKind::Shortcut
+            && self.name_mode()
+            && !self.name_selection_keeps_composing(&candidate.text)
+            && !self.private)
+            .then(|| candidate.text.clone());
         // 落进文档的文本：普通上屏就是候选（含简体 / 繁体映射），翻译上屏是词典给的那条译文
         let text = translation.unwrap_or(&traditional_text);
         // 整句不是一个词，不记词频；按路径上的词逐条记转移（喂个人 n-gram），路径要在拼音消耗前重算
@@ -85,12 +92,18 @@ impl Engine {
         }
         let mut typos = Vec::new();
         let shape_keys = self.shape_keys.borrow_mut().take();
+        // 音节纠错候选：临时权重已经按 90% 算过，上屏不学词频 / 选择次数，免得更正过的错误拼音
+        // 反过来抬高正确词。
+        let proofread = candidate.syllable_correction.is_some();
         let (consumed, input) = match candidate.kind {
             CandidateKind::Chinese => {
-                self.learner.record(candidate);
+                if !proofread {
+                    self.learner.record(candidate);
+                }
                 // 形码多字词记成用户词：下次同一编码的前缀下它排在最前；单字不记。
                 // 只认上一次查询确实是形码的候选（拼音反查 / 笔画反查的候选不记）。
-                if candidate.text.chars().count() >= 2
+                if !proofread
+                    && candidate.text.chars().count() >= 2
                     && let Some(keys) = shape_keys
                     && let Some(code) = candidate.syllables.first()
                     && code.starts_with(&keys)
@@ -99,12 +112,14 @@ impl Engine {
                         .learn_shape_word(code, &candidate.text, SHAPE_USER_WORD_WEIGHT);
                 }
                 // Z 模式（临时拼音）上屏的词语：按五笔词组规则造一条用户词，码表里已有就不造。
-                if self.z_session.get() && self.shape_z_auto_learn {
+                if !proofread && self.z_session.get() && self.shape_z_auto_learn {
                     self.learn_z_mode_word(&candidate.text);
                 }
                 let (consumed, input) = self.consumed_by(candidate);
-                self.learner.record_choice(&input, &candidate.text);
-                typos = self.accepted_typos(candidate);
+                if !proofread {
+                    self.learner.record_choice(&input, &candidate.text);
+                    typos = self.accepted_typos(candidate);
+                }
                 (consumed, input)
             }
             CandidateKind::Sentence => {
@@ -149,7 +164,8 @@ impl Engine {
                     &candidate.text,
                     &candidate.syllables,
                     EXPLICIT_TRANSITION_WEIGHT,
-                    self.shape.is_none(),
+                    // 音节纠错候选不自动造词：否则反复选会把正确词写进用户词库、变相抬高权重。
+                    self.shape.is_none() && !proofread,
                     buffer_left,
                 );
             }
@@ -202,7 +218,7 @@ impl Engine {
                 text: text.to_owned(),
                 chars: traditional_text.chars().count(),
                 input,
-                chosen: matches!(candidate.kind, CandidateKind::Chinese)
+                chosen: (candidate.kind == CandidateKind::Chinese && !proofread)
                     .then(|| candidate.text.clone()),
                 transitions: std::mem::take(&mut self.recording),
                 typos,
@@ -223,6 +239,9 @@ impl Engine {
             // 整段转换完：已选文本（这次选择的文本已并进去）+ 本次一起交给应用，组句清空。
             if self.special_input_word && self.special_selected && !self.private {
                 self.create_special_word();
+            }
+            if let Some(name) = name_word {
+                self.create_name_word(&name);
             }
             let selected = self.composition.selected_text();
             self.composition.clear();
@@ -255,6 +274,7 @@ impl Engine {
             reading: None,
             auxiliary: None,
             auxiliary_typed: None,
+            syllable_correction: None,
         };
         if !self.knows_word(&candidate)
             && self.learner.choice_weight(&key, &candidate.text) >= AUTO_WORD_THRESHOLD_SAME_BUFFER
@@ -558,16 +578,26 @@ impl Engine {
     /// 原样或规范写法（`lue` / `lve`）、模糊音或敲错变体（长的在前）、整段是这个音节没打完的前缀。
     fn syllable_steps(&self, rest: &str, syllable: &str) -> Vec<(usize, bool)> {
         let mut steps = Vec::new();
+        // 词库音节是 `v` 写法（`yvn` / `jve`），键盘敲的是 `yun` / `jue`：两种写法都要认。
+        // 只按 `v` 写法比会让 `yunn`（`yun` 多敲一个 n）既对不上原样，也进不了敲错变体表。
+        let keyboard = cloudime_dictionary::standard_syllable(syllable);
         let exact = rest.get(..syllable.len()).is_some_and(|typed| {
-            typed == syllable
-                || cloudime_dictionary::canonical_syllable(typed)
-                    == cloudime_dictionary::canonical_syllable(syllable)
+            [syllable, keyboard].iter().any(|form| {
+                typed == *form
+                    || cloudime_dictionary::canonical_syllable(typed)
+                        == cloudime_dictionary::canonical_syllable(form)
+            })
         });
         if exact {
             steps.push((syllable.len(), false));
         }
         // 没打完排在变体前面：`shijia` 选 时间 是 jian 没敲完，不是把 jian 敲成了 jia
-        if !rest.is_empty() && rest.len() < syllable.len() && syllable.starts_with(rest) {
+        if !rest.is_empty()
+            && rest.len() < syllable.len()
+            && [syllable, keyboard]
+                .iter()
+                .any(|form| form.starts_with(rest))
+        {
             steps.push((rest.len(), false));
         }
         for len in (1..=rest.len().min(parser::MAX_SYLLABLE_LEN)).rev() {
@@ -575,9 +605,15 @@ impl Engine {
                 continue;
             }
             let typed = &rest[..len];
-            if self.fuzzy.is_variant(typed, syllable) {
+            if [syllable, keyboard]
+                .iter()
+                .any(|form| self.fuzzy.is_variant(typed, form))
+            {
                 steps.push((len, false));
-            } else if typo::is_variant(typed, syllable) {
+            } else if [syllable, keyboard]
+                .iter()
+                .any(|form| typo::is_variant(typed, form))
+            {
                 steps.push((len, true));
             }
         }
@@ -643,6 +679,7 @@ impl Engine {
             reading: None,
             auxiliary: None,
             auxiliary_typed: None,
+            syllable_correction: None,
         };
         if self.knows_word(&candidate) {
             return;
@@ -716,6 +753,7 @@ impl Engine {
             reading: None,
             auxiliary: None,
             auxiliary_typed: None,
+            syllable_correction: None,
         };
         let input = pinyin.replace('\'', "");
         if self.knows_word(&candidate) {
@@ -725,6 +763,20 @@ impl Engine {
             tracing::debug!(text = %text, "特殊输入模式上屏前造词");
             self.learner.learn_word(&text, &candidate.syllables, 2000.0);
         }
+    }
+
+    /// V 模式取名的完整人名上屏：按姓氏 / 名字表还原读音，收进用户自造词库。
+    fn create_name_word(&mut self, text: &str) {
+        let Some(syllables) = self.name_pinyin(text) else {
+            tracing::debug!(text, "取名读音还原不出来，不造词");
+            return;
+        };
+        if syllables.is_empty() {
+            return;
+        }
+        let weight = self.initial_user_weight(text, &syllables);
+        tracing::debug!(text = %text, "V 模式取名收进用户自造词库");
+        self.learner.learn_word(text, &syllables, weight);
     }
 
     /// 主词库或用户词里是否已有这个词（同音节）。

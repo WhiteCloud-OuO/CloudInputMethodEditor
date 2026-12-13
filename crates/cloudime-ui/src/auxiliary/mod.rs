@@ -46,6 +46,10 @@ pub struct Host {
 
     /// 宿主是不是展开着（候选窗的 Tab「更多候选项」）：展开时资产让位。
     pub expanded: bool,
+
+    /// 候选窗是不是由 DLL 在宿主进程内自绘（特殊候选窗口）：是的时候说明类资产已经并进主窗口，
+    /// 这里该收起，避免同一块内容画两遍（还被宿主盖住一份）。
+    pub in_process: bool,
 }
 
 /// **焦点**（focus）在谁身上 —— 「让窗口具备响应键盘 / 鼠标的功能」的那个特性。
@@ -693,6 +697,7 @@ mod tests {
                 rect: None,
                 layout: LayoutMode::Vertical,
                 expanded: self.expanded,
+                in_process: false,
             }
         }
 

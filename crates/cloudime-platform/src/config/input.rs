@@ -338,6 +338,9 @@ pub struct InputConfig {
 
     /// V 模式的时间 / 现在候选是否带秒数（`sj` / `xz`）。缺省关。
     pub v_mode_time_seconds: bool,
+
+    /// V 模式 `#` 人名输入：完整人名上屏时收进用户自造词库。缺省开。
+    pub v_mode_name_word: bool,
 }
 
 impl Default for InputConfig {
@@ -359,6 +362,7 @@ impl Default for InputConfig {
             show_status_change_tip: StatusTipMode::Off,
             caps_lock_as_backspace: false,
             v_mode_time_seconds: false,
+            v_mode_name_word: true,
         }
     }
 }

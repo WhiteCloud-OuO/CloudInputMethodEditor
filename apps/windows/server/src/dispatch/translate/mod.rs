@@ -9,13 +9,10 @@
 
 pub(crate) mod online;
 
-use std::path::PathBuf;
-
 use cloudime_translate::{Glossary, Learning, Manifest, Sense, Tip};
 
 use super::Router;
 use crate::speech;
-
 /// 本地词典与它那份学习状态。
 pub(crate) struct Translate {
     /// 安装目录 `LocalDictionary\` 的清单。
@@ -195,7 +192,7 @@ impl Translate {
     /// 配置（重新）应用：重读清单、选了别的词典就换掉、`reset_counter` 变了就清空学习记录。
     /// 任何配置改动都会走到这里，所以这几步都要便宜（清单是个几行的小文件）。
     pub(crate) fn configure(&mut self, dictionary: &str, reset_counter: u64) {
-        self.manifest = Manifest::load(local_dictionary_dir());
+        self.manifest = local_dictionary_manifest();
         if self.dictionary != dictionary {
             tracing::info!(dictionary, "换本地词典");
             self.dictionary = dictionary.to_owned();
@@ -220,6 +217,19 @@ impl Translate {
                 Err(error) => tracing::warn!(%error, "重置翻译学习内容失败"),
             }
         }
+    }
+
+    /// 用户目录里的释义表被下载 / 替换 / 删除：重读清单并重新打开当前词典。
+    /// 配置与学习状态不动。
+    pub(crate) fn reload(&mut self) {
+        self.manifest = local_dictionary_manifest();
+        self.glossary = if self.dictionary.is_empty() {
+            None
+        } else {
+            Self::open_dictionary(&self.manifest, &self.dictionary)
+        };
+        self.choices = None;
+        tracing::info!(dictionary = %self.dictionary, "释义表已重载");
     }
 
     fn open_dictionary(manifest: &Manifest, dictionary: &str) -> Option<Glossary> {
@@ -318,11 +328,16 @@ impl Translate {
     }
 }
 
-/// 安装目录下的 `LocalDictionary\`；开发时是仓库根的那一份。
-fn local_dictionary_dir() -> PathBuf {
-    cloudime_platform::resources::bundled_root()
-        .map(|root| root.join("LocalDictionary"))
-        .unwrap_or_default()
+/// 本地词典清单：用户下载的 `LocalDictionary\` 优先，其次是安装目录那份；开发时退到仓库根。
+fn local_dictionary_manifest() -> Manifest {
+    let mut dirs = Vec::new();
+    if let Some(dir) = cloudime_platform::dirs::local_dictionary_dir() {
+        dirs.push(dir);
+    }
+    if let Some(root) = cloudime_platform::resources::bundled_root() {
+        dirs.push(root.join("LocalDictionary"));
+    }
+    Manifest::load_layered(dirs)
 }
 
 /// 学习状态库：用户数据目录的 `translate.db`。

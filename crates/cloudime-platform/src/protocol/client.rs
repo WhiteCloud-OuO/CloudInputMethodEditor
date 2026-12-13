@@ -118,6 +118,15 @@ pub enum ClientMessage {
         /// 宿主调用过 `GetString` 把候选串读走（推断，不等于会画；只有名单里的程序才据此收窗）。
         #[serde(default)]
         host_reads: bool,
+
+        /// 特殊候选窗口当前是不是竖排反向排列（窗口在光标上方 + 自动反向）：Server 据此翻转上下键方向。
+        #[serde(default)]
+        reversed: bool,
+
+        /// 特殊候选窗口正由 DLL 在宿主进程内绘制：Server 据此不再摆自己的辅助窗口
+        /// （u 模式符号窗口的键位映射已经并进特殊候选窗口）。
+        #[serde(default)]
+        in_process: bool,
     },
 
     /// 宿主对候选元素的操作（v24）：选页内第几个、定稿、放弃。
@@ -208,5 +217,19 @@ pub enum ClientMessage {
     CloseSession {
         /// 会话标识。
         session: SessionId,
+    },
+
+    /// 设置页管理用户自造词（改权重 / 删除）：Server 直接改内存里的自造词库并落盘，
+    /// 不走「改文件 + 重启」——重启时 Server 会把内存词库刷盘，覆盖设置页的修改。
+    /// 服务没在跑时设置页自己改文件，所以这条只在连得上 Server 时发。
+    UserWord {
+        /// 会话标识（设置页没有会话，固定 0，只用于日志）。
+        session: SessionId,
+
+        /// 词条文本（自造词库的主键；英文词按存的那一份原样匹配）。
+        text: String,
+
+        /// `Some(weight)` 把当前权重设成这个绝对值（整数）；`None` 删除这条。
+        weight: Option<u64>,
     },
 }

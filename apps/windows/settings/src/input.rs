@@ -157,6 +157,8 @@ pub(crate) struct ShapeState {
     pub(crate) key_map_reference: usize,
     pub(crate) key_map_modifiers: usize,
     pub(crate) key_map_key: usize,
+    /// 当前方案导入的形码词库文件名（`banks\*.tsv` / `*.txt`）。
+    pub(crate) banks: Vec<String>,
     /// 「Z 模式自动造词默认权重」编辑框里的原文（写入时再夹到 10–65535）。
     pub(crate) z_auto_weight: String,
     pub(crate) problems: String,
@@ -181,11 +183,19 @@ impl ShapeState {
             key_map_reference: 0,
             key_map_modifiers: 0,
             key_map_key: 0,
+            banks: Vec::new(),
             z_auto_weight: String::new(),
             problems: String::new(),
         };
         state.refresh();
         state
+    }
+
+    /// 当前选中的方案目录（还没「应用方案」时就是设置页里选的那份）。
+    pub(crate) fn selected_dir(&self) -> Option<std::path::PathBuf> {
+        self.selected
+            .and_then(|index| self.entries.get(index))
+            .map(|entry| entry.dir.clone())
     }
 
     fn dir() -> Option<std::path::PathBuf> {
@@ -203,6 +213,7 @@ impl ShapeState {
             self.key_map_key = 0;
             self.z_auto_weight = self.options.z_auto_learn_weight.to_string();
             self.problems.clear();
+            self.banks.clear();
             return;
         };
         self.entries = input_schemes::list_shapes(&dir);
@@ -212,6 +223,16 @@ impl ShapeState {
             .as_deref()
             .and_then(|id| self.entries.iter().position(|entry| entry.id == id))
             .or_else(|| (!self.entries.is_empty()).then_some(0));
+        self.banks = self
+            .selected_dir()
+            .map(|dir| {
+                input_schemes::shape_bank_files(&dir)
+                    .iter()
+                    .filter_map(|path| path.file_name().and_then(|name| name.to_str()))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
         self.problems = self
             .selected
             .and_then(|index| self.entries.get(index))
@@ -253,6 +274,7 @@ pub(crate) struct InputPage {
     pub(crate) status_tip: usize,
     pub(crate) caps_lock_backspace: bool,
     pub(crate) v_mode_seconds: bool,
+    pub(crate) v_name_word: bool,
     pub(crate) dual: DualState,
     pub(crate) shape: ShapeState,
     pub(crate) notice: String,
@@ -302,6 +324,7 @@ impl InputPage {
                 .unwrap_or(0),
             caps_lock_backspace: input.caps_lock_as_backspace,
             v_mode_seconds: input.v_mode_time_seconds,
+            v_name_word: input.v_mode_name_word,
             dual: DualState::load(),
             shape: ShapeState::load(),
             notice: String::new(),
@@ -397,6 +420,10 @@ impl InputPage {
 
     pub(crate) fn set_v_mode_seconds(&mut self, value: bool) {
         self.v_mode_seconds = save_bool("v_mode_time_seconds", value, &mut self.notice);
+    }
+
+    pub(crate) fn set_v_name_word(&mut self, value: bool) {
+        self.v_name_word = save_bool("v_mode_name_word", value, &mut self.notice);
     }
 
     pub(crate) fn set_fuzzy(&mut self, index: usize, value: bool) {
@@ -676,6 +703,87 @@ impl InputPage {
             log::warn(format!("建形码方案目录失败：{error}"));
         }
         shell::open_with_explorer(&dir.to_string_lossy());
+    }
+
+    /// 导入形码词库：每行「编码 + 制表符 + 文字 + 制表符 + 权重」，放进当前方案的 `banks\`。
+    /// 跟拼音词库分开：导入的只给当前这个形码方案用。
+    pub(crate) fn import_shape_banks(&mut self, sources: &[std::path::PathBuf]) -> String {
+        let Some(scheme_dir) = self.shape.selected_dir() else {
+            return "还没有可用的形码方案，导入不了。".to_owned();
+        };
+        let banks = input_schemes::shape_banks_dir(&scheme_dir);
+        if let Err(error) = std::fs::create_dir_all(&banks) {
+            return format!("建方案词库目录失败：{error}");
+        }
+        let mut lines = Vec::new();
+        let mut succeeded = 0usize;
+        for source in sources {
+            let name = source
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            match std::fs::read_to_string(source) {
+                Ok(text) => {
+                    let valid = text
+                        .lines()
+                        .filter(|line| {
+                            let line = line.trim();
+                            !line.is_empty()
+                                && !line.starts_with('#')
+                                && line.matches('\t').count() >= 1
+                        })
+                        .count();
+                    if valid == 0 {
+                        lines.push(format!(
+                            "{name} 里没有「编码 + 制表符 + 文字」的行，已跳过。"
+                        ));
+                        continue;
+                    }
+                    match std::fs::copy(source, banks.join(name)) {
+                        Ok(_) => {
+                            succeeded += 1;
+                            lines.push(format!("已导入「{name}」，{valid} 行。"));
+                        }
+                        Err(error) => lines.push(format!("{name} 复制失败：{error}")),
+                    }
+                }
+                Err(error) => lines.push(format!("{name} 读不出来：{error}")),
+            }
+        }
+        self.shape.refresh();
+        self.reload_scheme_for_server("形码词库已更新；");
+        let mut summary = format!(
+            "形码词库导入：成功 {succeeded} 个，失败 {} 个。",
+            sources.len() - succeeded
+        );
+        if !lines.is_empty() {
+            summary.push('\n');
+            summary.push_str(&lines.join("\n"));
+        }
+        summary
+    }
+
+    /// 移除当前方案的一个导入词库（挪进 `banks\removed\`，不真删）。
+    pub(crate) fn remove_shape_bank(&mut self, index: usize) -> String {
+        let Some(scheme_dir) = self.shape.selected_dir() else {
+            return "还没有可用的形码方案。".to_owned();
+        };
+        let Some(name) = self.shape.banks.get(index).cloned() else {
+            return "找不到这个词库。".to_owned();
+        };
+        let banks = input_schemes::shape_banks_dir(&scheme_dir);
+        let removed = banks.join("removed");
+        if let Err(error) = std::fs::create_dir_all(&removed) {
+            return format!("建 removed 目录失败：{error}");
+        }
+        match std::fs::rename(banks.join(&name), removed.join(&name)) {
+            Ok(()) => {
+                self.shape.refresh();
+                self.reload_scheme_for_server("形码词库已更新；");
+                format!("已移除「{name}」，挪进了 banks\\removed\\。")
+            }
+            Err(error) => format!("移除「{name}」失败：{error}"),
+        }
     }
 
     pub(crate) fn set_shape_option(&mut self, key: &'static str, value: bool, label: &str) {

@@ -18,11 +18,13 @@
 | 方案目录 | **安装目录**下的 `InputSchemes\ShapeCode\`（`bundled_root()`；与双键拼音的 `InputSchemes\DoubleKeysPinyin\` 同级） |
 | 一个方案 | 一个子目录：`wubi\`、`cangjie\`、`shengbi\`；**子目录名就是方案 id** |
 | 方案文件 | 子目录里的 `scheme.toml`；没有 `scheme.toml` 的子目录不算方案（扫描时直接跳过） |
-| 码表 | 方案文件 `[Shape] Table` 指的 TSV（缺省 `table.tsv`），相对方案目录 |
+| 码表 | 方案文件 `[Shape] Table` 指的 TSV（缺省 `table.tsv`），相对方案目录；`banks\*.tsv` / `*.txt` 并进来一起当码表读 |
+| 导入词库 | 方案目录的 `banks\`：设置页「导入词库…」放进去的额外词表，跟 `table.tsv` 合并（同一编码按权重排）；移除挪进 `banks\removed\` |
+| 学习用户词 | 安装目录 `WordBank\ShapeCode\<方案 id>\user-words.tsv`：按方案分家，各学各的；旧版共享的 `%APPDATA%\CloudIME\user-shape-words.tsv` 启动时按方案复制一份并改名 `.legacy` |
 | 一级简码 | 方案文件 `[Shape] LevelOne` 指的 TSV（缺省 `level1.tsv`），文件不在就是没有一级简码 |
 | 当前方案 | 方案目录下的 `use_input_scheme.cfg`，键值行 `scheme = wubi`（与双键拼音同一套文件格式与文件名） |
 | 缺省方案 | `.cfg` 没写 / 指不到时取**目录名升序第一个读得出来的方案**，并把 `scheme` 行重建过去 |
-| 数据许可 | `wubi\NOTICE.md` 记码表来源与改动；`wubi\LICENSE-wubi86-jidian.txt`（单字 / 旧短语，MIT）与 `wubi\LICENSE-CC-BY-4.0.txt`（新增短语，CC BY 4.0）随方案目录一起装进安装包 |
+| 数据许可 | `wubi\NOTICE.md` 记码表来源与改动，`wubi\LICENSE-wubi86-jidian.txt` 是上游 MIT 全文；两者随方案目录一起装进安装包 |
 
 ```text
 InputSchemes/ShapeCode/
@@ -36,9 +38,19 @@ InputSchemes/ShapeCode/
   wubi/
     scheme.toml
     table.tsv
+    banks/                导入的形码词库（*.tsv / *.txt；optional）
     level1.tsv
   cangjie/                  以后的方案（现在空目录，不算方案）
   shengbi/
+```
+
+WordBank/ShapeCode/ 里是学习到的用户词（不在方案目录）：
+
+```text
+WordBank/ShapeCode/
+  wubi/user-words.tsv
+  shengbi-feidan/user-words.tsv
+  shengbi-feitian/user-words.tsv
 ```
 
 ## 2. `scheme.toml`
@@ -47,7 +59,7 @@ InputSchemes/ShapeCode/
 [Info]
 Name = "五笔86"
 Version = "1.0"
-Author = "极点五笔社区数据 / 万象拼音 / 云朵输入法"
+Author = "极点五笔社区数据 / 云朵输入法"
 
 [Shape]
 Table = "table.tsv"
@@ -114,13 +126,10 @@ ggll	一	20
 - 单字与词组共用一张表：五笔的一级 / 二级 / 三级简码与全码就是同一批字的多个编码。
 - **权重是固定的**：纯五笔的候选只按这张表的权重排，用户选择、学习、软件默认词库都不改变它。
 
-**当前码表**：`wubi/table.tsv`，123,202 行（单字 26,601 行、旧短语 62,649 行、万象新增短语 33,952 行；
-不同编码 91,470 个；编码长度 1 位 50 / 2 位 656 / 3 位 5,426 / 4 位 117,070；权重 5–2,081,314）。
-单字与旧短语来自 `KyleBing/rime-wubi86-jidian` 的 `wubi86_jidian.dict.yaml`（极点五笔主词库，MIT，
-Copyright (c) Kyle Bing）；新增短语来自万象拼音的 2–4 字纯中文词条（CC BY 4.0），按单字全码规则生成：
-二字词取每字前两码，三字词前两字首码 + 第三字前两码，四字词前三字首码 + 末字首码；只取权重 ≥1350、
-每个编码最多新增 9 条。版权与许可全文见 `wubi/NOTICE.md`、`wubi/LICENSE-wubi86-jidian.txt` 与
-`wubi/LICENSE-CC-BY-4.0.txt`。
+**当前码表**：`wubi/table.tsv`，89,250 行（单字 26,601 行、词组 62,649 行；不同编码 77,168 个；
+编码长度 1 位 50 / 2 位 656 / 3 位 5,426 / 4 位 83,118；权重 5–890）。
+来源 `KyleBing/rime-wubi86-jidian` 的 `wubi86_jidian.dict.yaml`（极点五笔主词库）；上游按 MIT 发布
+（Copyright (c) Kyle Bing），版权与许可全文随方案目录分发，见 `wubi/NOTICE.md` 与 `wubi/LICENSE-wubi86-jidian.txt`。
 
 ### 3.2 `level1.tsv`
 

@@ -21,7 +21,8 @@ impl TextService_Impl {
     pub(crate) fn sync_ui_element(&self) {
         let opt_in = self
             .input_settings
-            .get()
+            .borrow()
+            .as_ref()
             .is_some_and(|settings| settings.host_reads_opt_in);
         let enabled = self.shared.ui_less() || opt_in;
         if !enabled {

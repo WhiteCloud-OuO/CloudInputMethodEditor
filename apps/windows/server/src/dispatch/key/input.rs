@@ -346,8 +346,7 @@ impl Router {
         match event.virtual_key {
             codes::UP | codes::LEFT => {
                 // 反向竖排时这条列表是从下往上，UP 变成「下一条」。
-                let delta = if event.virtual_key == codes::UP && self.candidates.reversed_vertical()
-                {
+                let delta = if event.virtual_key == codes::UP && self.reversed_vertical() {
                     1
                 } else {
                     -1
@@ -356,12 +355,11 @@ impl Router {
                 return Effect::Navigated;
             }
             codes::DOWN | codes::RIGHT => {
-                let delta =
-                    if event.virtual_key == codes::DOWN && self.candidates.reversed_vertical() {
-                        -1
-                    } else {
-                        1
-                    };
+                let delta = if event.virtual_key == codes::DOWN && self.reversed_vertical() {
+                    -1
+                } else {
+                    1
+                };
                 self.translate.move_choice_highlight(delta);
                 return Effect::Navigated;
             }
@@ -471,7 +469,7 @@ impl Router {
             // 展开成网格后四个方向都挪高亮。
             // 反向竖排时列表方向是**从下往上**，上下键跟着翻一下（展开网格也一样）。
             codes::DOWN => {
-                let reversed = self.candidates.reversed_vertical();
+                let reversed = self.reversed_vertical();
                 if self.show_more {
                     self.move_highlight_in_grid(if reversed { -1 } else { 1 }, 0);
                 } else if self.horizontal() {
@@ -482,7 +480,7 @@ impl Router {
                 Effect::Navigated
             }
             codes::UP => {
-                let reversed = self.candidates.reversed_vertical();
+                let reversed = self.reversed_vertical();
                 if self.show_more {
                     self.move_highlight_in_grid(if reversed { 1 } else { -1 }, 0);
                 } else if self.horizontal() {

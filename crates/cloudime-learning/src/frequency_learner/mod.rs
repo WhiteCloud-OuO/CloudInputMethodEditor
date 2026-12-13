@@ -109,6 +109,9 @@ pub struct FrequencyLearner {
     /// 形码用户词。
     shape_words: ShapeWordList,
 
+    /// 形码用户词文件；`None` = 与词频文件同目录的 `user-shape-words.tsv`（旧布局）。
+    shape_path: Option<PathBuf>,
+
     /// 形码用户词自上次保存后是否有变化。
     shape_dirty: bool,
 }
@@ -158,6 +161,16 @@ impl FrequencyLearner {
         frequency: impl Into<PathBuf>,
         bank: &Path,
     ) -> Result<Self, LearningError> {
+        Self::from_path_with_banks(frequency, Some(bank), None)
+    }
+
+    /// 同 [`Self::from_path_with_user_word_bank`]，形码用户词另放 `shape`（形码方案分家后的
+    /// `WordBank\ShapeCode\<方案>\user-words.tsv`）；不给就仍跟词频文件同目录。
+    pub fn from_path_with_banks(
+        frequency: impl Into<PathBuf>,
+        bank: Option<&Path>,
+        shape: Option<&Path>,
+    ) -> Result<Self, LearningError> {
         let path = frequency.into();
         let mut learner = Self::default();
         if let Some(source) = read_text_lossy(&path)? {
@@ -169,18 +182,29 @@ impl FrequencyLearner {
             let skipped = learner.load_words(&source);
             note_skipped(&words_path, skipped);
         }
-        let shape_path = Self::shape_words_path(&path);
+        let shape_path = shape
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| Self::shape_words_path(&path));
         if let Some(source) = read_text_lossy(&shape_path)? {
             let (list, problems) = ShapeWordList::parse(&source);
             learner.shape_words = list;
             note_skipped(&shape_path, problems.len());
         }
-        let bank_path = bank.to_path_buf();
-        match user_word_bank::load(&bank_path) {
-            Ok(words) => learner.bank = words,
-            Err(error) => {
-                tracing::warn!(path = %bank_path.display(), %error, "自造词库读不出来，本次没有自造词");
-            }
+        learner.shape_path = shape.map(Path::to_path_buf);
+        let bank_path = bank.map(Path::to_path_buf);
+        match bank_path.as_deref() {
+            Some(bank) => match user_word_bank::load(bank) {
+                Ok(words) => learner.bank = words,
+                Err(error) => {
+                    tracing::warn!(path = %bank.display(), %error, "自造词库读不出来，本次没有自造词");
+                }
+            },
+            None => match user_word_bank::load(&Self::bank_path(&path)) {
+                Ok(words) => learner.bank = words,
+                Err(error) => {
+                    tracing::warn!(path = %Self::bank_path(&path).display(), %error, "自造词库读不出来，本次没有自造词");
+                }
+            },
         }
         // 用户词、自造词与个人英文词合成两张小表；上面哪张没读到也要把另一张装进去
         learner.rebuild_bank();
@@ -206,7 +230,7 @@ impl FrequencyLearner {
             note_skipped(&typos_path, skipped);
         }
         learner.path = Some(path);
-        learner.bank_path = Some(bank_path);
+        learner.bank_path = bank_path;
         Ok(learner)
     }
 

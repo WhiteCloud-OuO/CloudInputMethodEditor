@@ -412,6 +412,40 @@ fn expression_mode_does_not_add_a_tip() {
     assert!(plain.self_drawn_frame().tip.is_none(), "普通拼音不该有提示");
 }
 
+/// V 模式 / 高级计算的说明面板随帧下发（特殊候选窗口并到右侧画）：
+/// 只有拼音串是裸 `v`、或进了高级计算界面时才有，普通表达式 / 普通拼音都没有。
+#[test]
+fn v_mode_ships_its_help_panel_with_the_frame() {
+    let normal = KeyModifiers::default();
+    let mut v_mode = router(9);
+    compose(&mut v_mode, "v", normal);
+    let help = v_mode.self_drawn_frame().v_help.expect("V 模式说明");
+    assert_eq!(help.title, "V模式");
+    assert!(help.paragraphs.iter().any(|line| line.contains("@sua")));
+    assert!(help.footer.is_none(), "V 模式说明没有退出提示");
+
+    let mut calc = router(9);
+    compose(&mut calc, "v", normal);
+    key(&mut calc, 0x09, Some('\t'), normal); // 进高级数学计算界面
+    let help = calc.self_drawn_frame().v_help.expect("高级计算说明");
+    assert_eq!(help.title, "高级数学计算界面");
+    assert!(help.footer.is_some(), "高级计算界面带退出提示");
+
+    let mut expression = router(9);
+    compose(&mut expression, "v1+2", normal);
+    assert!(
+        expression.self_drawn_frame().v_help.is_none(),
+        "真正在算式里时不该再占说明面板"
+    );
+
+    let mut plain = router(9);
+    compose(&mut plain, "nihao", normal);
+    assert!(
+        plain.self_drawn_frame().v_help.is_none(),
+        "普通拼音没有面板"
+    );
+}
+
 /// V 模式里只有拼音串是 `v` 时按 Tab 才进高级数学计算界面；候选固定成结果那一条、
 /// 拼音行显示算式（没有 `v`）、标点按西文进算式；Tab / Esc 退出回 V 模式。
 /// `v` 模式的基础算式只到四则 / 取余 / 幂 / 阶乘；函数只在高级面板里。
@@ -901,7 +935,7 @@ fn mouse_click_and_hover_work_in_both_states() {
 }
 
 /// `[candidate] mouse_word_selection`：关闭时悬停 / 点选都不理会；「仅更多候选项时」只有展开成网格
-/// 才点得着。
+/// 才点得着、悬停才跟手。
 #[test]
 fn mouse_word_selection_gates_clicking_and_hover() {
     let normal = KeyModifiers::default();
@@ -914,6 +948,15 @@ fn mouse_word_selection_gates_clicking_and_hover() {
         ServerMessage::Update { commit, .. } => commit,
         _ => panic!("update"),
     };
+    let poll_highlight = |r: &mut Router| match r
+        .handle(ClientMessage::Poll {
+            session: SessionId(1),
+        })
+        .unwrap()
+    {
+        ServerMessage::Update { frame, .. } => frame.highlight,
+        _ => panic!("update"),
+    };
 
     // 关闭：点第 2 格不理会，组句还在（Poll 没有要上屏的文本）
     let mut r = router(5);
@@ -922,14 +965,23 @@ fn mouse_word_selection_gates_clicking_and_hover() {
     r.handle_candidate_event(CandidateEvent::Commit(1));
     assert_eq!(poll_commit(&mut r), None);
 
-    // 「仅更多候选项时」：收起态点不着；按 Tab 展开成网格后点得着
+    // 「仅更多候选项时」：收起态点不着、悬停也不跟手；按 Tab 展开成网格后点得着、悬停跟手
     let mut r = router(5);
     r.config.mouse_word_selection = MouseWordSelection::MoreCandidates;
     r.config.show_more_candidate_items = true;
     compose(&mut r, "qq", normal);
+    let before = poll_highlight(&mut r);
+    r.handle_candidate_event(CandidateEvent::Hover(3));
+    assert_eq!(
+        poll_highlight(&mut r),
+        before,
+        "收起态悬停不该让高亮跟着鼠标跑"
+    );
     r.handle_candidate_event(CandidateEvent::Commit(1));
     assert_eq!(poll_commit(&mut r), None);
     key(&mut r, 9, None, normal);
+    r.handle_candidate_event(CandidateEvent::Hover(3));
+    assert_eq!(poll_highlight(&mut r), 3, "展开后悬停要跟手");
     r.handle_candidate_event(CandidateEvent::Commit(6));
     assert_eq!(poll_commit(&mut r).as_deref(), Some("第7项"));
 
@@ -1102,6 +1154,61 @@ fn the_sense_chooser_moves_with_arrows_and_picks_with_space() {
     assert_eq!(key(&mut r, 0x1B, None, normal).0, KeyOutcome::Consumed);
     assert!(r.translate.choices().is_none());
     assert!(r.self_drawn_frame().tip_choices.is_none());
+}
+
+/// 特殊候选窗口直接读 `current_frame`：在线翻译、u 模式提示、多释义屏也要随这一帧下发。
+#[test]
+fn current_frame_carries_the_special_window_extras() {
+    let normal = KeyModifiers::default();
+
+    // 在线翻译那一行
+    let mut r = router(5);
+    compose(&mut r, "ni", normal);
+    r.online.set(
+        OnlineLine {
+            text: "hello".to_owned(),
+            state: OnlineState::Done,
+        },
+        "你".to_owned(),
+    );
+    let frame = r.current_frame();
+    assert_eq!(
+        frame.online.as_ref().map(|line| line.text.as_str()),
+        Some("hello")
+    );
+
+    // u 模式裸 u：按键提示 + 藏页码
+    let mut r = router(9);
+    key(&mut r, 0x55, Some('u'), normal);
+    let frame = r.current_frame();
+    assert!(frame.hide_page);
+    assert_eq!(frame.hints.len(), 2);
+
+    // u 模式符号窗口：右侧键位映射面板随帧下发（特殊窗口把辅助窗口合进来）
+    key(&mut r, 0x20, Some(' '), normal);
+    let frame = r.current_frame();
+    let aux = frame.symbol_aux.expect("符号窗口键位映射");
+    assert!(aux.symbol);
+    assert_eq!(aux.rows.len(), 4);
+    assert_eq!(aux.rows[0].len(), 12);
+
+    // 多释义屏：词条 + 释义 + 高亮
+    let sense = |pos: &str, text: &str| Sense {
+        pos: Some(pos.to_owned()),
+        text: text.to_owned(),
+        reading: None,
+    };
+    let mut r = router(5);
+    compose(&mut r, "ni", normal);
+    r.translate.begin_choices(
+        0,
+        "你".to_owned(),
+        vec![sense("adj.", "sad"), sense("n.", "sorrow")],
+    );
+    let frame = r.current_frame();
+    let choices = frame.tip_choices.expect("释义屏");
+    assert_eq!(choices.senses.len(), 2);
+    assert_eq!(frame.columns, 0);
 }
 
 /// 脚本能改候选窗尺寸（`cloudime.candidate.set_page_size` 等）：**只在本次组句内有效**，

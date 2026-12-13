@@ -45,7 +45,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, Result, w};
 
-use cloud_ui_render::{Color, ControlName, Layout, StaticTextContent};
+use cloud_ui_render::{Color, ControlName, Layout, Shadow, StaticTextContent};
 use cloud_ui_types::LayoutMode;
 
 use crate::WindowMask;
@@ -227,6 +227,9 @@ pub struct AuxiliaryWindowTemplate {
     /// 要不要阴影（脚本可以关掉；键位映射参考 / 空面板按缺省开）。
     shadow: Cell<bool>,
 
+    /// 阴影只留白、不画（窗口高度动画期间用）：窗口几何与阴影在时一致，动画结束再恢复。
+    shadow_hidden: Cell<bool>,
+
     /// 要不要画窗口面板背景（主题底色 + 圆角）。消息对话框自己画整块背景时关掉，避免两套底色在圆角处叠出亮边。
     background: Cell<bool>,
 
@@ -325,6 +328,7 @@ impl AuxiliaryWindowTemplate {
             scale: Cell::new(1.0),
             margin: Cell::new(0),
             shadow: Cell::new(true),
+            shadow_hidden: Cell::new(false),
             background: Cell::new(true),
             placed: Cell::new(None),
             revision: Cell::new(0),
@@ -529,6 +533,14 @@ impl AuxiliaryWindowTemplate {
     /// 要不要阴影（脚本 `shadow = false` 时关掉）。
     pub fn set_shadow(&self, shadow: bool) {
         self.shadow.set(shadow);
+        self.revision.set(self.revision.get() + 1);
+    }
+
+    /// 动画期间：阴影只保留留白、不绘制（窗口大小 / 位置不变）；动画结束再调 `false` 重画。
+    pub fn set_shadow_hidden(&self, hidden: bool) {
+        if self.shadow_hidden.replace(hidden) == hidden {
+            return;
+        }
         self.revision.set(self.revision.get() + 1);
     }
 
@@ -771,10 +783,18 @@ impl AuxiliaryWindowTemplate {
             let generation = painter.generation();
             match &*content {
                 Content::Document(document) => {
-                    let rendered = painter.render_document(
+                    // 动画期间阴影只留白不画：窗口几何不变，动画结束再重画阴影。
+                    let shadow = if !self.shadow.get() {
+                        None
+                    } else if self.shadow_hidden.get() {
+                        Some(Shadow::invisible())
+                    } else {
+                        Some(Shadow::panel())
+                    };
+                    let rendered = painter.render_document_with(
                         document,
                         dpi,
-                        self.shadow.get(),
+                        shadow.as_ref(),
                         self.background.get(),
                     );
                     let hits = rendered

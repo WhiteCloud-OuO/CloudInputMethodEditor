@@ -82,9 +82,21 @@ pub struct RouterConfig {
     /// 在「不显示候选框」名单里的程序（`[candidate] program_list_of_hiding_candidate`，exe 文件名）。
     pub hiding_candidates: Vec<String>,
 
+    /// 「不显示候选框」名单里被设置页开关关掉的程序（`..._disabled`）：名字还在，但输入法照常接管。
+    pub hiding_candidates_disabled: Vec<String>,
+
     /// 让出候选绘制权的程序（`[candidate] host_drawn_candidates`，exe 文件名）：
     /// 宿主读走候选串后不再弹我们自己的候选窗。
     pub host_drawn_candidates: Vec<String>,
+
+    /// 系统界面宿主里由 DLL 自绘候选窗（`[candidate] in_process_candidates`）。
+    pub in_process_candidates: bool,
+
+    /// 额外由 DLL 自绘候选窗的程序（`[candidate] in_process_programs`，exe 文件名）。
+    pub in_process_programs: Vec<String>,
+
+    /// 名单里被设置页开关关掉的程序（`[candidate] in_process_disabled`）。
+    pub in_process_disabled: Vec<String>,
 
     /// 中文模式下不在组句时的标点转全角；不进配置文件，状态条 / 右键菜单可切，会话内有效、重启回缺省（开）。
     /// 初值来自 `[input] full_half_punctuation_marks_toggle`（follow 中文全角、英文半角）。
@@ -249,12 +261,16 @@ impl RouterConfig {
         }
     }
 
-    /// 这个程序在不在「不显示候选框」名单里。
+    /// 这个程序在不在「不显示候选框」名单里、且没被设置页开关关掉。
     pub fn hides_candidate_for(&self, program: &str) -> bool {
         let program = program.trim();
         !program.is_empty()
             && self
                 .hiding_candidates
+                .iter()
+                .any(|name| name.trim().eq_ignore_ascii_case(program))
+            && !self
+                .hiding_candidates_disabled
                 .iter()
                 .any(|name| name.trim().eq_ignore_ascii_case(program))
     }
@@ -268,6 +284,75 @@ impl RouterConfig {
                 .iter()
                 .any(|name| name.trim().eq_ignore_ascii_case(program))
     }
+
+    /// 这个程序在不在 `in_process_programs` 名单里（DLL 在进程内自绘候选窗），且没有被开关关掉。
+    pub fn in_process_candidates_for(&self, program: &str) -> bool {
+        let program = program.trim();
+        !program.is_empty()
+            && self
+                .in_process_programs
+                .iter()
+                .any(|name| name.trim().eq_ignore_ascii_case(program))
+            && !self.in_process_excluded_for(program)
+    }
+
+    /// 这个程序在名单里但被设置页的开关关掉了。
+    pub fn in_process_excluded_for(&self, program: &str) -> bool {
+        let program = program.trim();
+        !program.is_empty()
+            && self
+                .in_process_disabled
+                .iter()
+                .any(|name| name.trim().eq_ignore_ascii_case(program))
+    }
+
+    /// 下发给 DLL 的进程内候选窗样式：字号 / 字重取候选、拼音与序号字体，配色取当前主题。
+    /// 主题里没有描边色，按「背景 85% + 文字 15%」调一个，深浅主题都能看。
+    pub fn candidate_style(&self) -> cloudime_platform::protocol::CandidateStyle {
+        let theme = load_theme(self.script_theme.as_deref().unwrap_or(&self.curr_theme));
+        let candidate = theme.candidate;
+        cloudime_platform::protocol::CandidateStyle {
+            candidate_family: self.candidate_font.0.clone(),
+            pinyin_family: self.pinyin_font.0.clone(),
+            index_family: self.item_number_font.0.clone(),
+            candidate_size: self.candidate_font.1,
+            pinyin_size: self.pinyin_font.1,
+            index_size: self.item_number_font.1,
+            item_number_style: self.item_number_style,
+            weight: 400,
+            background: argb(candidate.background),
+            text: argb(candidate.text),
+            highlight: argb(candidate.highlight),
+            highlight_text: argb(candidate.highlight_text),
+            index: argb(candidate.index),
+            highlight_index: argb(candidate.highlight_index),
+            badge: argb(candidate.badge),
+            page_number: argb(candidate.page_number),
+            tip_family: self.translate_font.0.clone(),
+            tip_size: self.translate_font.1,
+            tip_learned: argb(candidate.translate_learned),
+            tip_fresh: argb(candidate.translate_fresh),
+            tip_meta: argb(candidate.translate_meta),
+            pinyin: argb(candidate.pinyin),
+            pinyin_caret: argb(candidate.pinyin_caret),
+            extra: argb(candidate.extra),
+            // 特殊候选窗口的边框用主题里的「角标」色。
+            border: argb(candidate.badge),
+            min_width: self.min_width_pixels,
+            compact: self.compact_candidate_window,
+            reverse_above: self.auto_reverse_candidate_order,
+            max_cell_width: self.max_cell_width,
+            ..cloudime_platform::protocol::CandidateStyle::default()
+        }
+    }
+}
+
+/// `ThemeColor` → `0xAARRGGBB`。
+fn argb(color: cloudime_platform::ThemeColor) -> u32 {
+    (u32::from(color.a) << 24)
+        | (u32::from(color.r) << 16)
+        | (u32::from(color.g) << 8)
+        | u32::from(color.b)
 }
 
 /// 主题文件的内容缓存：同一个文件、mtime 没变就直接用上次读的，省掉一次读盘 + JSON 解析。
@@ -385,7 +470,11 @@ impl From<&Config> for RouterConfig {
             translate_need_times: config.translate.need_times(),
             translate_reset_counter: config.translate.reset_counter,
             hiding_candidates: candidate.program_list_of_hiding_candidate.clone(),
+            hiding_candidates_disabled: candidate.program_list_of_hiding_candidate_disabled.clone(),
             host_drawn_candidates: candidate.host_drawn_candidates.clone(),
+            in_process_candidates: candidate.in_process_candidates,
+            in_process_programs: candidate.in_process_programs.clone(),
+            in_process_disabled: candidate.in_process_disabled.clone(),
             // 「标点全 / 半角」的初值：follow 中文全角、英文半角，full / half 一律；之后还能用状态条那一格会话内切
             full_width_punctuation: punctuation.full_width(false),
             english_full_width_punctuation: punctuation.full_width(true),
@@ -445,5 +534,37 @@ mod tests {
         assert!(config.host_draws_candidates_for(" MapleStory.EXE "));
         assert!(!config.host_draws_candidates_for("notepad.exe"));
         assert!(!config.host_draws_candidates_for(""));
+    }
+
+    #[test]
+    fn in_process_programs_match_case_insensitively() {
+        let config = RouterConfig {
+            in_process_programs: vec!["Game.exe".to_owned()],
+            ..RouterConfig::default()
+        };
+        assert!(config.in_process_candidates_for("game.exe"));
+        assert!(config.in_process_candidates_for(" GAME.EXE "));
+        assert!(!config.in_process_candidates_for("notepad.exe"));
+        assert!(!config.in_process_candidates_for(""));
+    }
+
+    #[test]
+    fn disabled_in_process_program_is_skipped() {
+        let config = RouterConfig {
+            in_process_programs: vec!["SearchHost.exe".to_owned()],
+            in_process_disabled: vec!["searchhost.exe".to_owned()],
+            ..RouterConfig::default()
+        };
+        assert!(!config.in_process_candidates_for("SearchHost.exe"));
+        assert!(config.in_process_excluded_for(" SEARCHHOST.EXE "));
+    }
+
+    #[test]
+    fn candidate_style_uses_candidate_font_size_and_theme_colors() {
+        let style = RouterConfig::default().candidate_style();
+        assert!(style.candidate_size > 0.0);
+        assert!(style.index_size > 0.0);
+        // 配色来自主题：文字与底色不是同一个值。
+        assert_ne!(style.background, style.text);
     }
 }

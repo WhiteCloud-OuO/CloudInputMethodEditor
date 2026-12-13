@@ -11,6 +11,12 @@ pub(crate) struct UiElementFlags {
 
     /// 宿主调用过 `GetString` 把候选串读走（推断，不等于会画）。
     pub(crate) host_reads: bool,
+
+    /// 特殊候选窗口当前是竖排反向排列：上下键方向要跟着视觉翻转。
+    pub(crate) reversed: bool,
+
+    /// 特殊候选窗口正由 DLL 在宿主进程内绘制：Server 收掉自己的 u 模式辅助窗口（键位映射已并进特殊窗口）。
+    pub(crate) in_process: bool,
 }
 
 /// 一个活跃会话在 Server 侧记下的信息，开会话时由 DLL 报来。

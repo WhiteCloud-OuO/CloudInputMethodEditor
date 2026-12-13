@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use cloudime_core::{UsageSummary, VocabularySummary};
 use cloudime_learning::{UsageStats, VocabularyBook};
-use cloudime_platform::{LogLevel, MAX_ZHIYI_THREADS, MIN_ZHIYI_THREADS, PhraseStore, WordBank};
+use cloudime_platform::{LogLevel, PhraseStore, WordBank};
 use jiff::Zoned;
 
 use crate::config;
@@ -23,8 +23,6 @@ pub(crate) struct DebugPage {
     pub(crate) auto_disable: bool,
     pub(crate) show_bar: bool,
     pub(crate) auto_hide_bar: bool,
-    pub(crate) prefer_gpu: bool,
-    pub(crate) zhiyi_threads: i64,
     pub(crate) verbose_log: bool,
     pub(crate) learning: bool,
     pub(crate) input_log: bool,
@@ -51,8 +49,6 @@ impl DebugPage {
             auto_disable: debugging.auto_disable_without_text_input,
             show_bar: config.status_bar.show_status_bar,
             auto_hide_bar: debugging.auto_hide_float_tool_bar,
-            prefer_gpu: debugging.prefer_gpu_model,
-            zhiyi_threads: config.candidate.zhiyi_threads() as i64,
             verbose_log: general.log_level == LogLevel::Debug,
             learning: general.learning,
             input_log: general.input_log,
@@ -86,10 +82,6 @@ impl DebugPage {
         );
     }
 
-    pub(crate) fn set_prefer_gpu(&mut self, value: bool) {
-        self.prefer_gpu = save_bool("debugging", "prefer_gpu_model", value, &mut self.notice);
-    }
-
     pub(crate) fn set_verbose_log(&mut self, value: bool) {
         let level = if value {
             LogLevel::Debug
@@ -111,17 +103,6 @@ impl DebugPage {
 
     pub(crate) fn set_input_log(&mut self, value: bool) {
         self.input_log = save_bool("general", "input_log", value, &mut self.notice);
-    }
-
-    pub(crate) fn set_threads(&mut self, value: i64) {
-        let threads = value.clamp(MIN_ZHIYI_THREADS as i64, MAX_ZHIYI_THREADS as i64);
-        match config::set_value("candidate", "zhiyi_threads", threads) {
-            Ok(()) => {
-                self.zhiyi_threads = threads;
-                self.notice = "".to_owned();
-            }
-            Err(error) => self.notice = error,
-        }
     }
 
     pub(crate) fn open_data_dir(&mut self) {

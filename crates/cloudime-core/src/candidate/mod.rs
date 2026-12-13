@@ -1,11 +1,13 @@
 //! 候选词数据模型。
 
+mod correction;
 mod kind;
 mod layout;
 mod list;
 
 use serde::{Deserialize, Serialize};
 
+pub use correction::SyllableCorrectionMark;
 pub use kind::CandidateKind;
 pub use layout::{CandidateLayout, GRID_ROWS, Grid, MAX_CELL_EMS};
 pub use list::CandidateList;
@@ -28,6 +30,11 @@ pub struct Candidate {
 
     /// 候选的辅助读音 / 标注；中文词库候选不使用。
     pub reading: Option<String>,
+
+    /// 音节纠错标注：哪些字是按正确读音纠正来的，以及正确读音。
+    /// 候选窗口把纠正的字与读音染成翻译 Tip 的未学习色，读音用翻译字体。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub syllable_correction: Option<Vec<SyllableCorrectionMark>>,
 
     /// 候选右侧要显示的**辅助码**（`XH` 这样；没有为 `None`，画不画由平台层看设置决定）。
     /// 作用域里**光标前那个音节**对应候选的那个字的码：`ai|qg` 显示「爱」的码、`aiqg|` 显示「情」的码。

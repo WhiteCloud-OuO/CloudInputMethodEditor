@@ -459,6 +459,10 @@ impl LayoutState {
             Node::Button { name, .. } => {
                 self.buttons.insert(name.clone());
             }
+            // 自定义节点自己画的可点区域（如 SVG 图标按钮）也按按钮事件报上来。
+            Node::Custom { name } => {
+                self.buttons.insert(name.clone());
+            }
             Node::CheckBox { name, value, .. } | Node::CheckBoxWithLabel { name, value, .. } => {
                 self.control_values
                     .insert(name.clone(), ControlValue::CheckBox(value.resolve(data)));
@@ -498,12 +502,13 @@ impl LayoutState {
                 ..
             } => {
                 let value = value.resolve(data).unwrap_or(*minimum as f32).round() as i64;
+                let maximum = maximum.resolve(data).unwrap_or(100.0).round() as i64;
                 self.control_values.insert(
                     name.clone(),
                     ControlValue::NumericSlideRail {
                         value,
                         minimum: *minimum,
-                        maximum: *maximum,
+                        maximum,
                     },
                 );
             }
@@ -1238,7 +1243,8 @@ enum Node {
         name: String,
         width: f32,
         minimum: i64,
-        maximum: i64,
+        /// 最大值；可以绑数据（页数这类运行时会变的范围）。
+        maximum: NumberSpec,
         value: NumberSpec,
         enabled: BoolSpec,
     },
@@ -1600,6 +1606,8 @@ struct TableSpec {
     header_background: bool,
     separator: bool,
     full_width: bool,
+    /// 单元格内容在行高里的纵向对齐（`cell_align`，缺省 start）。
+    cell_justify: Justify,
 }
 
 /// `table` 的一个单元格。
@@ -4734,6 +4742,25 @@ impl AppLayout {
         }
     }
 
+    /// 选中一个自绘编辑框的全部内容；搭配 [`Self::focus`] 在打开编辑窗口时用。
+    pub fn select_all_text(&mut self, name: &str) -> bool {
+        let qualified = self.qualified(name);
+        let key = if self.state.text_edits.contains_key(name) {
+            name.to_owned()
+        } else if self.state.text_edits.contains_key(&qualified) {
+            qualified
+        } else {
+            return false;
+        };
+        let Some(state) = self.state.text_edits.get(&key) else {
+            return false;
+        };
+        state.editor.borrow_mut().select_all();
+        state.geometry.follow_caret.set(true);
+        self.state.caret_epoch = Some(Instant::now());
+        true
+    }
+
     /// `scrollable_page` 当前垂直偏移；找不到时为 `None`。
     pub fn scroll_offset(&self, name: &str) -> Option<f32> {
         self.state
@@ -5265,8 +5292,12 @@ fn build_node(
             style.ligature = *ligature;
             style.max_length = *max_length;
             style.keep_selection_on_blur = *keep_selection_on_blur;
-            style.selection_background = *selection_background;
-            style.selection_color = *selection_color;
+            if let Some(color) = selection_background {
+                style.selection_background = Some(*color);
+            }
+            if let Some(color) = selection_color {
+                style.selection_color = Some(*color);
+            }
             style.opacity = *opacity;
             style.line_spacing = *line_spacing;
             {
@@ -5312,8 +5343,12 @@ fn build_node(
             style.ligature = *ligature;
             style.max_length = *max_length;
             style.keep_selection_on_blur = *keep_selection_on_blur;
-            style.selection_background = *selection_background;
-            style.selection_color = *selection_color;
+            if let Some(color) = selection_background {
+                style.selection_background = Some(*color);
+            }
+            if let Some(color) = selection_color {
+                style.selection_color = Some(*color);
+            }
             style.opacity = *opacity;
             style.line_spacing = *line_spacing;
             {
@@ -5436,7 +5471,7 @@ fn build_node(
             let mut style = theme.numeric_slide_rail();
             style.width = *width;
             style.minimum = *minimum;
-            style.maximum = *maximum;
+            style.maximum = maximum.resolve(data).unwrap_or(100.0).round() as i64;
             style.value = value.resolve(data).unwrap_or(*minimum as f32).round() as i64;
             style.enabled = enabled.resolve(data);
             view.numeric_slide_rail(name, style)
@@ -5814,6 +5849,7 @@ fn build_node(
             let header = table_cells_from_data(&spec.header, data);
             let rows = table_rows_for_build(spec, data);
             let mut style = TableStyle::new(spec.columns.clone());
+            style.cell_justify = spec.cell_justify;
             if let Some(row_gap) = spec.row_gap {
                 style.row_gap = row_gap;
             }
@@ -6735,10 +6771,16 @@ fn collect_bindings(node: &ParsedNode, bindings: &mut Vec<Binding>) {
         }
         Node::NumericSlideRail {
             name,
+            maximum,
             value,
             enabled,
             ..
         } => {
+            collect_number_binding(
+                maximum,
+                format!("numeric_slide_rail {name}.maximum"),
+                bindings,
+            );
             collect_number_binding(value, format!("numeric_slide_rail {name}.value"), bindings);
             collect_bool_binding(
                 enabled,
@@ -7371,6 +7413,7 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
             "header_background",
             "separator",
             "full_width",
+            "cell_align",
         ]),
         "radio_button" | "radio" => Some(&["type", "name", "group", "index", "value", "enabled"]),
         "check_box" | "checkbox" => Some(&["type", "name", "value", "enabled"]),
@@ -8153,6 +8196,16 @@ fn parse_table(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutEr
             .get("full_width")
             .and_then(Value::as_bool)
             .unwrap_or(true),
+        cell_justify: match object.get("cell_align").and_then(Value::as_str) {
+            None | Some("start") => Justify::Start,
+            Some("center") => Justify::Center,
+            Some("end") => Justify::End,
+            Some(other) => {
+                return Err(LayoutError::new(format!(
+                    "table.cell_align 只支持 start / center / end，发现 {other}"
+                )));
+            }
+        },
     }))
 }
 
@@ -8597,7 +8650,11 @@ fn parse_slide_rail(object: &serde_json::Map<String, Value>) -> Result<Node, Lay
     let name = required_name(object)?;
     let width = optional_number(object, "width")?.unwrap_or(160.0);
     let minimum = object.get("minimum").and_then(Value::as_i64).unwrap_or(0);
-    let maximum = object.get("maximum").and_then(Value::as_i64).unwrap_or(100);
+    let maximum = object
+        .get("maximum")
+        .map(|value| parse_number_spec(value, "numeric_slide_rail.maximum"))
+        .transpose()?
+        .unwrap_or(NumberSpec::Fixed(100.0));
     let value = object
         .get("value")
         .map(|value| parse_number_spec(value, "numeric_slide_rail.value"))
@@ -11767,6 +11824,56 @@ mod tests {
     }
 
     #[test]
+    fn table_row_text_edit_takes_focus_and_typing() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [{
+                    "type": "table",
+                    "columns": ["1fr", 120],
+                    "header": ["词", "权重"],
+                    "row_template": [
+                        { "type": "label", "text": "{{text}}" },
+                        { "type": "text_edit", "name": "weight", "text": "{{weight}}" }
+                    ],
+                    "rows": "{{rows}}"
+                }] }
+            }"#,
+        )
+        .expect("table layout");
+        layout.host_size = (400.0, 200.0);
+        let data = serde_json::json!({ "rows": [{ "text": "云朵", "weight": "100" }] });
+        let document = panel_view(&mut layout, &data);
+        assert!(
+            document
+                .regions
+                .iter()
+                .any(|region| region.name == "table.rows[0][1]/weight")
+        );
+        let content = layout.state.text_edits["table.rows[0][1]/weight"]
+            .geometry
+            .content
+            .get();
+        layout.press_text_edit((content.x + 2.0, content.y + 2.0), None, false);
+        assert_eq!(
+            layout.state.focused_text.as_deref(),
+            Some("table.rows[0][1]/weight")
+        );
+        assert!(layout.handle_self_drawn_text(
+            false,
+            false,
+            None,
+            (0.0, 0.0),
+            &AppEvent::Text("5".to_owned())
+        ));
+        let events = layout.take_events();
+        assert!(events.iter().any(|event| matches!(
+            event,
+            LayoutEvent::TextChanged { name, text }
+                if name == "table.rows[0][1]/weight" && text.contains('5')
+        )));
+    }
+
+    #[test]
     fn editable_drop_down_button_uses_self_drawn_editor() {
         let mut layout = AppLayout::parse(
             r#"{
@@ -12528,6 +12635,35 @@ mod tests {
         );
         assert_eq!(state.style.opacity, 128);
         assert_eq!(state.style.line_spacing, 10);
+    }
+
+    #[test]
+    fn text_edit_without_selection_colors_uses_the_theme_highlight() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "text_edit", "name": "input", "text": "abc" },
+                    { "type": "text_box", "name": "box", "height": 60, "text": "x" }
+                ] }
+            }"#,
+        )
+        .expect("layout");
+        layout.host_size = (400.0, 200.0);
+        panel_view(&mut layout, &serde_json::json!({}));
+        let theme = Theme::default();
+        for name in ["input", "box"] {
+            let style = &layout.state.text_edits[name].style;
+            assert_eq!(
+                style.selection_background,
+                Some(theme.accent),
+                "{name} 的选中背景应沿用主题强调色"
+            );
+            assert_eq!(
+                style.selection_color,
+                Some(theme.accent_text),
+                "{name} 的选中文字色应沿用主题的强调色文字"
+            );
+        }
     }
     #[test]
     fn self_drawn_text_edit_applies_tsf_store_event() {
@@ -13939,6 +14075,51 @@ mod tests {
                     value: 7
                 })
         );
+    }
+
+    #[test]
+    fn numeric_slide_rail_maximum_can_bind_data() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "numeric_slide_rail", "name": "slide",
+                      "minimum": 1, "maximum": "{{pages}}", "value": "{{page}}" }
+                ] }
+            }"#,
+        )
+        .expect("slide rail");
+        layout.host_size = (400.0, 200.0);
+        panel_view(&mut layout, &serde_json::json!({ "pages": 7, "page": 3 }));
+        let entry = layout.state.focus_order[0].clone();
+        layout.state.events.clear();
+        // 键盘加一大步：最大值取数据里的 7，而不是缺省 100。
+        layout.step_control(&entry, 10);
+        assert!(
+            layout
+                .state
+                .events
+                .contains(&LayoutEvent::NumericSlideRailChanged {
+                    name: "slide".to_owned(),
+                    value: 7
+                })
+        );
+    }
+
+    #[test]
+    fn custom_node_region_clicks_report_as_buttons() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [ { "type": "custom", "name": "icon" } ] }
+            }"#,
+        )
+        .expect("custom node");
+        layout.host_size = (400.0, 200.0);
+        panel_view(&mut layout, &serde_json::json!({}));
+        layout.state.events.clear();
+        layout.translate_control_event(&AppEvent::RegionClicked("icon".to_owned()));
+        assert!(layout.state.events.contains(&LayoutEvent::ButtonClicked {
+            name: "icon".to_owned()
+        }));
     }
 
     #[test]

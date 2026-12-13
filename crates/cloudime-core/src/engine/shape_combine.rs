@@ -32,6 +32,7 @@ impl super::Engine {
             reading: None,
             auxiliary: None,
             auxiliary_typed: None,
+            syllable_correction: None,
         };
         self.commit(&candidate)
     }

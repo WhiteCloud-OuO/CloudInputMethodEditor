@@ -69,6 +69,7 @@ impl UMode {
                 reading: None,
                 auxiliary: None,
                 auxiliary_typed: None,
+                syllable_correction: None,
             })
             .collect()
     }
@@ -80,8 +81,9 @@ impl UMode {
             .map(|row| row.chars().map(|key| self.key_cap(key)).collect())
             .collect();
         let footer = match self.category() {
-            SymbolCategory::Kana => "按下Tab切换平假名/片假名".to_owned(),
+            SymbolCategory::Kana => "按下Tab切换\n平假名/片假名".to_owned(),
             SymbolCategory::Cyrillic => "Ё/ё 在前斜杠键".to_owned(),
+            SymbolCategory::TabArrow => "按下Tab切换\n制表符/箭头".to_owned(),
             // 没有提示也留一行，符号窗口高度不随分类跳。
             _ => String::new(),
         };
@@ -95,6 +97,19 @@ impl UMode {
             roots: false,
             roots_pua: false,
         }
+    }
+
+    /// 符号窗口右侧的键位映射（特殊候选窗口把辅助窗口合进来用）：当前分类的键盘 + 补充字体。
+    pub(super) fn symbol_layout(&self, symbol_font: &str, japanese_font: &str) -> KeyMapLayout {
+        let mut layout = self.layout();
+        // 假名用日文补充字体，其余符号用符号补充字体；主字体能显示时不会用到它。
+        let family = if self.category() == SymbolCategory::Kana {
+            japanese_font
+        } else {
+            symbol_font
+        };
+        layout.fallback_family = Some(family.trim().to_owned()).filter(|family| !family.is_empty());
+        layout
     }
 
     fn key_cap(&self, key: char) -> KeyCap {
@@ -305,7 +320,7 @@ impl Router {
         }
         let vertical = self.config.layout == LayoutMode::Vertical;
         // 反向竖排时候选从下往上排，UP / DOWN 跟着翻一下（和普通候选导航同一套判断）。
-        let reversed = vertical && self.candidates.reversed_vertical();
+        let reversed = vertical && self.reversed_vertical();
         let direction = match event.virtual_key {
             0x26 if vertical => Some(if reversed { 1 } else { -1 }),
             0x28 if vertical => Some(if reversed { -1 } else { 1 }),
@@ -344,17 +359,16 @@ impl Router {
     }
 
     pub(super) fn update_u_aux(&mut self) {
-        let layout = self.u_mode.filter(|u| u.symbol_ui).map(|u| {
-            let mut layout = u.layout();
-            // 假名用日文补充字体，其余符号用符号补充字体；主字体能显示时不会用到它。
-            let family = if u.category() == SymbolCategory::Kana {
-                &self.config.japanese_font
-            } else {
-                &self.config.symbol_font
-            };
-            layout.fallback_family = Some(family.trim().to_owned()).filter(|f| !f.is_empty());
+        let layout = self
+            .u_mode
+            .filter(|u| u.symbol_ui)
+            .map(|u| u.symbol_layout(&self.config.symbol_font, &self.config.japanese_font));
+        // 特殊候选窗口把键位映射并进同一扇窗画了，Server 就不要再摆自己的辅助窗口。
+        let layout = if self.focused_in_process() {
+            None
+        } else {
             layout
-        });
+        };
         self.candidates.set_symbol_aux(layout);
     }
 }
@@ -461,6 +475,26 @@ mod tests {
         mode.tab();
         assert_eq!(mode.symbol(&key(0x51, 'q', false)), Some("ア"));
         assert_eq!(mode.symbol(&key(0x51, 'Q', true)), Some("ァ"));
+    }
+
+    #[test]
+    fn tab_arrow_has_the_tab_footer_hint() {
+        let mut mode = UMode::default();
+        mode.set_category(5);
+        assert_eq!(
+            mode.layout().footer.as_deref(),
+            Some("按下Tab切换\n制表符/箭头")
+        );
+    }
+
+    #[test]
+    fn kana_footer_splits_the_tab_hint() {
+        let mut mode = UMode::default();
+        mode.set_category(4);
+        assert_eq!(
+            mode.layout().footer.as_deref(),
+            Some("按下Tab切换\n平假名/片假名")
+        );
     }
 
     #[test]

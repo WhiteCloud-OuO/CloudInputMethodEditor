@@ -10,6 +10,10 @@ pub trait Learner: Send {
     /// 用户上屏了某个候选。
     fn record(&mut self, candidate: &Candidate);
 
+    /// 形码用户词文件换一份（切形码方案时由壳调用：各方案学各的词）。
+    /// 内存学习器 / 没实现的不需要处理，缺省什么都不做。
+    fn set_shape_words_path(&mut self, _path: &std::path::Path) {}
+
     /// 该词被用户选择过的次数，没记录返回 0。
     fn weight(&self, text: &str) -> u32;
 
@@ -52,6 +56,17 @@ pub trait Learner: Send {
 
     /// 记一个自造的英文词（Ctrl + 回车 记够两次），带初始权重；整串大小写不敏感地匹配。
     fn learn_english_word(&mut self, _text: &str, _weight: f64) {}
+
+    /// 设置页直接把一条自造词的当前权重量成绝对值（写进 `base`、重选次数清 0）。
+    /// 返回是否存在这个词。
+    fn set_user_word_weight(&mut self, _text: &str, _weight: f64) -> bool {
+        false
+    }
+
+    /// 设置页删除一条自造词。返回是否真的删掉了。
+    fn remove_user_word(&mut self, _text: &str) -> bool {
+        false
+    }
 
     /// 用户词组成的小词库，与主词库一起查；没有就返回 `None`。
     fn user_words(&self) -> Option<&Dictionary> {

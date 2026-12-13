@@ -178,6 +178,7 @@ fn chooser_row(index: usize, sense: &Sense, style: ItemNumberStyle) -> Row {
     Row {
         index: style.format(index + 1),
         text: sense.text.clone(),
+        inline: None,
         annotation: sense
             .pos
             .as_ref()

@@ -162,12 +162,16 @@ impl<S: Read + Write> EngineClient<S> {
         host_draws: bool,
         ui_less: bool,
         host_reads: bool,
+        reversed: bool,
+        in_process: bool,
     ) -> Result<(), ClientError> {
         self.send(&ClientMessage::UiElementState {
             session: self.session,
             host_draws,
             ui_less,
             host_reads,
+            reversed,
+            in_process,
         })
     }
 

@@ -6,6 +6,8 @@ pub use preedit::{PreeditKind, PreeditSegment};
 
 use serde::{Deserialize, Serialize};
 
+use crate::input_schemes::KeyMapLayout;
+
 use cloudime_core::CandidateList;
 
 use crate::{LayoutMode, PreeditMode};
@@ -27,6 +29,12 @@ pub struct Frame {
 
     /// 当前页的候选（已排好序、不带译文由后续 [`super::ServerMessage::Update`] 补）。
     pub candidates: CandidateList,
+
+    /// 每个候选右侧的来源角标（用户短语「短」/ 整句「句」/ 用户自造词「造」），
+    /// 与 [`candidates`](Self::candidates) 下标对齐；空列表 / `None` = 没有角标。
+    /// 常规候选窗口自己算一份；特殊候选窗口（TSF 进程内自绘）直接读这里。
+    #[serde(default)]
+    pub badges: Vec<Option<char>>,
 
     /// 当前页里高亮的候选下标（页内，从 0 起）。
     pub highlight: usize,
@@ -81,6 +89,16 @@ pub struct Frame {
     /// 不画页码：u 模式正在显示按键提示时用。同样只给自绘窗口用。
     #[serde(default)]
     pub hide_page: bool,
+
+    /// u 模式符号窗口右侧要画的键位映射面板（特殊候选窗口把辅助窗口合进来画；
+    /// 常规候选窗口仍用独立的辅助窗口，忽略本字段）。`None` = 没有面板。
+    #[serde(default)]
+    pub symbol_aux: Option<KeyMapLayout>,
+
+    /// V 模式 / 高级计算界面的右侧介绍面板（标题 + 正文段落 + 退出提示）。
+    /// 同 [`symbol_aux`](Self::symbol_aux)：特殊候选窗口并进主窗口画，常规窗口仍用独立辅助窗口。
+    #[serde(default)]
+    pub v_help: Option<VHelp>,
 }
 
 impl Frame {
@@ -88,6 +106,22 @@ impl Frame {
     pub fn is_empty(&self) -> bool {
         self.preedit.is_empty() && self.candidates.items.is_empty()
     }
+}
+
+/// V 模式 / 高级计算界面的说明面板内容。
+///
+/// 常规候选窗口把它渲染成一扇独立的辅助窗口；特殊候选窗口（TSF 进程内自绘）把它并到主窗口右侧，
+/// 所以文本原样随帧下发，由渲染端按自己的字族折行。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VHelp {
+    /// 标题（例如「V模式」「高级数学计算界面」）。
+    pub title: String,
+
+    /// 正文段落，按顺序一段一行；空段落已经被去掉。
+    pub paragraphs: Vec<String>,
+
+    /// 退出提示（例如「按Tab/Esc退出高级数学计算」），没有就是 `None`。
+    pub footer: Option<String>,
 }
 
 /// 多释义选择：这个词条有好几条释义，让用户先挑一条（Ctrl + 反引号之后）。

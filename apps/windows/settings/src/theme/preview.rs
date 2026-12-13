@@ -121,6 +121,7 @@ fn frame() -> Frame {
             Row {
                 index: "1".to_owned(),
                 text: "云朵输入法".to_owned(),
+                inline: None,
                 annotation: Vec::new(),
                 badge: Some("句".to_owned()),
                 auxiliary: None,
@@ -128,6 +129,7 @@ fn frame() -> Frame {
             Row {
                 index: "2".to_owned(),
                 text: "云朵".to_owned(),
+                inline: None,
                 annotation: Vec::new(),
                 badge: Some("造".to_owned()),
                 auxiliary: Some(Auxiliary::split("XH", "X")),

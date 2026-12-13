@@ -783,6 +783,8 @@ pub struct TableStyle {
     pub separator_color: Color,
     /// 分隔线粗细（点）；<= 0 时 `separator` 不占行。
     pub separator_thickness: f32,
+    /// 单元格内容在行高里的纵向对齐：单元格撑满整行高度，标签与右侧开关 / 按钮因此能按行垂直居中。
+    pub cell_justify: Justify,
 }
 
 impl TableStyle {
@@ -810,6 +812,7 @@ impl Default for TableStyle {
             header_background: None,
             separator_color: Color::rgb(58, 58, 70),
             separator_thickness: 1.0,
+            cell_justify: Justify::Start,
         }
     }
 }
@@ -825,6 +828,8 @@ pub struct Table<'a> {
     header_background: Option<Color>,
     separator_color: Color,
     separator_thickness: f32,
+    /// 单元格内容纵向对齐。
+    cell_justify: Justify,
 }
 
 impl Drop for Table<'_> {
@@ -901,6 +906,7 @@ impl Table<'_> {
                 cell_padding: self.cell_padding,
                 header_background: self.header_background,
                 header,
+                justify: self.cell_justify,
             };
             add(&mut row);
         }
@@ -918,6 +924,8 @@ pub struct TableRow<'a> {
     cell_padding: Edges,
     header_background: Option<Color>,
     header: bool,
+    /// 单元格内容纵向对齐。
+    justify: Justify,
 }
 
 impl TableRow<'_> {
@@ -936,12 +944,23 @@ impl TableRow<'_> {
             Color::rgba(0, 0, 0, 0)
         };
         self.view.current = self.grid;
-        let id = self.view.panel(
-            PanelStyle {
-                background,
-                radius: 0.0,
-                padding: self.cell_padding,
-                ..PanelStyle::default()
+        let id = self.view.container(
+            NodeKind::Container,
+            LayoutSpec::Flex {
+                direction: Axis::Column,
+                wrap: false,
+                justify: self.justify,
+                align: Align::Start,
+                gap: 8.0,
+            },
+            self.cell_padding,
+            Widget::Panel {
+                style: PanelStyle {
+                    background,
+                    radius: 0.0,
+                    padding: self.cell_padding,
+                    ..PanelStyle::default()
+                },
             },
             add,
         );
@@ -949,7 +968,9 @@ impl TableRow<'_> {
             .set_grid_row(id, self.row)
             .set_grid_column(id, column)
             .set_column_span(id, span)
-            .set_width_percent(id, 1.0);
+            .set_width_percent(id, 1.0)
+            // 撑满整行高度：行高由最高的那个单元格（开关 / 按钮）决定，标签才能按行垂直居中。
+            .set_align_self(id, Align::Stretch);
         self.column += span;
         id
     }
@@ -1398,6 +1419,7 @@ impl View {
             header_background,
             separator_color,
             separator_thickness,
+            cell_justify,
         } = style;
         let column_count = columns.len().max(1);
         let grid = self.grid(
@@ -1424,6 +1446,7 @@ impl View {
             header_background,
             separator_color,
             separator_thickness,
+            cell_justify,
         };
         add(&mut table);
         grid
@@ -4539,6 +4562,45 @@ mod tests {
         assert!(
             (body_y - (line_height + 2.0)).abs() < 0.01,
             "body.y={body_y}"
+        );
+    }
+
+    #[test]
+    fn table_cells_can_center_content_vertically() {
+        let build = |justify| {
+            let mut view = View::new(200.0, 200.0);
+            let table = view.table(
+                TableStyle {
+                    columns: vec![GridTrack::Fraction(1.0), GridTrack::Fixed(60.0)],
+                    cell_padding: Edges::default(),
+                    cell_justify: justify,
+                    ..TableStyle::default()
+                },
+                |table| {
+                    table.row(|row| {
+                        row.label("a", LabelStyle::default());
+                        row.cell(|ui| {
+                            ui.spacer(0.0, 40.0);
+                        });
+                    });
+                },
+            );
+            view.set_width(table, 200.0);
+            let document = view.build(measure);
+            document
+                .elements
+                .iter()
+                .find_map(|element| match element {
+                    Element::Text { y, text, .. } if text == "a" => Some(*y),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let start = build(Justify::Start);
+        let center = build(Justify::Center);
+        assert!(
+            center > start + 1.0,
+            "居中的标签应下移：start={start} center={center}"
         );
     }
 

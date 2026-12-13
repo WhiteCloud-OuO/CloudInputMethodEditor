@@ -212,11 +212,19 @@ fn report_caret(shared: &Shared, engine: &SharedClient, context: &ITfContext, ec
         "时序 caret_rect l={} t={} r={} b={}",
         rect.left, rect.top, rect.right, rect.bottom
     ));
+    // z-band 宿主 / 名单内程序：由本进程画候选窗，Server 那扇会被盖住（也可能压根不该出现）。
+    let host = super::edit::view_window(context).unwrap_or_default();
+    let frame = shared.with_ui_frame(Frame::clone);
+    let in_process = shared.sync_in_process_candidates(rect, host, &frame);
     if let Ok(mut guard) = engine.try_borrow_mut()
         && let Some(client) = guard.as_mut()
-        && let Err(error) = client.position_candidates(rect)
     {
-        super::log::log(&format!("上报候选窗口位置失败: {error}"));
+        if in_process {
+            // 已经自己画了：让 Server 收起它那扇，免得在别的层上再闪一扇。
+            let _ = client.hide_candidates();
+        } else if let Err(error) = client.position_candidates(rect) {
+            super::log::log(&format!("上报候选窗口位置失败: {error}"));
+        }
     }
 }
 

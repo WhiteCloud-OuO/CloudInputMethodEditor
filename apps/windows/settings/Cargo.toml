@@ -23,6 +23,7 @@ cloudime-dictionary.workspace = true
 cloudime-learning.workspace = true
 cloudime-script-store.workspace = true
 cloudime-translate.workspace = true
+cloudime-glossary-store.workspace = true
 
 # UI 本体只在 Windows 编
 [target."cfg(windows)".dependencies]
@@ -36,6 +37,7 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
 ] }
 
 [target."cfg(windows)".build-dependencies]

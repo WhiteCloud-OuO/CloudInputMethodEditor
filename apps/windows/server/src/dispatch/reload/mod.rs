@@ -53,6 +53,7 @@ impl Router {
         let last_mtime = mtime(&config_path);
         let dictionary_files = dirs.dict_snapshot();
         let phrase_files = dirs.phrase_snapshot();
+        let glossary_files = cloudime_platform::dirs::local_dictionary_snapshot();
         let updates = dirs.user_root.as_deref().map(|dir| {
             cloudime_update::Checker::new(dir.join(UPDATE_STATE_FILE), env!("CARGO_PKG_VERSION"))
         });
@@ -68,6 +69,7 @@ impl Router {
             last_mtime,
             dictionary_files,
             phrase_files,
+            glossary_files,
             smart_symbol_mtime,
             update: config.update.clone(),
             use_default_phrases: config.phrase.use_default_phrases,
@@ -101,6 +103,12 @@ impl Router {
         let phrases_changed = phrases != reload.phrase_files;
         if phrases_changed {
             reload.phrase_files = phrases;
+        }
+        // 设置页下载 / 替换 / 删除用户释义表：当前词典按新文件重开，配置不动
+        let glossaries = cloudime_platform::dirs::local_dictionary_snapshot();
+        if glossaries != reload.glossary_files {
+            reload.glossary_files = glossaries;
+            self.translate.reload();
         }
         // 智能符号的用户规则改了（设置页点「修改配置」编辑过）：重读一份。
         let smart_symbol_rules = {
@@ -182,6 +190,12 @@ impl Router {
         } else {
             self.engine.set_shape(None);
         }
+        // 形码用户词跟着方案走：切方案 / 切回拼音时读对应方案的那份文件
+        if config.input.input_schemes == cloudime_platform::InputScheme::ShapeCode
+            && let Some(path) = cloudime_platform::input_schemes::current_shape_user_words_path()
+        {
+            self.engine.learner_mut().set_shape_words_path(&path);
+        }
         // 形码的英文混输（方案目录 `.cfg` 的 `mixture_input`）
         self.engine.set_shape_mixture_input(
             config.input.input_schemes == cloudime_platform::InputScheme::ShapeCode
@@ -206,6 +220,8 @@ impl Router {
         self.engine.set_mixture_input(config.input.mixture_input);
         self.engine
             .set_special_input_word(config.input.special_input_word);
+        self.engine
+            .set_v_mode_name_word(config.input.v_mode_name_word);
         self.engine
             .set_punctuation_mapping(config.input.punctuation_mapping());
         self.engine
@@ -279,8 +295,8 @@ impl Router {
         self.reconcile_status();
         self.apply_model_config(
             config.candidate.resolved_local_model(),
+            config.candidate.zhiyi_tier.choice_tier(),
             config.candidate.zhiyi_threads(),
-            config.debugging.prefer_gpu_model,
         );
 
         let Some(reload) = &mut self.reload else {

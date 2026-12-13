@@ -448,6 +448,7 @@ fn committing_a_sentence_with_more_syllables_than_keys_eats_the_whole_scope() {
         reading: None,
         auxiliary: None,
         auxiliary_typed: None,
+        syllable_correction: None,
     };
     assert_eq!(app.commit(&sentence).as_deref(), Some("开开发发"));
     assert!(

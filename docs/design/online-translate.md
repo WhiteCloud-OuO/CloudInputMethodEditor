@@ -16,6 +16,10 @@
 事件里重写。顶部的 `notice` 是另一处，两条互不影响。**它支持多行**：脚本体里写了换行（`\n`）就按几行画，
 窗口高度跟着长（渲染器按 `\n` 分行；最高几行由脚本自己限）。
 
+**两种候选窗都要能看到它。** 常规候选窗口由 Server 在脚本回调落地时 `reconcile_candidates` 自己刷新；
+特殊候选窗口（TSF 进程内自绘）拿不到那次重画，DLL 在每 80ms 的 `Poll` 回包里取最新帧、
+`CandidateWindow::refresh` 按上次锚点补画一次（帧没变就跳过，不白重绘）。所以异步结果最多晚一拍出现。
+
 **脚本仓库**：小牛翻译的候选版和窗口版已迁到
 `https://github.com/WhiteCloud-OuO/CloudIME_ScriptWarehouse` 的 `src\小牛候选翻译` 与
 `src\小牛整句翻译（独立窗口）`。候选版 `example-niutrans.lua` 是小牛翻译「通用文本-Flash」的完整实现：

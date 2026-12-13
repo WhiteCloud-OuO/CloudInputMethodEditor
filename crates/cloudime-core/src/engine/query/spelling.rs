@@ -85,12 +85,13 @@ impl Engine {
             .into_iter()
             .find(|correction| {
                 correction.segmentation.syllables.len() >= syllables.len()
-                    && correction
-                        .segmentation
-                        .syllables
-                        .iter()
-                        .zip(syllables)
-                        .all(|(syllable, wanted)| &syllable.text == wanted)
+                    && correction.segmentation.syllables.iter().zip(syllables).all(
+                        |(syllable, wanted)| {
+                            // 切分里是键盘写法（`yun`），候选音节是词库规范写法（`yvn`）：归一后比。
+                            cloudime_dictionary::canonical_syllable(&syllable.text)
+                                == cloudime_dictionary::canonical_syllable(wanted)
+                        },
+                    )
             })
     }
 

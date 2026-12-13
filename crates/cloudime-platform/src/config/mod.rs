@@ -13,6 +13,7 @@ mod theme;
 mod translate;
 mod update;
 mod word_bank;
+mod zhiyi_tier;
 
 use std::path::Path;
 
@@ -23,10 +24,10 @@ use crate::error::ConfigError;
 
 pub use candidate::{
     CandidateConfig, DEFAULT_CANDIDATE_BOX_MINIMUM_WIDTH, DEFAULT_FAMILY,
-    DEFAULT_SENTENCE_DELAY_MS, DEFAULT_ZHIYI_THREADS, FontChoice, ItemNumberStyle, LocalModelMode,
-    MAX_ASSOCIATION_COUNTS, MAX_CANDIDATE_COUNT, MAX_ZHIYI_THREADS, MIN_ASSOCIATION_COUNTS,
-    MIN_CANDIDATE_COUNT, MIN_ZHIYI_THREADS, MouseWordSelection, SENTENCE_DELAY_STEP_MS,
-    SENTENCE_DELAY_STEPS,
+    DEFAULT_IN_PROCESS_PROGRAMS, DEFAULT_SENTENCE_DELAY_MS, DEFAULT_ZHIYI_THREADS, FontChoice,
+    ItemNumberStyle, LocalModelMode, MAX_ASSOCIATION_COUNTS, MAX_CANDIDATE_COUNT,
+    MAX_ZHIYI_THREADS, MIN_ASSOCIATION_COUNTS, MIN_CANDIDATE_COUNT, MIN_ZHIYI_THREADS,
+    MouseWordSelection, SENTENCE_DELAY_STEP_MS, SENTENCE_DELAY_STEPS,
 };
 pub use debugging::DebuggingConfig;
 pub use general::{GeneralConfig, MAX_PAGE_SIZE};
@@ -46,6 +47,7 @@ pub use theme::{DEFAULT_CURR_THEME, ThemeConfig};
 pub use translate::{MAX_NEED_TIMES, MIN_NEED_TIMES, TranslateConfig};
 pub use update::{UpdateChannel, UpdateConfig};
 pub use word_bank::{DEFAULT_USER_WORD_BANK_FILE, WordBankConfig};
+pub use zhiyi_tier::ZhiyiTier;
 
 /// 用户配置文件（TOML）。所有平台同一份格式，缺省值全部在各分节的 `Default` 里。
 ///
@@ -113,6 +115,8 @@ full_half_punctuation_marks_toggle = "follow"
 use_half_wide_punctuation_marks_after_digital = true
 # 特殊输入模式时造词：组句里只要有字是在特殊模式下选的，上屏前把整段收进用户词库
 special_input_word = false
+# V 模式 # 人名输入：完整人名上屏时收进用户自造词库（缺省开）
+v_mode_name_word = true
 # 状态切换提示：off 关闭（缺省）/ switched 只显示被切换的那一项 / all 四项全部显示。
 # 中 / 英（Caps Lock）、全 / 半角字符、中文 / 西文标点、简 / 繁变化时，在输入光标附近弹一个停留 1 秒的提示条
 show_status_change_tip = "off"
@@ -136,6 +140,9 @@ punctuation_marks_mapping = 0
 local_model = "basic"
 # 知意模型的 ONNX Runtime 线程数（1–32）：4 比 2 快约 20–25%，更多线程收益递减
 zhiyi_threads = 4
+# 知意档位：smooth 流畅（前 5 条 / 32 字）/ balanced 均衡（前 9 条 / 64 字，缺省）/ precise 精确（前 18 条 / 128 字）
+# 只影响知意，换档不重载模型；档位越低一次前向越短，延迟和耗电越低
+zhiyi_tier = "balanced"
 # 应用读不到光标前文时，这个应用里多少秒内上屏的字还给模型当前文；0 表示一直算
 context_memory_seconds = 60
 # 候选项排布方向：vertical 竖排 / horizontal 横排（横排只给高亮候选显示译文）
@@ -157,9 +164,20 @@ mouse_word_selection = "off"
 candidate_item_maximum_width = 420
 # 在下列程序中不显示候选框：这些程序里输入法完全不接管、按键原样交给应用（写 exe 文件名，不区分大小写）
 program_list_of_hiding_candidate = []
+# 名单里被设置页开关关掉的程序（还在名单里，但输入法照常接管）
+program_list_of_hiding_candidate_disabled = []
 # 在下列程序中让出候选绘制权：宿主读走候选串后不再弹我们自己的候选窗（写 exe 文件名，不区分大小写）。
 # 只给 UI-less / IMM32 桥接这类真的会自己画候选的宿主用；普通宿主不要加（读候选串是常态）
 host_drawn_candidates = []
+# 系统界面宿主（开始菜单 / 任务栏搜索 / 商店 / 输入浮层）里使用文本服务框架（TSF）绘制候选窗口：
+# 这些宿主的层级比普通窗口高，服务进程的候选窗会被盖住。关掉则在这些宿主里可能看不到候选
+in_process_candidates = true
+# 在下列程序中也使用文本服务框架（TSF）绘制候选窗口（写 exe 文件名，不区分大小写）：
+# 给无边框全屏游戏这类自己声明 UI-less、又画不出候选的程序用。
+# 新用户缺省带一份 Windows 10 / 11 系统界面宿主（搜索 / 开始菜单 / Shell 浮层 / 设置等）
+in_process_programs = ["ApplicationFrameHost.exe", "SearchApp.exe", "SearchExperienceHost.exe", "SearchHost.exe", "SearchUI.exe", "ShellExperienceHost.exe", "ShellHost.exe", "StartMenuExperienceHost.exe", "SystemSettings.exe", "TextInputHost.exe"]
+# 名单里被开关关掉的程序（还在名单里，但不再用 TSF 自绘候选窗；设置页每行一个开关）
+in_process_disabled = []
 # 组句中的拼音显示在哪：both 行内和候选窗口 / inline 只在行内 / window 只在候选窗口（应用里不放 marked text）
 preedit = "both"
 # u 模式符号窗口的补充字体：主字体缺字时用它显示符号（只写字体名）
@@ -224,8 +242,6 @@ show_status_bar = true
 # 自动隐藏悬浮工具栏（实验性功能）：开启后，前台是全屏应用（游戏 / 看视频）时收起；
 # 切到别的输入法、云朵输入法被禁用时始终收起，不受这一项影响。关掉后全屏时也不收起
 auto_hide_float_tool_bar = false
-# 模型优先使用图形处理器加载（实验性功能）：为之后的 GPU 推理保留；当前版本仍走 CPU
-prefer_gpu_model = false
 # 不处于输入状态时自动禁用输入法（实验性功能）：焦点不在可输入文本区域（只读视图、密码框、
 # 没有文本焦点）时自动禁用，回到文本区域再启用。用户手动按 Ctrl + Space 禁用的不受影响
 auto_disable_without_text_input = false
@@ -442,6 +458,22 @@ mod tests {
         assert_eq!(config.candidate.candidate_item_maximum_width, 420);
         assert_eq!(config.input.punctuation_marks_mapping, 0);
         assert!(config.input.punctuation_mapping().is_empty());
+        // 新用户缺省就在「使用文本服务框架绘制候选窗口」名单里的系统界面宿主：
+        // 模板与 `DEFAULT_IN_PROCESS_PROGRAMS` 必须一致（改一处忘了另一处，新装用户就会少几个宿主）。
+        for name in DEFAULT_IN_PROCESS_PROGRAMS {
+            assert!(
+                TEMPLATE.contains(name),
+                "配置模板的 in_process_programs 少了 {name}"
+            );
+            assert!(
+                config
+                    .candidate
+                    .in_process_programs
+                    .iter()
+                    .any(|program| program.eq_ignore_ascii_case(name)),
+                "缺省配置少了 {name}"
+            );
+        }
         // 输入方案缺省是全拼
         assert_eq!(config.input.input_schemes, InputScheme::FullPinyin);
         // 字体：候选 13pt、序号 11pt
@@ -449,7 +481,6 @@ mod tests {
         assert_eq!(config.candidate.item_number_font.size, 11.0);
         // 全屏时不自动收起悬浮工具栏；翻译 Tip 默认选英文词典，重置计数从 0 开始
         assert!(!config.debugging.auto_hide_float_tool_bar);
-        assert!(!config.debugging.prefer_gpu_model);
         assert_eq!(config.translate.dictionary, "glossary-en.db");
         assert_eq!(config.translate.reset_counter, 0);
     }
@@ -466,14 +497,6 @@ mod tests {
     }
 
     #[test]
-    fn prefer_gpu_model_defaults_off_and_reads_from_toml() {
-        let config: Config = toml::from_str("").unwrap();
-        assert!(!config.debugging.prefer_gpu_model);
-        let config: Config = toml::from_str("[debugging]\nprefer_gpu_model = true\n").unwrap();
-        assert!(config.debugging.prefer_gpu_model);
-    }
-
-    #[test]
     fn zhiyi_threads_defaults_and_reads_from_toml() {
         let config: Config = toml::from_str("").unwrap();
         assert_eq!(config.candidate.zhiyi_threads(), 4);
@@ -481,6 +504,16 @@ mod tests {
         assert_eq!(config.candidate.zhiyi_threads(), 6);
         let config: Config = toml::from_str("[candidate]\nzhiyi_threads = 0\n").unwrap();
         assert_eq!(config.candidate.zhiyi_threads(), 1);
+    }
+
+    #[test]
+    fn zhiyi_tier_defaults_and_reads_from_toml() {
+        let config: Config = toml::from_str("").unwrap();
+        assert_eq!(config.candidate.zhiyi_tier, ZhiyiTier::Balanced);
+        let config: Config = toml::from_str("[candidate]\nzhiyi_tier = \"smooth\"\n").unwrap();
+        assert_eq!(config.candidate.zhiyi_tier, ZhiyiTier::Smooth);
+        let config: Config = toml::from_str("[candidate]\nzhiyi_tier = \"precise\"\n").unwrap();
+        assert_eq!(config.candidate.zhiyi_tier, ZhiyiTier::Precise);
     }
 
     #[test]

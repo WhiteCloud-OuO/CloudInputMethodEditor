@@ -356,12 +356,11 @@ impl Renderer {
 
     fn candidate_columns(&self, rows: &[Row], m: &Metrics) -> Columns {
         let mut columns = Columns::default();
-        let text_style = m.text_style();
         let index_style = m.index_style(false);
         let annotation_style = m.annotation_style(m.theme.colors.gloss);
         for row in rows {
             let index = self.measure(&row.index, &index_style);
-            let text = self.measure(&row.text, &text_style);
+            let text = self.measure_word(row, m);
             let auxiliary = self.auxiliary_width(row.auxiliary.as_ref(), m);
             let annotation: f32 = row
                 .annotation
@@ -555,16 +554,8 @@ impl Renderer {
                 left + m.padding(),
                 top + m.index_offset(m.px(m.theme.text_font.line_height)),
             );
-            let color = if view.highlighted == Some(index) {
-                m.theme.colors.highlight_text
-            } else {
-                m.theme.colors.text
-            };
-            let style = m
-                .style(m.theme.text_font, color)
-                .with_family(m.theme.text_family.as_ref());
-            render.text(&row.text, &style, text_x, top);
-            let text_width = render.measure(&row.text, &m.text_style()).width;
+            self.draw_word(render, m, row, text_x, top, view.highlighted == Some(index));
+            let text_width = self.measure_word(row, m).width;
             self.draw_auxiliary(
                 render,
                 m,
@@ -851,16 +842,15 @@ impl Renderer {
                 x,
                 text_top + m.index_offset(m.px(m.theme.text_font.line_height)),
             );
-            let color = if view.highlighted == Some(index) {
-                theme.colors.highlight_text
-            } else {
-                theme.colors.text
-            };
-            let style = m
-                .style(m.theme.text_font, color)
-                .with_family(m.theme.text_family.as_ref());
             let text_x = x + item.index_width + m.px(super::INDEX_GAP);
-            recorder.text(&row.text, &style, text_x, text_top);
+            self.draw_word(
+                &mut recorder,
+                &m,
+                row,
+                text_x,
+                text_top,
+                view.highlighted == Some(index),
+            );
             self.draw_auxiliary(
                 &mut recorder,
                 &m,
@@ -1311,6 +1301,7 @@ mod tests {
                     annotation: Vec::new(),
                     badge: None,
                     auxiliary: None,
+                    inline: None,
                 })
                 .collect(),
             highlighted: Some(0),

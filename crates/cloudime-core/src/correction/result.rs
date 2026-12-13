@@ -44,8 +44,11 @@ impl Correction {
                 let typed_start = self.edit.to_original(start);
                 let typed_end = self.edit.to_original(end);
                 let typed = self.original.get(typed_start..typed_end)?;
-                return (!typed.is_empty() && typed != syllable.text)
-                    .then(|| (typed.to_owned(), syllable.text.clone()));
+                // 敲错对记的是词库规范写法（`yun` → `yvn`），与 `align` 记的那条一致。
+                let intended = cloudime_dictionary::canonical_syllable(&syllable.text);
+                return (!typed.is_empty()
+                    && cloudime_dictionary::canonical_syllable(typed) != intended)
+                    .then(|| (typed.to_owned(), intended.to_owned()));
             }
             start = end;
         }

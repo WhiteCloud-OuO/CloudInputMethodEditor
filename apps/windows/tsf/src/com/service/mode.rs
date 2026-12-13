@@ -146,13 +146,13 @@ impl TextService_Impl {
     /// 应用 Server 下发的按键行为设置：`OpenSession` 的回包给一次，之后每一拍 `SyncMode` 也都带着。
     /// 值没变就什么都不做，所以设置窗口改完在下一拍（约 320 ms）生效，不用切走再切回输入法。
     pub(super) fn apply_input_settings(&self, input: InputSettings) {
-        let changed = self.input_settings.get() != Some(input);
+        let changed = self.input_settings.borrow().as_ref() != Some(&input);
         // 设置没变、脚本热键也已经登记过才真正跳过。`sync_script_hotkeys` 可能在 `thread_mgr`
         // 还没就绪时被调过一次，那次什么都没登记；不能因为设置相同就把补登记也跳掉。
         if !changed && self.script_hotkeys_synced.get() {
             return;
         }
-        self.input_settings.set(Some(input));
+        *self.input_settings.borrow_mut() = Some(input.clone());
         if changed {
             log(&format!(
                 "按键行为设置：中英切换键 {}，内置英文模式 {}，Shift 字母进组句 {}",
@@ -161,6 +161,12 @@ impl TextService_Impl {
                 input.shift_letter_compose
             ));
             self.apply_mode_settings(input.english_mode, input.switch_mode);
+            self.shared.apply_candidate_settings(
+                input.in_process_candidates,
+                input.in_process_for_app,
+                input.in_process_excluded,
+                input.candidate_style.clone(),
+            );
         }
         self.sync_script_hotkeys(&input);
         if changed {
@@ -180,7 +186,8 @@ impl TextService_Impl {
     pub(crate) fn sync_auto_disable(&self) {
         let enabled = self
             .input_settings
-            .get()
+            .borrow()
+            .as_ref()
             .is_some_and(|input| input.auto_disable_without_text_input);
         let disabled = enabled
             && !self

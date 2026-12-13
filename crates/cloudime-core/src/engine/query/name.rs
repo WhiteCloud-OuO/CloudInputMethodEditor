@@ -129,6 +129,28 @@ impl Engine {
         self.name_part_after(text).is_some()
     }
 
+    /// 一个完整人名的逐字读音：姓氏在姓氏表里按最长匹配，其余每个字查名字表。
+    /// 有任何一段还原不出来（词库补的罕见字、表里没装）就返回 `None`——宁可不造词，也不写错读音。
+    pub fn name_pinyin(&self, text: &str) -> Option<Vec<String>> {
+        let tables = self.names.as_ref()?;
+        let surname = tables
+            .surnames()
+            .iter()
+            .filter(|entry| text.starts_with(entry.text.as_str()))
+            .max_by_key(|entry| entry.text.chars().count())?;
+        let given = &text[surname.text.len()..];
+        if given.is_empty() {
+            return None;
+        }
+        let mut syllables = split_name_pinyin(&surname.pinyin, self.use_jian_pin)?;
+        for character in given.chars() {
+            let symbol = character.to_string();
+            let entry = tables.names().iter().find(|entry| entry.text == symbol)?;
+            syllables.extend(split_name_pinyin(&entry.pinyin, self.use_jian_pin)?);
+        }
+        Some(syllables)
+    }
+
     /// 把选中的这一截落在组句里，继续取名。
     pub fn select_name_part(&mut self, text: &str) -> bool {
         match self.name_part_after(text) {
@@ -705,7 +727,32 @@ fn name_candidate(text: String) -> Candidate {
         reading: None,
         auxiliary: None,
         auxiliary_typed: None,
+        syllable_correction: None,
     }
+}
+
+/// 表里的拼音串（`ou yang` / `ouyang`）→ 音节；切不开（不在音节表里）时整串当一个音节。
+fn split_name_pinyin(pinyin: &str, use_jian_pin: bool) -> Option<Vec<String>> {
+    let compact: String = pinyin
+        .chars()
+        .filter(char::is_ascii_alphabetic)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if compact.is_empty() {
+        return None;
+    }
+    let syllables = super::super::segment_longest_prefix(&compact, use_jian_pin)
+        .ok()
+        .and_then(|(mut segmentations, _)| {
+            segmentations.drain(..).next().map(|segmentation| {
+                segmentation
+                    .syllables
+                    .into_iter()
+                    .map(|syllable| syllable.text)
+                    .collect::<Vec<_>>()
+            })
+        });
+    Some(syllables.unwrap_or_else(|| vec![compact]))
 }
 
 /// 去掉拼音分隔符，统一小写。

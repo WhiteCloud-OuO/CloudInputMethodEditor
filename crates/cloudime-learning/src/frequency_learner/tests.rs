@@ -9,6 +9,7 @@ fn candidate(text: &str) -> Candidate {
         reading: None,
         auxiliary: None,
         auxiliary_typed: None,
+        syllable_correction: None,
     }
 }
 
@@ -78,6 +79,7 @@ fn unrecord_reverses_each_kind_of_record() {
         reading: None,
         auxiliary: None,
         auxiliary_typed: None,
+        syllable_correction: None,
     };
     learner.record(&candidate);
     learner.record_choice("kaifa", "开放");
@@ -240,6 +242,47 @@ fn shape_user_words_round_trip_and_grow_with_each_selection() {
 
     reloaded.forget("边缘");
     assert!(reloaded.shape_words().is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn shape_user_words_can_live_in_a_scheme_directory() {
+    let dir = std::env::temp_dir().join(format!("cloudime-shape-bank-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let data = dir.join("data");
+    let wubi = dir
+        .join("WordBank")
+        .join("ShapeCode")
+        .join("wubi")
+        .join("user-words.tsv");
+    let shengbi = dir
+        .join("WordBank")
+        .join("ShapeCode")
+        .join("shengbi-feidan")
+        .join("user-words.tsv");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(wubi.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(shengbi.parent().unwrap()).unwrap();
+    let path = data.join("user.tsv");
+
+    let mut learner = FrequencyLearner::from_path_with_banks(&path, None, Some(&wubi)).unwrap();
+    learner.learn_shape_word("nq", "边缘", 1000.0);
+    learner.flush();
+    assert!(wubi.is_file(), "形码用户词写到方案目录");
+    assert!(
+        !data.join("user-shape-words.tsv").is_file(),
+        "分家后不再写旧的共享文件"
+    );
+
+    // 切方案：先把旧方案的写回去，再从新方案的文件读
+    learner.set_shape_words_path(&shengbi);
+    assert!(learner.shape_words().is_none(), "声笔那份还没有词");
+    learner.learn_shape_word("n", "你", 500.0);
+    learner.set_shape_words_path(&wubi);
+    let words = learner.shape_words().expect("切回五笔能看到自己的词");
+    assert_eq!(words.candidates("n")[0].1, "边缘");
+    assert!(shengbi.is_file(), "声笔的词写进了声笔那份");
+
     std::fs::remove_dir_all(dir).unwrap();
 }
 

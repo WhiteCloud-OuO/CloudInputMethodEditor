@@ -43,7 +43,7 @@ mod measure;
 pub(crate) use cloudime_ui::monitor::{dpi_near, work_area_near};
 mod status;
 mod status_tip;
-mod v_mode;
+pub(crate) mod v_mode;
 mod viewport;
 
 pub(crate) use measure::SharedMeasurer;
@@ -113,6 +113,9 @@ pub struct UiHandle {
 
     /// 候选窗当前是不是反向竖排（UI 线程每画一帧写，工人线程处理方向键时读）。
     reversed: Arc<AtomicBool>,
+
+    /// 上一次投给 UI 线程的「进程内自绘」状态：只在翻转时投命令，免得每帧都塞一条。
+    in_process: Arc<AtomicBool>,
 }
 
 impl UiHandle {
@@ -129,6 +132,7 @@ impl UiHandle {
         let window_viewport = viewport.clone();
         let reversed = Arc::new(AtomicBool::new(false));
         let window_reversed = reversed.clone();
+        let in_process = Arc::new(AtomicBool::new(false));
         thread::Builder::new()
             .name("cloudime-candidates".to_owned())
             .spawn(move || {
@@ -149,6 +153,7 @@ impl UiHandle {
                 thread_id,
                 viewport,
                 reversed,
+                in_process,
             }),
             _ => Err(Error::from(E_FAIL)),
         }
@@ -199,6 +204,14 @@ impl CandidateSink for UiHandle {
 
     fn set_calculator_help(&self, on: bool) {
         self.post(UiCommand::CalculatorHelp(on));
+    }
+
+    /// 焦点会话进了 / 出了特殊候选窗口（DLL 进程内自绘）：只在翻转时通知 UI 线程。
+    fn set_in_process(&self, on: bool) {
+        if self.in_process.swap(on, Ordering::Relaxed) == on {
+            return;
+        }
+        self.post(UiCommand::InProcess(on));
     }
 
     fn set_caps_lock_backspace(&self, on: bool) {
@@ -485,6 +498,7 @@ fn apply(
         }
         UiCommand::VModeHelp { on, scheme } => window.set_v_mode_help(on, scheme),
         UiCommand::CalculatorHelp(on) => window.set_calculator_help(on),
+        UiCommand::InProcess(on) => window.set_in_process(on),
         UiCommand::CapsLockBackspace(on) => caps_lock::set_enabled(on),
         UiCommand::AuxiliaryToggle => {
             // 名下的资产由宿主（候选窗口）自己管：这里只把开关递过去
@@ -582,6 +596,7 @@ mod tests {
             thread_id: 0,
             viewport: Arc::new(Viewport::default()),
             reversed: Arc::new(AtomicBool::new(false)),
+            in_process: Arc::new(AtomicBool::new(false)),
         });
         sink.auxiliary_toggle();
         assert!(

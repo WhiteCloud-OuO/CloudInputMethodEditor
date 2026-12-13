@@ -24,6 +24,70 @@
         ]
       },
       { "type": "spacer", "height": 6 },
+      { "type": "label", "text": "用户自造词（自造词库）", "weight": 600 },
+      {
+        "type": "text_block",
+        "text": "自动造词、整句收录与人名输入记下的词都在这里。可以改「当前权重」（写成新的 base，之后的选择从它继续增长；上限 10 亿），也可以删除；改完立即生效，不用重启输入法服务。",
+        "style": "muted",
+        "auto_wrap": true
+      },
+      {
+        "type": "label",
+        "text": "还没有用户自造词。",
+        "style": "muted",
+        "visible": "{{user_word_empty}}"
+      },
+      {
+        "type": "table",
+        "columns": ["1fr", "1fr", 70, 110, 210],
+        "cell_align": "center",
+        "header": ["词", "拼音", "语言", "权重", "操作"],
+        "row_template": [
+          { "type": "label", "text": "{{text}}" },
+          { "type": "label", "text": "{{pinyin}}" },
+          { "type": "label", "text": "{{language}}" },
+          {
+            "type": "text_edit",
+            "name": "user-weight",
+            "text": "{{weight}}",
+            "width": 100
+          },
+          {
+            "type": "stem",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
+              { "type": "text_button", "name": "user-weight-save", "text": "保存" },
+              { "type": "text_button", "name": "user-word-remove", "text": "删除" }
+            ]
+          }
+        ],
+        "rows": "{{user_word_rows}}",
+        "visible": "{{user_word_has_rows}}"
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "visible": "{{user_word_has_rows}}",
+        "children": [
+          { "type": "text_button", "name": "user-word-refresh", "text": "刷新列表" },
+          {
+            "type": "numeric_slide_rail",
+            "name": "user-word-page-rail",
+            "width": 220,
+            "minimum": 1,
+            "maximum": "{{user_word_pages}}",
+            "value": "{{user_word_page_value}}",
+            "enabled": "{{user_word_more_pages}}"
+          },
+          { "type": "custom", "name": "user-word-next-icon" },
+          { "type": "custom", "name": "user-word-prev-icon" },
+          { "type": "label", "text": "{{user_word_page}}" },
+          { "type": "flex_spacer" }
+        ]
+      },
+      { "type": "label", "text": "{{user_word_notice}}", "style": "muted" },
+      { "type": "spacer", "height": 6 },
       { "type": "label", "text": "导入的第三方词库", "weight": 600 },
       {
         "type": "label",
@@ -46,16 +110,15 @@
       {
         "type": "stem",
         "width": "100%",
-        "layout": { "direction": "row", "gap": 12, "align": "center" },
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
           { "type": "text_button", "name": "import-word-bank", "text": "导入词库…" },
           {
-            "type": "text_block",
-            "text": "只支持 .db 文件格式的词库文件。yaml 格式可通过输入法自带工具转换为 db 文件。",
-            "style": "muted",
-            "auto_wrap": true,
-            "grow": 1
-          }
+            "type": "hint_box",
+            "name": "hint-import-word-bank",
+            "hint_text": "支持 .db 词库存档，以及 .qj / .tsv / .txt / Rime .dict.yaml / 搜狗 .scel / 百度 .bcd；后几种会先用随包的 cloudime-dict-convert 转成 .db 再导入。文本要带拼音（每行「词 + 拼音 + 权重」，制表符分隔）；只有词、没有拼音的行会用内置词库补读音。"
+          },
+          { "type": "flex_spacer" }
         ]
       },
       { "type": "label", "text": "{{dictionary_status}}", "style": "muted" }

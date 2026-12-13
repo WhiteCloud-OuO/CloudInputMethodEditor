@@ -17,6 +17,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::POINT;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_SPACE;
 use windows::Win32::UI::TextServices::{
     ITfDisplayAttributeProvider, ITfKeyEventSink, ITfLangBarItemButton, ITfSource,
     ITfTextInputProcessor, ITfTextInputProcessorEx, ITfThreadMgr, ITfUIElementMgr,
@@ -36,6 +37,18 @@ use crate::client::pipe::PipeStream;
 
 /// 连 Server 的会话客户端，与编辑会话 / 轮询定时器共享（STA 单线程）。连不上时为 `None`，键照样放行。
 pub(crate) type SharedClient = Rc<RefCell<Option<EngineClient<PipeStream>>>>;
+
+/// 智能符号空格按住的阶段。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SpaceHold {
+    /// 还没到 1000ms，等松开或者定时器。
+    Pending(Instant),
+    /// 按住满 1000ms，定时器已经把普通空格补上了；等真正的 key up 收尾，不再重复上屏。
+    Fired,
+}
+
+/// 空格按住多久之后直接补一个普通空格（不等松开）。
+pub(crate) const SPACE_HOLD: Duration = Duration::from_millis(1000);
 
 /// 连不上 Server 后隔多久再试（每次尝试都在应用的 UI 线程上，不能每键都试）。
 const RECONNECT_INTERVAL: Duration = Duration::from_secs(2);
@@ -77,7 +90,8 @@ pub struct TextService {
     replaying: Cell<Option<u32>>,
 
     /// 上一次空格按下被输入法吃掉（智能符号等松开再决定）：只有这种空格才需要把 key up 转给 Server。
-    space_eaten: Cell<bool>,
+    /// `Pending` = 还没到 1000ms；`Fired` = 已经由轮询定时器补了普通空格，等真正的 key up 来收尾。
+    space_hold: Cell<Option<SpaceHold>>,
 
     /// 中 / 英模式（单击切换键翻转，见 `[shortcut] switch_mode`），与语言栏按钮共用。
     mode_state: Rc<ModeState>,
@@ -112,7 +126,7 @@ pub struct TextService {
 
     /// 上一次应用过的按键行为设置；与 Server 下发的一致时就不重复应用
     /// （每一拍 `SyncMode` 都带着它，见 [`TextService_Impl::apply_input_settings`]）。
-    pub(crate) input_settings: Cell<Option<InputSettings>>,
+    pub(crate) input_settings: RefCell<Option<InputSettings>>,
 
     /// 「不处于输入状态时自动禁用输入法」当前是不是我们关掉的：只放回自己关掉的，
     /// 用户手动 Ctrl + Space 禁用的不碰（见 [`TextService_Impl::sync_auto_disable`]）。
@@ -238,7 +252,7 @@ impl TextService {
             ui_element: RefCell::new(None),
             last_connect_failure: Cell::new(None),
             replaying: Cell::new(None),
-            space_eaten: Cell::new(false),
+            space_hold: Cell::new(None),
             mode_state: ModeState::new(),
             mode_button: RefCell::new(None),
             mode_sinks: RefCell::new(Vec::new()),
@@ -250,7 +264,7 @@ impl TextService {
             hotkeys_preserved: Cell::new(false),
             script_preserved: RefCell::new(Vec::new()),
             script_hotkeys_synced: Cell::new(false),
-            input_settings: Cell::new(None),
+            input_settings: RefCell::new(None),
             auto_disabled: Cell::new(false),
             conversion_guard_until: Cell::new(None),
         }
@@ -260,5 +274,44 @@ impl TextService {
 impl Drop for TextService {
     fn drop(&mut self) {
         crate::com::unlock_module();
+    }
+}
+
+impl TextService_Impl {
+    /// 空格按住满 1000ms：不再等松开，马上把普通空格补上（给 Server 发一次 `pressed=false`）。
+    /// 由轮询定时器每 80ms 看一眼；`Fired` 之后真正的 key up 只收尾、不会再上屏。
+    pub(crate) fn flush_held_space(&self) {
+        let Some(SpaceHold::Pending(at)) = self.space_hold.get() else {
+            return;
+        };
+        if at.elapsed() < SPACE_HOLD {
+            return;
+        }
+        let mut event = self.key_event(u32::from(VK_SPACE.0));
+        event.pressed = false;
+        let response = {
+            let Ok(mut guard) = self.engine.try_borrow_mut() else {
+                return;
+            };
+            let Some(client) = guard.as_mut() else {
+                return;
+            };
+            // 先记「已补」再发：同一线程不会插进 key up；发送失败也在下面断开，不会重复补。
+            self.space_hold.set(Some(SpaceHold::Fired));
+            client.key(event)
+        };
+        match response {
+            Ok(response) => self.apply_poll_commit(&response.frame, response.commit),
+            Err(error) => {
+                crate::com::log::log(&format!("长按空格补空格失败，断开，下一键重连: {error}"));
+                *self.engine.borrow_mut() = None;
+                self.shared.end_composing();
+            }
+        }
+    }
+
+    /// 进程内候选窗的高亮滑动动画走一拍。
+    pub(crate) fn animate_in_process_candidates(&self) {
+        self.shared.animate_in_process_candidates();
     }
 }

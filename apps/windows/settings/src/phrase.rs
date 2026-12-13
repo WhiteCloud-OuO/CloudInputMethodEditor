@@ -23,7 +23,7 @@ pub(crate) struct PhraseRow {
 }
 
 /// 表单里正在编辑的一条短语。
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct PhraseForm {
     pub(crate) text: String,
     pub(crate) title: String,
@@ -37,9 +37,6 @@ pub(crate) struct PhrasePage {
     /// 全部用户短语；表格只显示当前页。
     phrases: Vec<CustomPhrase>,
     pub(crate) page: usize,
-    pub(crate) form: PhraseForm,
-    /// 正在编辑第几条（`None` 是新增）。
-    pub(crate) editing: Option<usize>,
     pub(crate) status: String,
 }
 
@@ -59,14 +56,8 @@ impl PhrasePage {
             use_default_phrases,
             phrases,
             page: 0,
-            form: PhraseForm::default(),
-            editing: None,
             status,
         }
-    }
-
-    pub(crate) fn store_path(&self) -> PathBuf {
-        self.store.path.clone()
     }
 
     pub(crate) fn page_count(&self) -> usize {
@@ -74,7 +65,7 @@ impl PhrasePage {
     }
 
     pub(crate) fn page_label(&self) -> String {
-        let page = self.page.min(self.page_count() - 1);
+        let page = self.current_page();
         format!(
             "第 {} / {} 页 · 共 {} 条 · 每页最多 {PAGE_SIZE} 条",
             page + 1,
@@ -83,12 +74,14 @@ impl PhrasePage {
         )
     }
 
-    pub(crate) fn prev_enabled(&self) -> bool {
-        self.page > 0
+    /// 当前页（0 基），越界时夹到最后一页。
+    pub(crate) fn current_page(&self) -> usize {
+        self.page.min(self.page_count() - 1)
     }
 
-    pub(crate) fn next_enabled(&self) -> bool {
-        self.page + 1 < self.page_count()
+    /// 跳到第 `page` 页（0 基）；越界时夹到有效范围。
+    pub(crate) fn set_page(&mut self, page: usize) {
+        self.page = page.min(self.page_count() - 1);
     }
 
     /// 当前页的行。
@@ -125,35 +118,27 @@ impl PhrasePage {
         self.page = (self.page + 1).min(self.page_count() - 1);
     }
 
-    /// 点某一行的「编辑」：把内容填进表单。
-    pub(crate) fn edit(&mut self, index: usize) {
-        let Some(phrase) = self.phrases.get(index) else {
-            return;
+    /// 打开编辑窗口时用的初始内容：`None` 是新增（空表单），`Some(index)` 是编辑第几条。
+    pub(crate) fn draft_form(&self, index: Option<usize>) -> PhraseForm {
+        let Some(phrase) = index.and_then(|index| self.phrases.get(index)) else {
+            return PhraseForm::default();
         };
-        self.form = PhraseForm {
+        PhraseForm {
             text: phrase.text.clone(),
             title: phrase.title.clone().unwrap_or_default(),
             code: phrase.code.clone(),
             position: phrase.position.to_string(),
-        };
-        self.editing = Some(index);
-        self.status.clear();
+        }
     }
 
-    pub(crate) fn cancel(&mut self) {
-        self.editing = None;
-        self.form = PhraseForm::default();
-    }
-
-    /// 保存表单里这条：编辑中替换原来那条，否则追加。
-    pub(crate) fn save(&mut self) {
-        let title = self.form.title.trim();
+    /// 保存编辑窗口里填好的这条：`editing` 有值替换原来那条，否则追加。
+    pub(crate) fn save_form(&mut self, form: PhraseForm, editing: Option<usize>) {
+        let title = form.title.trim();
         let candidate = CustomPhrase {
-            code: self.form.code.trim().to_ascii_lowercase(),
-            text: self.form.text.clone(),
+            code: form.code.trim().to_ascii_lowercase(),
+            text: form.text.clone(),
             title: (!title.is_empty()).then(|| title.to_owned()),
-            position: self
-                .form
+            position: form
                 .position
                 .trim()
                 .parse::<u32>()
@@ -161,7 +146,7 @@ impl PhrasePage {
                 .clamp(MIN_POSITION, MAX_POSITION),
         };
         let mut phrases = self.phrases.clone();
-        let target = match self.editing {
+        let target = match editing {
             Some(index) if index < phrases.len() => {
                 phrases[index] = candidate;
                 index
@@ -174,8 +159,6 @@ impl PhrasePage {
         match self.store.save_user(&phrases) {
             Ok(()) => {
                 self.phrases = phrases;
-                self.form = PhraseForm::default();
-                self.editing = None;
                 self.page = target / PAGE_SIZE;
                 self.status = "已保存，输入法将自动更新。".to_owned();
             }
@@ -194,9 +177,6 @@ impl PhrasePage {
             Ok(()) => {
                 let preview = CustomPhrase::preview(&removed.text, 24);
                 self.phrases = phrases;
-                if self.editing == Some(index) {
-                    self.cancel();
-                }
                 self.page = self.page.min(self.page_count() - 1);
                 self.status = format!("已删除「{preview}」，输入法将自动更新。");
             }
@@ -232,22 +212,26 @@ mod tests {
 
     #[test]
     fn page_count_rounds_up_and_never_zero() {
-        let (root, page) = temp_page("empty");
+        let (root, mut page) = temp_page("empty");
         assert_eq!(page.page_count(), 1);
         assert_eq!(page.page_label(), "第 1 / 1 页 · 共 0 条 · 每页最多 50 条");
-        assert!(!page.prev_enabled());
-        assert!(!page.next_enabled());
+        assert_eq!(page.current_page(), 0);
+        // 越界也夹在唯一一页里
+        page.set_page(5);
+        assert_eq!(page.current_page(), 0);
         let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn save_and_remove_roundtrip_through_the_store() {
         let (root, mut page) = temp_page("roundtrip");
-        page.form.text = "hello".to_owned();
-        page.form.title = "问候".to_owned();
-        page.form.code = "AB".to_owned();
-        page.form.position = "3".to_owned();
-        page.save();
+        let form = PhraseForm {
+            text: "hello".to_owned(),
+            title: "问候".to_owned(),
+            code: "AB".to_owned(),
+            position: "3".to_owned(),
+        };
+        page.save_form(form, None);
         assert!(page.status.contains("已保存"), "{}", page.status);
         let rows = page.rows();
         assert_eq!(rows.len(), 1);
@@ -255,7 +239,7 @@ mod tests {
         assert_eq!(rows[0].title, "问候");
         assert_eq!(rows[0].code, "ab");
         assert_eq!(rows[0].position, 3);
-        assert!(page.form.text.is_empty(), "保存成功后应清空表单");
+        assert_eq!(page.draft_form(Some(0)).code, "ab", "编辑时能取回原文");
 
         page.remove(0);
         assert!(page.rows().is_empty(), "{}", page.status);
@@ -264,13 +248,15 @@ mod tests {
     }
 
     #[test]
-    fn invalid_code_is_rejected_and_form_is_kept() {
+    fn invalid_code_is_rejected_and_nothing_is_saved() {
         let (root, mut page) = temp_page("invalid");
-        page.form.text = "hello".to_owned();
-        page.form.code = "中文".to_owned();
-        page.save();
+        let form = PhraseForm {
+            text: "hello".to_owned(),
+            code: "中文".to_owned(),
+            ..PhraseForm::default()
+        };
+        page.save_form(form, None);
         assert!(page.status.contains("保存失败"), "{}", page.status);
-        assert_eq!(page.form.text, "hello", "失败时保留表单内容");
         assert!(page.rows().is_empty());
         let _ = std::fs::remove_dir_all(root);
     }

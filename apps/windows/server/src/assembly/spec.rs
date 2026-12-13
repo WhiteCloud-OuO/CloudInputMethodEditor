@@ -18,6 +18,9 @@ pub struct AssemblySpec {
     /// 英文误拼表 `data/generated/english-typos.tsv`；没有就只剩精确词与前缀补全。
     pub typos: Option<PathBuf>,
 
+    /// 中文音节纠错表 `data/proofreading/中文音节纠错.tsv`；没有就不做音节纠错。
+    pub proofreading: Option<PathBuf>,
+
     /// 取名用的姓氏 / 名字表（安装目录 `data\` 下两份 TSV）；缺一个就都不装。
     pub names: Option<NameFiles>,
 
@@ -29,6 +32,10 @@ pub struct AssemblySpec {
 
     /// 用户自造词库路径（`[word_bank] user_file` 解析结果）；没有时退回与词频文件同目录。
     pub user_word_bank: Option<PathBuf>,
+
+    /// 当前形码方案的学习用户词文件（`WordBank\ShapeCode\<方案>\user-words.tsv`）；
+    /// 不是形码模式时 `None`（退回旧布局：与词频文件同目录的 `user-shape-words.tsv`）。
+    pub shape_words: Option<PathBuf>,
 
     /// 是否写输入日志（`[general] input_log`）。
     pub input_log: bool,
@@ -45,10 +52,12 @@ impl AssemblySpec {
             language_model: None,
             plates: None,
             typos: None,
+            proofreading: None,
             names: None,
             word_bank: None,
             user_dir: None,
             user_word_bank: None,
+            shape_words: None,
             input_log: false,
             load_rare: true,
         }

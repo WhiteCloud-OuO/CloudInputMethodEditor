@@ -19,13 +19,125 @@ pub struct ScriptHotkey {
 /// 一次下发给 DLL 的脚本全局热键上限；超过的脚本键仍走普通按键 sink，不注册保留键。
 pub const MAX_SCRIPT_HOTKEYS: usize = 32;
 
+/// 进程内候选窗（TSF DLL 自己画）的紧凑样式。
+///
+/// 只在 z-band 宿主 / 配置为进程内自绘的程序里用；字体族固定用系统界面字体，
+/// 这里只带字号、字重与主题色，保证 `InputSettings` 仍是 `Copy`。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CandidateStyle {
+    /// 候选字体族（空 = 系统界面字体）。
+    pub candidate_family: String,
+    /// 拼音行字体族（空 = 系统界面字体）；键位映射面板的符号也优先用它。
+    pub pinyin_family: String,
+    /// 序号 / 页码字体族（空 = 系统界面字体）。
+    pub index_family: String,
+    /// 候选字号（点）。
+    pub candidate_size: f32,
+    /// 拼音行字号（点，`[candidate] pinyin_font`）。
+    pub pinyin_size: f32,
+    /// 序号 / 页码字号（点）。
+    pub index_size: f32,
+    /// 序号写法（`1.` / `①` / `Ⅰ` / `❶` / `⑴`）。
+    pub item_number_style: crate::ItemNumberStyle,
+    /// 字重（100–900）。
+    pub weight: u16,
+    /// 窗口底色（ARGB）。
+    pub background: u32,
+    /// 普通候选文字颜色。
+    pub text: u32,
+    /// 高亮候选底色。
+    pub highlight: u32,
+    /// 高亮候选文字颜色。
+    pub highlight_text: u32,
+    /// 普通序号颜色。
+    pub index: u32,
+    /// 高亮序号颜色。
+    pub highlight_index: u32,
+    /// 来源角标颜色（短 / 句 / 造）。
+    pub badge: u32,
+    /// 页码颜色。
+    pub page_number: u32,
+    /// 翻译 Tip 的字体族 / 字号（点）。
+    pub tip_family: String,
+    /// 见 [`Self::tip_family`]。
+    pub tip_size: f32,
+    /// 翻译 Tip 已学会的颜色。
+    pub tip_learned: u32,
+    /// 翻译 Tip 还没学会的颜色。
+    pub tip_fresh: u32,
+    /// 翻译 Tip 里词性 / 分隔符的颜色。
+    pub tip_meta: u32,
+    /// 拼音串颜色。
+    pub pinyin: u32,
+    /// 拼音行里的光标颜色。
+    pub pinyin_caret: u32,
+    /// 额外内容（在线翻译 / 按键提示）的颜色。
+    pub extra: u32,
+    /// 描边颜色。
+    pub border: u32,
+    /// 圆角（点）；`0` = 直角。
+    pub radius: f32,
+    /// 窗口内边距（点）。
+    pub padding: f32,
+    /// 行内上下留白（点）。
+    pub row_gap: f32,
+    /// 窗口最小宽度（物理像素，`candidate_box_minimum_width`）。
+    pub min_width: f32,
+    /// 横排时使用更紧凑的两行布局（`compact_candidate_window`）。
+    pub compact: bool,
+    /// 竖排摆到光标上方时反向排列（`auto_reverse_candidate_order`）。
+    pub reverse_above: bool,
+    /// 展开成网格时每格的最大宽度（逻辑像素，`0` = 不限，`candidate_item_maximum_width`）。
+    pub max_cell_width: f32,
+}
+
+impl Default for CandidateStyle {
+    fn default() -> Self {
+        Self {
+            candidate_family: "Microsoft YaHei UI".to_owned(),
+            pinyin_family: "Microsoft YaHei UI".to_owned(),
+            index_family: "Microsoft YaHei UI".to_owned(),
+            candidate_size: 13.0,
+            pinyin_size: 11.0,
+            index_size: 11.0,
+            item_number_style: crate::ItemNumberStyle::default(),
+            weight: 400,
+            background: 0xFFFF_FFFF,
+            text: 0xD800_0000,
+            highlight: 0xF0C8_F1FF,
+            highlight_text: 0xD800_0000,
+            index: 0xFF00_0000,
+            highlight_index: 0xFF00_0000,
+            badge: 0xFF88_8888,
+            page_number: 0xFF88_8888,
+            tip_family: "Microsoft YaHei UI".to_owned(),
+            tip_size: 11.0,
+            tip_learned: 0xFF33_3333,
+            tip_fresh: 0xFFFF_7F27,
+            tip_meta: 0xFF33_3333,
+            pinyin: 0xFF00_0000,
+            pinyin_caret: 0xD800_0000,
+            extra: 0xFF0F_6CBD,
+            border: 0xFFD8_D8DD,
+            radius: 0.0,
+            padding: 8.0,
+            row_gap: 4.0,
+            min_width: 180.0,
+            compact: false,
+            reverse_above: false,
+            max_cell_width: 0.0,
+        }
+    }
+}
+
 /// Server 下发给 DLL 的「按键行为」设置。
 ///
 /// DLL 跑在每个应用的进程里，拿不到 Server 那份 [`Config`](crate::Config)，但有几项在**按键到达之前**
 /// 就得知道：单击切换键的判定在 `OnTestKeyUp` 里做，英文模式的登记决定要不要建语言栏按钮。
 /// 所以由 Server 经协议下发，DLL 不读文件、不查 mtime——
 /// `%APPDATA%\CloudIME` 对 AppContainer 里的商店应用本来也读不到。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InputSettings {
     /// 中英切换键：固定单击 Shift（设置里已不再提供选择，Server 恒发这个缺省值）。
     pub switch_mode: SwitchKeys,
@@ -101,6 +213,26 @@ pub struct InputSettings {
     /// 见 [`Self::key_map_modifiers`]。
     #[serde(default)]
     pub key_map_key: u32,
+
+    /// 「系统界面宿主里由 DLL 自己画候选窗」（`[candidate] in_process_candidates`）：开始菜单 / 搜索 /
+    /// 商店这类高 z-band 宿主里 Server 的 uiAccess 分层窗会被盖住，DLL 据此项在进程内画一扇候选窗。
+    /// `false` = 一律由 Server 画。
+    #[serde(default)]
+    pub in_process_candidates: bool,
+
+    /// 这个程序在 `[candidate] in_process_programs` 名单里：即使不是系统界面宿主（例如无边框全屏游戏），
+    /// 也让 DLL 自己画候选窗。`false` = 不按名单处理。
+    #[serde(default)]
+    pub in_process_for_app: bool,
+
+    /// 这个程序在名单里被用户关掉了（`[candidate] in_process_disabled`）：DLL 连系统界面宿主的自动判断
+    /// 也不要走，交回 Server 画。
+    #[serde(default)]
+    pub in_process_excluded: bool,
+
+    /// 进程内候选窗的紧凑样式；只有上面两项任一为真时才用。
+    #[serde(default)]
+    pub candidate_style: CandidateStyle,
 }
 
 impl Default for InputSettings {
@@ -121,12 +253,16 @@ impl Default for InputSettings {
             script_wants_text: false,
             key_map_modifiers: 0,
             key_map_key: 0,
+            in_process_candidates: false,
+            in_process_for_app: false,
+            in_process_excluded: false,
+            candidate_style: CandidateStyle::default(),
         }
     }
 }
 
 /// Server 发给 DLL 的消息。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ServerMessage {
     /// 对一次 [`super::ClientMessage::OpenSession`] 的答复：把 DLL 在按键到达之前就要知道的
     /// 设置带过去一次（之后 [`Self::ModeSync`] 的每一拍也带着，改了配置不用重开会话）。
@@ -220,5 +356,15 @@ pub enum ServerMessage {
         /// 读到就忽略（serde 默认忽略多余字段），所以不用升协议版本。
         #[serde(default)]
         want_document: bool,
+    },
+
+    /// 对 [`super::ClientMessage::UserWord`] 的答复：设置页改完用户自造词（改权重 / 删除）后确认结果。
+    UserWord {
+        /// 操作成功。
+        ok: bool,
+
+        /// 失败原因（`ok == false` 时给设置页显示）。
+        #[serde(default)]
+        error: Option<String>,
     },
 }

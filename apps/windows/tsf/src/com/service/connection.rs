@@ -10,9 +10,17 @@ use crate::com::log::log;
 
 impl TextService_Impl {
     /// 连 Server 并开会话（会话号见 [`crate::com::session_id`]，带上宿主 exe 名）。
+    ///
+    /// 已经连着就直接返回：激活时焦点回调可能先连上（`OnSetFocus` → `ensure_connected`），
+    /// 再连一次会把栈上的旧连接丢掉——旧管道断开被 Server 当成 `CloseSession`，反而把新连接刚
+    /// 注册的会话删掉，`InputSettings` 里按会话算的那几项（`in_process_for_app` 等）随即变成 `None`。
     pub(super) fn connect(&self) {
+        if self.engine.borrow().is_some() {
+            return;
+        }
         let session = crate::com::session_id();
         let app = crate::com::host_app_name();
+        log(&format!("连接 Server：session={session:?} app={app:?}"));
         let connected = connect_default()
             .map_err(|e| e.to_string())
             .and_then(|stream| EngineClient::open(stream, session, app).map_err(|e| e.to_string()));

@@ -28,6 +28,7 @@ pub use custom_phrase::CustomPhrase;
 
 pub use candidate::{
     Candidate, CandidateKind, CandidateLayout, CandidateList, GRID_ROWS, Grid, MAX_CELL_EMS,
+    SyllableCorrectionMark,
 };
 pub use cloudime_dictionary as dictionary;
 pub use composition::Composition;

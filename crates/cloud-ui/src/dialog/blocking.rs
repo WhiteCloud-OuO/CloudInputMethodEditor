@@ -260,6 +260,8 @@ impl BlockingPanel {
         let height_margin = template.shadow_margin();
         let height_animation = if height_duration.is_some() {
             // 先排版 / 贴好整帧但不显示，压到 1 点客户区再显示，然后由定时器展开。
+            // 动画期间不画阴影（留白照旧），展开结束再补画。
+            template.set_shadow_hidden(true);
             template.prepare_centered(owner, cloud_ui_types::LayoutMode::Vertical);
             let hwnd = template.hwnd();
             let mut rect = RECT::default();
@@ -461,6 +463,16 @@ impl BlockingPanel {
             return true;
         }
         let hwnd = self.template.hwnd();
+        // 收起动画也先去掉阴影；正在展开时阴影已经是透明的，不用再重画。
+        if self.height_animation.borrow().is_none() {
+            self.template.set_shadow_hidden(true);
+            let mut owner = RECT::default();
+            unsafe {
+                let _ = GetWindowRect(self.owner, &mut owner);
+            }
+            self.template
+                .show_centered(owner, cloud_ui_types::LayoutMode::Vertical);
+        }
         let mut rect = RECT::default();
         unsafe {
             let _ = GetWindowRect(hwnd, &mut rect);
@@ -506,9 +518,20 @@ impl BlockingPanel {
         let height = animation.from + (animation.to - animation.from) * eased;
         set_window_height(hwnd, animation.width, height.round() as i32);
         if t >= 1.0 {
+            let closing = animation.closing;
             *slot = None;
             unsafe {
                 let _ = KillTimer(Some(hwnd), HEIGHT_TIMER);
+            }
+            if !closing {
+                // 展开结束：恢复阴影并重画这一帧（留白没变，窗口几何不跳）。
+                self.template.set_shadow_hidden(false);
+                let mut owner = RECT::default();
+                unsafe {
+                    let _ = GetWindowRect(self.owner, &mut owner);
+                }
+                self.template
+                    .show_centered(owner, cloud_ui_types::LayoutMode::Vertical);
             }
         }
     }

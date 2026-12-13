@@ -203,6 +203,8 @@ TSV 解析路径也改成产出同样的结构，查询代码只有一份。
 
 ## GPU 可行性（2026-11-08，RTX 3060 8 GB / i5-12600KF）
 
+> 2026-12-13 起模型只走 CPU：DirectML 路径、`prefer_gpu_model` 开关与相关探测已移除，取运行库改用 CPU 包（约 14.2 MB）；本节保留当时的可行性记录。
+
 **知意（int8 ONNX）——DirectML 能跑，而且整图都在 GPU 上**：用 `onnxruntime-directml` 1.24.4 加载同一个
 `laya.int8g.onnx`，profiling 里整图融成一个 `DmlFusedNode`（`DmlExecutionProvider`，seq=64 时 kernel 2.2 ms）；
 会话存活期间显存约 +170 MB（系统总占用 444 → 613 MiB）。不固定维度的 DML 比 CPU 慢；固定 `seq_len` /
@@ -271,9 +273,8 @@ f32 模型显存约 +230 MB。fp16 更快更省，但 `score` 差会到 2.6e-2�
 序列更省。DirectML 上缓存模型的 step 因为 `past` 还是动态维度，反而要 26–33 ms，目前不如 DirectML 完整
 序列（8 候选 13.2 ms / 长前文 27.8 ms）；要把 DML 缓存也压下来，下一步得把 `past` 也做固定桶。
 
-**当前状态（2026-11-08）：GPU 接入先到这里，后续再优化。** 设置 → 调试的两个开关保留：
-`prefer_gpu_model` 默认关，打开后先做启动探测，数值 / 速度不达标自动回退 CPU；`zhiyi_threads` 默认 4（1–32）。
-DirectML 路径与 DML 版运行库已接入，但当前知意 int8 模型会被探测拒绝，实际仍走 CPU。后续可选方向：
+**当前状态（2026-12-13）：模型只走 CPU。** DirectML 路径、`prefer_gpu_model` 开关与启动探测已移除；
+`zhiyi_threads` 默认 4（设置页 2 / 4 / 8 / 16，配置仍按 1–32 夹取）。以下为 2026-11-08 的可选方向，留作记录：
 
 1. **含章 float ONNX + DirectML**：实测准确、8 候选 12.9 ms（candle CPU 77 ms），下一步要接 Server 并解决
    模型体积 / 安装包（f32 139 MB，fp16 70 MB）。

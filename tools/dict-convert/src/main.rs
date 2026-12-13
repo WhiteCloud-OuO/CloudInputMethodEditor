@@ -14,6 +14,8 @@
 //! - `phrase-db`：写出空的自定义短语库 `Phrases\Phrase.db`（`user` / `cloudime_default` 两张空表）
 //! - `glossary-db`：青简那套释义表 `.qj` → 翻译 Tip 用的 `.db`（总表 `words` + 副表 `contents`，拼音从词库填）
 //! - `rehead`：把改名前的 `.qj`（魔数 `QINGJIAN`）就地改成当前魔数 `CLOUDIME`，只改头 8 字节，见 `rehead.rs`
+//! - `import`：第三方词库（`.qj` / `.tsv` / `.txt` / Rime `.dict.yaml` / 搜狗 `.scel` / 百度 `.bcd`）→ 云朵 `.db`，
+//!   设置页导入时自动调它
 //!
 //! 输出默认写到仓库根目录 `data/generated/`（gitignore）。
 
@@ -23,6 +25,7 @@ mod english;
 mod english_typos;
 mod error;
 mod glossary_db;
+mod import;
 mod lexicon;
 mod oov_filter;
 mod pack;
@@ -251,5 +254,11 @@ fn run() -> Result<(), ConvertError> {
             weight_min,
             per_code,
         ),
+        Command::Import {
+            input,
+            out,
+            weight,
+            lookup,
+        } => import::convert(&input, out.as_deref(), weight, lookup.as_deref()),
     }
 }

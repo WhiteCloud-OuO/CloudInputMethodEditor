@@ -259,7 +259,7 @@ P0：
 
 1. **`View` 尺寸 / 伸缩 API**：`set_width` / `set_width_percent` / `set_width_auto` / `set_height` / `set_height_percent` / `set_height_auto` / `set_min_width` / `set_max_width` / `set_min_height` / `set_max_height` / `set_grow` / `set_shrink` / `set_align_self` / `set_grid_column` / `set_grid_row` / `set_column_span` / `set_row_span` / `set_position_absolute`，全部返回 `&mut View`。
 2. **`View::text_block` 与自动换行**：`TextBlockStyle { size, slot, family, weight, italic, color, line_spacing, auto_text_wrapping, max_lines, ellipsis }`；测量与绘制共用 `wrap_text_limited`。
-3. **表格**：`View::table` + `TableStyle` + `TableRow::cell` / `label` / `text_block` / `blank` / `cell_span`；JSON `table` 节点，单元格支持文字与嵌套节点。
+3. **表格**：`View::table` + `TableStyle` + `TableRow::cell` / `label` / `text_block` / `blank` / `cell_span`；JSON `table` 节点，单元格支持文字与嵌套节点；`TableStyle.cell_justify` / JSON `table.cell_align`（`start` / `center` / `end`）让单元格撑满整行高度、内容纵向居中（设置页程序名单的标签与右侧开关/按钮对齐）。
 4. **下拉选择（combo）**：`ComboBox` + 辅助列表窗口；`sync` / `handle` / `take_changed` / `take_text_changed` / `close` / `set_enabled` / `lock_items`；JSON `combo_box` 节点。
 5. **数字输入**：`TextEditStyle.numeric_mode` + JSON `text_edit.integer_range`；不单独做 `View::number_box`，min / max / step 与提交 clamp 由页面封装。
 

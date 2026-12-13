@@ -43,3 +43,38 @@ pub fn settings_window_path() -> Option<PathBuf> {
 pub fn cache_dir() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("CloudIME").join("cache"))
 }
+
+/// 用户下载的释义表目录 `%LOCALAPPDATA%\CloudIME\LocalDictionary`，不负责创建。
+/// 放本机目录：释义表可以重新下载，不必跟着漫游配置走，也避免几门语言把漫游目录撑大。
+pub fn local_dictionary_dir() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(|base| PathBuf::from(base).join("CloudIME").join("LocalDictionary"))
+}
+
+/// 释义表索引缓存 `%LOCALAPPDATA%\CloudIME\cache\glossary-index.json`。
+pub fn glossary_index_cache_path() -> Option<PathBuf> {
+    cache_dir().map(|dir| dir.join("glossary-index.json"))
+}
+
+/// 用户释义表目录的快照（路径、修改时间、长度）：设置页下载 / 替换文件后，
+/// Server 靠它发现并重装当前词典。目录不在就是空。
+pub fn local_dictionary_snapshot() -> Vec<(PathBuf, Option<std::time::SystemTime>, u64)> {
+    let Some(dir) = local_dictionary_dir() else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(PathBuf, Option<std::time::SystemTime>, u64)> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let metadata = entry.metadata().ok()?;
+            if !metadata.is_file() {
+                return None;
+            }
+            Some((entry.path(), metadata.modified().ok(), metadata.len()))
+        })
+        .collect();
+    files.sort();
+    files
+}

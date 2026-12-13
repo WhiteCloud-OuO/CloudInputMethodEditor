@@ -58,6 +58,14 @@ impl Router {
         suppresses_host_ui(info.ui_element, opt_in)
     }
 
+    /// 当前是否竖排反向排列：Server 自绘窗看自己摆的位置，特殊候选窗口由 DLL 报 `reversed`。
+    pub(super) fn reversed_vertical(&self) -> bool {
+        self.focused
+            .and_then(|session| self.sessions.get(&session))
+            .is_some_and(|info| info.ui_element.reversed)
+            || self.candidates.reversed_vertical()
+    }
+
     pub(super) fn ensure_focus(&mut self, session: SessionId) {
         if self.focused != Some(session) {
             self.reset_composition();
@@ -150,6 +158,15 @@ fn suppresses_host_ui(flags: UiElementFlags, host_reads_opt_in: bool) -> bool {
     flags.ui_less || flags.host_draws || (flags.host_reads && host_reads_opt_in)
 }
 
+impl super::Router {
+    /// 焦点会话是否正由 DLL 在宿主进程内画候选窗（特殊候选窗口）。
+    pub(super) fn focused_in_process(&self) -> bool {
+        self.focused
+            .and_then(|session| self.sessions.get(&session))
+            .is_some_and(|info| info.ui_element.in_process)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{UiElementFlags, suppresses_host_ui};
@@ -159,6 +176,8 @@ mod tests {
             ui_less,
             host_draws,
             host_reads,
+            reversed: false,
+            in_process: false,
         }
     }
 

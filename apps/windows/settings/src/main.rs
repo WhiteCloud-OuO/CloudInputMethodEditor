@@ -25,6 +25,12 @@ mod debug;
 mod file_dialog;
 #[cfg(windows)]
 mod geometry;
+/// 「下载其他词典」辅助窗口。
+#[cfg(windows)]
+mod glossary_download;
+/// 设置页的 SVG 图标按钮（翻页、短语编辑的取消 / 确定）。
+#[cfg(windows)]
+mod icons;
 /// 输入页：输入方案、模糊音 / 符号映射与双键 / 形码方案。
 #[cfg(windows)]
 mod input;
@@ -33,6 +39,9 @@ mod log;
 /// 短语页：短语库 CRUD 与分页。
 #[cfg(windows)]
 mod phrase;
+/// 短语编辑辅助窗口（新增 / 编辑一条短语）。
+#[cfg(windows)]
+mod phrase_editor;
 /// 打开目录 / 文档的小工具。
 #[cfg(windows)]
 mod scripts;

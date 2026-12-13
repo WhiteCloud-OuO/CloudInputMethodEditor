@@ -245,6 +245,7 @@ fn shape_prompt_candidate(text: String, key: char, keys: &str) -> Candidate {
         reading: Some(key.to_string()),
         auxiliary: None,
         auxiliary_typed: None,
+        syllable_correction: None,
     }
 }
 
@@ -323,6 +324,7 @@ impl Engine {
                         reading: None,
                         auxiliary: None,
                         auxiliary_typed: None,
+                        syllable_correction: None,
                     });
                 }
             }
@@ -387,6 +389,7 @@ impl Engine {
                     reading: None,
                     auxiliary: None,
                     auxiliary_typed: None,
+                    syllable_correction: None,
                 });
             }
             if matched >= 12 {
@@ -438,6 +441,7 @@ impl Engine {
                         reading: None,
                         auxiliary: None,
                         auxiliary_typed: None,
+                        syllable_correction: None,
                     });
                 }
                 if matched >= 12 {
@@ -653,6 +657,7 @@ impl Engine {
                 reading,
                 auxiliary: None,
                 auxiliary_typed: None,
+                syllable_correction: None,
             });
         }
         Ok(Query {
@@ -799,6 +804,7 @@ impl Engine {
                 reading: None,
                 auxiliary,
                 auxiliary_typed: None,
+                syllable_correction: None,
             });
         }
         for (text, weight) in extended_hits {
@@ -812,6 +818,7 @@ impl Engine {
                 reading: None,
                 auxiliary: None,
                 auxiliary_typed: None,
+                syllable_correction: None,
             });
         }
         // 一级简码：单键（不是通配）一定排第一，右侧画 `[①]`
@@ -828,6 +835,7 @@ impl Engine {
                 reading: None,
                 auxiliary: Some("①".to_owned()),
                 auxiliary_typed: None,
+                syllable_correction: None,
             });
         }
         for entry in &entries {
@@ -851,6 +859,7 @@ impl Engine {
                 reading: None,
                 auxiliary,
                 auxiliary_typed: None,
+                syllable_correction: None,
             });
         }
         // 英文混输：按敲的键给英文词，追加在五笔候选后面（不参与五笔的排序）。通配码不掺英文。
@@ -871,6 +880,7 @@ impl Engine {
                     reading: None,
                     auxiliary: None,
                     auxiliary_typed: None,
+                    syllable_correction: None,
                 });
             }
         }
@@ -1426,6 +1436,7 @@ impl Engine {
                     tier: u8::from(penalty > 0.0),
                     correction: (-penalty).exp(),
                     weight: self.learned_weight(hit.text),
+                    proofreading: None,
                     hit,
                 });
             }
@@ -1463,6 +1474,7 @@ impl Engine {
                         tier: u8::from(penalty > 0.0),
                         correction: (-penalty).exp(),
                         weight: self.learned_weight(hit.text),
+                        proofreading: None,
                     });
                 }
             }
@@ -1523,6 +1535,36 @@ impl Engine {
                         tier: 2,
                         correction: factor,
                         weight: self.learned_weight(hit.text),
+                        proofreading: None,
+                        hit,
+                    });
+                }
+            }
+        }
+        // 中文音节纠错表：整段输入正好是某条规则的错误读音时，把正确词按 90% 权重放进池子。
+        // 候选的 syllables 仍用错误读音，上屏按用户实际敲的音节消耗；标注另存。
+        if !self.syllable_corrections.is_empty() {
+            let letters = scope.chars().filter(|c| *c != '\'').count();
+            for (index, rule) in self.syllable_corrections.matches(scope) {
+                let positions: Vec<Vec<cloudime_dictionary::SyllablePattern<'_>>> = rule
+                    .correct
+                    .iter()
+                    .map(|syllable| vec![cloudime_dictionary::SyllablePattern::complete(syllable)])
+                    .collect();
+                let hits = self.lookup_exact_all_limited(&positions, per_key);
+                for hit in hits {
+                    if hit.text != rule.word {
+                        continue;
+                    }
+                    scored.push(Scored {
+                        coverage: letters,
+                        full_last: true,
+                        abbreviated: 0,
+                        reading_syllables: rule.correct.len(),
+                        tier: 0,
+                        correction: 0.9,
+                        weight: self.learned_weight(&rule.word),
+                        proofreading: Some(index),
                         hit,
                     });
                 }
@@ -1568,8 +1610,27 @@ impl Engine {
         let mut pool: Vec<(Candidate, PoolRank)> = ranked
             .iter()
             .map(|(item, weight)| {
+                let mut candidate = chinese_candidate(item);
+                if let Some(rule) = item
+                    .proofreading
+                    .and_then(|index| self.syllable_corrections.get(index))
+                {
+                    candidate.syllables = rule.wrong.clone();
+                    let marks: Vec<crate::candidate::SyllableCorrectionMark> = rule
+                        .differences()
+                        .map(
+                            |(char_index, pinyin)| crate::candidate::SyllableCorrectionMark {
+                                char_index,
+                                pinyin: pinyin.to_owned(),
+                            },
+                        )
+                        .collect();
+                    if !marks.is_empty() {
+                        candidate.syllable_correction = Some(marks);
+                    }
+                }
                 (
-                    chinese_candidate(item),
+                    candidate,
                     (
                         item.coverage,
                         item.abbreviated,
@@ -1742,6 +1803,7 @@ impl Engine {
                 reading: None,
                 auxiliary: None,
                 auxiliary_typed: None,
+                syllable_correction: None,
             });
         }
         // 脚本注册的 V 模式候选：前缀完全相等才出，排在内置候选之后。
@@ -1758,6 +1820,7 @@ impl Engine {
                     reading: None,
                     auxiliary: None,
                     auxiliary_typed: None,
+                    syllable_correction: None,
                 });
             }
         }
@@ -1791,6 +1854,7 @@ impl Engine {
             reading: None,
             auxiliary: None,
             auxiliary_typed: None,
+            syllable_correction: None,
         }];
         Query {
             segmentations: Vec::new(),
@@ -1830,6 +1894,7 @@ impl Engine {
             reading: None,
             auxiliary: None,
             auxiliary_typed: None,
+            syllable_correction: None,
         })
         .collect();
         self.rerank_choices(&mut items);
@@ -2005,6 +2070,7 @@ impl Engine {
                     reading: None,
                     auxiliary: None,
                     auxiliary_typed: None,
+                    syllable_correction: None,
                 },
                 weight,
             ));
@@ -2258,6 +2324,7 @@ impl Engine {
                         reading: None,
                         auxiliary: None,
                         auxiliary_typed: None,
+                        syllable_correction: None,
                     },
                     // 结构键借用整段读法；`exact` 为真时整段就是这个词，补全比输入长视作不精确
                     (full, abbreviated, full_last, exact, 0, weight, 0),
@@ -2284,6 +2351,7 @@ impl Engine {
                         reading: None,
                         auxiliary: None,
                         auxiliary_typed: None,
+                        syllable_correction: None,
                     },
                     // 纠错排在精确词与补全之后，与拼音的一处编辑纠错同层
                     (full, abbreviated, full_last, false, 2, weight, 0),
@@ -2595,6 +2663,7 @@ fn chinese_candidate(item: &Scored<'_>) -> Candidate {
         reading: None,
         auxiliary: None,
         auxiliary_typed: None,
+        syllable_correction: None,
     }
 }
 
@@ -2611,6 +2680,7 @@ mod tests {
             reading: None,
             auxiliary: None,
             auxiliary_typed: None,
+            syllable_correction: None,
         }
     }
 

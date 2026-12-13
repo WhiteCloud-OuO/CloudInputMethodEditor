@@ -31,12 +31,11 @@ impl Renderer {
             badge_width: 0.0,
             row_height: 0.0,
         };
-        let text_style = m.text_style();
         let index_style = m.index_style(false);
         let annotation_style = m.annotation_style(m.theme.colors.gloss);
         for row in rows {
             let index = self.measure(&row.index, &index_style);
-            let text = self.measure(&row.text, &text_style);
+            let text = self.measure_word(row, m);
             // 辅助码紧跟候选词（中间一个空格），所以它占的宽度算进**候选词那一列**
             let auxiliary = self.auxiliary_width(row.auxiliary.as_ref(), m);
             let annotation: f32 = row
@@ -96,7 +95,7 @@ impl Renderer {
             );
             self.draw_word(render, m, row, text_x, top, frame.highlighted == Some(i));
             // 辅助码紧跟候选词，中间隔一个空格（那一列已经把宽度留出来了）
-            let text_width = render.measure(&row.text, &m.text_style()).width;
+            let text_width = self.measure_word(row, m).width;
             let auxiliary_x = text_x + text_width + self.space_width(m);
             self.draw_auxiliary(render, m, row.auxiliary.as_ref(), auxiliary_x, top);
             let mut x = annotation_x;

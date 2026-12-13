@@ -69,7 +69,7 @@ const CALC_HELP: [&str; 7] = [
 const CALC_FOOTER: &str = "按Tab/Esc退出高级数学计算";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum HelpMode {
+pub(crate) enum HelpMode {
     VMode,
     Calculator,
 }
@@ -114,6 +114,11 @@ impl VModeHelpWindow {
 impl Asset for VModeHelpWindow {
     fn sync(&self, owner: &dyn Bridge) {
         let host = owner.host();
+        // 特殊候选窗口把说明并进主窗口右侧了，这扇独立窗口让位（否则同一块内容画两遍、还会被宿主盖住）。
+        if host.in_process {
+            self.hide();
+            return;
+        }
         let mode = if self.calculator.get() {
             Some(HelpMode::Calculator)
         } else if self.v_mode.get() {
@@ -161,7 +166,7 @@ impl Asset for VModeHelpWindow {
 }
 
 /// 说明窗口的标题 / 正文 / 退出提示：V 模式按输入方案选文案，高级计算界面各方案共用。
-fn help_content(
+pub(crate) fn help_content(
     mode: HelpMode,
     scheme: VModeScheme,
 ) -> (&'static str, &'static [&'static str], Option<&'static str>) {

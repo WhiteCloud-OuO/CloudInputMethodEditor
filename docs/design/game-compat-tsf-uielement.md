@@ -294,7 +294,7 @@ DLL 从系统目录加载后 `GetModuleFileName` 指向 System32，不能再按�
 
 | 场景 | 处理 |
 |---|---|
-| 宿主声明 UI-less 但根本不画 | `host_draws` 只在 `pbShow=FALSE` 时置位；声明了却没画属于宿主问题，我们按声明不弹（规范语义），不额外兜底 |
+| 宿主声明 UI-less 但根本不画 | `host_draws` 只在 `pbShow=FALSE` 时置位；声明了却没画属于宿主问题，我们按声明不弹（规范语义），不额外兜底。系统界面宿主与 `in_process_programs` 名单里的程序改走 DLL 进程内自绘候选窗（见 [in-process-candidate-window.md](in-process-candidate-window.md)） |
 | 宿主读候选串但不画 | 只有命中 `host_drawn_candidates` 名单才收窗；名单外照常弹 |
 | 元素回调里重入 | getter 只读本地快照，不做 IPC；`UpdateUIElement` 期间不持可变借用 |
 | 动作同步 IPC 失败 | 断开并按现有退避重连；本轮按键不落文本，下一次 `Poll` 自愈 |

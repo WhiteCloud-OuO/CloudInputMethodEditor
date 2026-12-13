@@ -153,6 +153,27 @@ impl Learner for FrequencyLearner {
         tracing::debug!(text, weight, "记录自造英文词");
     }
 
+    fn set_user_word_weight(&mut self, text: &str, weight: f64) -> bool {
+        let Some(word) = self.bank.get_mut(text) else {
+            return false;
+        };
+        word.set_weight(weight);
+        self.bank_dirty = true;
+        self.rebuild_bank();
+        tracing::debug!(text, weight, "设置页改自造词权重");
+        true
+    }
+
+    fn remove_user_word(&mut self, text: &str) -> bool {
+        if self.bank.remove(text).is_none() {
+            return false;
+        }
+        self.bank_dirty = true;
+        self.rebuild_bank();
+        tracing::debug!(text, "设置页删除自造词");
+        true
+    }
+
     fn user_words(&self) -> Option<&Dictionary> {
         self.user_dictionary.as_ref()
     }
@@ -169,6 +190,36 @@ impl Learner for FrequencyLearner {
 
     fn shape_words(&self) -> Option<&ShapeWordList> {
         (!self.shape_words.is_empty()).then_some(&self.shape_words)
+    }
+
+    fn set_shape_words_path(&mut self, path: &std::path::Path) {
+        if self.shape_path.as_deref() == Some(path) {
+            return;
+        }
+        // 先把上一个方案还没落盘的学习结果写回去，再换文件读新方案的。
+        if self.shape_dirty {
+            let old = self
+                .shape_path
+                .clone()
+                .or_else(|| self.path.as_deref().map(Self::shape_words_path));
+            if let Some(old) = old {
+                let _ = self.save_shape_words_to(&old);
+            }
+        }
+        self.shape_path = Some(path.to_path_buf());
+        self.shape_words = ShapeWordList::default();
+        match read_text_lossy(path) {
+            Ok(Some(source)) => {
+                let (list, problems) = ShapeWordList::parse(&source);
+                self.shape_words = list;
+                note_skipped(path, problems.len());
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "新方案的形码用户词读不出来，本次从空表开始");
+            }
+        }
+        tracing::info!(path = %path.display(), entries = self.shape_words.len(), "形码用户词已切到当前方案");
     }
 
     fn is_user_word(&self, text: &str) -> bool {
@@ -324,7 +375,10 @@ impl Learner for FrequencyLearner {
             }
         }
         if self.shape_dirty {
-            let shape_path = Self::shape_words_path(&path);
+            let shape_path = self
+                .shape_path
+                .clone()
+                .unwrap_or_else(|| Self::shape_words_path(&path));
             match self.save_shape_words_to(&shape_path) {
                 Ok(()) => {
                     tracing::info!(path = %shape_path.display(), entries = self.shape_words.len(), "形码用户词已保存")

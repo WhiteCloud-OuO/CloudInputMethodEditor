@@ -27,7 +27,7 @@ use crate::elements::{
 };
 use crate::error::RenderError;
 use crate::fonts::FontLibrary;
-use crate::frame::{Auxiliary, Frame, HighlightRect, Row, TipSegment, Tone};
+use crate::frame::{Auxiliary, Frame, HighlightRect, InlineSpan, Row, TipSegment, Tone};
 use crate::layout::Layout;
 use crate::render::Render;
 use crate::shadow::Shadow;
@@ -199,6 +199,17 @@ impl Metrics<'_> {
         let color = self.theme.colors.text;
         self.style(self.theme.text_font, color)
             .with_family(self.theme.text_family.as_ref())
+    }
+
+    /// 候选词内部一段文字的样式：纠错片段按 tone 取色，读音用翻译字体。
+    fn row_span_style(&self, color: Color, span: &InlineSpan) -> TextStyle {
+        let color = span.tone.map_or(color, |tone| self.tone_color(tone));
+        if span.translate {
+            self.translate_style(color, false)
+        } else {
+            self.style(self.theme.text_font, color)
+                .with_family(self.theme.text_family.as_ref())
+        }
     }
 
     fn annotation_style(&self, color: Color) -> TextStyle {
@@ -762,6 +773,21 @@ impl Renderer {
         self.text.borrow_mut().measure(text, style)
     }
 
+    /// 量候选词本体：有内联纠错片段时逐段量，否则按 `text` 一个样式量。
+    fn measure_word(&self, row: &Row, m: &Metrics) -> TextSize {
+        if let Some(spans) = row.inline.as_deref().filter(|spans| !spans.is_empty()) {
+            let mut width = 0.0f32;
+            let mut height = 0.0f32;
+            for span in spans {
+                let size = self.measure(&span.text, &m.row_span_style(m.theme.colors.text, span));
+                width += size.width;
+                height = height.max(size.height);
+            }
+            return TextSize { width, height };
+        }
+        self.measure(&row.text, &m.text_style())
+    }
+
     /// 候选词本体。`highlighted` 是高亮的那一条，用另一个颜色。
     fn draw_word(
         &self,
@@ -777,6 +803,20 @@ impl Renderer {
         } else {
             m.theme.colors.text
         };
+        if let Some(spans) = row.inline.as_deref().filter(|spans| !spans.is_empty()) {
+            let mut x = x;
+            let text_height = m.px(m.theme.text_font.line_height);
+            for span in spans {
+                let style = m.row_span_style(color, span);
+                let y = if span.translate {
+                    top + (text_height - m.px(m.theme.translate_font.line_height)).max(0.0)
+                } else {
+                    top
+                };
+                x += render.text(&span.text, &style, x, y);
+            }
+            return;
+        }
         let style = m
             .style(m.theme.text_font, color)
             .with_family(m.theme.text_family.as_ref());
@@ -1885,6 +1925,7 @@ mod tests {
                 annotation: Vec::new(),
                 badge: None,
                 auxiliary: Some(Auxiliary::split("RS", typed)),
+                inline: None,
             }],
             ..Frame::default()
         };
@@ -1933,6 +1974,7 @@ mod tests {
                     annotation: Vec::new(),
                     badge: None,
                     auxiliary: None,
+                    inline: None,
                 },
                 Row {
                     index: "2".to_owned(),
@@ -1940,6 +1982,7 @@ mod tests {
                     annotation: vec![("gloss".to_owned(), Tone::Gloss)],
                     badge: None,
                     auxiliary: None,
+                    inline: None,
                 },
             ],
             highlighted: Some(0),
@@ -2020,6 +2063,7 @@ mod tests {
                         annotation: Vec::new(),
                         badge: None,
                         auxiliary: None,
+                        inline: None,
                     })
                     .collect(),
                 highlighted: Some(2),
@@ -2059,6 +2103,7 @@ mod tests {
                     annotation: Vec::new(),
                     badge: None,
                     auxiliary: None,
+                    inline: None,
                 })
                 .collect(),
             highlighted: Some(1),
@@ -2113,6 +2158,7 @@ mod tests {
                     annotation: Vec::new(),
                     badge: None,
                     auxiliary: None,
+                    inline: None,
                 },
                 Row {
                     index: "2".to_owned(),
@@ -2120,6 +2166,7 @@ mod tests {
                     annotation: Vec::new(),
                     badge: None,
                     auxiliary: None,
+                    inline: None,
                 },
             ],
             highlighted: Some(0),
@@ -2184,6 +2231,7 @@ mod tests {
                     annotation: Vec::new(),
                     badge: None,
                     auxiliary: None,
+                    inline: None,
                 })
                 .collect(),
             highlighted: Some(1),
@@ -2234,6 +2282,7 @@ mod tests {
                     annotation: Vec::new(),
                     badge: None,
                     auxiliary: None,
+                    inline: None,
                 },
                 Row {
                     index: "2".to_owned(),
@@ -2241,6 +2290,7 @@ mod tests {
                     annotation: Vec::new(),
                     badge: Some("造".to_owned()),
                     auxiliary: Some(Auxiliary::split("RS", "R")),
+                    inline: None,
                 },
             ],
             highlighted: Some(0),
@@ -2321,6 +2371,7 @@ mod tests {
                     annotation: Vec::new(),
                     badge: None,
                     auxiliary: None,
+                    inline: None,
                 })
                 .collect(),
             highlighted: Some(0),
@@ -2394,6 +2445,7 @@ mod tests {
                     annotation: Vec::new(),
                     badge: None,
                     auxiliary: None,
+                    inline: None,
                 })
                 .collect(),
             highlighted: Some(2),
@@ -2453,6 +2505,7 @@ mod tests {
                     annotation: vec![("r".to_owned(), Tone::Gloss)],
                     badge: Some("造".to_owned()),
                     auxiliary: Some(Auxiliary::split("XH", "X")),
+                    inline: None,
                 },
                 Row {
                     index: "2".to_owned(),
@@ -2460,6 +2513,7 @@ mod tests {
                     annotation: Vec::new(),
                     badge: None,
                     auxiliary: None,
+                    inline: None,
                 },
             ],
             highlighted: Some(0),
@@ -2508,6 +2562,7 @@ mod tests {
                     annotation: Vec::new(),
                     badge: None,
                     auxiliary: None,
+                    inline: None,
                 })
                 .collect(),
             highlighted: Some(2),

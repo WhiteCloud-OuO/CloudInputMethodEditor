@@ -180,19 +180,33 @@ impl Router {
                 host_draws,
                 ui_less,
                 host_reads,
+                reversed,
+                in_process,
             } => {
-                tracing::debug!(?session, host_draws, ui_less, host_reads, "UIElement 状态");
+                tracing::debug!(
+                    ?session,
+                    host_draws,
+                    ui_less,
+                    host_reads,
+                    reversed,
+                    in_process,
+                    "UIElement 状态"
+                );
                 if let Some(info) = self.sessions.get_mut(&session) {
                     info.ui_element = UiElementFlags {
                         host_draws,
                         ui_less,
                         host_reads,
+                        reversed,
+                        in_process,
                     };
                 }
                 // 状态翻转要立刻生效：宿主接管时收窗，交还时按保留的锚点弹回来。
                 if self.focused == Some(session) {
                     let frame = self.self_drawn_frame();
                     self.reconcile_candidates(&frame);
+                    // DLL 开始 / 停止在进程内画之后，u 模式符号窗口的辅助窗口也要跟着收 / 放。
+                    self.update_u_aux();
                 }
                 None
             }
@@ -220,6 +234,37 @@ impl Router {
             ClientMessage::CloseSession { session } => {
                 self.handle_session_closed(session);
                 None
+            }
+            ClientMessage::UserWord {
+                session,
+                text,
+                weight,
+            } => {
+                tracing::debug!(?session, text, ?weight, "设置页管理用户自造词");
+                let (ok, error) = match weight {
+                    Some(weight) if weight > 0 => {
+                        if self
+                            .engine
+                            .learner_mut()
+                            .set_user_word_weight(&text, weight as f64)
+                        {
+                            (true, None)
+                        } else {
+                            (false, Some(format!("用户自造词库里没有「{text}」")))
+                        }
+                    }
+                    Some(_) => (false, Some("权重必须是大于 0 的数字".to_owned())),
+                    None => {
+                        if self.engine.learner_mut().remove_user_word(&text) {
+                            (true, None)
+                        } else {
+                            (false, Some(format!("用户自造词库里没有「{text}」")))
+                        }
+                    }
+                };
+                // 立刻落盘：设置页随后直接读文件刷新列表。
+                self.flush_learning();
+                Some(ServerMessage::UserWord { ok, error })
             }
         }
     }

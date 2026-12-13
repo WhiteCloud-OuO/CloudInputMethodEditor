@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "updated": "2026-12-13T05:16:32Z",
+  "glossaries": [
+    {
+      "id": "glossary-de",
+      "name": "德语词典",
+      "language": "de",
+      "description": "中文词的德语释义，显示在候选词右侧。",
+      "version": "1.0.0",
+      "bytes": 2357006,
+      "sha256": "8657ea66e6919fa58aa9e78e8108eed7279f620e9ee5d2d04162ada2e0817b08",
+      "urls": [
+        "https://gitee.com/qingjian-team/qingjian-dicts/releases/download/glossary-de-v1.0.0/glossary-de.qjz",
+        "https://github.com/qingjian-team/qingjian-dicts/releases/download/glossary-de-v1.0.0/glossary-de.qjz"
+      ],
+      "license": "GPL-3.0-or-later",
+      "author": "Haoyu Xi",
+      "source": "https://github.com/qingjian-team/qingjian-dicts"
+    },
+    {
+      "id": "glossary-es",
+      "name": "西语词典",
+      "language": "es",
+      "description": "中文词的西班牙语释义，显示在候选词右侧。",
+      "version": "1.0.0",
+      "bytes": 4559884,
+      "sha256": "5b09f753dba75d80c40e39e493ae4329fcfcd886a748f56720f10dc15b36be5b",
+      "urls": [
+        "https://gitee.com/qingjian-team/qingjian-dicts/releases/download/glossary-es-v1.0.0/glossary-es.qjz",
+        "https://github.com/qingjian-team/qingjian-dicts/releases/download/glossary-es-v1.0.0/glossary-es.qjz"
+      ],
+      "license": "GPL-3.0-or-later",
+      "author": "Tofuzhu",
+      "source": "https://github.com/qingjian-team/qingjian-dicts"
+    }
+  ]
+}

@@ -84,44 +84,6 @@
       },
       {
         "type": "stem",
-        "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
-        "children": [
-          { "type": "label", "text": "模型优先使用图形处理器加载（实验性功能）"},
-          {
-            "type": "hint_box",
-            "name": "hint-prefer-gpu",
-            "hint_text": "让本地模型优先在 GPU（DirectML）上加载。启动时会校验 GPU 与 CPU 的结果和速度，数值差过大或 GPU 更慢时自动回退 CPU。"
-          },
-          { "type": "flex_spacer" },
-          { "type": "switch", "name": "prefer-gpu", "value": "{{prefer_gpu}}" }
-        ]
-      },
-      {
-        "type": "stem",
-        "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
-        "children": [
-          { "type": "label", "text": "知意模型最大允许线程数"},
-          {
-            "type": "hint_box",
-            "name": "hint-threads",
-            "hint_text": "知意推理最多用几个 ONNX Runtime 线程（1–32）。线程多通常更快，但发热也更多；GPU 路径不可用、回退 CPU 时同样受这个上限约束。缺省为 4。"
-          },
-          { "type": "flex_spacer" },
-          { "type": "label", "text": "{{zhiyi_threads_text}}", "style": "muted", "width": 24 },
-          {
-            "type": "numeric_slide_rail",
-            "name": "zhiyi-threads",
-            "width": 200,
-            "minimum": 1,
-            "maximum": 32,
-            "value": "{{zhiyi_threads}}"
-          }
-        ]
-      },
-      {
-        "type": "stem",
         "layout": { "direction": "row", "gap": 8 },
         "children": [
           { "type": "text_button", "name": "open-data-dir", "text": "数据目录" },

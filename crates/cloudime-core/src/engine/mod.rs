@@ -89,6 +89,9 @@ pub struct Engine {
     /// 英文误拼表；没有就只剩精确词与前缀补全。
     typos: Option<crate::english::Typos>,
 
+    /// 中文音节纠错表（词 + 正确读音 + 常见错误读音）。
+    syllable_corrections: crate::correction::SyllableCorrections,
+
     /// 英文拼写纠错档位（`[input] english_correction`，缺省关闭）。
     english_correction: crate::english::EnglishCorrection,
 
@@ -224,6 +227,9 @@ pub struct Engine {
 
     /// 特殊输入模式时造词（设置项，缺省关）。
     special_input_word: bool,
+
+    /// V 模式 `#` 人名输入时造词（设置项，缺省开）：完整人名上屏时收进用户自造词库。
+    v_mode_name_word: bool,
 
     /// 当前这段组句里有没有在特殊输入模式下选过字；决定上屏前要不要造词。
     special_selected: bool,
@@ -441,6 +447,7 @@ impl Engine {
             composition: Composition::default(),
             english: None,
             typos: None,
+            syllable_corrections: crate::correction::SyllableCorrections::default(),
             english_correction: crate::english::EnglishCorrection::Off,
             english_mode: false,
             punctuation: Punctuation::default(),
@@ -480,6 +487,7 @@ impl Engine {
             z_session: std::cell::Cell::new(false),
             shape_keys: std::cell::RefCell::new(None),
             special_input_word: false,
+            v_mode_name_word: false,
             special_selected: false,
             choice: None,
             choice_tier: ChoiceTier::default(),

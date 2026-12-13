@@ -1,0 +1,88 @@
+{
+  "version": 2,
+  "window": {
+    "title": "新增/编辑短语",
+    "size": [520, 420],
+    "minimum_width": 520,
+    "minimum_height": 420,
+    "show_close": false,
+    "show_maximize": false,
+    "show_minimize": false,
+    "allow_resize": false
+  },
+  "page": {
+    "layout": { "direction": "column", "gap": 10, "padding": 16 },
+    "children": [
+      { "type": "label", "text": "短语内容", "weight": 600 },
+      {
+        "type": "text_box",
+        "name": "phrase-editor-text",
+        "text": "{{text}}",
+        "height": 110
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "候选显示内容", "width": 130 },
+          {
+            "type": "text_edit",
+            "name": "phrase-editor-title",
+            "text": "{{title}}",
+            "placeholder": "可留空",
+            "grow": 1
+          }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "触发字母串", "width": 130 },
+          {
+            "type": "text_edit",
+            "name": "phrase-editor-code",
+            "text": "{{code}}",
+            "placeholder": "例如 ww",
+            "grow": 1
+          }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "label", "text": "候选位置", "width": 130 },
+          {
+            "type": "text_edit",
+            "name": "phrase-editor-position",
+            "text": "{{position}}",
+            "integer_range": [1, 9],
+            "width": 100
+          },
+          { "type": "flex_spacer" }
+        ]
+      },
+      {
+        "type": "text_block",
+        "text": "1 是第一位、2 是第二位……；超出候选数就排到最后。",
+        "style": "muted",
+        "auto_wrap": true
+      },
+      { "type": "label", "text": "{{status}}", "style": "muted" },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "flex_spacer" },
+          { "type": "custom", "name": "phrase-editor-cancel" },
+          { "type": "custom", "name": "phrase-editor-confirm" }
+        ]
+      }
+    ]
+  }
+}

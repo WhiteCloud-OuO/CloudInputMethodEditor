@@ -547,6 +547,7 @@ dependencies = [
  "cloudime-plate",
  "cloudime-platform",
  "cloudime-translate",
+ "encoding_rs",
  "jiff",
  "rusqlite",
  "serde",
@@ -577,6 +578,20 @@ dependencies = [
  "toml",
  "tracing",
  "zerocopy",
+]
+
+[[package]]
+name = "cloudime-glossary-store"
+version = "0.0.3"
+dependencies = [
+ "cloudime-format",
+ "flate2",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -752,6 +767,7 @@ name = "cloudime-translate"
 version = "0.0.3"
 dependencies = [
  "cloudime-format",
+ "cloudime-glossary-store",
  "rusqlite",
  "serde",
  "thiserror 2.0.21",
@@ -853,6 +869,7 @@ dependencies = [
  "cloud-ui-render",
  "cloudime-core",
  "cloudime-dictionary",
+ "cloudime-glossary-store",
  "cloudime-learning",
  "cloudime-platform",
  "cloudime-script-store",
@@ -885,6 +902,7 @@ version = "0.1.4-beta.2"
 dependencies = [
  "cloudime-core",
  "cloudime-platform",
+ "cloudime-translate",
  "cloudime-windows-server",
  "thiserror 2.0.21",
  "windows",
@@ -933,6 +951,12 @@ dependencies = [
  "serde",
  "static_assertions",
 ]
+
+[[package]]
+name = "const-oid"
+version = "0.10.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a6ef517f0926dd24a1582492c791b6a4818a4d94e789a334894aa15b0d12f55c"
 
 [[package]]
 name = "constant_time_eq"
@@ -1277,6 +1301,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
  "block-buffer",
+ "const-oid",
  "crypto-common",
 ]
 

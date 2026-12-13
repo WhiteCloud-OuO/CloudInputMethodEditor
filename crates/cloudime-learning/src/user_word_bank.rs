@@ -90,6 +90,12 @@ impl BankWord {
         self.repeats = self.repeats.saturating_add(1);
     }
 
+    /// 设置页直接指定当前权重：写进 `base`、重选次数清 0（之后的自动增长从新权重起算）。
+    pub fn set_weight(&mut self, weight: f64) {
+        self.base = weight.clamp(1.0, MAX_USER_WEIGHT);
+        self.repeats = 0;
+    }
+
     /// 撤销一次重选，权重退回一档。
     pub fn shrink(&mut self) {
         self.repeats = self.repeats.saturating_sub(1);

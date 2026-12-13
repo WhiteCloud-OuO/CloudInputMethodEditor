@@ -1,27 +1,34 @@
 # 本地词典（翻译 Tip）
 
-安装目录 `LocalDictionary\` 放翻译 Tip 用的释义表，清单 `dictionaries.list` 一行 `显示名=文件名`。
-随包目前只有英文词典 `glossary-en.db`。
+翻译 Tip 的释义表有两处来源：
 
-## 来源
+- 随包：安装目录 `LocalDictionary\`，清单 `dictionaries.list` 一行 `显示名=文件名`；
+- 下载：`%LOCALAPPDATA%\CloudIME\LocalDictionary\`，同样有 `dictionaries.list`，同名文件优先。
 
-释义表来自 **青简输入法**（[`qingjian-team/qingjian`](https://github.com/qingjian-team/qingjian)）：
+随包目前只有英文词典 `glossary-en.db`。其他语言在「设置 → 翻译 → 下载其他词典」里获取，下载后**不会自动切换**，要在「本地词典」下拉里手动选。
 
-- 青简的释义表由大语言模型（英语 / 日语 / 德语用 DeepSeek，越南语用 gpt-5.5）离线批量生成，
-  青简自建，随表不含第三方词典内容；
-- 云朵从青简的 `glossary-en.qj` 转成 SQLite `.db`（`dict-convert glossary-db`），
-  并用内置词库补拼音与首字母；
-- 只做格式转换与补字段，没有重新翻译或改写释义。
+## 来源与许可
 
-青简的数据来源清单把释义表列为「模型输出，许可干净」，见
-[青简数据来源清单](https://github.com/qingjian-team/qingjian/blob/main/docs/design/landscape.md)。
-云朵保留青简的署名与来源链接，不把这份释义表单独再许可，也不暗示青简为云朵输入法背书。
+释义表来自 **青简输入法**（[`qingjian-team/qingjian-dicts`](https://github.com/qingjian-team/qingjian-dicts)），云朵只下载原始 `.qj`，不重新翻译或改写：
 
-## 重建
+| 语言 | 许可 | 作者 |
+|---|---|---|
+| 英语 | CC-BY-SA-4.0 | 青简 |
+| 德语 | GPL-3.0-or-later | Haoyu Xi |
+| 西语 | GPL-3.0-or-later | Tofuzhu |
+| 日语 | CC-BY-SA-4.0 | 青简 |
+| 越南语 | GPL-3.0-or-later | Joelee |
+
+青简的释义表由其使用大语言模型离线批量生成；作者、许可与来源也写在云朵的下载索引 `assets/glossary/index.json` 里，设置页会显示。
+云朵只下载青简的原始 `.qj`，按各表在 `dict.toml` 里的原许可使用；署名与来源链接保留，也不暗示青简为云朵输入法背书。
+
+## 随包英文词典的重建
+
+随包的 `glossary-en.db` 是从青简 `glossary-en.qj` 转成 SQLite 的：
 
 ```powershell
 cargo run --release -p cloudime-dict-convert -- glossary-db LocalDictionary/glossary-en.qj `
   --word-bank WordBank/Dict.db --out LocalDictionary
 ```
 
-`.qj` 源文件不随仓库；需要时从青简的数据包取得，或直接使用仓库里的 `glossary-en.db`。
+下载的释义表保留 `.qj`，不转 `.db`。

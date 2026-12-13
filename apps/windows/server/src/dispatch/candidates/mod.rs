@@ -16,12 +16,12 @@ impl Router {
     /// 候选窗上的鼠标操作（UI 线程发来）。鼠标不进按键那条路，所以高亮直接挪、上屏的文本先攒着，
     /// 等 DLL 下一拍 `Poll` 时用 `ServerMessage::Update::commit` 带回去落进文档。
     ///
-    /// 收起态与展开态一样：悬停跟手、单击上屏。
+    /// 悬停与点选共用同一套门控（`[candidate] mouse_word_selection`）：`off` 都不理会；
+    /// `more_candidates` 只有展开成网格时才跟手 / 点得着；`always` 一直可以。
     pub fn handle_candidate_event(&mut self, event: CandidateEvent) {
-        // 鼠标选词关着（或只在展开成网格时开）时，鼠标的**悬停 / 点选**一律不理会：
-        // 右键翻译、中键朗读、滚轮翻页照旧（那不是「选词」）。
-        if matches!(event, CandidateEvent::Hover(_) | CandidateEvent::Commit(_))
-            && !self.mouse_selection_allowed()
+        // 悬停只是挪高亮（不上屏），门控与点选一致：没开「鼠标选词」或还没展开时不要让高亮跟着指针跑。
+        if (matches!(event, CandidateEvent::Hover(_)) && !self.hover_follows())
+            || (matches!(event, CandidateEvent::Commit(_)) && !self.mouse_selection_allowed())
         {
             return;
         }
@@ -122,6 +122,12 @@ impl Router {
         }
     }
 
+    /// 鼠标悬停要不要把高亮挪到指针那一格：与 [`Self::mouse_selection_allowed`] 同一套门控——
+    /// `off` 不跟手；`more_candidates` 只有展开成网格时才跟手；`always` 一直跟手。
+    fn hover_follows(&self) -> bool {
+        self.mouse_selection_allowed()
+    }
+
     /// 这一拍鼠标能不能在候选窗里选词（`[candidate] mouse_word_selection`）：
     /// `off` 一律不能（缺省）；`more_candidates` 只有「展示更多候选项」展开成网格时能；`always` 都能。
     fn mouse_selection_allowed(&self) -> bool {
@@ -141,6 +147,8 @@ impl Router {
 
     /// 空帧收窗口；非空且已知光标矩形就重绘；还没收到矩形（组句刚起）先不显示，免得在旧位置闪一下。
     pub(super) fn reconcile_candidates(&mut self, frame: &Frame) {
+        // 特殊候选窗口：说明类资产（V 模式介绍）已并进主窗口，这里先让 Server 的辅助窗口让位。
+        self.candidates.set_in_process(self.focused_in_process());
         if self.ui_suppressed_by_host() {
             // 宿主自己画：收窗但保留 last_rect，宿主交还绘制权时还能按原位置弹回来。
             self.last_shown = None;
@@ -179,7 +187,7 @@ impl Router {
     }
 
     /// 每个候选右侧的来源角标。
-    fn candidate_badges(&self, frame: &Frame) -> Vec<Option<char>> {
+    pub(super) fn candidate_badges(&self, frame: &Frame) -> Vec<Option<char>> {
         // u 模式的候选（符号分类或字母输入）都不显示来源角标。
         if self.u_mode.is_some() {
             return vec![None; frame.candidates.items.len()];
@@ -269,6 +277,7 @@ mod tests {
             reading: None,
             auxiliary: None,
             auxiliary_typed: None,
+            syllable_correction: None,
         }
     }
 

@@ -86,7 +86,7 @@ if (-not $SkipBuild) {
     try {
         Invoke-Checked 'cargo' @('build', '--release', '--locked',
             '-p', 'cloudime-windows-server', '-p', 'cloudime-windows-tsf', '-p', 'cloudime-windows-settings',
-            '-p', 'cloudime-windows-ids',
+            '-p', 'cloudime-windows-ids', '-p', 'cloudime-dict-convert',
             '-p', 'cloudime-mcp-server', '-p', 'cloudime-mcp-client-sidecar', '-p', 'cloudime-wordbank-transformer')
         Invoke-Checked 'cargo' @('build', '--release', '--locked',
             '-p', 'cloudime-windows-tsf', '--target', 'i686-pc-windows-msvc')
@@ -110,6 +110,7 @@ $targets = @(
     'i686-pc-windows-msvc\release\cloudime_tsf_x86.dll',
     'release\cloudime-server.exe',
     'release\cloudime-settings.exe',
+    'release\cloudime-dict-convert.exe',
     'release\cloudime-ids.exe',
     'release\cloudime-mcp-server.exe',
     'release\cloudime-mcp-client.exe'

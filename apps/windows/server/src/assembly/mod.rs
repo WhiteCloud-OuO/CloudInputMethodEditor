@@ -26,7 +26,11 @@ pub fn assemble(spec: &AssemblySpec) -> Result<Engine, ServerError> {
     let rare = data.rare;
     let english = data.english;
     let learner = match &spec.user_dir {
-        Some(dir) => load_learner(dir, spec.user_word_bank.as_deref()),
+        Some(dir) => load_learner(
+            dir,
+            spec.user_word_bank.as_deref(),
+            spec.shape_words.as_deref(),
+        ),
         None => FrequencyLearner::default(),
     };
     tracing::info!(
@@ -68,6 +72,24 @@ pub fn assemble(spec: &AssemblySpec) -> Result<Engine, ServerError> {
                 %error,
                 path = %path.display(),
                 "英文误拼表读不出来，英文纠错不可用"
+            ),
+        }
+    }
+    if let Some(path) = &spec.proofreading {
+        match std::fs::read_to_string(path) {
+            Ok(source) => {
+                let corrections = cloudime_core::correction::SyllableCorrections::parse(&source);
+                tracing::info!(
+                    path = %path.display(),
+                    entries = corrections.len(),
+                    "中文音节纠错表已加载"
+                );
+                engine.set_syllable_corrections(corrections);
+            }
+            Err(error) => tracing::warn!(
+                %error,
+                path = %path.display(),
+                "中文音节纠错表读不出来，不做音节纠错"
             ),
         }
     }
@@ -151,12 +173,10 @@ fn read_name_tables(files: &NameFiles) -> Result<cloudime_core::name::NameTables
 
 /// 读不了就退回只在内存里学，不拿空表覆盖用户文件。
 /// `bank` 是 `[word_bank] user_file` 解析出来的自造词库路径；没给就退回与词频文件同目录。
-fn load_learner(dir: &Path, bank: Option<&Path>) -> FrequencyLearner {
+/// `shape` 是当前形码方案的学习用户词文件；没给（非形码 / 旧布局）就退回同目录的 `user-shape-words.tsv`。
+fn load_learner(dir: &Path, bank: Option<&Path>, shape: Option<&Path>) -> FrequencyLearner {
     let path = dir.join("user.tsv");
-    let loaded = match bank {
-        Some(bank) => FrequencyLearner::from_path_with_user_word_bank(&path, bank),
-        None => FrequencyLearner::from_path(&path),
-    };
+    let loaded = FrequencyLearner::from_path_with_banks(&path, bank, shape);
     match loaded {
         Ok(learner) => learner,
         Err(error) => {

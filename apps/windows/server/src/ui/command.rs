@@ -21,6 +21,9 @@ pub(super) enum UiCommand {
     /// 高级数学计算界面的说明窗口开关。
     CalculatorHelp(bool),
 
+    /// 焦点会话是不是由 DLL 在宿主进程内自绘候选窗（特殊候选窗口）：说明类资产让位。
+    InProcess(bool),
+
     /// 候选窗显示时 Caps Lock 是否临时当退格（`[input] caps_lock_as_backspace`）。
     CapsLockBackspace(bool),
 

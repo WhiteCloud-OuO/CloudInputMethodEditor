@@ -1,6 +1,6 @@
 //! 候选窗口的一行：[`Candidate`] → 渲染器的 [`Row`]（序号、候选词、annotation 片段）。
 
-use cloud_ui_render::{Auxiliary, Row, Tone};
+use cloud_ui_render::{Auxiliary, InlineSpan, Row, Tone};
 use cloudime_core::Candidate;
 use cloudime_platform::ItemNumberStyle;
 
@@ -34,8 +34,92 @@ pub(crate) fn from_candidate(
     Row {
         index: style.format(position + 1),
         text: candidate.display_text().to_owned(),
+        inline: inline_spans(candidate),
         annotation,
         badge: badge.map(String::from),
         auxiliary,
+    }
+}
+
+/// 音节纠错候选的字内标注：把纠正的字与它的正确读音插进候选文本的对应位置。
+fn inline_spans(candidate: &Candidate) -> Option<Vec<InlineSpan>> {
+    let marks = candidate.syllable_correction.as_ref()?;
+    if marks.is_empty() {
+        return None;
+    }
+    let chars: Vec<char> = candidate.display_text().chars().collect();
+    let mut spans = Vec::new();
+    let mut cursor = 0usize;
+    for mark in marks {
+        if mark.char_index >= chars.len() || mark.char_index < cursor {
+            continue;
+        }
+        if mark.char_index > cursor {
+            spans.push(InlineSpan {
+                text: chars[cursor..mark.char_index].iter().collect(),
+                tone: None,
+                translate: false,
+            });
+        }
+        spans.push(InlineSpan {
+            text: chars[mark.char_index].to_string(),
+            tone: Some(Tone::TranslateFresh),
+            translate: false,
+        });
+        spans.push(InlineSpan {
+            text: mark.pinyin.clone(),
+            tone: Some(Tone::TranslateFresh),
+            translate: true,
+        });
+        cursor = mark.char_index + 1;
+    }
+    if cursor < chars.len() {
+        spans.push(InlineSpan {
+            text: chars[cursor..].iter().collect(),
+            tone: None,
+            translate: false,
+        });
+    }
+    (!spans.is_empty()).then_some(spans)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cloudime_core::{CandidateKind, SyllableCorrectionMark};
+
+    fn candidate(marks: Vec<SyllableCorrectionMark>) -> Candidate {
+        Candidate {
+            text: "恪守".to_owned(),
+            display: None,
+            kind: CandidateKind::Chinese,
+            syllables: vec!["ge".to_owned(), "shou".to_owned()],
+            reading: None,
+            syllable_correction: Some(marks),
+            auxiliary: None,
+            auxiliary_typed: None,
+        }
+    }
+
+    #[test]
+    fn correction_marks_become_inline_spans() {
+        let row = from_candidate(
+            0,
+            &candidate(vec![SyllableCorrectionMark {
+                char_index: 0,
+                pinyin: "ke".to_owned(),
+            }]),
+            None,
+            ItemNumberStyle::Decimal,
+            false,
+        );
+        let spans = row.inline.unwrap();
+        let texts: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
+        assert_eq!(texts, ["恪", "ke", "守"]);
+        assert_eq!(spans[0].tone, Some(Tone::TranslateFresh));
+        assert!(!spans[0].translate);
+        assert_eq!(spans[1].tone, Some(Tone::TranslateFresh));
+        assert!(spans[1].translate);
+        assert_eq!(spans[2].tone, None);
     }
 }

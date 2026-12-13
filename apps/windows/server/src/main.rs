@@ -21,6 +21,53 @@ fn config_path() -> Option<PathBuf> {
     cloudime_platform::dirs::config_path()
 }
 
+/// 旧版所有形码方案共用 `%APPDATA%\CloudIME\user-shape-words.tsv`；分家后每方案一份
+/// `WordBank\ShapeCode\<方案>\user-words.tsv`。启动时把旧文件复制给每个现有方案（已有目标不覆盖），
+/// 再把旧文件改名 `user-shape-words.tsv.legacy`，以后不再加载。
+fn migrate_shape_words(user: &Path, root: &Path) {
+    let legacy = user.join("user-shape-words.tsv");
+    if !legacy.is_file() {
+        return;
+    }
+    let schemes =
+        cloudime_platform::input_schemes::list_shapes(&root.join("InputSchemes").join("ShapeCode"));
+    if schemes.is_empty() {
+        return;
+    }
+    let mut copied = 0usize;
+    for entry in &schemes {
+        let target = root
+            .join("WordBank")
+            .join("ShapeCode")
+            .join(&entry.id)
+            .join("user-words.tsv");
+        if target.is_file() {
+            continue;
+        }
+        let Some(parent) = target.parent() else {
+            continue;
+        };
+        if std::fs::create_dir_all(parent).is_err() {
+            continue;
+        }
+        if std::fs::copy(&legacy, &target).is_ok() {
+            copied += 1;
+        }
+    }
+    match std::fs::rename(&legacy, legacy.with_extension("tsv.legacy")) {
+        Ok(()) => tracing::info!(
+            copied,
+            schemes = schemes.len(),
+            "旧的共享形码用户词已按方案复制，原文件改名为 .legacy"
+        ),
+        Err(error) => tracing::warn!(
+            %error,
+            path = %legacy.display(),
+            "旧形码用户词改名失败，下次启动会再复制一遍"
+        ),
+    }
+}
+
 /// 首次启动把带说明的配置模板写到 `%APPDATA%\CloudIME\config.toml`；
 /// 这时日志还没装好，结果交给 `main` 记。已有文件返回 `Ok(false)`。
 fn write_config_template() -> Option<Result<bool, ConfigError>> {
@@ -195,16 +242,26 @@ fn main() {
     if let Some(path) = scheme_word_bank(&config) {
         dict = path;
     }
+    // 形码用户词按方案分家：旧的共享文件先按方案复制一份
+    if let Some(user) = user_dir() {
+        migrate_shape_words(&user, &root);
+    }
     // 用户自造词库按 [word_bank] user_file 定位（相对安装目录，也可绝对路径）
     let user_word_bank = word_bank.user_file(&config.word_bank);
+    let shape_words = (config.input.input_schemes == cloudime_platform::InputScheme::ShapeCode)
+        .then(cloudime_platform::input_schemes::current_shape_user_words_path)
+        .flatten();
     let spec = AssemblySpec {
         language_model: LanguageModelFiles::find(&root.join("data/generated")),
         plates: Some(root.join("data/plates.qj")).filter(|path| path.is_file()),
         typos: Some(root.join("data/generated/english-typos.tsv")).filter(|path| path.is_file()),
+        proofreading: Some(root.join("data/proofreading/中文音节纠错.tsv"))
+            .filter(|path| path.is_file()),
         names: name_files(&root),
         word_bank: Some(word_bank.clone()),
         user_dir: user_dir(),
         user_word_bank: Some(user_word_bank),
+        shape_words,
         input_log: config.general.input_log,
         load_rare: config.word_bank.rare_items,
         ..AssemblySpec::new(&dict)
@@ -216,6 +273,9 @@ fn main() {
             std::process::exit(1);
         }
     };
+    if let Some(words) = engine.learner().shape_words() {
+        tracing::info!(entries = words.len(), "形码用户词已加载");
+    }
     engine.set_fuzzy(config.input.fuzzy_rules());
     engine.set_use_jian_pin(config.input.use_jian_pin);
     // 双键拼音：配置里选了它就把当前方案（`use_input_scheme.cfg` 指的那份）的键位表挂上；
@@ -270,6 +330,7 @@ fn main() {
     );
     engine.set_mixture_input(config.input.mixture_input);
     engine.set_special_input_word(config.input.special_input_word);
+    engine.set_v_mode_name_word(config.input.v_mode_name_word);
     engine.set_punctuation_mapping(config.input.punctuation_mapping());
     engine.set_half_wide_after_digit(config.input.use_half_wide_punctuation_marks_after_digital);
     engine.set_association_counts(config.candidate.association_counts());
@@ -324,7 +385,6 @@ fn main() {
         zhiyi_model.clone(),
         config.candidate.resolved_local_model(),
         config.candidate.zhiyi_threads(),
-        config.debugging.prefer_gpu_model,
     );
     if let Some(path) = config_path() {
         let user = user_dir();
@@ -351,6 +411,10 @@ fn main() {
         fuzzy = config.input.fuzzy_rules().any(),
         model = model_path.as_deref().map(|p| p.display().to_string()).unwrap_or_default(),
         model_mode = ?config.candidate.resolved_local_model(),
+        candidate_font = %config.candidate.candidate_font.family,
+        reverse = config.candidate.auto_reverse_candidate_order,
+        compact = config.candidate.compact_candidate_window,
+        min_width = config.candidate.candidate_box_minimum_width,
         sessions = router.session_count(),
         "云朵 Windows Server 就绪"
     );

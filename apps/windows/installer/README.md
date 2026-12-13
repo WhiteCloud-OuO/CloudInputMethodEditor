@@ -1,4 +1,4 @@
-# 云朵 Windows 安装包
+﻿# 云朵 Windows 安装包
 
 用 [Inno Setup](https://jrsoftware.org/isinfo.php) 打的安装包，把 TSF DLL（64 位与 32 位各一份）、Server、设置程序与随包数据一起装进
 `C:\Program Files\CloudIME`，注册文本服务，并设登录自启。
@@ -18,6 +18,7 @@ C:\Program Files\CloudIME\
     cloudime_tsf_x86.dll          同上的 32 位版（企业微信 / WPS / 32 位 QQ 这类 32 位应用只能加载它）
     cloudime-server.exe       输入内核 Server（跑在应用进程外）
     cloudime-settings.exe     设置界面
+    cloudime-dict-convert.exe 词库转换（设置页「导入词库」把 .qj / .tsv / .txt / Rime .yaml / 搜狗 .scel / 百度 .bcd 转成云朵 .db）
     cloudime-mcp-server.exe   只读 stdio MCP Server（供外部 AI 客户端按需拉起，不开机启动）
     cloudime-mcp-client.exe   MCP Client sidecar（脚本显式 cloudime.mcp.start 时由 Server 启动）
     Microsoft.UI.Xaml.dll …   设置程序自带的 Windows App Runtime（自包含部署，见下节；约 53 MB / 35 个文件）
@@ -30,12 +31,14 @@ C:\Program Files\CloudIME\
                               「设置 → 翻译 → 本地词典」的选项就是清单里的显示名，Server 与设置程序都从这儿读（约 50 MB，按需要留哪几份）
     tools\                    工具目录：cwt-gui.exe（词库转换工具，GUI）+ cwt.exe（同上的命令行版）+ tools.list（悬浮状态条「工具」按钮的菜单清单）
     data\generated\           lm.qj（语言模型；英文词表已在 Dict.db 里，不再单独装）
+    data\proofreading\        中文音节纠错表（中文音节纠错.tsv：词 / 正确读音 / 错误读音）
     Models\                   本地模型统一放在这里：
       hanzhang-zhiwei-small.qjm  含章（基本档）整句模型
       laya-zhen-long-l12-int8g\  知意（增强/混合档）模型：laya.int8g.onnx、tokenizer.json、unified_vocab.json、许可证；
                                  随安装包提供，不需要用户下载（约 120 MB）
     onnxruntime.dll           知意使用的 ONNX Runtime（CPU，动态加载）
     WordBank\                 Dict.db（7 张表：中文普通组 / 稀有组 + 英文）与用户导入的附加词库（本目录对普通用户可写，导入 / 删除词库走它）；
+                              ShapeCode\<方案>\user-words.tsv 是各形码方案自己学的用户词（运行时生成，按方案分家）；
                               WANXIANG.md / LICENSE-CC-BY-4.0.txt 是中文词库（万象拼音 CC BY 4.0）的说明与许可证，跟 Dict.db 一起装
     Phrases\Phrase.db         自定义短语库（user 与 cloudime_default 两张表；本目录对普通用户可写，「设置 → 短语」页走它；
                               随仓库带一份成品，升级不覆盖用户短语）
@@ -52,10 +55,10 @@ C:\Program Files\CloudIME\
                               DoubleKeysPinyin\ 双键拼音（*.toml / .ini 与 AuxiliaryCodes\ 辅助码表；随包只建目录，
                               方案由程序首次运行写出；辅助码表由程序从 assets\auxiliary\ 播种，同名已有就不动）；
                               ShapeCode\ 形码（wubi\ 里是 scheme.toml / table.tsv / level1.tsv / roots.tsv /
-                              roots_pua.tsv / zigen.ttf / OFL.txt / NOTICE.md / LICENSE-wubi86-jidian.txt /
-                              LICENSE-CC-BY-4.0.txt，随包安装并随版本覆盖；table.tsv 的单字与旧短语取自
-                              极点五笔社区词库（MIT），新增 2–4 字短语取自万象拼音（CC BY 4.0），
-                              NOTICE.md 与两份 LICENSE 必须跟它同目录分发；
+                              roots_pua.tsv / zigen.ttf / OFL.txt / NOTICE.md / LICENSE-wubi86-jidian.txt，
+                              banks\ 里是用户导入的形码词库（可选，跟 table.tsv 合并读），
+                              随包安装并随版本覆盖；table.tsv 取自极点五笔社区词库（MIT），
+                              NOTICE.md 与 LICENSE-wubi86-jidian.txt 必须跟它同目录分发；
                               zigen.ttf 是字根字体，漏了它别的机器上字根会退回普通汉字；
                               use_input_scheme.cfg 只在没有时铺一份，保住用户选项）
     assets\                   sample\（兜底样例词库）、auxiliary\（随包辅助码表，首次运行播种进 InputSchemes\）
@@ -232,7 +235,7 @@ PATH 里有多份时用 `CLOUDIME_ISCC` 指定要用那份；只改了环境变�
 - **签名**：正式签名走 `sign-local.ps1 -Thumbprint <指纹>`（`build.ps1 -Sign` 会透传，指纹来自
   `-CertThumbprint` 或环境变量 `CLOUDIME_CERT_THUMBPRINT`）：只认已装好的证书，找不到私钥直接失败、不退回自签；
   给了指纹就自动加 DigiCert 的 RFC 3161 时间戳（证书过期后旧安装包的签名仍有效）。签名后逐个校验
-  `Get-AuthenticodeSignature` 必须是 `Valid`。签的是五个产物 + 编出来的安装包 exe。
+  `Get-AuthenticodeSignature` 必须是 `Valid`。签的是全部产物（两份 DLL + 各个 exe）+ 编出来的安装包 exe。
   开发期不加指纹就是原来的本机自签（装进受信任根、不加时间戳），只用于本机真机测。
 - **没证书的包**（CI 内测版）：不传 `-Sign`，Server 不嵌 uiAccess、只推荐安装——没签名的 exe 带 uiAccess=true 会起不来。
   代价是候选窗在 UWP 宿主里可能被盖住。`release.yml` 的 `windows` job 在没配证书 secret 时就是这么打的。

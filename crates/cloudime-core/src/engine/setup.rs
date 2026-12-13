@@ -516,6 +516,20 @@ impl Engine {
         self
     }
 
+    /// 挂上中文音节纠错表（Server 启动时读安装目录 `data/proofreading/中文音节纠错.tsv`）。
+    pub fn set_syllable_corrections(
+        &mut self,
+        corrections: crate::correction::SyllableCorrections,
+    ) {
+        self.syllable_corrections = corrections;
+        self.forget_span_cache();
+    }
+
+    /// 音节纠错规则条数（日志 / 测试用）。
+    pub fn syllable_correction_count(&self) -> usize {
+        self.syllable_corrections.len()
+    }
+
     /// 设置英文拼写纠错档位（配置 `[input] english_correction`）。
     pub fn set_english_correction(&mut self, mode: crate::english::EnglishCorrection) {
         self.english_correction = mode;
@@ -619,6 +633,11 @@ impl Engine {
     /// 特殊输入模式时造词（设置项，缺省关）。
     pub fn set_special_input_word(&mut self, on: bool) {
         self.special_input_word = on;
+    }
+
+    /// V 模式 `#` 人名输入时造词（设置项，缺省开）：完整人名上屏时写进用户自造词库。
+    pub fn set_v_mode_name_word(&mut self, on: bool) {
+        self.v_mode_name_word = on;
     }
 
     pub fn calculator(&self) -> bool {

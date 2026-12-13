@@ -119,6 +119,15 @@ impl Learner for MutedLearner {
         }
     }
 
+    fn set_user_word_weight(&mut self, text: &str, weight: f64) -> bool {
+        // 设置页的显式管理不受「关闭学习」影响：用户自己要求改的。
+        self.inner.set_user_word_weight(text, weight)
+    }
+
+    fn remove_user_word(&mut self, text: &str) -> bool {
+        self.inner.remove_user_word(text)
+    }
+
     fn user_words(&self) -> Option<&Dictionary> {
         self.inner.user_words()
     }
@@ -131,6 +140,11 @@ impl Learner for MutedLearner {
 
     fn shape_words(&self) -> Option<&ShapeWordList> {
         self.inner.shape_words()
+    }
+
+    fn set_shape_words_path(&mut self, path: &std::path::Path) {
+        // 换方案不是「学习」，关闭学习时也要换文件。
+        self.inner.set_shape_words_path(path);
     }
 
     fn is_user_word(&self, text: &str) -> bool {

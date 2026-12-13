@@ -292,7 +292,7 @@ fn range_rect(context: &ITfContext, ec: u32, range: &ITfRange) -> Option<RECT> {
 }
 
 /// 焦点输入框所属的窗口；拿不到为 `None`。
-fn view_window(context: &ITfContext) -> Option<HWND> {
+pub(crate) fn view_window(context: &ITfContext) -> Option<HWND> {
     unsafe { context.GetActiveView().ok()?.GetWnd().ok() }
 }
 

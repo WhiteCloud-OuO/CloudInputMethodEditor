@@ -26,6 +26,7 @@ Windows 输入法（只做 Windows，上游的 macOS / Linux 壳已删除）。C
 - `crates/cloudime-format`：`.qj` 数据容器（mmap 读、零拷贝视图、写入器、哈希索引）。
 - `crates/cloudime-platform`：平台层共用：`Config`（TOML 配置）、`extra_dictionaries`、Windows Server ↔ DLL 的 `protocol` 类型。
 - `crates/cloudime-translate`：本地词典（安装目录 `LocalDictionary\` 下的 `.qj` / `.db`）的释义查询与「学没学会」，翻译 Tip 用它。
+- `crates/cloudime-glossary-store`：可下载释义表的索引、下载、校验与安装；索引在 `assets/glossary/index.json`，数据文件来自青简 Release。
 - `crates/cloudime-script`：用户脚本的运行时（mlua + LuaJIT，LuaJIT 源码随包编）。改哪些输入法行为、脚本在哪几处跑，见 `docs/design/script.md`。
 - `crates/cloudime-script-store`：在线脚本仓库：读 `index.json` 索引、下载脚本文件并装进安装目录 `Scripts\<脚本文件夹>\`；设置页「在线获取脚本」用它。索引格式与冲突规则见 `docs/design/script.md`。
 - `crates/cloudime-mcp-client`：MCP Client 的 `mcp.toml`、命名管道帧与 sidecar IPC 消息；不含 rmcp，脚本运行时只依赖这层协议。

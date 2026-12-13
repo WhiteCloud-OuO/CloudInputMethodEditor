@@ -38,6 +38,14 @@ impl Shadow {
         self.blur * 2.0 + self.offset_x.abs().max(self.offset_y.abs())
     }
 
+    /// 和 [`Self::panel`] 同样的留白 / 圆角，但完全透明：窗口动画期间不画阴影、又保持窗口几何不变。
+    pub fn invisible() -> Self {
+        Self {
+            color: Color::rgba(0, 0, 0, 0),
+            ..Self::panel()
+        }
+    }
+
     /// 只算**阴影那一层**（`width`×`height` 的整块位图，内容区那块也在里面，会被面板盖住）。
     ///
     /// 它与内容无关，只跟尺寸 / 圆角 / 参数有关 —— 渲染器按这个 key 缓存，一屏只算一次。
@@ -127,5 +135,13 @@ mod tests {
         let mut dst = [0u8; 5];
         box_blur_line(&src, &mut dst, 1);
         assert_eq!(dst, [0, 85, 85, 85, 0]);
+    }
+
+    /// 动画期间用的透明阴影：留白（窗口几何）与正常阴影一致，只是不画。
+    #[test]
+    fn invisible_shadow_keeps_the_margin() {
+        let hidden = Shadow::invisible();
+        assert_eq!(hidden.margin(), Shadow::panel().margin());
+        assert_eq!(hidden.color.a, 0);
     }
 }

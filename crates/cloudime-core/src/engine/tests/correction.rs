@@ -169,6 +169,57 @@ fn commit_alignment_backtracks_over_typo_variants() {
     assert_eq!(engine.align("nihao", &syllables(&["ni", "ma"])).consumed, 2);
 }
 
+/// 多敲的键落在 `u` 写法音节上（词库存的是 `yvn`）：候选照常带出，上屏也要把整段拼音吃光。
+#[test]
+fn extra_key_after_a_u_spelled_syllable_is_consumed() {
+    let dictionary =
+        Dictionary::parse("云朵\tyun duo\t800000\n云\tyun\t900000\n朵\tduo\t700000\n").unwrap();
+    let mut engine =
+        Engine::new(dictionary).with_learner(Box::new(CountingLearner(HashMap::new())));
+    engine.set_input("yunnduo");
+    let yunduo = engine
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .iter()
+        .find(|c| c.text == "云朵")
+        .cloned()
+        .expect("云朵");
+    assert_eq!(engine.commit(&yunduo).as_deref(), Some("云朵"));
+    assert!(
+        engine.composition().is_empty(),
+        "选完 云朵 应吃光 yunnduo，实际剩下 {:?}",
+        engine.composition().text()
+    );
+    // 敲错对记词库写法：`yun` 的规范形式是 `yvn`
+    assert_eq!(engine.learner().typo_count("yunn", "yvn"), 1);
+}
+
+/// 没打完的 `yu`（`yvn` 的键盘写法）：选 云 只吃真敲的两个字母，不留下 `u`。
+#[test]
+fn unfinished_prefix_of_a_u_spelled_syllable_consumes_typed_letters() {
+    let dictionary =
+        Dictionary::parse("云朵\tyun duo\t800000\n云\tyun\t900000\n朵\tduo\t700000\n").unwrap();
+    let mut engine = Engine::new(dictionary);
+    engine.set_input("yu");
+    let yun = engine
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .iter()
+        .find(|c| c.text == "云")
+        .cloned()
+        .expect("云");
+    assert_eq!(engine.commit(&yun).as_deref(), Some("云"));
+    assert!(
+        engine.composition().is_empty(),
+        "选完 云 应吃光 yu，实际剩下 {:?}",
+        engine.composition().text()
+    );
+}
+
 #[test]
 fn unfinished_last_syllable_is_not_recorded_as_a_typo() {
     let engine = engine();

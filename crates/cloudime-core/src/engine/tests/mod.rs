@@ -8,6 +8,7 @@ mod learning;
 mod lookup;
 mod name;
 mod privacy;
+mod proofreading;
 mod raw;
 mod segmented;
 mod shape;

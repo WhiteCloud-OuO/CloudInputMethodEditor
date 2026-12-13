@@ -45,6 +45,61 @@ fn texts(engine: &Engine) -> Vec<String> {
         .collect()
 }
 
+/// V 模式完整人名上屏后写进用户自造词库；设置关掉就不写。
+#[test]
+fn a_complete_name_is_recorded_as_a_user_word() {
+    let learner = WordLearner::default();
+    let shared = learner.shared.clone();
+    let mut engine =
+        Engine::new(Dictionary::parse(SAMPLE).unwrap()).with_learner(Box::new(learner));
+    engine.set_name_tables(NameTables::from_tsv(SURNAMES, NAMES).unwrap());
+    engine.set_v_mode_name_word(true);
+    engine.set_input("v#zhangwei");
+    assert!(engine.select_name_part("张"));
+    let candidate = engine
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .into_iter()
+        .find(|candidate| candidate.text == "张伟")
+        .expect("张伟");
+    assert_eq!(engine.commit(&candidate), Some("张伟".to_owned()));
+    let words = shared.lock().unwrap().0.clone();
+    assert!(words.iter().any(|word| word == "张伟"), "{words:?}");
+    let user_words = engine.learner.user_words().expect("用户词库");
+    let pinyin: Vec<String> = user_words
+        .entries()
+        .filter(|entry| entry.text == "张伟")
+        .flat_map(|entry| entry.syllables().map(str::to_owned).collect::<Vec<_>>())
+        .collect();
+    assert_eq!(pinyin, ["zhang", "wei"], "读音要按姓氏 / 名字表还原");
+    assert_eq!(
+        engine.name_pinyin("欧阳洋"),
+        Some(vec!["ou".to_owned(), "yang".to_owned(), "yang".to_owned()]),
+        "复姓 + 名字的拼音按表切分"
+    );
+
+    let learner = WordLearner::default();
+    let shared = learner.shared.clone();
+    let mut engine =
+        Engine::new(Dictionary::parse(SAMPLE).unwrap()).with_learner(Box::new(learner));
+    engine.set_name_tables(NameTables::from_tsv(SURNAMES, NAMES).unwrap());
+    engine.set_v_mode_name_word(false);
+    engine.set_input("v#zhangwei");
+    assert!(engine.select_name_part("张"));
+    let candidate = engine
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .into_iter()
+        .find(|candidate| candidate.text == "张伟")
+        .expect("张伟");
+    assert_eq!(engine.commit(&candidate), Some("张伟".to_owned()));
+    assert!(shared.lock().unwrap().0.is_empty(), "关掉后不该造词");
+}
+
 #[test]
 fn before_a_surname_is_chosen_only_surnames_are_offered() {
     let mut engine = name_engine();

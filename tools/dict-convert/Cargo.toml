@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 calamine.workspace = true
 clap.workspace = true
+encoding_rs.workspace = true
 jiff.workspace = true
 cloudime-core.workspace = true
 cloudime-dictionary.workspace = true

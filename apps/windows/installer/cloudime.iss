@@ -119,6 +119,8 @@ Source: "{#Repo}\target\release\cloudime_tsf_x64.dll"; DestDir: "{sys}\IME\Cloud
 Source: "{#Repo}\target\i686-pc-windows-msvc\release\cloudime_tsf_x86.dll"; DestDir: "{syswow64}\IME\CloudIME"; DestName: "{#TsfDll32}"; Flags: ignoreversion uninsrestartdelete; Tasks: full
 #endif
 Source: "{#Repo}\target\release\cloudime-settings.exe"; DestDir: "{app}"; Flags: ignoreversion
+; 词库转换：设置页「导入词库」选到 .qj / .tsv / .txt / Rime .dict.yaml / 搜狗 .scel / 百度 .bcd 时由设置程序调它
+Source: "{#Repo}\target\release\cloudime-dict-convert.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; 组字查字：状态条「工具 → 组字查字」起的独立小窗口，数据在 {app}\data\generated\ids.qj
 Source: "{#Repo}\target\release\cloudime-ids.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; 设置程序自带一份 Windows App Runtime（自包含部署：Windows 10 上机器装的框架包用不了，见 docs\notes\windows-win10.md）；
@@ -128,7 +130,7 @@ Source: "{#Repo}\apps\windows\tsf\resources\cloudime.ico"; DestDir: "{app}"; Fla
 ; 特殊字符输入器：Rust 程序（apps\windows\ssi），装在 {app} 根目录。
 ; Server 按自己 exe 旁的固定名起它（悬浮状态条「特殊字符」按钮，ui/mod.rs 的 open_spec_chars）。
 Source: "{#Repo}\target\release\SpecialSymbolsInserter.exe"; DestDir: "{app}"; Flags: ignoreversion
-; —— 本地词典（翻译 Tip 用）：只随包英文词典；西 / 日后续接入下载，仓库里仍保留文件 ——
+; —— 本地词典（翻译 Tip 用）：只随包英文词典；德语 / 西语等在设置「翻译 → 下载其他词典」里获取 ——
 ; 文件随仓库带（与 cwt-gui、SpecialSymbolsInserter 一样，构建时只拷不编）；Server 与设置程序都从这儿读，
 ; 设置页「翻译 → 本地词典」的选项就是清单里的显示名。
 Source: "{#Repo}\LocalDictionary\glossary-en.db"; DestDir: "{app}\LocalDictionary"; Flags: ignoreversion
@@ -192,8 +194,7 @@ Source: "{#Repo}\assets\sample\dict.tsv";        DestDir: "{app}\assets\sample";
 ; {app}\InputSchemes\DoubleKeysPinyin\AuxiliaryCodes\（同名已有就不动），设置页的「辅助码方案」下拉里就能选到。
 ; 首道双拼的两张首右码表是专有许可、禁止再分发，未取得作者书面授权前不装 *.tsv。
 ; 形码方案（五笔 86）：码表 / 一级简码 / 字根字体随版本更新；use_input_scheme.cfg 只在没有时铺一份（保住用户选项）。
-; 单字与旧短语取自极点五笔社区词库（KyleBing/rime-wubi86-jidian，MIT）；新增 2–4 字短语取自万象拼音（CC BY 4.0）。
-; NOTICE.md、LICENSE-wubi86-jidian.txt 与 LICENSE-CC-BY-4.0.txt 必须跟 table.tsv 同目录分发。
+; 码表取自极点五笔社区词库（KyleBing/rime-wubi86-jidian，MIT）：NOTICE.md 与 LICENSE-wubi86-jidian.txt 必须跟 table.tsv 同目录分发。
 Source: "{#Repo}\InputSchemes\ShapeCode\wubi\*"; DestDir: "{app}\InputSchemes\ShapeCode\wubi"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 ; 字根字体（键位映射参考用）：会装到 {app}\InputSchemes\ShapeCode\wubi\zigen.ttf，
 ; 程序按文件私有加载，不装系统字体；漏了它别的机器上字根会退回普通汉字。OFL.txt 是字体的许可证，必须同目录。
@@ -212,6 +213,8 @@ Source: "{#Repo}\apps\windows\server\src\ui\status\icons\*.svg";           DestD
 Source: "{#Repo}\data\generated\plates.qj"; DestDir: "{app}\data"; Flags: ignoreversion skipifsourcedoesntexist
 ; 英文误拼表：生成到 data/generated/english-typos.tsv，装到 {app}\data\generated\（Server 启动时读）
 Source: "{#Repo}\data\generated\english-typos.tsv"; DestDir: "{app}\data\generated"; Flags: ignoreversion skipifsourcedoesntexist
+; 中文音节纠错表（Server 启动时读）：data\proofreading\ 整个目录装到 {app}\data\proofreading\
+Source: "{#Repo}\data\proofreading\*"; DestDir: "{app}\data\proofreading"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; 取名数据：姓氏 / 名字 TSV 装到 {app}\data\（Server 启动时读，V 模式 # 取名用）
 Source: "{#Repo}\assets\names\*.tsv"; DestDir: "{app}\data"; Flags: ignoreversion
 ; —— 用户可写的缺省配置：智能符号规则 ——

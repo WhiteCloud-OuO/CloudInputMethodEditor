@@ -70,6 +70,7 @@ mod tests {
             reading: None,
             auxiliary: None,
             auxiliary_typed: None,
+            syllable_correction: None,
         }
     }
 

@@ -287,6 +287,10 @@ pub(crate) struct CandidateWindow {
 
     /// 配置那份键位映射参考版面；u 模式退出后恢复它。
     normal_key_map: RefCell<Option<KeyMapLayout>>,
+
+    /// 焦点会话是不是由 DLL 在宿主进程内自绘候选窗（特殊候选窗口）：
+    /// 说明类资产（V 模式介绍）这时已经并进主窗口，要及时收起。
+    in_process: Cell<bool>,
 }
 
 impl CandidateWindow {
@@ -362,6 +366,7 @@ impl CandidateWindow {
             assets_mode: Cell::new(KeyMapReference::Off),
             symbol_assets_on: Cell::new(false),
             normal_key_map: RefCell::new(None),
+            in_process: Cell::new(false),
         })
     }
 
@@ -1014,6 +1019,14 @@ impl CandidateWindow {
             "候选窗口缩放值"
         );
     }
+
+    /// 焦点会话是不是由 DLL 在宿主进程内自绘候选窗（特殊候选窗口）：说明类资产要跟着收起。
+    pub(crate) fn set_in_process(&self, in_process: bool) {
+        if self.in_process.replace(in_process) == in_process {
+            return;
+        }
+        self.sync_assets();
+    }
 }
 
 /// 从自绘面板的候选行区域里找下标；名字约定为 `candidate_<index>`，坐标是内容区点。
@@ -1038,11 +1051,13 @@ fn content_hit(margin: (i32, i32), content: (u32, u32), client: (i32, i32)) -> b
 /// 候选窗口是名下资产（辅助窗口）的**所有者**：资产要什么只能经这条**桥接**路跟它要
 /// （见 [`cloudime_ui::auxiliary`]）—— 它们够不着别的辅助窗口，也够不着别的独立窗口。
 impl Bridge for CandidateWindow {
+    /// 辅助窗口模板的桥：宿主内容区 / 排布 / 是否展开 / 是否进程内自绘。
     fn host(&self) -> Host {
         Host {
             rect: self.content_rect.get(),
             layout: self.layout(),
             expanded: self.expanded(),
+            in_process: self.in_process.get(),
         }
     }
 

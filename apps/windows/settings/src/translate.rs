@@ -42,6 +42,27 @@ impl TranslatePage {
         }
     }
 
+    pub(crate) fn reload_keep_selection(&mut self) {
+        let config = config::load();
+        let items = manifest().items().to_vec();
+        self.names = items.iter().map(|item| item.name.clone()).collect();
+        self.files = items.iter().map(|item| item.file.clone()).collect();
+        self.enabled = config.translate.enabled;
+        self.selected = if config.translate.dictionary.is_empty() {
+            None
+        } else {
+            let selected = selected_index(&self.files, &config.translate.dictionary);
+            // 当前词典被删了：回退到清单第一本（随包英文），并把选择写回配置。
+            if selected.is_some_and(|index| self.files[index] != config.translate.dictionary)
+                && let Some(file) = selected.and_then(|index| self.files.get(index))
+                && let Err(error) = config::set_value("translate", "dictionary", file)
+            {
+                self.notice = error;
+            }
+            selected
+        };
+    }
+
     /// 清单为空：页面显示「没有找到本地词典」的提示。
     pub(crate) fn missing(&self) -> bool {
         self.names.is_empty()
@@ -98,9 +119,14 @@ fn root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// 安装目录 `LocalDictionary\` 的清单（与 Server 同一份来源）。
-fn manifest() -> Manifest {
-    Manifest::load(root().join("LocalDictionary"))
+/// 安装目录 `LocalDictionary\` 的清单（与 Server 同一份来源）；用户下载的优先。
+pub(crate) fn manifest() -> Manifest {
+    let mut dirs = Vec::new();
+    if let Some(dir) = cloudime_platform::dirs::local_dictionary_dir() {
+        dirs.push(dir);
+    }
+    dirs.push(root().join("LocalDictionary"));
+    Manifest::load_layered(dirs)
 }
 
 /// 配置里的文件名对应清单第几项；找不到或清单为空时退回第一项。

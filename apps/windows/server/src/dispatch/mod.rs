@@ -26,7 +26,7 @@ use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use cloudime_core::Engine;
+use cloudime_core::{ChoiceTier, Engine};
 use cloudime_platform::input_schemes::KeyMapReference;
 use cloudime_platform::protocol::{
     ClientMessage, Frame, IndicatorState, InputMode, InputSettings, ScreenRect, ServerMessage,
@@ -176,14 +176,14 @@ pub struct Router {
     /// 知意模型的 ONNX Runtime 线程数（`[candidate] zhiyi_threads`）。
     zhiyi_threads: usize,
 
-    /// 模型优先使用 GPU（`[debugging] prefer_gpu_model`，实验性；当前版本只记录偏好）。
-    prefer_gpu_model: bool,
-
     /// 进行中的模型加载；加载完接到 Engine 上就清掉。
     model_loader: Option<ModelLoader>,
 
     /// `[candidate] local_model`；变了才重载 / 卸载。
     applied_model: LocalModelMode,
+
+    /// 当前应用的知意档位：换档只改 Core 的参数，不重载模型。
+    applied_tier: ChoiceTier,
 
     /// 实际生效的档位：请求的档位缺模型 / 加载失败时可能降到更低一档。
     effective_model: LocalModelMode,
@@ -400,9 +400,9 @@ impl Router {
             model_path: None,
             zhiyi_model: None,
             zhiyi_threads: cloudime_platform::DEFAULT_ZHIYI_THREADS,
-            prefer_gpu_model: false,
             model_loader: None,
             applied_model: LocalModelMode::Off,
+            applied_tier: ChoiceTier::Balanced,
             effective_model: LocalModelMode::Off,
             lazy_sentence: None,
             sentence_ready: false,
@@ -483,6 +483,17 @@ impl Router {
             .and_then(|info| info.app.as_deref());
         let raw_input = app.is_some_and(|app| self.config.hides_candidate_for(app));
         let host_reads_opt_in = app.is_some_and(|app| self.config.host_draws_candidates_for(app));
+        let in_process_for_app = app.is_some_and(|app| self.config.in_process_candidates_for(app));
+        let in_process_excluded = app.is_some_and(|app| self.config.in_process_excluded_for(app));
+        tracing::debug!(
+            ?session,
+            ?app,
+            in_process_for_app,
+            in_process_excluded,
+            global = self.config.in_process_candidates,
+            programs = ?self.config.in_process_programs,
+            "输入设置：进程内候选窗"
+        );
         InputSettings {
             switch_mode: SwitchKeys::default(),
             english_mode: true,
@@ -513,6 +524,10 @@ impl Router {
             } else {
                 0
             },
+            in_process_candidates: self.config.in_process_candidates,
+            in_process_for_app,
+            in_process_excluded,
+            candidate_style: self.config.candidate_style(),
         }
     }
 

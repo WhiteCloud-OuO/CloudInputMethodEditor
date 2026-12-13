@@ -7,10 +7,12 @@ use std::time::Instant;
 use cloudime_core::{Candidate, CandidateKind, CandidateLayout, CandidateList, Query};
 use cloudime_platform::LayoutMode;
 use cloudime_platform::PreeditMode;
-use cloudime_platform::protocol::{Frame, PreeditKind, PreeditSegment, TipChoices};
+use cloudime_platform::protocol::{Frame, PreeditKind, PreeditSegment, TipChoices, VHelp};
 
 pub(super) use self::state::Composed;
 use super::Router;
+use crate::dispatch::VModeScheme;
+use crate::ui::v_mode::{HelpMode, help_content};
 
 /// 展开「更多候选项」时一屏几列（竖排）；横排用的列数就是候选项个数（也就是一屏 5 行）。
 const EXPAND_COLUMNS: usize = 5;
@@ -187,6 +189,7 @@ impl Router {
                     reading: None,
                     auxiliary: None,
                     auxiliary_typed: None,
+                    syllable_correction: None,
                 })
                 .collect();
             self.highlight = self.highlight.min(items.len().saturating_sub(1));
@@ -414,29 +417,55 @@ impl Router {
     }
 
     /// 按当前状态生成一帧：没在组句给空帧；否则给高亮所在的那一页。
+    ///
+    /// **特殊候选窗口**（TSF 进程内自绘）没有 Server 侧的渲染数据，角标与翻译 Tip 也随这一帧下发；
+    /// 普通 DLL 会忽略这两个字段，行为不变。
     pub(super) fn current_frame(&self) -> Frame {
-        self.raw_frame()
+        let mut frame = self.raw_frame();
+        if !frame.is_empty() {
+            frame.badges = self.candidate_badges(&frame);
+            if !self.apply_choices(&mut frame) && self.config.translate_enabled {
+                frame.tip = self.translate.tip(&self.highlighted_text());
+            }
+        }
+        self.decorate_frame(&mut frame);
+        frame
     }
 
     /// 自绘候选窗用的帧：多释义选择时整屏换成释义，否则在底部那一行补上翻译 Tip。
-    /// 发给 DLL 的那份（[`Self::current_frame`]）不带这两样东西——DLL 只是渲染端，用不上。
+    /// 特殊候选窗口按同一份帧画（不再有“DLL 用不上”的字段）。
     pub(super) fn self_drawn_frame(&self) -> Frame {
         let mut frame = self.raw_frame();
-        if let Some(choices) = self.translate.choices() {
-            frame.tip = None;
-            // 释义选择不是候选页那一屏：高亮是「第几条释义」，页码由壳那边按 `tip_choices` 去掉
-            frame.highlight = choices.highlight;
-            // 展开态（Tab）下临时收回单列 / 单行：这一屏是释义列表，不该按候选网格铺
-            frame.columns = 0;
-            frame.tip_choices = Some(TipChoices {
-                word: choices.word.clone(),
-                senses: choices.senses.clone(),
-            });
+        if self.apply_choices(&mut frame) {
             return frame;
         }
         if self.config.translate_enabled {
             frame.tip = self.translate.tip(&self.highlighted_text());
         }
+        self.decorate_frame(&mut frame);
+        frame
+    }
+
+    /// 多释义选择（`Ctrl + 反引号`）：整屏换成「词条 + 各条释义」。
+    /// 返回 `true` 表示这一帧是释义屏，调用方不用再补翻译 Tip。
+    fn apply_choices(&self, frame: &mut Frame) -> bool {
+        let Some(choices) = self.translate.choices() else {
+            return false;
+        };
+        frame.tip = None;
+        // 释义选择不是候选页那一屏：高亮是「第几条释义」，页码由壳那边按 `tip_choices` 去掉
+        frame.highlight = choices.highlight;
+        // 展开态（Tab）下临时收回单列 / 单行：这一屏是释义列表，不该按候选网格铺
+        frame.columns = 0;
+        frame.tip_choices = Some(TipChoices {
+            word: choices.word.clone(),
+            senses: choices.senses.clone(),
+        });
+        true
+    }
+
+    /// 帧上只影响「画」的附加内容：u 模式提示、表达式面板藏序号、在线翻译行。
+    fn decorate_frame(&self, frame: &mut Frame) {
         // u 模式：拼音串只有裸 `u` 时隐藏页码与翻译 Tip，把两条按键提示放进「额外内容」；
         // 多打出字母（up / undo…）就恢复普通 Tip + 页码，英文单词和符号输入互不打扰。
         if let Some(u_mode) = self.u_mode {
@@ -456,7 +485,41 @@ impl Router {
         frame.hide_index = self.engine.calculator();
         // 在线翻译那一行（`Ctrl+T`）与本地 Tip 无关：单独看它自己的状态
         frame.online = self.online.line();
-        frame
+        // u 模式符号窗口：键位映射面板随帧下发（特殊候选窗口把它并在右侧；常规窗口仍用辅助窗口）。
+        frame.symbol_aux = self.u_mode.filter(|u_mode| u_mode.symbol_ui).map(|u_mode| {
+            u_mode.symbol_layout(&self.config.symbol_font, &self.config.japanese_font)
+        });
+        // V 模式 / 高级计算界面的介绍面板：同样并到特殊候选窗口右侧，常规窗口仍用独立辅助窗口。
+        frame.v_help = self.v_help_panel();
+    }
+
+    /// V 模式 / 高级计算界面的说明内容：与 `ui::v_mode` 那扇独立辅助窗口同源，
+    /// 只是换成随帧下发的纯文本，由渲染端按自己的字族折行。
+    fn v_help_panel(&self) -> Option<VHelp> {
+        let mode = if self.engine.calculator() {
+            HelpMode::Calculator
+        } else if self.engine.expression_mode() && self.engine.composition().text() == "v" {
+            HelpMode::VMode
+        } else {
+            return None;
+        };
+        let scheme = if self.engine.shape_max_code_length().is_some() {
+            VModeScheme::Shape
+        } else if self.engine.shuangpin().is_some() {
+            VModeScheme::DoublePinyin
+        } else {
+            VModeScheme::Pinyin
+        };
+        let (title, paragraphs, footer) = help_content(mode, scheme);
+        Some(VHelp {
+            title: title.to_owned(),
+            paragraphs: paragraphs
+                .iter()
+                .filter(|paragraph| !paragraph.is_empty())
+                .map(|paragraph| (*paragraph).to_owned())
+                .collect(),
+            footer: footer.map(str::to_owned),
+        })
     }
 
     /// 当前高亮候选的文本：本地词典按它查词条。
@@ -486,6 +549,7 @@ impl Router {
                 preedit_mode: self.effective_preedit_mode(self.config.preedit),
                 cursor: *cursor,
                 candidates: CandidateList { items: Vec::new() },
+                badges: Vec::new(),
                 // 没有候选时不给 `usize::MAX` 当哨兵：32 位 DLL 的 usize 是 32 位，
                 // u64::MAX 会解码失败（表现为按键被放行、组句丢掉），这里给 0 就行（没有候选，谁也不会去索引）
                 highlight: 0,
@@ -500,6 +564,8 @@ impl Router {
                 notice: self.notice.clone(),
                 hints: Vec::new(),
                 hide_page: false,
+                symbol_aux: None,
+                v_help: None,
             },
             Some(Composed::Candidates {
                 preedit,
@@ -524,6 +590,7 @@ impl Router {
                     preedit_mode,
                     cursor: *cursor,
                     candidates,
+                    badges: Vec::new(),
                     highlight: highlight - page * page_size,
                     page,
                     page_count: layout.pages().max(1),
@@ -536,6 +603,8 @@ impl Router {
                     notice: self.notice.clone(),
                     hints: Vec::new(),
                     hide_page: false,
+                    symbol_aux: None,
+                    v_help: None,
                 }
             }
         }

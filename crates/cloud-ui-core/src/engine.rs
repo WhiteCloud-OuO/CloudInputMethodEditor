@@ -485,7 +485,10 @@ fn layout_flex(
             })
             .sum::<f32>()
             + gap * line.len().saturating_sub(1) as f32;
-        let justify_free = if grow_total > 0.0 && free > 0.0 {
+        let justify_free = if !main.is_finite() {
+            // 滚动容器里的列高是无限：这时没有「剩余空间」可分配，居中 / 靠后都按 0 起点。
+            0.0
+        } else if grow_total > 0.0 && free > 0.0 {
             0.0
         } else {
             (main - target_main).max(0.0)
@@ -525,7 +528,8 @@ fn layout_flex(
                 measure,
             );
             cursor_main += main_size(target, direction) + main_margin(margin, direction) + gap;
-            used_main = used_main.max(cursor_main - gap);
+            // 自动高度 / 宽度只算内容本身，不含 justify 的起始偏移；否则居中 / 靠后会把容器越量越大。
+            used_main = used_main.max(target_main);
         }
         cursor_cross += line_cross_size;
         used_cross = cursor_cross;
@@ -702,6 +706,9 @@ fn layout_grid(
             + column_gap * end_column.saturating_sub(column).saturating_sub(1) as f32;
         let height = heights[row..end_row].iter().sum::<f32>()
             + row_gap * end_row.saturating_sub(row).saturating_sub(1) as f32;
+        // `align_self: stretch` 的格子（表格单元格）撑满整格，内容才能在行高里居中。
+        let forced = (tree.nodes[child].align_self == Some(Align::Stretch))
+            .then_some(Size::new(width, height));
         place_node(
             tree,
             child,
@@ -710,7 +717,7 @@ fn layout_grid(
                 origin.y + row_offsets[row],
             ),
             constraints_for(Size::new(width, height)),
-            None,
+            forced,
             rects,
             measure,
         );
@@ -1114,6 +1121,40 @@ mod tests {
 
     fn rect(result: &LayoutResult, id: usize) -> Rect {
         result.rect(id).expect("node should have a rect")
+    }
+
+    /// 居中 / 靠后只影响子项在容器里的位置，不能让 Auto 高度的容器把自己量得比内容更高
+    /// （滚动容器里因此会把整页撑大、滚一下就跑到空白处）。
+    #[test]
+    fn centered_column_auto_height_ignores_justify_offset() {
+        let mut tree = PageTree::new(Node::new(NodeKind::Page));
+        tree.nodes[0].width = SizeSpec::Fixed(100.0);
+        tree.nodes[0].height = SizeSpec::Fixed(200.0);
+        let mut column = Node::new(NodeKind::Container);
+        column.layout = LayoutSpec::Flex {
+            direction: Axis::Column,
+            wrap: false,
+            justify: Justify::Center,
+            align: Align::Start,
+            gap: 0.0,
+        };
+        let column = tree.push(column);
+        let first = tree.push(fixed(10.0, 20.0));
+        let second = tree.push(fixed(10.0, 20.0));
+        tree.nodes[column].children = vec![first, second];
+        tree.nodes[0].children = vec![column];
+        let result = layout(
+            &tree,
+            Constraints::tight(Size::new(100.0, 200.0)),
+            &mut NoopMeasure,
+        );
+        assert_eq!(
+            rect(&result, column).height,
+            40.0,
+            "Auto 高度应为内容高度，不含 justify 偏移"
+        );
+        assert_eq!(rect(&result, first).y, 0.0);
+        assert_eq!(rect(&result, second).y, 20.0);
     }
 
     #[test]

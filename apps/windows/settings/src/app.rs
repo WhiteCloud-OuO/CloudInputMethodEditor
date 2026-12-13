@@ -7,6 +7,8 @@ use std::collections::HashSet;
 
 use cloud_ui::{AppEvent, AppLayout, Application, Context, LayoutEvent, TextInputDialog, View};
 use cloud_ui_render::Document;
+use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
 
 use crate::bank::{self, BankRow};
 use crate::candidate::CandidatePage;
@@ -16,7 +18,7 @@ use crate::file_dialog::{OpenFile, Outcome};
 use crate::geometry::Geometry;
 use crate::input::InputPage;
 use crate::log;
-use crate::phrase::{PAGE_SIZE as PHRASE_PAGE_SIZE, PhrasePage};
+use crate::phrase::{PAGE_SIZE as PHRASE_PAGE_SIZE, PhraseForm, PhrasePage};
 use crate::scripts::{RemoteState, ScriptEvent, ScriptsPage};
 use crate::theme::{ThemePage, preview_images};
 use crate::translate::TranslatePage;
@@ -24,10 +26,27 @@ use crate::translate::TranslatePage;
 /// 与 `app.json` 的 8 个可滚动页面、按钮滑轨项目数一致。
 const PAGE_COUNT: usize = 8;
 
+/// 「词库」页在导航里的下标：切到它时重新读一遍自造词库。
+const DICTIONARY_PAGE: usize = 2;
+
 /// 页面布局的固定占高（点）：与 `app.json` 里的 page padding / 导航高度 / 列间距保持一致。
 const PAGE_PADDING: f32 = 16.0;
 const RAIL_HEIGHT: f32 = 40.0;
 const COLUMN_GAP: f32 = 12.0;
+
+/// 一次打开中的短语编辑辅助窗口。
+struct PhraseEditorSession {
+    window: cloud_ui::WindowId,
+    result: std::sync::Arc<std::sync::Mutex<Option<PhraseForm>>>,
+    editing: Option<usize>,
+}
+
+/// 短语编辑窗口关掉后，设置页遮罩的淡出（0.35 → 0，220ms）。
+struct MaskFade {
+    started: std::time::Instant,
+    from: f32,
+    to: f32,
+}
 
 pub(crate) struct SettingsApp {
     layout: AppLayout,
@@ -37,6 +56,12 @@ pub(crate) struct SettingsApp {
     rare_items: bool,
     /// 词库页的第三方词库列表。
     word_banks: Vec<BankRow>,
+    /// 词库页「用户自造词」：全部自造词（翻页在界面里做）。
+    user_words: Vec<bank::UserWordRow>,
+    user_page: usize,
+    /// 每行权重输入框正在编辑的文本（按页内下标），点「保存」时用。
+    user_weight_edits: std::collections::HashMap<usize, String>,
+    user_word_notice: String,
     /// 翻译页状态。
     translate: TranslatePage,
     /// 翻译页下拉是否已经把配置里的选中项同步到控件。
@@ -45,6 +70,12 @@ pub(crate) struct SettingsApp {
     debug: DebugPage,
     /// 短语页状态。
     phrase: PhrasePage,
+    /// 短语编辑辅助窗口。
+    phrase_editor: Option<PhraseEditorSession>,
+    /// 「下载其他词典」辅助窗口。
+    glossary_download: Option<crate::glossary_download::Session>,
+    /// 编辑侧遮罩的淡出。
+    aux_mask_fade: Option<MaskFade>,
     /// 候选页状态。
     candidate: CandidatePage,
     /// 候选页下拉是否已经把配置里的选中项同步到控件。
@@ -66,12 +97,14 @@ pub(crate) struct SettingsApp {
 }
 
 impl SettingsApp {
-    pub(crate) fn new(layout: AppLayout) -> Self {
+    pub(crate) fn new(mut layout: AppLayout) -> Self {
+        crate::icons::register(&mut layout);
         if let Err(error) = cloudime_platform::Config::write_template_if_missing(&config::path()) {
             log::warn(format!("初始化 config.toml 失败：{error}"));
         }
         let rare_items = config::load().word_bank.rare_items;
         let word_banks = bank::rows(&bank::bank());
+        let user_words = bank::user_word_rows();
         let translate = TranslatePage::load();
         let debug = DebugPage::load();
         let phrase = PhrasePage::load();
@@ -85,10 +118,17 @@ impl SettingsApp {
             pointer: None,
             rare_items,
             word_banks,
+            user_words,
+            user_page: 0,
+            user_weight_edits: std::collections::HashMap::new(),
+            user_word_notice: String::new(),
             translate,
             translate_combo_seeded: false,
             debug,
             phrase,
+            phrase_editor: None,
+            glossary_download: None,
+            aux_mask_fade: None,
             candidate,
             candidate_combo_seeded: false,
             input,
@@ -117,6 +157,31 @@ impl SettingsApp {
         let mut visible = [false; PAGE_COUNT];
         visible[self.page.min(PAGE_COUNT - 1)] = true;
         let shape_caps = self.input.shape.capabilities();
+        let user_total = self.user_words.len();
+        let user_pages = user_total.div_ceil(bank::USER_WORD_PAGE_SIZE).max(1);
+        let user_page = self.user_page.min(user_pages.saturating_sub(1));
+        let user_word_rows: Vec<serde_json::Value> = self
+            .user_words
+            .iter()
+            .enumerate()
+            .skip(user_page * bank::USER_WORD_PAGE_SIZE)
+            .take(bank::USER_WORD_PAGE_SIZE)
+            .map(|(index, row)| {
+                let local = index - user_page * bank::USER_WORD_PAGE_SIZE;
+                // 用户正在输入的新权重优先，否则用词库里的当前权重。
+                let weight = self
+                    .user_weight_edits
+                    .get(&local)
+                    .cloned()
+                    .unwrap_or_else(|| format!("{:.0}", row.weight));
+                serde_json::json!({
+                    "text": row.text,
+                    "pinyin": row.pinyin,
+                    "language": row.language,
+                    "weight": weight,
+                })
+            })
+            .collect();
         let word_banks: Vec<serde_json::Value> = self
             .word_banks
             .iter()
@@ -144,7 +209,27 @@ impl SettingsApp {
             .candidate
             .programs
             .iter()
-            .map(|program| serde_json::json!({ "name": program }))
+            .map(|program| {
+                let enabled = !self
+                    .candidate
+                    .program_disabled
+                    .iter()
+                    .any(|disabled| disabled.eq_ignore_ascii_case(program));
+                serde_json::json!({ "name": program, "enabled": enabled })
+            })
+            .collect();
+        let in_process_rows: Vec<serde_json::Value> = self
+            .candidate
+            .in_process_programs
+            .iter()
+            .map(|program| {
+                let enabled = !self
+                    .candidate
+                    .in_process_disabled
+                    .iter()
+                    .any(|disabled| disabled.eq_ignore_ascii_case(program));
+                serde_json::json!({ "name": program, "enabled": enabled })
+            })
             .collect();
         let candidate_family: Vec<&str> = self
             .candidate
@@ -200,6 +285,19 @@ impl SettingsApp {
             "page_visible": visible,
             "page_height": page_height,
             "rare_items": self.rare_items,
+            "user_word_rows": user_word_rows,
+            "user_word_has_rows": user_total > 0,
+            "user_word_empty": user_total == 0,
+            "user_word_pages": user_pages,
+            "user_word_page_value": user_page + 1,
+            "user_word_more_pages": user_pages > 1,
+            "user_word_page": format!(
+                "第 {} / {} 页 · 共 {} 条",
+                user_page + 1,
+                user_pages,
+                user_total
+            ),
+            "user_word_notice": self.user_word_notice,
             "word_banks": word_banks,
             "word_bank_has_rows": !self.word_banks.is_empty(),
             "word_bank_empty": self.word_banks.is_empty(),
@@ -214,9 +312,6 @@ impl SettingsApp {
             "auto_disable": self.debug.auto_disable,
             "show_bar": self.debug.show_bar,
             "auto_hide_bar": self.debug.auto_hide_bar,
-            "prefer_gpu": self.debug.prefer_gpu,
-            "zhiyi_threads": self.debug.zhiyi_threads,
-            "zhiyi_threads_text": self.debug.zhiyi_threads.to_string(),
             "verbose_log": self.debug.verbose_log,
             "learning": self.debug.learning,
             "input_log": self.debug.input_log,
@@ -226,24 +321,32 @@ impl SettingsApp {
             "debug_data_text": self.debug.data_text,
             "debug_status": self.debug.notice,
             "use_default_phrases": self.phrase.use_default_phrases,
-            "phrase_store_path": self.phrase.store_path().display().to_string(),
             "phrase_rows": phrase_rows,
             "phrase_page_label": self.phrase.page_label(),
-            "phrase_prev_enabled": self.phrase.prev_enabled(),
-            "phrase_next_enabled": self.phrase.next_enabled(),
-            "phrase_text": self.phrase.form.text,
-            "phrase_title": self.phrase.form.title,
-            "phrase_code": self.phrase.form.code,
-            "phrase_position": self.phrase.form.position,
-            "phrase_save_label": if self.phrase.editing.is_some() {
-                "保存修改"
-            } else {
-                "添加短语"
-            },
-            "phrase_editing": self.phrase.editing.is_some(),
+            "phrase_pages": self.phrase.page_count(),
+            "phrase_page_value": self.phrase.current_page() + 1,
+            "phrase_more_pages": self.phrase.page_count() > 1,
             "phrase_status": self.phrase.status,
             "candidate_arr_v": self.candidate.arrangement == 0,
             "candidate_arr_h": self.candidate.arrangement == 1,
+            "candidate_local_model_off": self.candidate.local_model == 0,
+            "candidate_local_model_basic": self.candidate.local_model == 1,
+            "candidate_local_model_enhanced": self.candidate.local_model == 2,
+            "candidate_local_model_hybrid": self.candidate.local_model == 3,
+            "candidate_zhiyi_tier_smooth": self.candidate.zhiyi_tier == 0,
+            "candidate_zhiyi_tier_balanced": self.candidate.zhiyi_tier == 1,
+            "candidate_zhiyi_tier_precise": self.candidate.zhiyi_tier == 2,
+            "candidate_zhiyi_enabled": self.candidate.local_model >= 2,
+            "candidate_zhiyi_thread_2": self.candidate.zhiyi_threads == 2,
+            "candidate_zhiyi_thread_4": self.candidate.zhiyi_threads == 4,
+            "candidate_zhiyi_thread_8": self.candidate.zhiyi_threads == 8,
+            "candidate_zhiyi_thread_16": self.candidate.zhiyi_threads == 16,
+            "candidate_mouse_word_off": self.candidate.mouse_word == 0,
+            "candidate_mouse_word_more": self.candidate.mouse_word == 1,
+            "candidate_mouse_word_always": self.candidate.mouse_word == 2,
+            "candidate_preedit_both": self.candidate.preedit == 0,
+            "candidate_preedit_inline": self.candidate.preedit == 1,
+            "candidate_preedit_window": self.candidate.preedit == 2,
             "candidate_auto_reverse": self.candidate.auto_reverse,
             "candidate_compact": self.candidate.compact,
             "candidate_count": self.candidate.count,
@@ -267,6 +370,9 @@ impl SettingsApp {
             "candidate_japanese_font": self.candidate.japanese_font,
             "candidate_program_rows": program_rows,
             "candidate_program_query": self.candidate.program_query,
+            "candidate_in_process": self.candidate.in_process,
+            "candidate_in_process_rows": in_process_rows,
+            "candidate_in_process_query": self.candidate.in_process_query,
             "candidate_model_warning": self.candidate.model_warning,
             "candidate_model_warning_visible": !self.candidate.model_warning.is_empty(),
             "candidate_notice": self.candidate.notice,
@@ -305,6 +411,7 @@ impl SettingsApp {
             ],
             "input_caps_lock_backspace": self.input.caps_lock_backspace,
             "input_v_mode_seconds": self.input.v_mode_seconds,
+            "input_v_name_word": self.input.v_name_word,
             "input_notice": self.input.notice,
             "dual_names": self.input.dual.names,
             "dual_missing": self.input.dual.names.is_empty(),
@@ -331,6 +438,15 @@ impl SettingsApp {
             "shape_has_items": !self.input.shape.names.is_empty(),
             "shape_problems": self.input.shape.problems,
             "shape_problems_visible": !self.input.shape.problems.is_empty(),
+            "shape_bank_rows": self
+                .input
+                .shape
+                .banks
+                .iter()
+                .map(|name| serde_json::json!({ "name": name }))
+                .collect::<Vec<_>>(),
+            "shape_banks_has_rows": !self.input.shape.banks.is_empty(),
+            "shape_banks_empty": self.input.shape.banks.is_empty(),
             "shape_mixture": self.input.shape.options.mixture_input,
             "shape_unique": self.input.shape.options.unique_commit,
             "shape_fifth": self.input.shape.options.fifth_key_commit,
@@ -373,6 +489,10 @@ impl SettingsApp {
                 selected_index,
             } if name == "settings-nav" => {
                 self.page = usize::from(selected_index).min(PAGE_COUNT - 1);
+                if self.page == DICTIONARY_PAGE {
+                    // 自造词库可能被输入法改了：每次进页面都重新读，别显示上次的旧状态。
+                    self.reload_user_words();
+                }
             }
             LayoutEvent::SwitchChanged { name, value } if name == "rare-items" => {
                 self.save_rare_items(value);
@@ -391,6 +511,23 @@ impl SettingsApp {
             }
             LayoutEvent::SwitchChanged { name, value } if name == "candidate-show-more" => {
                 self.candidate.set_show_more(value);
+            }
+            LayoutEvent::SwitchChanged { name, value } if name == "candidate-in-process" => {
+                self.candidate.set_in_process(value);
+            }
+            LayoutEvent::SwitchChanged { name, value }
+                if row_action(&name, "in-process-enabled").is_some() =>
+            {
+                if let Some(index) = row_action(&name, "in-process-enabled") {
+                    self.candidate.set_in_process_enabled(index, value);
+                }
+            }
+            LayoutEvent::SwitchChanged { name, value }
+                if row_action(&name, "program-enabled").is_some() =>
+            {
+                if let Some(index) = row_action(&name, "program-enabled") {
+                    self.candidate.set_program_enabled(index, value);
+                }
             }
             LayoutEvent::SwitchChanged { name, value } if name == "script-global-hotkeys" => {
                 self.scripts.set_global_hotkeys(value);
@@ -413,6 +550,16 @@ impl SettingsApp {
                 let index = usize::try_from(index).unwrap_or(0);
                 if name.starts_with("candidate-arrangement-") {
                     self.candidate.set_arrangement(index);
+                } else if name.starts_with("candidate-local-model-") {
+                    self.candidate.set_local_model(index);
+                } else if name.starts_with("candidate-zhiyi-tier-") {
+                    self.candidate.set_zhiyi_tier(index);
+                } else if name.starts_with("candidate-zhiyi-threads-") {
+                    self.candidate.set_zhiyi_threads(index);
+                } else if name.starts_with("candidate-mouse-word-") {
+                    self.candidate.set_mouse_word(index);
+                } else if name.starts_with("candidate-preedit-") {
+                    self.candidate.set_preedit(index);
                 } else if name.starts_with("input-english-") || name.starts_with("shape-english-") {
                     self.input.set_english_correction(index);
                 } else if name.starts_with("input-simp-") {
@@ -432,29 +579,27 @@ impl SettingsApp {
             LayoutEvent::ComboChanged { name, index } if name == "translate-dictionary" => {
                 self.translate.select(index);
             }
-            LayoutEvent::ComboChanged { name, index } if name == "local-model" => {
-                self.candidate.set_local_model(index);
-            }
             LayoutEvent::ComboChanged { name, index } if name == "item-number-style" => {
                 self.candidate.set_item_number_style(index);
-            }
-            LayoutEvent::ComboChanged { name, index } if name == "mouse-word" => {
-                self.candidate.set_mouse_word(index);
-            }
-            LayoutEvent::ComboChanged { name, index } if name == "preedit" => {
-                self.candidate.set_preedit(index);
             }
             LayoutEvent::ComboChanged { name, index } if name == "theme-select" => {
                 self.theme.select(index);
             }
             LayoutEvent::ComboChanged { name, index } => self.set_input_combo(&name, index),
             LayoutEvent::NumericSlideRailChanged { name, value }
+                if name == "user-word-page-rail" =>
+            {
+                let page = usize::try_from(value.saturating_sub(1)).unwrap_or(0);
+                self.set_user_page(page);
+            }
+            LayoutEvent::NumericSlideRailChanged { name, value } if name == "phrase-page-rail" => {
+                let page = usize::try_from(value.saturating_sub(1)).unwrap_or(0);
+                self.phrase.set_page(page);
+            }
+            LayoutEvent::NumericSlideRailChanged { name, value }
                 if name == "translate-need-times" =>
             {
                 self.translate.set_need_times(value);
-            }
-            LayoutEvent::NumericSlideRailChanged { name, value } if name == "zhiyi-threads" => {
-                self.debug.set_threads(value);
             }
             LayoutEvent::NumericSlideRailChanged { name, value } if name == "candidate-count" => {
                 self.candidate.set_count(value);
@@ -470,14 +615,16 @@ impl SettingsApp {
                 self.candidate.set_sentence_delay(value);
             }
             LayoutEvent::TextChanged { name, text } => match name.as_str() {
-                "phrase-text" => self.phrase.form.text = text,
-                "phrase-title" => self.phrase.form.title = text,
-                "phrase-code" => self.phrase.form.code = text,
-                "phrase-position" => self.phrase.form.position = text,
                 "candidate-min-width" => self.candidate.set_min_width(text),
                 "candidate-item-max-width" => self.candidate.set_item_max_width(text),
                 "candidate-program-query" => self.candidate.program_query = text,
+                "candidate-in-process-query" => self.candidate.in_process_query = text,
                 "shape-z-auto-weight" => self.input.set_shape_z_auto_weight(text),
+                _ if row_action(&name, "user-weight").is_some() => {
+                    if let Some(index) = row_action(&name, "user-weight") {
+                        self.user_weight_edits.insert(index, text);
+                    }
+                }
                 _ => {}
             },
             LayoutEvent::ColorChanged { name, color } => {
@@ -496,6 +643,41 @@ impl SettingsApp {
                 }
             }
             LayoutEvent::ButtonClicked { name } => {
+                if let Some(index) = row_action(&name, "user-weight-save") {
+                    // 没改过就按列表里的当前权重重写一次（等同「取整并清空重选次数」）。
+                    let raw = self.user_weight_edits.get(&index).cloned().or_else(|| {
+                        self.user_words
+                            .get(self.user_page * bank::USER_WORD_PAGE_SIZE + index)
+                            .map(|row| format!("{:.0}", row.weight))
+                    });
+                    match raw.and_then(|text| text.trim().parse::<f64>().ok()) {
+                        Some(weight) if weight > 0.0 => self.change_user_word(index, Some(weight)),
+                        _ => self.user_word_notice = "权重请填大于 0 的数字。".to_owned(),
+                    }
+                    return;
+                }
+                if let Some(index) = row_action(&name, "user-word-remove") {
+                    self.change_user_word(index, None);
+                    return;
+                }
+                if name == "user-word-prev-icon" {
+                    self.set_user_page(self.user_page.saturating_sub(1));
+                    return;
+                }
+                if name == "user-word-next-icon" {
+                    self.set_user_page(self.user_page + 1);
+                    return;
+                }
+                if name == "user-word-refresh" {
+                    self.reload_user_words();
+                    self.user_word_notice =
+                        format!("已重新载入 {} 条用户自造词。", self.user_words.len());
+                    return;
+                }
+                if let Some(index) = row_action(&name, "shape-bank-remove") {
+                    self.input.notice = self.input.remove_shape_bank(index);
+                    return;
+                }
                 if let Some(index) = row_action(&name, "script-remove") {
                     self.scripts.remove(index);
                     return;
@@ -512,9 +694,15 @@ impl SettingsApp {
                     self.candidate.remove_program(index);
                     return;
                 }
+                if let Some(index) = row_action(&name, "in-process-remove") {
+                    self.candidate.remove_in_process_program(index);
+                    return;
+                }
                 if let Some(index) = row_action(&name, "phrase-edit") {
-                    self.phrase
-                        .edit(self.phrase.page * PHRASE_PAGE_SIZE + index);
+                    self.open_phrase_editor(
+                        ctx,
+                        Some(self.phrase.current_page() * PHRASE_PAGE_SIZE + index),
+                    );
                     return;
                 }
                 if let Some(index) = row_action(&name, "phrase-remove") {
@@ -528,12 +716,13 @@ impl SettingsApp {
                 }
                 match name.as_str() {
                     "import-word-bank" => self.import_word_bank(ctx.hwnd()),
+                    "glossary-download-open" => self.open_glossary_download(ctx),
                     "translate-reset" => self.translate.reset_learning(),
-                    "phrase-prev" => self.phrase.prev(),
-                    "phrase-next" => self.phrase.next(),
-                    "phrase-save" => self.phrase.save(),
-                    "phrase-cancel" => self.phrase.cancel(),
+                    "phrase-prev-icon" => self.phrase.prev(),
+                    "phrase-next-icon" => self.phrase.next(),
+                    "phrase-add" => self.open_phrase_editor(ctx, None),
                     "candidate-program-add" => self.candidate.add_program(),
+                    "candidate-in-process-add" => self.candidate.add_in_process_program(),
                     "smart-symbols-open" => self.input.open_smart_symbols(),
                     "dual-refresh" => self.input.refresh_dual(),
                     "dual-apply" => self.input.apply_dual(),
@@ -541,6 +730,21 @@ impl SettingsApp {
                     "shape-refresh" => self.input.refresh_shape(),
                     "shape-apply" => self.input.apply_shape(),
                     "shape-open-dir" => self.input.open_shape_dir(),
+                    "shape-import-bank" => {
+                        match OpenFile::new("导入形码词库")
+                            .filter(
+                                "形码词表（.tsv / .txt，编码 + 制表符 + 文字）",
+                                &["tsv", "txt"],
+                            )
+                            .multiple()
+                            .show(ctx.hwnd())
+                        {
+                            Outcome::Selected(paths) if !paths.is_empty() => {
+                                self.input.notice = self.input.import_shape_banks(&paths);
+                            }
+                            _ => {}
+                        }
+                    }
                     "theme-new" => {
                         let mut dialog = TextInputDialog::new(
                             "新建主题",
@@ -604,6 +808,7 @@ impl SettingsApp {
             "input-special-word" => self.input.set_special_input_word(value),
             "input-caps-lock" => self.input.set_caps_lock_backspace(value),
             "input-v-seconds" => self.input.set_v_mode_seconds(value),
+            "input-v-name-word" => self.input.set_v_name_word(value),
             "dual-mixture" => self.input.set_dual_mixture(value),
             "dual-aux-using" => self.input.set_auxiliary_using(value),
             "dual-candidate-aux" => self.input.set_candidate_auxiliary(value),
@@ -666,7 +871,6 @@ impl SettingsApp {
             "auto-disable" => self.debug.set_auto_disable(value),
             "show-bar" => self.debug.set_show_bar(value),
             "auto-hide-bar" => self.debug.set_auto_hide_bar(value),
-            "prefer-gpu" => self.debug.set_prefer_gpu(value),
             "verbose-log" => self.debug.set_verbose_log(value),
             "learning" => self.debug.set_learning(value),
             "input-log" => self.debug.set_input_log(value),
@@ -674,9 +878,181 @@ impl SettingsApp {
         }
     }
 
+    /// 改一条自造词的权重 / 删除：页内下标 → 全部列表的下标。
+    fn change_user_word(&mut self, local: usize, weight: Option<f64>) {
+        let index = self.user_page * bank::USER_WORD_PAGE_SIZE + local;
+        let Some(row) = self.user_words.get(index) else {
+            return;
+        };
+        let text = row.text.clone();
+        match bank::change_user_word(&text, weight) {
+            Ok(message) => {
+                self.user_word_notice = message;
+                self.reload_user_words();
+            }
+            Err(error) => self.user_word_notice = error,
+        }
+    }
+
+    fn reload_user_words(&mut self) {
+        self.user_words = bank::user_word_rows();
+        self.user_weight_edits.clear();
+        let pages = self
+            .user_words
+            .len()
+            .div_ceil(bank::USER_WORD_PAGE_SIZE)
+            .max(1);
+        self.user_page = self.user_page.min(pages - 1);
+    }
+
+    /// 翻到第 `page` 页（0 基）：夹到有效范围，换页时丢掉各行正在编辑的权重。
+    fn set_user_page(&mut self, page: usize) {
+        let pages = self
+            .user_words
+            .len()
+            .div_ceil(bank::USER_WORD_PAGE_SIZE)
+            .max(1);
+        let page = page.min(pages - 1);
+        if page == self.user_page {
+            return;
+        }
+        self.user_page = page;
+        self.user_weight_edits.clear();
+    }
+
+    /// 打开「新增/编辑短语」辅助窗口：设置窗口加遮罩并禁用，等它打勾 / 取消后收回结果。
+    fn open_phrase_editor(&mut self, ctx: &Context, editing: Option<usize>) {
+        if self.phrase_editor.is_some() {
+            return;
+        }
+        let form = self.phrase.draft_form(editing);
+        match crate::phrase_editor::open(ctx, form) {
+            Some((window, result)) => {
+                self.phrase_editor = Some(PhraseEditorSession {
+                    window,
+                    result,
+                    editing,
+                });
+                // 上一次的遮罩淡出还没跑完就重新打开：取消它，直接恢复满强度。
+                self.aux_mask_fade = None;
+                ctx.set_mask(Some(cloud_ui::WindowMask::dim(0.35)));
+                unsafe {
+                    let _ = EnableWindow(ctx.hwnd(), false);
+                }
+            }
+            None => self.phrase.status = "打不开短语编辑窗口。".to_owned(),
+        }
+    }
+
+    /// 编辑窗口关掉后收回结果：打勾就写库，取消什么都不做；顺便解遮罩、恢复设置窗口。
+    fn poll_phrase_editor(&mut self, ctx: &Context) {
+        let Some(session) = self.phrase_editor.as_ref() else {
+            return;
+        };
+        let result = session
+            .result
+            .lock()
+            .ok()
+            .and_then(|mut result| result.take());
+        let open = session.window.is_open();
+        if result.is_none() && open {
+            // 编辑窗口还开着：等它的关闭事件（`PhraseEditorClosed`）再收尾。
+            // 设置窗口被禁用期间不要定时重绘——它的箭头光标会盖掉编辑窗口里的 I 型光标。
+            return;
+        }
+        let editing = session.editing;
+        let window = session.window;
+        self.phrase_editor = None;
+        if open {
+            window.close();
+        }
+        // 先别撤遮罩：等编辑窗口淡出完、它消失的那一刻再让遮罩淡掉，
+        // 否则背景会从「暗」一下跳到「亮」，看起来像闪一下。
+        self.aux_mask_fade = Some(MaskFade {
+            started: std::time::Instant::now(),
+            from: 0.35,
+            to: 0.0,
+        });
+        ctx.request_redraw_after(std::time::Duration::from_millis(16));
+        unsafe {
+            let _ = EnableWindow(ctx.hwnd(), true);
+            let _ = SetForegroundWindow(ctx.hwnd());
+        }
+        if let Some(form) = result {
+            self.phrase.save_form(form, editing);
+        }
+    }
+
+    /// 打开「下载其他词典」辅助窗口：设置窗口加遮罩并禁用，关闭后刷新本地词典下拉。
+    fn open_glossary_download(&mut self, ctx: &Context) {
+        if self.glossary_download.is_some() {
+            return;
+        }
+        match crate::glossary_download::open(ctx) {
+            Some(session) => {
+                self.glossary_download = Some(session);
+                // 上一次的遮罩淡出还没跑完就重新打开：取消它，直接恢复满强度。
+                self.aux_mask_fade = None;
+                ctx.set_mask(Some(cloud_ui::WindowMask::dim(0.35)));
+                unsafe {
+                    let _ = EnableWindow(ctx.hwnd(), false);
+                }
+            }
+            None => self.translate.notice = "打不开下载词典窗口。".to_owned(),
+        }
+    }
+
+    /// 下载窗口关掉后解遮罩、恢复设置窗口；文件有变化就刷新「本地词典」下拉。
+    fn poll_glossary_download(&mut self, ctx: &Context) {
+        let Some(session) = self.glossary_download.as_ref() else {
+            return;
+        };
+        if session.window.is_open() {
+            return;
+        }
+        let changed = session.changed.load(std::sync::atomic::Ordering::Relaxed);
+        self.glossary_download = None;
+        // 先别撤遮罩：等窗口的收起动画结束、它消失的那一刻再让遮罩淡掉。
+        self.aux_mask_fade = Some(MaskFade {
+            started: std::time::Instant::now(),
+            from: 0.35,
+            to: 0.0,
+        });
+        ctx.request_redraw_after(std::time::Duration::from_millis(16));
+        unsafe {
+            let _ = EnableWindow(ctx.hwnd(), true);
+            let _ = SetForegroundWindow(ctx.hwnd());
+        }
+        if changed {
+            self.translate.reload_keep_selection();
+            self.translate_combo_seeded = false;
+        }
+    }
+
+    /// 推进设置页遮罩的淡出（辅助窗口关掉后用）。
+    fn advance_aux_mask(&mut self, ctx: &Context) {
+        let Some(fade) = &self.aux_mask_fade else {
+            return;
+        };
+        let t = (fade.started.elapsed().as_secs_f32() / 0.220).min(1.0);
+        let strength = fade.from + (fade.to - fade.from) * t;
+        if t >= 1.0 {
+            self.aux_mask_fade = None;
+            ctx.set_mask(None);
+        } else {
+            ctx.set_mask(Some(cloud_ui::WindowMask::dim(strength)));
+            ctx.request_redraw_after(std::time::Duration::from_millis(16));
+        }
+    }
+
     fn import_word_bank(&mut self, owner: windows::Win32::Foundation::HWND) {
         match OpenFile::new("导入词库")
-            .filter("词库文件（.db）", &["db"])
+            .filter(
+                "词库文件（.db / .qj / .tsv / .txt / Rime .yaml / 搜狗 .scel / 百度 .bcd）",
+                &[
+                    "db", "qj", "tsv", "txt", "yaml", "yml", "scel", "bcd", "bdict",
+                ],
+            )
             .multiple()
             .show(owner)
         {
@@ -739,7 +1115,7 @@ impl Drop for SettingsApp {
 }
 
 /// 识别 `table.rows[12][2]/remove` 这类带行号的控件名。
-fn row_action(name: &str, action: &str) -> Option<usize> {
+pub(crate) fn row_action(name: &str, action: &str) -> Option<usize> {
     let rest = name.strip_prefix("table.rows[")?;
     let (index, rest) = rest.split_once(']')?;
     let (_, tail) = rest.split_once("]/")?;
@@ -748,6 +1124,9 @@ fn row_action(name: &str, action: &str) -> Option<usize> {
 
 impl Application for SettingsApp {
     fn update(&mut self, ctx: &mut Context) {
+        self.advance_aux_mask(ctx);
+        self.poll_phrase_editor(ctx);
+        self.poll_glossary_download(ctx);
         for event in ctx.events() {
             match event {
                 AppEvent::Key { vk, pressed: true } if *vk == 0x1B => {
@@ -767,8 +1146,23 @@ impl Application for SettingsApp {
             self.handle(event, ctx);
         }
         for event in ctx.take_user_events() {
-            if let Ok(event) = event.into_inner::<ScriptEvent>() {
-                self.scripts.handle_event(event);
+            match event.into_inner::<ScriptEvent>() {
+                Ok(event) => self.scripts.handle_event(event),
+                Err(original) => match original.into_inner::<crate::glossary_download::Closed>() {
+                    Ok(_) => {
+                        self.poll_glossary_download(ctx);
+                        return;
+                    }
+                    Err(original) => {
+                        // 短语编辑窗口关掉了（✓ / ✕ / Alt+F4）：解遮罩、恢复设置窗口并取回结果。
+                        if original
+                            .into_inner::<crate::phrase_editor::PhraseEditorClosed>()
+                            .is_ok()
+                        {
+                            self.poll_phrase_editor(ctx);
+                        }
+                    }
+                },
             }
         }
     }

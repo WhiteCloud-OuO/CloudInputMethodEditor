@@ -17,6 +17,12 @@ pub(crate) struct UiElementFlags {
 
     /// 宿主调用过 `GetString` 把候选串读走。
     pub(crate) host_reads: bool,
+
+    /// 特殊候选窗口当前是竖排反向排列。
+    pub(crate) reversed: bool,
+
+    /// 特殊候选窗口正由 DLL 在宿主进程内绘制。
+    pub(crate) in_process: bool,
 }
 
 /// 一个激活周期的 UIElement 状态。
@@ -34,6 +40,12 @@ pub(crate) struct UiElementState {
     /// 宿主调用过 `GetString` 把候选串读走。
     pub(crate) host_reads: bool,
 
+    /// 特殊候选窗口当前是竖排反向排列。
+    pub(crate) reversed: bool,
+
+    /// 特殊候选窗口正由 DLL 在宿主进程内绘制。
+    pub(crate) in_process: bool,
+
     /// 上次上报成功的标志；`None` = 还没报过（或刚 `reset`）。
     sent: Option<UiElementFlags>,
 }
@@ -50,6 +62,8 @@ impl UiElementState {
             ui_less: self.ui_less,
             host_draws: self.host_draws,
             host_reads: self.host_reads,
+            reversed: self.reversed,
+            in_process: self.in_process,
         }
     }
 

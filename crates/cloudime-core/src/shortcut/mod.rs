@@ -115,6 +115,7 @@ fn shortcut_candidate(text: String) -> Candidate {
         reading: None,
         auxiliary: None,
         auxiliary_typed: None,
+        syllable_correction: None,
     }
 }
 

@@ -1,7 +1,7 @@
 //! 选词模型接线的测试：候选重排与按音节出字。
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use cloudime_dictionary::Dictionary;
@@ -262,6 +262,7 @@ fn candidate(text: &str, kind: crate::candidate::CandidateKind) -> crate::candid
         reading: None,
         auxiliary: None,
         auxiliary_typed: None,
+        syllable_correction: None,
     }
 }
 
@@ -315,4 +316,60 @@ fn altered_readings_get_a_fixed_cost_not_the_table() {
         char_emission(&table, &typed, 0, "才", &reading("cai")),
         ALTERED_EMISSION * EMISSION_WEIGHT
     );
+}
+
+/// 记下每次送进模型的候选条数；全打 0 分，不改顺序。
+struct WindowProbe(Arc<Mutex<Vec<usize>>>);
+
+impl ChoiceModel for WindowProbe {
+    fn align(&self, _keys: &str, _syllables: &[String]) -> Option<Vec<u32>> {
+        Some(vec![1])
+    }
+
+    fn letter_units(&self, _keys: &str) -> Vec<u32> {
+        vec![1]
+    }
+
+    fn score(&self, _context: &str, _typed: &[u32], texts: &[&str]) -> Vec<f32> {
+        self.0.lock().unwrap().push(texts.len());
+        vec![0.0; texts.len()]
+    }
+}
+
+#[test]
+fn choice_tier_limits_how_many_candidates_the_model_scores() {
+    const CHARS: [&str; 20] = [
+        "是", "时", "十", "使", "事", "市", "世", "式", "士", "示", "石", "实", "识", "史", "始",
+        "施", "师", "诗", "湿", "失",
+    ];
+    let dict: String = CHARS
+        .iter()
+        .enumerate()
+        .map(|(index, ch)| format!("{ch}\tshi\t{}\n", 10_000 - index))
+        .collect();
+    let counts = Arc::new(Mutex::new(Vec::new()));
+    let mut engine = Engine::new(Dictionary::parse(&dict).unwrap());
+    engine.set_choice_model(Some(Arc::new(WindowProbe(counts.clone()))));
+    for c in "shi".chars() {
+        engine.push(c);
+    }
+    let total = engine.query().unwrap().candidates.items.len();
+    assert!(total >= 9, "示例词库应至少有 9 条候选，实际 {total}");
+
+    for (tier, expected) in [
+        (ChoiceTier::Saver, total.min(5)),
+        (ChoiceTier::Balanced, total.min(9)),
+        (ChoiceTier::Accurate, total.min(WINDOW)),
+    ] {
+        counts.lock().unwrap().clear();
+        engine.set_choice_tier(tier);
+        let _ = engine.query();
+        settle(&mut engine);
+        let scored = counts.lock().unwrap().clone();
+        assert_eq!(
+            scored,
+            vec![expected],
+            "{tier:?} 应只把前 {expected} 条候选送给模型"
+        );
+    }
 }

@@ -112,6 +112,8 @@ impl Renderer {
             }
             let mut shown = row.clone();
             shown.text.clone_from(text);
+            // 展开态按截断后的纯文本画：格子宽度是算好的，内联标注会撑破格子。
+            shown.inline = None;
             let text_x = x + cells.index_width + m.px(INDEX_GAP);
             self.draw_word(render, m, &shown, text_x, top, frame.highlighted == Some(i));
             // 辅助码紧跟候选词（截断过的那份）、中间隔一个空格
@@ -183,7 +185,7 @@ impl Renderer {
         let widest = frame
             .rows
             .iter()
-            .map(|row| self.measure(&row.text, &text_style).width)
+            .map(|row| self.measure_word(row, m).width)
             .fold(0.0_f32, f32::max);
         let min_width = if horizontal {
             frame

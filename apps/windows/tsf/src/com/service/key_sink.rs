@@ -12,6 +12,7 @@ use std::time::Instant;
 
 use cloudime_platform::protocol::{IndicatorCommand, KeyEvent, KeyOutcome};
 
+use super::SpaceHold;
 use super::TextService_Impl;
 use super::next::Next;
 use crate::com::composition::{Update, flush_pending_caret_shift, preedit_string};
@@ -54,7 +55,8 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         // 光标前那个字（挂在这一层是因为它对**所有**键都调，见上面注释）。
         // 组句里不另读：那份前文由起组句那次读写会话送，且组句期间不变。
         // 智能符号只在中文状态、正常接管的程序里需要，英文模式 / 名单程序不额外读。
-        let input = self.input_settings.get();
+        let settings = self.input_settings.borrow();
+        let input = settings.as_ref();
         let smart_text = input.is_some_and(|input| {
             input.smart_symbols
                 && !input.raw_input
@@ -96,8 +98,32 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         // UI-less 标志在激活后才写进线程管理器：第一键发 Server 前先刷新，服务端才能从第一帧就收窗。
         self.sync_ui_less();
         let event = self.key_event(vk);
+        // 只有「没组句时的智能符号空格」要靠松开那一拍决定出符号还是空格本身；
+        // 组句里的空格在按下那一拍就已经选词上屏，不需要再转发 key up。
+        let smart_space = vk == u32::from(VK_SPACE.0)
+            && smart_space_key(
+                &event,
+                self.shared.composing(),
+                self.input_settings
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|input| input.smart_symbols),
+            );
         let handled = self.handle_key(pic, event);
-        self.space_eaten.set(vk == u32::from(VK_SPACE.0) && handled);
+        // 空格按住：先记 Pending，轮询定时器满 1000ms 直接补普通空格（不等松开）。
+        // 自动重复的 keydown 不重置计时；`Fired` 之后一直吃到真正的 key up。
+        if vk == u32::from(VK_SPACE.0) {
+            if smart_space && handled {
+                if self.space_hold.get().is_none() {
+                    self.space_hold
+                        .set(Some(SpaceHold::Pending(Instant::now())));
+                }
+            } else {
+                self.space_hold.set(None);
+            }
+        } else {
+            self.space_hold.set(None);
+        }
         crate::com::log::timing(format_args!(
             "时序 down_us={} vk={vk} handled={handled}",
             started.elapsed().as_micros()
@@ -106,9 +132,19 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
     }
 
     fn OnTestKeyUp(&self, _pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
-        self.note_key_up(wparam.0 as u32);
+        let vk = wparam.0 as u32;
+        self.note_key_up(vk);
         // 成对补全的方向键如果被修饰键挡住，等键抬起再发（`Shift + 9` 打 `(` 的常见路径）。
         flush_pending_caret_shift(&self.shared);
+        // TSF 只在 `OnTestKeyUp` 答「吃」时才继续调 `OnKeyUp`：智能符号空格必须在这里认领，
+        // 否则按下被吃掉、松开没人处理，空格就彻底没反应（真机踩过）。
+        if vk == u32::from(VK_SPACE.0)
+            && self.space_hold.get().is_some()
+            && !self.raw_input()
+            && !self.mode_state.disabled()
+        {
+            return Ok(TRUE);
+        }
         Ok(FALSE)
     }
 
@@ -116,15 +152,19 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         let vk = wparam.0 as u32;
         self.note_key_up(vk);
         flush_pending_caret_shift(&self.shared);
-        // 空格松开再决定是智能符号还是空格本身（按下时间由 Server 记）；仍不抢应用的 key up。
         if vk == u32::from(VK_SPACE.0)
-            && self.space_eaten.replace(false)
             && !self.raw_input()
             && !self.mode_state.disabled()
+            && let Some(hold) = self.space_hold.take()
         {
-            let mut event = self.key_event(vk);
-            event.pressed = false;
-            let _ = self.forward_key(pic, event);
+            if let SpaceHold::Pending(_) = hold {
+                // 没按满 1000ms：松开这一拍再决定是智能符号还是空格本身。
+                let mut event = self.key_event(vk);
+                event.pressed = false;
+                let _ = self.forward_key(pic, event);
+            }
+            // `Fired`：定时器已经补过普通空格，这里只把 key up 收掉。
+            return Ok(TRUE);
         }
         Ok(FALSE)
     }
@@ -196,7 +236,7 @@ impl TextService_Impl {
         disabled
     }
 
-    fn key_event(&self, vk: u32) -> KeyEvent {
+    pub(super) fn key_event(&self, vk: u32) -> KeyEvent {
         to_key_event(vk, self.mode_state.english())
     }
 
@@ -262,7 +302,8 @@ impl TextService_Impl {
         if is_modifier_key(event.virtual_key) {
             return false;
         }
-        let input = self.input_settings.get();
+        let settings = self.input_settings.borrow();
+        let input = settings.as_ref();
         if smart_space_key(
             event,
             self.shared.composing(),
@@ -322,7 +363,8 @@ impl TextService_Impl {
     /// 当前设置是不是「完全不接管」（名单里的程序）。
     fn raw_input(&self) -> bool {
         self.input_settings
-            .get()
+            .borrow()
+            .as_ref()
             .is_some_and(|input| input.raw_input)
     }
 

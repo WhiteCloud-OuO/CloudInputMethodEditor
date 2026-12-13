@@ -157,7 +157,7 @@ impl Router {
         if !self.config.smart_symbols {
             return None;
         }
-        if down.elapsed() > SMART_SPACE_HOLD {
+        if down.elapsed() >= SMART_SPACE_HOLD {
             self.smart_space = None;
             return Some(self.commit_plain_space());
         }

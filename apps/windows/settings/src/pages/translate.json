@@ -58,7 +58,7 @@
                   {
                     "type": "hint_box",
                     "name": "hint-translate-dictionary",
-                    "hint_text": "选项来自安装目录 LocalDictionary\\dictionaries.list；单个词典文件可以是 .qj 或 .db。"
+                    "hint_text": "选项来自安装目录 LocalDictionary\\dictionaries.list 和用户目录 %LOCALAPPDATA%\\CloudIME\\LocalDictionary\\dictionaries.list；单个词典文件可以是 .qj 或 .db。可点「下载其他词典」获取德语 / 西语等。"
                   },
                   {
                     "type": "label",
@@ -130,6 +130,7 @@
                 "width": "100%",
                 "layout": { "direction": "row", "gap": 8, "align": "center" },
                 "children": [
+                  { "type": "text_button", "name": "glossary-download-open", "text": "下载其他词典" },
                   { "type": "text_button", "name": "translate-reset", "text": "重置学习内容" },
                   {
                     "type": "hint_box",

@@ -20,5 +20,5 @@ mod model;
 pub use error::TranslateError;
 pub use glossary::Glossary;
 pub use learning::{Entry, Learning};
-pub use manifest::{Item, Manifest};
+pub use manifest::{Item, Manifest, remove_file, upsert};
 pub use model::{Sense, Tip};

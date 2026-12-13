@@ -12,11 +12,13 @@
 
 mod costs;
 mod edit;
+mod proofreading;
 mod result;
 pub mod typo;
 
 pub use costs::TypoCosts;
 pub use edit::{Edit, variants};
+pub use proofreading::{SyllableCorrection, SyllableCorrections};
 pub use result::Correction;
 pub use typo::TypoKind;
 

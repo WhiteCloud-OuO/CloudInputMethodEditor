@@ -409,6 +409,25 @@ pub enum Command {
         #[arg(required = true, num_args = 1..)]
         input: Vec<PathBuf>,
     },
+
+    /// 导入第三方词库 → 云朵 `.db`（设置页「导入词库」在用户选到非 `.db` 时自动调它）：
+    /// 认云朵 `.qj` / `.tsv` / `.txt`、Rime `.dict.yaml`、搜狗 `.scel`、百度 `.bcd`
+    Import {
+        /// 源文件
+        input: PathBuf,
+
+        /// 输出 `.db`；缺省与输入同目录、同名
+        #[arg(long)]
+        out: Option<PathBuf>,
+
+        /// 源里没有权重时用的权重（低于 100 的权重会被抬到 100，否则会进生僻组、默认不显示）
+        #[arg(long, default_value_t = 1000)]
+        weight: u32,
+
+        /// 查拼音的词库（纯词表 / 只有「词 + 权重」两列的源用它补拼音，通常给安装目录的 `WordBank\Dict.db`）
+        #[arg(long)]
+        lookup: Option<PathBuf>,
+    },
 }
 
 /// 产品数据的种类：`pack` 打包与 `rehead` 改魔数都按它走。

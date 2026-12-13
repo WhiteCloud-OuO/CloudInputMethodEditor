@@ -36,6 +36,9 @@ pub struct Scored<'a> {
     /// 权重折扣：原样读法 1.0，模糊音命中 0.5，一处编辑的纠错读法见 Engine。
     /// 词频、用户次数与上下文都是乘法因子，这个折扣也乘进去。
     pub correction: f64,
+
+    /// 中文音节纠错表里的规则下标；`None` 是普通候选。用来给候选加标注、并在上屏时跳过学习。
+    pub proofreading: Option<usize>,
 }
 
 impl<'a> Scored<'a> {

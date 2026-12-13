@@ -61,13 +61,12 @@ impl Renderer {
     /// 横排各项的尺寸与统一行高。
     pub(super) fn items(&self, rows: &[Row], m: &Metrics) -> (Vec<Item>, f32) {
         let mut row_height: f32 = 0.0;
-        let text_style = m.text_style();
         let index_style = m.index_style(false);
         let items = rows
             .iter()
             .map(|row| {
                 let index = self.measure(&row.index, &index_style);
-                let text = self.measure(&row.text, &text_style);
+                let text = self.measure_word(row, m);
                 let badge = self.badge_width(row.badge.as_deref(), m);
                 let auxiliary = self.auxiliary_width(row.auxiliary.as_ref(), m);
                 row_height = row_height.max(text.height + m.row_padding() * 2.0);

@@ -879,6 +879,38 @@
                     "grow": 1
                   }
                 ]
+              },
+              {
+                "type": "panel",
+                "border_width": 1,
+                "border_color": "#00000000",
+                "background": "#00000000",
+                "padding": 5,
+                "children": [
+                  {
+                    "type": "stem",
+                    "width": "100%",
+                    "layout": { "direction": "row", "gap": 8, "align": "center" },
+                    "children": [
+                      { "type": "label", "text": "当前方案的导入词库", "weight": 600 },
+                      { "type": "hint_box", "name": "hint-shape-banks", "hint_text": "只影响当前这个形码方案：每行「编码 + 制表符 + 文字 + 制表符 + 权重」，放进方案目录的 banks\\ 里，跟 table.tsv 一起当码表读。拼音词库与自造词不受影响。" },
+                      { "type": "flex_spacer" },
+                      { "type": "text_button", "name": "shape-import-bank", "text": "导入词库…" }
+                    ]
+                  },
+                  { "type": "label", "text": "还没有导入形码词库。", "style": "muted", "visible": "{{shape_banks_empty}}" },
+                  {
+                    "type": "table",
+                    "columns": ["1fr", 100],
+                    "header": ["词库文件", "操作"],
+                    "row_template": [
+                      { "type": "label", "text": "{{name}}" },
+                      { "type": "text_button", "name": "shape-bank-remove", "text": "移除" }
+                    ],
+                    "rows": "{{shape_bank_rows}}",
+                    "visible": "{{shape_banks_has_rows}}"
+                  }
+                ]
               }
             ]
           }
@@ -1079,7 +1111,7 @@
                 "width": "100%",
                 "layout": { "direction": "row", "gap": 8, "align": "center" },
                 "children": [
-                  { "type": "label", "text": "简体中文 / 繁體中文切换", "width": 200 },
+                  { "type": "label", "text": "简体中文 / 繁體中文切换" },
                   {
                     "type": "hint_box",
                     "name": "hint-simp-trad",
@@ -1186,6 +1218,29 @@
                   { "type": "hint_box", "name": "hint-v-seconds", "hint_text": "开启后，V 模式里 sj / xz 得到的时间候选会带上秒数（如 14:08:36）。" },
                   { "type": "flex_spacer" },
                   { "type": "switch", "name": "input-v-seconds", "value": "{{input_v_mode_seconds}}" }
+                ],
+                "grow": 1
+              }
+            ]
+          },
+          {
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "padding": 5,
+            "children": [
+              {
+                "type": "stem",
+                "height": "100%",
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "V 模式人名输入启用造词" },
+                  { "type": "hint_box", "name": "hint-v-name-word", "hint_text": "开启后，V 模式里用 # 输入的完整人名上屏时，会记进用户自造词库；下次按同样拼音（含名和姓）就能在候选里找到它。" },
+                  { "type": "flex_spacer" },
+                  { "type": "switch", "name": "input-v-name-word", "value": "{{input_v_name_word}}" }
                 ],
                 "grow": 1
               }
