@@ -298,7 +298,6 @@ impl Downloader {
                 };
                 serde_json::json!({
                     "name": name,
-                    "description": entry.description,
                     "size": size_text(entry.bytes),
                     "license": entry.license,
                     "install_text": if installed { "更新" } else { "下载" },
@@ -429,7 +428,6 @@ mod tests {
             "rows": [
                 {
                     "name": "德语词典",
-                    "description": "中文词的德语释义",
                     "size": "2.2 MB",
                     "license": "GPL-3.0-or-later",
                     "install_text": "下载",
@@ -438,7 +436,6 @@ mod tests {
                 },
                 {
                     "name": "西语词典",
-                    "description": "中文词的西语释义",
                     "size": "4.3 MB",
                     "license": "GPL-3.0-or-later",
                     "install_text": "更新",

@@ -18,7 +18,6 @@
         "width": "100%",
         "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
-          { "type": "label", "text": "可下载的释义表", "weight": 600 },
           { "type": "label", "text": "正在刷新…", "style": "muted", "visible": "{{loading}}" },
           { "type": "flex_spacer" },
           { "type": "text_button", "name": "glossary-refresh", "text": "刷新" }
@@ -32,13 +31,12 @@
       },
       {
         "type": "table",
-        "columns": [180, "1fr", 90, 150, 170],
-        "header": ["词典", "简介", "大小", "许可", "操作"],
+        "columns": ["1fr", 90, 150, 170],
+        "header": ["词典", "大小", "许可", "操作"],
         "row_template": [
           { "type": "label", "text": "{{name}}", "weight": 600 },
-          { "type": "text_block", "text": "{{description}}", "auto_wrap": true },
-          { "type": "label", "text": "{{size}}", "style": "muted" },
-          { "type": "label", "text": "{{license}}", "style": "muted" },
+          { "type": "label", "text": "{{size}}" },
+          { "type": "label", "text": "{{license}}" },
           {
             "type": "stem",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
