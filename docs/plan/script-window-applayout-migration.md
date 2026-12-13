@@ -69,6 +69,21 @@ Phase 0 先做一个最小窗口 + 自绘文本编辑 + IME 输入的 spike 验�
 
 Phase 0 结论写入本文件后再进入任务 1。
 
+### Phase 0 结论（2026-12-13）
+
+已在 CloudUI 仓库加入 spike：`crates/cloud-ui/examples/script_host_spike.rs` +
+`script-host-spike.json`，用独立线程跑 `run_native` + `AppLayout`，真机验证：
+
+- `AppLayout` **不是 `Send`**：必须在宿主线程里读布局、建 `Application`、跑消息循环；
+  主线程只能传路径 / 数据，不能把 `AppLayout` move 进线程；
+- 独立线程的 `run_native` 能正常创建 CloudUI 应用窗口，标题栏 / 最大化可用；
+- `text_edit` 在 CloudUI 应用宿主里可以输入，CloudIME 的 TSF 组句和候选窗正常出现，
+  空格上屏后 `LayoutEvent::TextChanged` 正常回调；
+- `list_box` 选中、`text_button` 关闭、窗口关闭后线程退出都正常。
+
+**采用方案 A：专用 CloudUI 脚本宿主线程。** 后续任务按“宿主线程内建 AppLayout +
+通道收发请求 / 事件”实现；Server 候选窗 / 状态条仍留在原 UI 线程。
+
 ## 4. 迁移后的脚本契约
 
 ### 4.1 布局
