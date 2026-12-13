@@ -1,0 +1,238 @@
+{
+  "version": 2,
+  "page": {
+    "layout": { "type": "flex", "direction": "column", "gap": 0 },
+    "padding": 0,
+    "children": [
+      {
+        "type": "stem",
+        "name": "titlebar",
+        "h": 36,
+        "padding": { "left": 16, "right": 6, "top": 4, "bottom": 4 },
+        "layout": { "type": "flex", "direction": "row", "align": "center", "gap": 4 },
+        "children": [
+          {
+            "type": "text_block",
+            "name": "window_title",
+            "text": "云朵记事本",
+            "size": 13,
+            "color": "#FF6E6E76"
+          },
+          {
+            "type": "text_block",
+            "name": "status",
+            "text": "就绪",
+            "size": 11,
+            "color": "#FF6E6E76"
+          },
+          { "type": "stem", "grow": 1 },
+          {
+            "type": "flat_svg_button",
+            "name": "minimize",
+            "w": 38,
+            "h": 28,
+            "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'/>",
+            "shape": "round_rect",
+            "radius": 4,
+            "normal": { "background": "#00000000", "svg": "#00000000" },
+            "hovered": { "background": "#FFECECF0", "svg": "#00000000" },
+            "pressed": { "background": "#FFECECF0", "svg": "#00000000" },
+            "events": { "mouse_clicked": "minimize" }
+          },
+          {
+            "type": "flat_svg_button",
+            "name": "maximize",
+            "w": 38,
+            "h": 28,
+            "svg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'/>",
+            "shape": "round_rect",
+            "radius": 4,
+            "normal": { "background": "#00000000", "svg": "#00000000" },
+            "hovered": { "background": "#FFECECF0", "svg": "#00000000" },
+            "pressed": { "background": "#FFECECF0", "svg": "#00000000" },
+            "events": { "mouse_clicked": "maximize" }
+          },
+          {
+            "type": "flat_svg_button",
+            "name": "close",
+            "w": 38,
+            "h": 28,
+            "svg_path": "Images/SVG/打叉.svg",
+            "icon_size": 12,
+            "shape": "round_rect",
+            "radius": 4,
+            "normal": { "background": "#00000000", "svg": "#FF1C1C1E" },
+            "hovered": { "background": "#FFC42B1C", "svg": "#FFFFFFFF" },
+            "pressed": { "background": "#FFC42B1C", "svg": "#FFFFFFFF" },
+            "events": { "mouse_clicked": "close" }
+          },
+          {
+            "type": "window_icon",
+            "name": "minimize_icon",
+            "position": "absolute",
+            "inset": { "right": 97, "top": 8 },
+            "size": 12,
+            "glyph": "minimize",
+            "color": "#FF1C1C1E"
+          },
+          {
+            "type": "window_icon",
+            "name": "maximize_icon",
+            "position": "absolute",
+            "inset": { "right": 55, "top": 8 },
+            "size": 12,
+            "glyph": "maximize",
+            "color": "#FF1C1C1E"
+          },
+          {
+            "type": "window_icon",
+            "name": "restore_icon",
+            "visible": false,
+            "position": "absolute",
+            "inset": { "right": 55, "top": 8 },
+            "size": 12,
+            "glyph": "restore",
+            "color": "#FF1C1C1E"
+          }
+        ]
+      },
+      {
+        "type": "stem",
+        "name": "content",
+        "grow": 1,
+        "padding": 10,
+        "layout": { "type": "flex", "direction": "row", "align": "stretch", "gap": 10 },
+        "children": [
+          {
+            "type": "panel",
+            "name": "left_panel",
+            "w": 300,
+            "padding": 10,
+            "radius": 8,
+            "border_width": 0,
+            "fill": "#FFF5F7FA",
+            "layout": { "type": "flex", "direction": "column", "align": "stretch", "gap": 8 },
+            "children": [
+              {
+                "type": "text_edit",
+                "name": "search",
+                "h": 32,
+                "radius": 6,
+                "text": "",
+                "font_size": 14,
+                "back_color": "#FFFFFFFF",
+                "text_color": "#FF222222",
+                "cursor_color": "#FF222222",
+                "sel_back_color": "#FFDCEBFF",
+                "sel_text_color": "#FF1F4E8C",
+                "edge_color": "#FFD8DEE8",
+                "edge_width": 1,
+                "events": { "text_changed": "search_changed" }
+              },
+              {
+                "type": "text_list",
+                "name": "note_list",
+                "grow": 1,
+                "auto_height": false,
+                "item_height": 30,
+                "gap": 2,
+                "radius": 6,
+                "fill": "#FFFFFFFF",
+                "edge_color": "#FFD8DEE8",
+                "edge_width": 1,
+                "show_border": false,
+                "padding_x": 10,
+                "color": "#FF333333",
+                "selection": "#FFDCEBFF",
+                "selection_text": "#FF1F4E8C",
+                "hover": "#FFEDF4FF",
+                "allow_select": true,
+                "allow_text_wrapping": true,
+                "events": { "selected_index_changed": "note_selected" }
+              }
+            ]
+          },
+          {
+            "type": "panel",
+            "name": "right_panel",
+            "grow": 1,
+            "padding": 12,
+            "radius": 8,
+            "border_width": 0,
+            "fill": "#FFFFFFFF",
+            "layout": { "type": "flex", "direction": "column", "align": "stretch", "gap": 8 },
+            "children": [
+              {
+                "type": "panel",
+                "name": "title_row",
+                "h": 32,
+                "radius": 0,
+                "border_width": 0,
+                "padding": 0,
+                "layout": { "type": "flex", "direction": "row", "align": "center", "gap": 8 },
+                "children": [
+                  {
+                    "type": "text_edit",
+                    "name": "title",
+                    "grow": 1,
+                    "h": 32,
+                    "radius": 6,
+                    "text": "",
+                    "font_size": 15,
+                    "back_color": "#FFFFFFFF",
+                    "text_color": "#FF222222",
+                    "cursor_color": "#FF222222",
+                    "sel_back_color": "#FFDCEBFF",
+                    "sel_text_color": "#FF1F4E8C",
+                    "edge_color": "#FFD8DEE8",
+                    "edge_width": 1,
+                    "events": { "text_changed": "title_changed" }
+                  },
+                  {
+                    "type": "text_button",
+                    "name": "new_note",
+                    "w": 72,
+                    "h": 32,
+                    "text": "新建",
+                    "text_color": "#FF1F4E8C",
+                    "background": { "color": "#FFF0F4FA", "radius": 6 },
+                    "events": { "clicked": "new_note" }
+                  },
+                  {
+                    "type": "text_button",
+                    "name": "delete_note",
+                    "w": 72,
+                    "h": 32,
+                    "text": "删除",
+                    "text_color": "#FF8C1F1F",
+                    "background": { "color": "#FFFFF1F1", "radius": 6 },
+                    "events": { "clicked": "delete_note" }
+                  }
+                ]
+              },
+              {
+                "type": "text_box",
+                "name": "body",
+                "grow": 1,
+                "min_height": 200,
+                "radius": 6,
+                "text": "",
+                "font_size": 14,
+                "auto_line_wrap": true,
+                "line_spacing": 6,
+                "back_color": "#FFFFFFFF",
+                "text_color": "#FF222222",
+                "cursor_color": "#FF222222",
+                "sel_back_color": "#FFDCEBFF",
+                "sel_text_color": "#FF1F4E8C",
+                "edge_color": "#FFD8DEE8",
+                "edge_width": 1,
+                "events": { "text_changed": "body_changed" }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -307,6 +307,7 @@ cloudime.v_mode.register(前缀, 候选表)      -- 登记 V 模式静态候选�
 | `cloudime.clipboard.gettext()` | 读剪贴板里的文本 → 字符串；里面没有文本（图片 / 文件 / 空）给 `nil`；打不开**报错** |
 | `cloudime.keyboard.press(组合键)` | 模拟一次组合键，例如 `"ctrl+c"` / `"ctrl+enter"`；支持 `ctrl` / `alt` / `shift` / `win` + 一个普通键。发送前会短暂等待当前按住的修饰键松开，再发给前台窗口 |
 | `cloudime.run(命令)` | 起外部程序，**启动就返回、不等子进程**（等同 `os.execute`） |
+| `cloudime.every(间隔毫秒, 回调)` | **加载期**登记一个周期回调（`1`–`60000` 毫秒）；工人循环每个 tick 检查一次，到点调 `回调()`。回调按登记它的脚本清单上紧 `budget` / `timeout`，返回的动作表按「没有按键的那一拍」处理 |
 | `cloudime.caret()` | 请求一次**光标位置**：DLL 在下一次按键处理完之后量插入点，结果以 **`caret` 事件**送来（不是返回值，见下） |
 | `cloudime.install_dir()` | 安装目录的绝对路径（`Scripts\` / `Images\` 的上一级）；测试 / 没有安装目录时给 `nil` |
 | `cloudime.install_path(相对路径)` | 安装目录里的文件绝对路径（如 `"Images/SVG/打叉.svg"`）；文件不存在给 `nil`，`..` 跑出安装目录**报错** |
@@ -320,6 +321,15 @@ cloudime.v_mode.register(前缀, 候选表)      -- 登记 V 模式静态候选�
 | `cloudime.get_curr_config()` | 当前**配置**的一张表：**键名与 `config.toml` 一致**、分节同名（`candidate` / `input` / `general` / `theme` / `translate` / `status_bar` / `debugging` / `script` / `word_bank` / `phrase` / `update`）；`theme` 那一节多一个 `available`（可选主题名列表）。每次调用读的都是**当前**那份（配置热加载后跟着变） |
 | `cloudime.foreground_app()` | 当前**前台程序**的 exe 名（如 `"notepad.exe"`）；没聚焦任何程序给 `nil`。**随时可问**，不必等事件 —— 事件载荷里的 `app` 也是同一个值（`key` / `candidates` / `time` / 回调都带） |
 | `cloudime.apply_theme(名字)` | 换上这份主题：**写进配置 `[theme] curr_theme` 并重启输入法服务**（与设置页「应用主题」同一套；重启才一定换上、选择也留下）。名字可带 / 不带 `.json`；`false` 回本进程启动时配置里那份；名字写错按缺省主题画并记一条日志（**不写配置、不重启**）。**候选窗开着时等它关掉再换/重启** |
+
+`cloudime.every(间隔毫秒, 回调)`：
+
+- 只能在**加载期**登记（与 `cloudime.on` 同一个时机）；运行期再调会报错。
+- 工人循环每个 tick 检查一次（通常约 1 秒），所以实际触发时间可能比间隔晚不到 1 秒；
+  回调执行太久时按“现在 + 间隔”排下一次，不会补跑、也不会连着触发。
+- 回调不需要参数；要改窗口 / 候选 / 提示就照常调用对应 API。返回动作表时按「没有按键的那一拍」
+  处理：认 `notice` / `adjust` / `online` / `theme`，`passthrough` / `commit` 给了只记日志。
+- 适合自动保存、定时刷新这类轻量工作；不要在回调里做同步等待。
 
 `cloudime.clipboard.*` 两条要知道的：
 
@@ -698,7 +708,8 @@ v2 目前是实验接口，细节和限制以设计文档为准。
 | `static_image` | `x` / `y` / `w` / `h`（可省，缺省图片像素尺寸）+ `image`（`cloudime.image.load` 的句柄）或 `path`（PNG / BMP / JPG） |
 | `panel` | `x` / `y` / `w` / `h` / `radius`（缺省 6）/ `color`（**边缘**颜色，缺省 `#FFE0E0E0`）/ `border_width`（缺省 1 点，100% 缩放下 1 像素）/ `fill`（可选填充，不写 = 无填充）/ `children = { …元素… }`；子控件用面板内相对坐标 |
 | `self_drawing_panel` | 自绘容器：`name` / `x` / `y` / `w` / `h`（可省，写 `auto_size = "draw"` 时按 draw 量尺寸）/ `clip`（缺省 true）/ `draw = { … }` / `regions = { … }` / `children = { … }`。`draw` 只接受 `rect` / `line` / `circle` / `text` / `svg` / `img` / `path`，每项必须有唯一非空 `name`（大小写敏感）；draw 用面板左上角局部坐标，不扣 padding；draw 先画，children 后画 |
-| `flat_svg_button` | `x` / `y`；`w` / `h` 可省（缺省取 SVG 画板）；`svg`（整段 SVG）或 `svg_path`（文件）；`shape = rect / round_rect / circle / path` + `radius`；`name`（自动区域名）；`normal` / `hovered` / `pressed = { background = …, svg = … }`；`events = { 动作名 = "处理器名" }` |
+| `flat_svg_button` | `x` / `y`；`w` / `h` 可省（缺省取 SVG 画板）；`svg`（整段 SVG）或 `svg_path`（文件）；`icon_size`（图标边长，缺省按钮短边）；`shape = rect / round_rect / circle / path` + `radius`；`name`（自动区域名）；`normal` / `hovered` / `pressed = { background = …, svg = … }`；`events = { 动作名 = "处理器名" }` |
+| `window_icon` | 设置页标题栏同款的设备像素字形：`x` / `y` / `size`（点）/ `glyph = minimize / maximize / restore` / `color`；只画不接鼠标（按钮背景 / 命中用 `flat_svg_button` 叠在下面） |
 | `text_edit` | `x` / `y` / `w` / `h`；`radius`（缺省 `h/2`）；`read_only` / `passkey` / `deselect_on_blur`（缺省 true）；`back_color`（背景）/ `edge_color`（边框）/ `edge_width`（缺省 1 点，100% 缩放下 1 像素；0 不显示）；`text_color` / `cursor_color` / `sel_back_color` / `sel_text_color` / `fill_color`；`svg` / `svg_path` + `svg_align = left / right`；`font_name` / `font_size` / `font_flag`；`text` 初始文本；`font`（缺省 `candidate`）；`name`（自动区域名）；`events`；旧名 `fill` / `color` / `border_width` / `caret_color` / `selection_background` / `selection_color` / `svg_color` / `size` 仍兼容 |
 | `text_box` | 多行编辑框：`x` / `y` / `w` / `h`；`radius`（缺省 6）；`read_only` / `deselect_on_blur`（缺省 true）；`back_color` / `edge_color` / `edge_width`（缺省 1 点，100% 缩放下 1 像素；0 不显示）；`text_color` / `cursor_color` / `sel_back_color` / `sel_text_color`；`font_name` / `font_size` / `font_flag`；`auto_line_wrap`（缺省 true，启用时无水平滚动条）/ `line_spacing`（u16，缺省 8）；`text` / `font` / `name` / `events`；没有 `passkey` 和 SVG 属性；`text_edit` 的文本方法 / 事件都适用 |
 | `hscroll_bar` | 水平滚动条：`x` / `y` 必给；`w` / `h` 可省，缺省都是 8（水平条通常写长度 `w`，只写 `h` 就是 8 点厚）；`value` / `min_value` / `max_value`（非负整数，缺省 0 / 0 / 100）/ `step`（滚轮和点轨道的步长，u64，缺省 1，不能为 0）；`background_color`（兼容 `back_color` / `background` / `color` / `fill`）/ `thumb_color`（兼容 `slider_color` / `thumb` / `highlight`）；`name`；`events` |
@@ -858,6 +869,7 @@ icon:use_path_mask({ { "M", 0, 0 }, { "L", 16, 0 }, { "L", 16, 16 }, { "L", 0, 1
 ```
 
 - `x` / `y` / `w` 必给；`h` 可省，省略时按可见行数自动算高度（v2 页面树会写 `auto_height`）。
+  v2 页面树里要让它**撑满弹性布局的剩余空间**时写 `auto_height = false`，高度就用布局算出来的 `h`。
 - `items` 是字符串数组；数字 / 布尔会转成文本，其它类型跳过。
 - `query` 做模糊过滤；`sort` 按文本排序；`selected` 是初始选中项（`items` 原下标，0 起）；
   `allow_select` 缺省 `true`，设为 `false` 时不能选中。

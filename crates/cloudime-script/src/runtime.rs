@@ -612,6 +612,14 @@ struct Handler {
     seq: u64,
 }
 
+/// `cloudime.every` 登记的周期回调：按脚本清单的限额执行，到点由工人循环的 tick 统一跑。
+struct Timer {
+    interval: Duration,
+    next: Instant,
+    manifest: Rc<Manifest>,
+    function: Function,
+}
+
 /// 一次挂着的异步请求（`cloudime.http_get` / `cloudime.http_post` / `cloudime.mcp.*` 共用这套管线）。
 struct Pending {
     /// 日志里用的名字（HTTP 地址，或 `server/tool`）。
@@ -830,6 +838,9 @@ pub struct Runtime {
     /// 处理函数登记序号（同 priority 之间保持登记顺序）。
     seq: Rc<Cell<u64>>,
 
+    /// `cloudime.every` 登记的周期回调；工人循环每个 tick 检查一次。
+    timers: Rc<RefCell<Vec<Timer>>>,
+
     /// 加载期登记、查询期只读的 V 模式前缀 / 候选。
     v_mode_entries: Rc<RefCell<Vec<VModeEntry>>>,
 
@@ -952,6 +963,7 @@ impl Runtime {
             loading: Rc::new(Cell::new(false)),
             limits: Rc::new(Cell::new((0, INSTRUCTION_BUDGET, Instant::now()))),
             seq: Rc::new(Cell::new(0)),
+            timers: Rc::new(RefCell::new(Vec::new())),
             v_mode_entries: Rc::new(RefCell::new(Vec::new())),
             requests: Rc::new(Requests::new()),
             mcp_servers: Rc::new(RefCell::new(Vec::new())),
@@ -1130,6 +1142,7 @@ impl Runtime {
         };
         let first_new_seq = self.seq.get() + 1;
         let first_new_v_mode = self.v_mode_entries.borrow().len();
+        let first_new_timer = self.timers.borrow().len();
         *self.current.borrow_mut() = name.clone();
         *self.script_dir.borrow_mut() = Some(folder.to_path_buf());
         *self.manifest.borrow_mut() = None;
@@ -1161,6 +1174,7 @@ impl Runtime {
             }
             self.retract_handlers(first_new_seq);
             self.v_mode_entries.borrow_mut().truncate(first_new_v_mode);
+            self.timers.borrow_mut().truncate(first_new_timer);
             return;
         };
         tracing::info!(
@@ -1511,6 +1525,55 @@ impl Runtime {
         due
     }
 
+    /// 有没有 `cloudime.every` 的周期回调到点了。工人循环每个 tick 问一次。
+    pub fn timers_due(&self) -> bool {
+        let now = Instant::now();
+        self.timers.borrow().iter().any(|timer| timer.next <= now)
+    }
+
+    /// 跑到点的周期回调，返回它们要改的东西（与事件处理函数的返回值同一条合并路径）。
+    ///
+    /// 每个回调都按**登记它的那份清单**上紧限额、认得出 `cloudime.saved_path` /
+    /// `shared_path` 等路径；出错时调该脚本的 `on_error`。回调可以调窗口方法，
+    /// 产生的请求照常由调用方 `flush_script_windows`。
+    pub fn run_due_timers(&self) -> Vec<Table> {
+        let now = Instant::now();
+        let due: Vec<(Rc<Manifest>, Function)> = {
+            let mut timers = self.timers.borrow_mut();
+            let mut due = Vec::new();
+            for timer in timers.iter_mut() {
+                if timer.next <= now {
+                    // 用「现在 + 间隔」而不是累加：回调跑太久时不补跑、也别连着触发。
+                    timer.next = now + timer.interval;
+                    due.push((timer.manifest.clone(), timer.function.clone()));
+                }
+            }
+            due
+        };
+        let mut responses = Vec::new();
+        for (manifest, function) in due {
+            *self.current.borrow_mut() = manifest.name.clone();
+            *self.script_dir.borrow_mut() = Some(manifest.dir.clone());
+            *self.manifest.borrow_mut() = Some(manifest.clone());
+            self.arm(&manifest);
+            match function.call::<mlua::Value>(()) {
+                Ok(mlua::Value::Table(table)) => responses.push(table),
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        script = %manifest.name,
+                        "脚本周期回调出错，中止这一次"
+                    );
+                    self.report_error(&manifest, "timer", &error.to_string());
+                }
+            }
+        }
+        self.finish_mcp_scopes();
+        self.script_dir.borrow_mut().take();
+        responses
+    }
+
     /// `time` 事件的载荷：与 `cloudime.get_time()` 同一张表，另加 `app`
     /// （这一刻聚焦的宿主程序 exe 名，没有则 `nil`）。
     pub fn time_payload(&self, app: Option<&str>) -> mlua::Result<Table> {
@@ -1825,6 +1888,7 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
     let loading = &runtime.loading;
     let limits = &runtime.limits;
     let seq = &runtime.seq;
+    let timers = &runtime.timers;
     let requests = &runtime.requests;
     let redraw = &runtime.redraw;
     let caret = &runtime.caret;
@@ -1913,6 +1977,38 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
         lua.create_function(move |_, message: String| {
             let script = log_current.borrow().clone();
             tracing::info!(target: "cloudime_script", script = %script, "{message}");
+            Ok(())
+        })?,
+    )?;
+    // 周期回调：加载期登记，工人循环每个 tick 检查一次。回调按登记它的清单上紧限额。
+    let timer_state = timers.clone();
+    let timer_manifest = manifest.clone();
+    let timer_loading = loading.clone();
+    table.set(
+        "every",
+        lua.create_function(move |_, (interval_ms, callback): (u64, Function)| {
+            if !timer_loading.get() {
+                return Err(mlua::Error::RuntimeError(
+                    "cloudime.every 只能在加载脚本的时候调（运行期不能再登记）".to_owned(),
+                ));
+            }
+            if interval_ms == 0 || interval_ms > MAX_TIMEOUT_MS {
+                return Err(mlua::Error::RuntimeError(format!(
+                    "cloudime.every 的间隔要在 1–{MAX_TIMEOUT_MS} 毫秒，写的是 {interval_ms}"
+                )));
+            }
+            let Some(script) = timer_manifest.borrow().clone() else {
+                return Err(mlua::Error::RuntimeError(
+                    "cloudime.every 要在 cloudime.script 之后调".to_owned(),
+                ));
+            };
+            let interval = Duration::from_millis(interval_ms);
+            timer_state.borrow_mut().push(Timer {
+                interval,
+                next: Instant::now() + interval,
+                manifest: script,
+                function: callback,
+            });
             Ok(())
         })?,
     )?;
@@ -2209,6 +2305,7 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 .push(window::Request::Create(id, spec.clone()));
             if let Some(document) = document {
                 window::cache_document_texts(&document, id, &create_texts);
+                window::cache_document_text_lists(id);
                 create_requests
                     .borrow_mut()
                     .push(window::Request::SetContent(id, document));
@@ -5885,5 +5982,30 @@ error('boom')\n"
         );
         let runtime = Runtime::load(&dir, &[]);
         assert_eq!(runtime.scripts().to_vec(), ["good"]);
+    }
+
+    /// `cloudime.every`：加载期登记，到点后由工人循环调；回调按登记它的清单执行。
+    #[test]
+    fn periodic_callbacks_fire_after_their_interval() {
+        let dir = script_dir("every");
+        write_raw_script(
+            &dir,
+            "every.lua",
+            "cloudime.script{ api = 2, trigger_condition = 'manual', budget = 1000000, timeout = 10000, \
+             sync = true, handover = 'return', on_error = false }\n\
+             TICKS = 0\n\
+             cloudime.every(10, function() TICKS = TICKS + 1 return {} end)\n",
+        );
+        let runtime = Runtime::load(&dir, &[]);
+        assert!(!runtime.timers_due(), "刚登记还不到点");
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(runtime.timers_due());
+        assert_eq!(runtime.run_due_timers().len(), 1);
+        assert_eq!(
+            runtime.lua().globals().get::<i64>("TICKS").unwrap(),
+            1,
+            "回调应被调用一次"
+        );
+        assert!(!runtime.timers_due(), "跑完要排到下一个间隔");
     }
 }

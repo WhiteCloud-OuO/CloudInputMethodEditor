@@ -14,11 +14,13 @@
 /LocalDictionary
 /Phrases/*
 !/Phrases/Phrase.db
-# 用户脚本目录：只跟踪模板、测试脚本与示例；# 用户自己的脚本文件夹（可能带着自己的 API key）一律不进仓库。
+# 用户脚本目录：只跟踪模板、测试脚本、示例与记事本样例；用户自己的脚本文件夹（可能带着自己的 API key）一律不进仓库。
 /Scripts/*
 !/Scripts/template.lua
 !/Scripts/test-caret-window/
 !/Scripts/examples/
+!/Scripts/notepad/
+/Scripts/notepad/saved/
 tree.md
 version.txt
 cargo-build.ps1
@@ -44,4 +46,4 @@ __pycache__/
 
 # 安装欢迎页文案（本地副本不跟踪）
 /apps/windows/installer/welcome.txt
-FEATURES.md
+# FEATURES.md

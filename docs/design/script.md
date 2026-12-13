@@ -182,7 +182,7 @@ Server 是一个进程、一条工人线程服务所有应用，所以脚本卡�
 |---|---|
 | 每次按键 | `has_handlers("key")` 一次查表就返回，**不拼载荷、不调 Lua** |
 | 候选排完 | `has_handlers("candidates")` 为假，**不拼载荷、不留权重** |
-| 每一拍 tick | 没有挂着的 HTTP 请求就直接返回（一次布尔判断） |
+| 每一拍 tick | 没有挂着的 HTTP 请求 / 周期回调就直接返回（一次布尔判断） |
 | 启动 | 没人关心 `startup` 就不派发 |
 
 行为与脚本功能存在之前**逐字节一致**：同一份源码、同一套排序、同一个帧、同一个上屏。
@@ -263,6 +263,10 @@ Server 是一个进程、一条工人线程服务所有应用，所以脚本卡�
   组合键；支持 `ctrl` / `alt` / `shift` / `win` + 一个普通键。发送前短暂等待当前按住的修饰键松开，
   避免快捷键本身的 Alt 混入；发送后等约 400 ms 再返回，方便脚本紧接着读剪贴板。
   它不是自动化测试接口，也不保证所有管理员窗口接收注入。
+- **周期回调**：`cloudime.every(间隔毫秒, 回调)` 在加载期登记（与 `cloudime.on` 同一时机，运行期再调报错）。
+  工人循环每个 tick 问一次 `Runtime::timers_due()`，到点由 `Runtime::run_due_timers()` 按登记它的清单
+  上紧 `budget` / `timeout` 并调用；回调返回的动作表按「没有按键的那一拍」处理（`notice` / `adjust` /
+  `online` / `theme`）。间隔 1–60000 ms，tick 通常约 1 秒，实际触发可能晚不到 1 秒。用于自动保存、定时刷新这类轻量工作。
 - **光标位置**：`cloudime.caret()` 是**请求**（没有返回值）：Server 在下一拍的 `KeyResult.want_caret`
   里请 DLL 量一次插入点（异步只读编辑会话，`com/edit/caret.rs`；拿不到退到鼠标位置），DLL 用
   `ClientMessage::Caret` 送回来，Server 派 `caret` 事件。载荷是插入点矩形与所在显示器工作区
@@ -510,11 +514,12 @@ win:set_content{
 | `path` | `commands`（`{"M",x,y}` / `{"L",x,y}` / `{"Q",cx,cy,x,y}` / `{"C",…}` / `{"Z"}`）；`color` 必给 |
 | `label` | `x` / `y` / `size` / `font`（缺省 `candidate`）；`runs = { { text, color }, … }`（每段独立颜色，缺省黑） |
 | `text_block` | `x` / `y` / `text`（可含 `\n`）/ `size` / `font`（缺省 `item_number`）/ `line_spacing`（点，缺省 2）/ `color`（整块同色）/ `w`（自动换行宽度，点）/ `auto_text_wrapping`（缺省 false；true 时按 `w` 折行）/ `max_lines`（最多几行，0 = 不限）/ `ellipsis`（缺省 true；截断时最后一行补「…」） |
-| `text_list` | **叶子控件**（不是容器，没有 `children`）：`x` / `y` / `w` 必给、`h` 可省（按可见行数自动算）；`items = { "…", … }`；`query` 模糊过滤 / `sort` 按文本排（缺省关）/ `selected`（`items` 原下标，0 起）/ `allow_select`（缺省 true）/ `scroll_offset` / `h_scroll_offset` / `allow_text_wrapping`（缺省 true：一行放不下就截断并在末尾补「…」；`false`：不截断，底部出水平滚动条，Shift+滚轮或拖滚动条横向滚）。样式：`item_height`（缺省 26）/ `gap`（2，项目间隙）/ `auto_height`（v2 页面树自动写入：省略 `h` 为 true、固定 `h` 为 false；true 时按可见行数算高度，项目到上下边框的间隙取 `gap`）/ `the_gap_between_border_and_content`（4，固定高度时的边框内缩）/ `show_border`（缺省 true；`false` 不画边框、也不占边框内缩）/ `radius` / `fill`（或 `back_color`）/ `edge_color` / `edge_width` / `padding_x` / `row_radius` / `size` / `font` / `color`（文字）/ `selection` / `selection_text` / `hover`。点击行派 `clicked` / `double_clicked`，选中项变了派 `selected_index_changed`：`event.index` 是当前可见行号、`event.item_key` 是行文本 |
+| `text_list` | **叶子控件**（不是容器，没有 `children`）：`x` / `y` / `w` 必给、`h` 可省（按可见行数自动算）；`items = { "…", … }`；`query` 模糊过滤 / `sort` 按文本排（缺省关）/ `selected`（`items` 原下标，0 起）/ `allow_select`（缺省 true）/ `scroll_offset` / `h_scroll_offset` / `allow_text_wrapping`（缺省 true：一行放不下就截断并在末尾补「…」；`false`：不截断，底部出水平滚动条，Shift+滚轮或拖滚动条横向滚）。样式：`item_height`（缺省 26）/ `gap`（2，项目间隙）/ `auto_height`（v2 页面树在布局里没写时自动补：省略 `h` 为 true、固定 `h` 为 false；布局显式写 `false` 时保留弹性布局分配的 `h`；true 时按可见行数算高度，项目到上下边框的间隙取 `gap`）/ `the_gap_between_border_and_content`（4，固定高度时的边框内缩）/ `show_border`（缺省 true；`false` 不画边框、也不占边框内缩）/ `radius` / `fill`（或 `back_color`）/ `edge_color` / `edge_width` / `padding_x` / `row_radius` / `size` / `font` / `color`（文字）/ `selection` / `selection_text` / `hover`。点击行派 `clicked` / `double_clicked`，选中项变了派 `selected_index_changed`：`event.index` 是当前可见行号、`event.item_key` 是行文本 |
 | `static_shape` | `shape = line / rect / round_rect / circle / path` + 对应字段 + `color` |
 | `static_image` | `x` / `y` / `w` / `h`（可省）+ `image`（`cloudime.image.load` 句柄）或 `path`（PNG / BMP / JPG） |
 | `panel` | `x` / `y` / `w` / `h` / `radius`（缺省 6）/ `color`（边缘，缺省 `#FFE0E0E0`）/ `border_width`（缺省 1 点，100% 缩放下 1 像素）/ `fill`（可选）/ `children`（相对坐标） |
-| `flat_svg_button` | `x` / `y`；`w` / `h` 可省（缺省 SVG 画板）；`svg` / `svg_path`；`shape` + `radius`；`name`；`normal` / `hovered` / `pressed = { background, svg }`；`events = { 动作名 = "处理器名" }` |
+| `flat_svg_button` | `x` / `y`；`w` / `h` 可省（缺省 SVG 画板）；`svg` / `svg_path`；`icon_size`（图标边长，缺省按钮短边）；`shape` + `radius`；`name`；`normal` / `hovered` / `pressed = { background, svg }`；`events = { 动作名 = "处理器名" }` |
+| `window_icon` | 设置页标题栏同款的设备像素字形：`x` / `y` / `size` / `glyph = minimize / maximize / restore` / `color`；静态，只画不接鼠标，按钮背景和命中用下面的 `flat_svg_button` |
 | `text_edit` | `x` / `y` / `w` / `h`；`radius`（缺省 h/2）；`read_only` / `numeric_mode` / `passkey` / `deselect_on_blur`（缺省 true）；`back_color` / `edge_color`（缺省 `#FFC8C8C8`）/ `edge_width`（缺省 1 物理像素且不缩放；显式数值按点缩放）；`text_color` / `cursor_color` / `sel_back_color` / `sel_text_color` / `fill_color`；`svg` / `svg_path` + `svg_align`；`font_name` / `font_size` / `font_flag`；`text` / `font` / `name` / `events`；旧名 `fill` / `color` / `border_width` / `caret_color` / `selection_background` / `selection_color` / `svg_color` / `size` 仍兼容 |
 | `text_box` | `x` / `y` / `w` / `h`；`radius`（缺省 6）；`read_only` / `deselect_on_blur`（缺省 true）；`back_color` / `edge_color`（缺省 `#FFC8C8C8`）/ `edge_width`（缺省 1 物理像素且不缩放；显式数值按点缩放）；`text_color` / `cursor_color` / `sel_back_color` / `sel_text_color`；`font_name` / `font_size` / `font_flag`；`auto_line_wrap`（缺省 true）/ `line_spacing`（u16，缺省 8）；`text` / `font` / `name` / `events`；没有 `passkey` / SVG 属性，旧名兼容同 `text_edit` |
 | `hscroll_bar` | `x` / `y`；`w` / `h` 缺省都是 8；`value` / `min_value` / `max_value`（u64，缺省 0 / 0 / 100）/ `step`（u64，缺省 1，不能为 0）；`background_color`（缺省 `#FFC8C8C8`）/ `thumb_color`（缺省 `#FF888888`）；`name` / `events`；背景与滑块都是胶囊纯填充 |

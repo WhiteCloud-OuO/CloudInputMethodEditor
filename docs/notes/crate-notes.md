@@ -980,6 +980,8 @@ cosmic-text 打了 `opsz` 光学字号补丁（qingjian-team/cosmic-text 分支 
 `TextListStyle.auto_height`（缺省 true）按可见行数算高度，并用 `content_inset()` 把项目到上下边框的
 间隙取成 `gap`；`auto_height = false` 时才用显式 `height` 与 `content_gap`。`show_border`（缺省 true）
 为 false 时 `edge()` 返回 0，边框描边与内缩一起去掉。
+v2 页面树建窗口时，`Runtime` 除了 `cache_document_texts` 还要 `cache_document_text_lists(id)`；
+否则首帧里的 `text_list` 不在脚本侧副本里，`add_item` / `clear` / `selected_index` 会找不到控件。
 
 **滚动句柄**（2026-11-16，`document.rs`）：`ScrollHandle` 用 `Arc<AtomicU32>` 存 f32 位模式
 （`Document` 要从脚本工人线程交给 UI 线程，不能用 `Rc<Cell>`）。`Document.scroll_targets` 里每项
@@ -1418,6 +1420,8 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 `cloudime` 表锁成**只读代理**（`__index` 指向本体、`__newindex` 报错），本体留在 `Runtime::host` 里
 给运行时自己写 `context`；`rawset` 能绕过这道锁，但只改到脚本自己看到的那份（运行时的函数本体不受影响）。
 `cloudime.on` 只在加载期允许（`loading` 标记）；`http_get` 的响应时间限制不能超过清单里的 `timeout`。
+`cloudime.every(毫秒, 回调)` 也在加载期登记到 `Runtime::timers`，Server 的 `poll_script_time` 每个 tick
+先问 `timers_due()`，再调 `run_due_timers()`；回调按登记它的清单 `arm` 限额，返回值走「没有按键的那一拍」那套合并。
 `Runtime::load(dir, disabled)` 读**安装目录**的 `Scripts\`（Server 里 `RouterConfig::from(&config).with_bundled_scripts()`
 指过去）：只扫**一级脚本文件夹**，按文件夹名排序，每个文件夹根部必须**正好一个** `.lua`（入口）才执行；
 **跳过 `template.lua`**（随包的清单骨架）与 `[script] disabled` 里列到的**文件夹名**（大小写不敏感）；
@@ -1449,6 +1453,9 @@ v2 布局另存 `PageLayout`（页面树 + 路径索引 + 滚动偏移），`set
 `remove_region` 会记覆盖并在 `set_data` / `set_scroll` 重建后重新套用；Lua 入口对应
 `win:set_draw_at` / `update_draw_at` / `insert_draw_at` / `remove_draw_at` / `update_region_at` /
 `remove_region_at`（仅 v2）。
+`window_icon`（2026-12-13）把设置页标题栏的 `WindowGlyph` 引到脚本：静态 `Element::WindowIcon`，
+只画不接鼠标；按钮背景 / 命中用 `flat_svg_button` 叠在下面，最小化 / 最大化 / 还原与设置页同一套
+设备像素字形。
 `update_content` 只改静态 `label` / `text_block`；`set_button_background(name, color)` 改
 `flat_svg_button` 三个状态的背景色（主题色动态套用时用它）。`focus_text(name)` 把键盘焦点交给
 对应 文本宿主（面板打开后自动聚焦输入框）；`set_selection_background(name, color)` 改编辑框
@@ -2198,7 +2205,8 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
   （名字取 `name`，缺省 `flat_svg_button_N`，`drag = false`）。窗口侧 `ScriptWindow` 用
   `hover_button` / `pressed_button` 两个下标在 `WM_MOUSEMOVE` / `WM_LBUTTONDOWN` / `WM_LBUTTONUP`
   时切状态并 `repaint`（`render_and_present`），脚本不用自己跟踪 hover / press；点击仍走原来的
-  `window` 事件。SVG 换图靠重新 `set_content`。
+  `window` 事件。SVG 换图靠重新 `set_content`。`icon_size`（2026-12-13）可把图标画得比按钮小，
+  缺省仍是按钮短边；设置页标题栏的 38×28 按钮 / 12 点图标就靠它。
   **事件**：`WindowAction` 新增 `MouseEnter` / `MouseLeave` / `MousePressed` / `MouseReleased` /
   `MouseClicked` / `MouseDoubleClicked`；`ScriptWindowEvent` 多了 `ctrl` / `alt` / `shift`。
   enter / leave 在 `update_hover_button` 变按钮时派；pressed / released 在按下 / 抬起派，

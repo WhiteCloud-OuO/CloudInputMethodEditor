@@ -84,6 +84,11 @@ cloudime.on("key", function(event)
     return { commit = "云朵输入法", notice = "脚本上屏" }
 end)
 
+-- 周期回调（自动保存 / 定时刷新）：加载期登记，回调按本清单的 budget / timeout 执行。
+-- cloudime.every(10000, function()
+--     -- 每 10 秒左右跑一次
+-- end)
+--
 -- 另外两种常见用法（用不到就删）：
 --
 -- startup：脚本加载完做点准备（所有脚本都会收到）

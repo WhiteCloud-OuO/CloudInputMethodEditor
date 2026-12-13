@@ -937,23 +937,36 @@ impl Router {
         }
     }
 
-    /// `time_range` 脚本到点了：派一次 `time`（载荷与 `cloudime.get_time()` 同一张表），把脚本要改的
-    /// 落到当前这一屏上再重画。
+    /// 工人循环的定时拍：`time_range` 脚本到点了派 `time`，`cloudime.every` 的周期回调到点了也在这里跑。
     ///
     /// 「到点」由 `Runtime::time_due` 按**时间段窗口**去重（每个窗口每个脚本只跑一次；
-    /// `Manifest::accepts` 再逐脚本核对当前时间在不在它的时间段里）。一个 `time_range` 脚本都没有时一次都不花。
+    /// `Manifest::accepts` 再逐脚本核对当前时间在不在它的时间段里）；周期回调由 `Runtime::timers_due`
+    /// 判断。两样都没有时一次都不花。
     pub(super) fn poll_script_time(&mut self) {
-        if !self.scripts.time_due() {
+        let time_due = self.scripts.time_due();
+        let timers_due = self.scripts.timers_due();
+        if !time_due && !timers_due {
             return;
         }
-        let payload = match self.scripts.time_payload(self.focused_app()) {
-            Ok(payload) => payload,
-            Err(error) => {
-                tracing::warn!(%error, "建 `time` 事件载荷失败");
-                return;
+        let payload = if time_due {
+            match self.scripts.time_payload(self.focused_app()) {
+                Ok(payload) => Some(payload),
+                Err(error) => {
+                    tracing::warn!(%error, "建 `time` 事件载荷失败");
+                    return;
+                }
             }
+        } else {
+            None
         };
-        let responses = self.scripts.dispatch("time", payload, self.focused_app());
+        let mut responses = if timers_due {
+            self.scripts.run_due_timers()
+        } else {
+            Vec::new()
+        };
+        if let Some(payload) = payload {
+            responses.extend(self.scripts.dispatch("time", payload, self.focused_app()));
+        }
         let redraw = self.scripts.take_redraw_request();
         let size = self.scripts.take_size_request();
         let theme = ThemeCommand::from_request(self.scripts.take_theme_request());

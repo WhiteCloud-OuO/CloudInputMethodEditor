@@ -2440,8 +2440,11 @@ fn flatten(
         object.insert("y".to_owned(), Value::from(rect.y - origin.1));
         object.insert("w".to_owned(), Value::from(rect.width));
         object.insert("h".to_owned(), Value::from(rect.height));
-        if object.get("type").and_then(Value::as_str) == Some("text_list") {
+        if object.get("type").and_then(Value::as_str) == Some("text_list")
+            && !object.contains_key("auto_height")
+        {
             // 增删项目后脚本侧要按新行数重算高度：告诉它这一块是不是自动高度。
+            // 布局里显式写了 `auto_height` 就尊重它（弹性布局要把列表撑满剩余空间时用 false）。
             object.insert(
                 "auto_height".to_owned(),
                 Value::Bool(matches!(node.height, SizeSpec::Auto)),
@@ -3232,6 +3235,36 @@ mod tests {
         let height: f32 = list.get("h").unwrap();
         // 只剩 1 行：26 + (1 + 2) × 2 = 32
         assert!((height - 32.0).abs() < 0.01, "{height}");
+    }
+
+    /// 弹性布局里要把列表撑满剩余空间时，`auto_height = false` 必须保留布局分配的高度。
+    #[test]
+    fn text_list_can_keep_the_flex_height_instead_of_auto_height() {
+        let lua = Lua::new();
+        let layout = load(
+            &lua,
+            &json!({
+                "version": 2,
+                "page": {
+                    "w": 200, "h": 300,
+                    "layout": { "type": "flex", "direction": "column" },
+                    "children": [{
+                        "type": "text_list", "name": "recent", "w": 200,
+                        "grow": 1, "auto_height": false,
+                        "items": ["乙", "甲", "丙"]
+                    }]
+                }
+            }),
+            std::path::Path::new("."),
+            (None, None),
+            &serde_json::Value::Null,
+            None,
+        )
+        .unwrap();
+        let list: mlua::Table = layout.table.get(1).unwrap();
+        let height: f32 = list.get("h").unwrap();
+        assert!((height - 300.0).abs() < 0.01, "{height}");
+        assert!(!list.get::<bool>("auto_height").unwrap());
     }
 
     #[test]

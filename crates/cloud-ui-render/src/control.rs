@@ -670,6 +670,8 @@ pub struct FlatSvgButton {
     pub svg: String,
     /// SVG 画板尺寸（点）；没写背景尺寸时用它。
     pub svg_size: (f32, f32),
+    /// 图标边长（点）；`None` = 按钮短边。设置页标题栏用 12，脚本标题栏也用它。
+    pub icon_size: Option<f32>,
     pub normal: ButtonColors,
     pub hovered: ButtonColors,
     pub pressed: ButtonColors,
@@ -798,7 +800,12 @@ impl FlatSvgButton {
             };
             self.draw_text(render, theme, colors.svg, layout);
         } else {
-            let size = self.width.min(self.height);
+            let size = self
+                .icon_size
+                .unwrap_or(self.width.min(self.height))
+                .min(self.width)
+                .min(self.height)
+                .max(1.0);
             if !self.svg.is_empty() && size > 0.0 {
                 let icon_x = x(self.x + (self.width - size) * 0.5);
                 let icon_y = y(self.y + (self.height - size) * 0.5);

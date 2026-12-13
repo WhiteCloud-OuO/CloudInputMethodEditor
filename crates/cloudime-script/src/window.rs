@@ -19,9 +19,9 @@ use cloud_ui_render::{
     Document, Element, FlatSvgButton, FontSlot, HitRect, HitShape, InstanceInfo, Label, LabelRun,
     ListBox, ListBoxAlign, ListBoxHit, ListBoxRow, ListBoxWindow, Panel, PathCommand, Pixmap,
     Region, ScrollAxis, ScrollBar, SelfDrawingPanel, StaticImage, StaticShape, StaticTextContent,
-    SvgAlign, TextBlock, TextBox, TextBoxScroll, TextEdit, TextListStyle, build_text_list,
-    flip_image, gray_image, load_image, mask_image, rotate_image, scale_image, svg_size,
-    visible_items,
+    SvgAlign, TextBlock, TextBox, TextBoxScroll, TextEdit, TextListStyle, WindowGlyph,
+    build_text_list, flip_image, gray_image, load_image, mask_image, rotate_image, scale_image,
+    svg_size, visible_items,
 };
 
 use crate::mlua;
@@ -2774,7 +2774,7 @@ pub(crate) fn cache_document_texts(document: &Document, id: WindowId, cache: &Te
 }
 
 /// 把刚解析出来的 `text_list` 副本按窗口收进 [`TEXT_LISTS`]；同一窗口的旧条目整份换掉。
-fn cache_document_text_lists(id: WindowId) {
+pub(crate) fn cache_document_text_lists(id: WindowId) {
     let parsed: Vec<(String, CachedTextList)> =
         PARSED_TEXT_LISTS.with(|lists| lists.borrow_mut().drain(..).collect());
     TEXT_LISTS.with(|lists| {
@@ -3597,6 +3597,7 @@ fn parse_element(
         "panel" => parse_panel(table, images, depth),
         "self_drawing_panel" => parse_self_drawing_panel(table, images, depth),
         "flat_svg_button" => parse_flat_svg_button(table),
+        "window_icon" => parse_window_icon(table),
         "text_button" => parse_text_button(table),
         "list_box" => parse_list_box(table, images, depth),
         "text_list" => parse_text_list(table),
@@ -3609,9 +3610,36 @@ fn parse_element(
         other => Err(mlua::Error::RuntimeError(format!(
             "元素 type 不认识：{other}（可用：rect / circle / line / text / svg / img / path / \
              label / text_block / static_shape / static_image / panel / self_drawing_panel / \
-             flat_svg_button / text_button / list_box / text_list / text_edit / hscroll_bar / vscroll_bar）"
+             flat_svg_button / window_icon / text_button / list_box / text_list / text_edit / \
+             hscroll_bar / vscroll_bar）"
         ))),
     }
+}
+
+/// `window_icon`：设置页标题栏同款设备像素字形（最小化 / 最大化 / 还原），只画不接鼠标。
+fn parse_window_icon(table: &mlua::Table) -> mlua::Result<Element> {
+    let glyph = match table.get::<Option<String>>("glyph")?.as_deref() {
+        Some("minimize") => WindowGlyph::Minimize,
+        Some("maximize") => WindowGlyph::Maximize,
+        Some("restore") => WindowGlyph::Restore,
+        None => {
+            return Err(mlua::Error::RuntimeError(
+                "window_icon 缺 glyph（minimize / maximize / restore）".to_owned(),
+            ));
+        }
+        Some(other) => {
+            return Err(mlua::Error::RuntimeError(format!(
+                "window_icon 的 glyph 不认识：{other}（可用：minimize / maximize / restore）"
+            )));
+        }
+    };
+    Ok(Element::WindowIcon {
+        x: number(table, "x", 0.0)?,
+        y: number(table, "y", 0.0)?,
+        size: positive(table, "size", "size")?,
+        glyph,
+        color: color(table, "color", true)?.expect("要了颜色"),
+    })
 }
 
 /// `flat_svg_button`：背景形状 + 自动区域 + SVG，三种鼠标状态各有一套颜色。
@@ -3672,6 +3700,7 @@ fn parse_flat_svg_button(table: &mlua::Table) -> mlua::Result<Element> {
         shape,
         svg,
         svg_size: art,
+        icon_size: optional_positive(table, "icon_size")?,
         normal: button_colors(
             table,
             "normal",
@@ -3840,6 +3869,7 @@ fn parse_text_button(table: &mlua::Table) -> mlua::Result<Element> {
         shape,
         svg: String::new(),
         svg_size: (width, height),
+        icon_size: None,
         normal,
         hovered,
         pressed,
@@ -7103,6 +7133,46 @@ mod tests {
                     && (width - 20.0).abs() < 0.01 && (height - 20.0).abs() < 0.01
                     && (radius - 3.0).abs() < 0.01
         ));
+    }
+
+    /// `window_icon`：设置页标题栏同款的设备像素字形，只画不接鼠标。
+    #[test]
+    fn window_icons_parse_glyphs_and_colors() {
+        let lua = mlua::Lua::new();
+        let content = lua
+            .load(
+                r##"
+                return {
+                    width = 100, height = 100,
+                    {
+                        type = "window_icon", name = "max_icon", x = 13, y = 8,
+                        size = 12, glyph = "maximize", color = "#FF1C1C1E",
+                    },
+                }
+            "##,
+            )
+            .eval::<mlua::Table>()
+            .unwrap();
+        let document = parse_document(
+            &content,
+            (Some(100.0), Some(100.0)),
+            &mut ImageCache::default(),
+        )
+        .expect("读得出来");
+        let Element::WindowIcon {
+            x,
+            y,
+            size,
+            glyph,
+            color,
+        } = &document.elements[0]
+        else {
+            panic!("不是 window_icon：{:?}", document.elements[0]);
+        };
+        assert_eq!((*x, *y, *size), (13.0, 8.0, 12.0));
+        assert_eq!(*glyph, WindowGlyph::Maximize);
+        assert_eq!(*color, Color::rgb(0x1C, 0x1C, 0x1E));
+        assert!(document.regions.is_empty(), "静态图标不接鼠标");
     }
 
     /// `text_button`：文本范围 + 内边距决定最小尺寸，字体 / 阴影 / 默认键都读出来。
