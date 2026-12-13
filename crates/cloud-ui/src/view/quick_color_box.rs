@@ -763,21 +763,17 @@ fn draw_swatch(panel: &mut SelfDrawingPanelContext<'_>, color: Rgba) {
     let size = snap(panel.width().min(panel.height())).max(1.0);
     let radius = snap(SWATCH_RADIUS);
     let border = SWATCH_BORDER_PX / scale;
+    // 实色预览：只铺 RGB，不把 alpha 叠到白/黑底上，避免内部出现混色。
+    let fill = Color::rgb(color.r, color.g, color.b);
     panel.push(Element::Path {
-        commands: super::ring_path(0.0, 0.0, size, size, radius, border),
+        commands: super::squircle_path(0.0, 0.0, size, size, radius),
         color: Color::rgb(0, 0, 0),
     });
-    let inset = border;
-    let inner = (size - inset * 2.0).max(0.0);
-    let inner_radius = (radius - inset).max(0.0);
-    let fill = super::squircle_path(inset, inset, inner, inner, inner_radius);
+    let inner = (size - border * 2.0).max(0.0);
+    let inner_radius = (radius - border).max(0.0);
     panel.push(Element::Path {
-        commands: fill.clone(),
-        color: Color::rgb(255, 255, 255),
-    });
-    panel.push(Element::Path {
-        commands: fill,
-        color: color.color(),
+        commands: super::squircle_path(border, border, inner, inner, inner_radius),
+        color: fill,
     });
 }
 
