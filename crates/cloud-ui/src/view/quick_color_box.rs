@@ -25,9 +25,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const BUTTON_WIDTH: f32 = 162.0;
 /// 主按钮左边实色预览框的边长 / 圆角 / 与按钮的间距（点）。
 const SWATCH_SIZE: f32 = 30.0;
-const SWATCH_RADIUS: f32 = 4.0;
+const SWATCH_RADIUS: f32 = 8.0;
 const SWATCH_GAP: f32 = 8.0;
-const SWATCH_BORDER: f32 = 1.0;
+/// 预览框黑边的物理像素宽度。
+const SWATCH_BORDER_PX: f32 = 1.0;
 /// 辅助窗口与按钮之间的垂直间隔（物理像素）。
 const POPUP_GAP: i32 = 8;
 const POPUP_PADDING: f32 = 12.0;
@@ -752,26 +753,32 @@ impl Application for ColorPopup {
     }
 }
 
-/// 主按钮左边的实色预览框：黑边、圆角 4、内部填充当前颜色。
+/// 主按钮左边的实色预览框：黑边、连续曲率圆角 8、内部填充当前颜色。
+///
+/// 外框与黑边都先吸附到物理像素：直边落在整像素上，1px 边框不发虚；圆角用 CloudUI
+/// 的超椭圆路径（连续曲率），不用 GDI / tiny-skia 的圆弧圆角。
 fn draw_swatch(panel: &mut SelfDrawingPanelContext<'_>, color: Rgba) {
-    let size = panel.width().min(panel.height()).max(1.0);
-    panel.rect(
-        Rect::new(0.0, 0.0, size, size),
-        SWATCH_RADIUS,
-        Color::rgb(0, 0, 0),
-    );
-    let inset = SWATCH_BORDER.min(size * 0.25);
+    let scale = panel.scale().max(1.0);
+    let snap = |value: f32| (value * scale).round() / scale;
+    let size = snap(panel.width().min(panel.height())).max(1.0);
+    let radius = snap(SWATCH_RADIUS);
+    let border = SWATCH_BORDER_PX / scale;
+    panel.push(Element::Path {
+        commands: super::ring_path(0.0, 0.0, size, size, radius, border),
+        color: Color::rgb(0, 0, 0),
+    });
+    let inset = border;
     let inner = (size - inset * 2.0).max(0.0);
-    panel.rect(
-        Rect::new(inset, inset, inner, inner),
-        (SWATCH_RADIUS - inset).max(0.0),
-        Color::rgb(255, 255, 255),
-    );
-    panel.rect(
-        Rect::new(inset, inset, inner, inner),
-        (SWATCH_RADIUS - inset).max(0.0),
-        color.color(),
-    );
+    let inner_radius = (radius - inset).max(0.0);
+    let fill = super::squircle_path(inset, inset, inner, inner, inner_radius);
+    panel.push(Element::Path {
+        commands: fill.clone(),
+        color: Color::rgb(255, 255, 255),
+    });
+    panel.push(Element::Path {
+        commands: fill,
+        color: color.color(),
+    });
 }
 
 /// 右上角颜色预览：透明栅格 + 叠在上面的 RGBA 颜色 + 居中十六进制文字。
@@ -937,7 +944,7 @@ mod tests {
     fn the_swatch_and_button_fit_the_theme_page_slot() {
         assert_eq!(SWATCH_SIZE + SWATCH_GAP + BUTTON_WIDTH, 200.0);
         assert_eq!(SWATCH_SIZE, 30.0);
-        assert_eq!(SWATCH_RADIUS, 4.0);
+        assert_eq!(SWATCH_RADIUS, 8.0);
     }
 
     #[test]
