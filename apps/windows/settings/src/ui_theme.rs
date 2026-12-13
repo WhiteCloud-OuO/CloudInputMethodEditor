@@ -38,6 +38,12 @@ pub(crate) const BUTTON_TEXT_COLOR: Color = Color::rgb(0, 0, 0);
 /// 文本按钮悬停时的文字色（悬停填充用强调色）。
 pub(crate) const BUTTON_TEXT_COLOR_HOVERED: Color = Color::rgb(255, 255, 255);
 
+/// 把设置页的控件高度也套到弹出对话框上。
+pub(crate) fn style_dialog(style: &mut cloud_ui::DialogStyle) {
+    style.button_height = Some(CONTROL_HEIGHT);
+    style.input_height = Some(CONTROL_HEIGHT);
+}
+
 /// 设置程序的界面主题。
 pub(crate) fn theme() -> Theme {
     Theme {

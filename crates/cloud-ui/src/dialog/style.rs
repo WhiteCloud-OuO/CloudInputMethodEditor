@@ -49,6 +49,12 @@ pub struct DialogStyle {
     /// 按钮悬停边框色；`None` = 主题值。
     pub button_border_hovered: Option<Color>,
 
+    /// 对话框按钮高度；`None` = 主题值。
+    pub button_height: Option<f32>,
+
+    /// 对话框里单行编辑框的固定高度；`None` = 主题值。
+    pub input_height: Option<f32>,
+
     /// 是否启用对话框高度动画：出现时高度 1 → 目标高度，关闭前缩回 1 再销毁。
     pub use_window_animation: bool,
 
@@ -71,6 +77,8 @@ impl Default for DialogStyle {
             button_background_hovered: None,
             button_text_color_hovered: None,
             button_border_hovered: None,
+            button_height: None,
+            input_height: None,
             use_window_animation: false,
             window_animation_time: 220,
         }
@@ -119,6 +127,12 @@ impl DialogStyle {
         if let Some(color) = self.button_border_hovered {
             theme.button_border_hovered = color;
         }
+        if let Some(height) = self.button_height {
+            theme.button_height = height;
+        }
+        if let Some(height) = self.input_height {
+            theme.input_height = Some(height);
+        }
         theme
     }
 }
@@ -163,6 +177,8 @@ mod tests {
             button_background_hovered: Some(Color::rgb(19, 20, 21)),
             button_text_color_hovered: Some(Color::rgb(22, 23, 24)),
             button_border_hovered: Some(Color::rgb(25, 26, 27)),
+            button_height: Some(30.0),
+            input_height: Some(30.0),
             ..Default::default()
         };
         let theme = style.theme(&base);
@@ -180,5 +196,7 @@ mod tests {
         );
         assert_eq!(theme.button_text_color_hovered, Color::rgb(22, 23, 24));
         assert_eq!(theme.button_border_hovered, Color::rgb(25, 26, 27));
+        assert_eq!(theme.button_height, 30.0);
+        assert_eq!(theme.input_height, Some(30.0));
     }
 }

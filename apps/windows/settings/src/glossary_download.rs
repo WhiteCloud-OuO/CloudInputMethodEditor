@@ -215,6 +215,7 @@ impl Downloader {
             "query",
             &["取消", "删除"],
         );
+        crate::ui_theme::style_dialog(&mut dialog.style);
         dialog.style.button_background = Some(crate::ui_theme::BUTTON_BACKGROUND_COLOR);
         dialog.style.button_border = Some(crate::ui_theme::BUTTON_BORDER);
         dialog.style.button_text_color = Some(crate::ui_theme::BUTTON_TEXT_COLOR);
