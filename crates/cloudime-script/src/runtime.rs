@@ -2373,24 +2373,44 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 .unwrap_or(serde_json::Value::Null);
             let mut document = None;
             let mut page = None;
+            let mut app_layout = None;
             if let Some(path) = layout.as_deref() {
-                let parsed = window::load_layout_document(
-                    lua,
-                    Path::new(path),
-                    (spec.width, spec.height),
-                    &mut auxiliary_images.borrow_mut(),
-                    &data,
-                    layout_measure.as_ref(),
-                )?;
-                spec.width = Some(parsed.document.width);
-                spec.height = Some(parsed.document.height);
-                document = Some(parsed.document);
-                page = parsed.page;
+                match crate::layout_file::file_kind(Path::new(path))? {
+                    crate::layout_file::FileKind::App { size } => {
+                        if let Some((width, height)) = size {
+                            spec.width = Some(width);
+                            spec.height = Some(height);
+                        }
+                        app_layout = Some(window::LayoutSpec {
+                            path: PathBuf::from(path),
+                            data: data.clone(),
+                        });
+                    }
+                    crate::layout_file::FileKind::Legacy => {
+                        let parsed = window::load_layout_document(
+                            lua,
+                            Path::new(path),
+                            (spec.width, spec.height),
+                            &mut auxiliary_images.borrow_mut(),
+                            &data,
+                            layout_measure.as_ref(),
+                        )?;
+                        spec.width = Some(parsed.document.width);
+                        spec.height = Some(parsed.document.height);
+                        document = Some(parsed.document);
+                        page = parsed.page;
+                    }
+                }
             }
+            let app_layout_window = app_layout.is_some();
             auxiliary_requests
                 .borrow_mut()
                 .push(window::Request::CreateAuxiliary(id, spec.clone()));
-            if let Some(document) = document {
+            if let Some(layout) = app_layout {
+                auxiliary_requests
+                    .borrow_mut()
+                    .push(window::Request::LoadLayout(id, layout));
+            } else if let Some(document) = document {
                 window::cache_document_texts(&document, id, &auxiliary_texts);
                 auxiliary_requests
                     .borrow_mut()
@@ -2409,7 +2429,7 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 page,
                 layout.as_ref().map(PathBuf::from),
                 data,
-                false,
+                app_layout_window,
             )
         })?,
     )?;
@@ -5388,6 +5408,62 @@ error('boom')\n"
         assert!(matches!(&requests[7], window::Request::SetModal(2, true)));
         assert!(matches!(&requests[8], window::Request::Hide(1)));
         assert!(matches!(&requests[9], window::Request::Close(1)));
+    }
+
+    /// 辅助窗口也能直接挂 AppLayout 文件。
+    #[test]
+    fn an_auxiliary_window_can_load_an_app_layout() {
+        let dir = script_dir("aux-app-layout");
+        let layout = dir.join("panel.json");
+        std::fs::write(
+            &layout,
+            r##"{
+                "version": 2,
+                "window": {
+                    "title": "附注",
+                    "size": [180, 90],
+                    "title_bar": false,
+                    "show_close": false,
+                    "show_maximize": false,
+                    "show_minimize": false,
+                    "allow_resize": false
+                },
+                "page": {
+                    "layout": { "direction": "column" },
+                    "children": [ { "type": "label", "text": "{{text}}" } ]
+                }
+            }"##,
+        )
+        .unwrap();
+        let path = layout.to_string_lossy();
+        write_script(
+            &dir,
+            "panel.lua",
+            &format!(
+                "local win = cloudime.window.create{{ name = \"宿主\", width = 200, height = 100 }}\n\
+                 local aux = cloudime.window.create_auxiliary{{ owner = win, layout = [[{path}]], data = {{ text = \"附注\" }} }}\n\
+                 aux:show()\n"
+            ),
+        );
+        let runtime = Runtime::load(&dir, &[]);
+        let requests = runtime.take_window_requests();
+        assert_eq!(requests.len(), 4, "建宿主 / 建辅助 / 布局 / 显示");
+        match &requests[1] {
+            window::Request::CreateAuxiliary(id, spec) => {
+                assert_eq!(*id, 2);
+                assert_eq!(spec.owner, 1);
+                assert_eq!((spec.width, spec.height), (Some(180.0), Some(90.0)));
+            }
+            other => panic!("第二条该是建辅助窗口：{other:?}"),
+        }
+        match &requests[2] {
+            window::Request::LoadLayout(2, layout) => {
+                assert_eq!(layout.path, PathBuf::from(&*path));
+                assert_eq!(layout.data["text"], "附注");
+            }
+            other => panic!("第三条该是加载辅助窗口布局：{other:?}"),
+        }
+        assert!(matches!(&requests[3], window::Request::Show(2, None)));
     }
 
     /// 脚本创建内置对话框：只排队 CreateDialog，正文由 Cloud UI 生成，不走 JSON。

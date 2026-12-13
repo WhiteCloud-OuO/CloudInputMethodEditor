@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use cloud_ui_render::Document;
-use cloudime_script::{LayoutSpec, WindowId, WindowSpec};
+use cloudime_script::{AuxiliarySpec, LayoutSpec, WindowId, WindowSpec};
 
 /// 一块脚本窗口在宿主里的状态。
 struct Entry {
@@ -16,6 +16,10 @@ struct Entry {
     document: Option<Document>,
     texts: HashMap<String, String>,
     list_items: HashMap<String, Vec<String>>,
+    /// 辅助窗口的宿主；独立窗口是 `None`。
+    owner: Option<WindowId>,
+    /// 辅助窗口与宿主之间的间隙（点）。
+    gap: f32,
     open: bool,
     visible: bool,
 }
@@ -27,6 +31,8 @@ pub(super) struct CreatePlan {
     pub document: Option<Document>,
     pub texts: HashMap<String, String>,
     pub list_items: HashMap<String, Vec<String>>,
+    pub owner: Option<WindowId>,
+    pub gap: f32,
 }
 
 /// 显示请求该做什么。
@@ -79,6 +85,39 @@ impl ScriptWindowTable {
                 document: None,
                 texts: HashMap::new(),
                 list_items: HashMap::new(),
+                owner: None,
+                gap: 0.0,
+                open: false,
+                visible: false,
+            },
+        );
+        true
+    }
+
+    /// 登记一块辅助窗口；宿主不存在 / 编号重复返回 `false`。
+    pub(super) fn create_auxiliary(&mut self, id: WindowId, spec: AuxiliarySpec) -> bool {
+        if self.windows.contains_key(&id) || !self.windows.contains_key(&spec.owner) {
+            return false;
+        }
+        let window_spec = WindowSpec {
+            name: spec.name,
+            width: spec.width.unwrap_or(160.0),
+            height: spec.height.unwrap_or(120.0),
+            interactive: spec.interactive,
+            shadow: spec.shadow,
+            background: true,
+        };
+        self.windows.insert(
+            id,
+            Entry {
+                name: window_spec.name.clone(),
+                spec: window_spec,
+                layout: None,
+                document: None,
+                texts: HashMap::new(),
+                list_items: HashMap::new(),
+                owner: Some(spec.owner),
+                gap: spec.gap.unwrap_or(16.0),
                 open: false,
                 visible: false,
             },
@@ -156,6 +195,8 @@ impl ScriptWindowTable {
             document: entry.document.clone(),
             texts: entry.texts.clone(),
             list_items: entry.list_items.clone(),
+            owner: entry.owner,
+            gap: entry.gap,
         }))
     }
 
@@ -170,6 +211,15 @@ impl ScriptWindowTable {
         if let Some(entry) = self.windows.get_mut(&id) {
             entry.open = true;
         }
+    }
+
+    /// 某块独立窗口名下的辅助窗口编号。
+    pub(super) fn dependents(&self, owner: WindowId) -> Vec<WindowId> {
+        self.windows
+            .iter()
+            .filter(|(_, entry)| entry.owner == Some(owner))
+            .map(|(id, _)| *id)
+            .collect()
     }
 
     /// 用户从标题栏关掉 / 进程收尾销毁了窗口：登记表里同步删掉。
@@ -294,6 +344,34 @@ mod tests {
                 assert_eq!(plan.list_items.get("rows").map(Vec::len), Some(2));
             }
             _ => panic!("应该带着文本 / 列表建窗口"),
+        }
+    }
+
+    #[test]
+    fn auxiliary_window_keeps_its_owner_and_gap() {
+        let mut table = ScriptWindowTable::new();
+        table.create(10, spec("宿主"));
+        assert!(table.create_auxiliary(
+            11,
+            AuxiliarySpec {
+                name: "附注".to_owned(),
+                owner: 10,
+                width: Some(180.0),
+                height: Some(90.0),
+                gap: Some(12.0),
+                interactive: true,
+                shadow: false,
+            }
+        ));
+        assert!(table.dependents(10).contains(&11));
+        match table.show(11) {
+            ShowPlan::Create(plan) => {
+                assert_eq!(plan.owner, Some(10));
+                assert_eq!(plan.gap, 12.0);
+                assert_eq!((plan.spec.width, plan.spec.height), (180.0, 90.0));
+                assert!(!plan.spec.shadow);
+            }
+            _ => panic!("辅助窗口应该带宿主参数建出来"),
         }
     }
 

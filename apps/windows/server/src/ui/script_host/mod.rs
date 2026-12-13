@@ -18,19 +18,20 @@ use cloud_ui::{
     AppEvent, AppHost, AppLayout, Application, Context, HostWake, LayoutEvent, Theme, View,
     WindowId as HostWindowId, WindowOptions, run_host,
 };
-use cloud_ui_render::Document;
+use cloud_ui_render::{Document, Shadow};
 use cloudime_script::{
     LayoutSpec, MessageDialogRequest, ScriptWindowEvent, TextInputDialogRequest, WindowAction,
     WindowId, WindowRequest, WindowSpec,
 };
 use cloudime_ui::script_window::ScriptWindowEvents;
 use serde_json::json;
-use windows::Win32::Foundation::POINT;
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_LWIN, VK_MENU, VK_RWIN};
+use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 
 use self::model::{ClosePlan, CreatePlan, ScriptWindowTable, ShowPlan};
 use crate::dispatch::ScriptWindowSink;
-use crate::ui::dpi_near;
+use crate::ui::{dpi_near, work_area_near};
 
 /// 交给脚本窗口宿主线程的一条命令。
 enum HostCommand {
@@ -174,6 +175,7 @@ fn host_tick(
         .collect::<Vec<_>>();
     for id in closed {
         open.remove(&id);
+        close_dependents(table, open, events, id);
         table.closed(id);
     }
 
@@ -195,6 +197,30 @@ fn host_tick(
     }
 }
 
+/// 宿主关闭时，把它名下的辅助窗口一起关掉。
+fn close_dependents(
+    table: &mut ScriptWindowTable,
+    open: &mut HashMap<WindowId, OpenWindow>,
+    events: &ScriptWindowEvents,
+    owner: WindowId,
+) {
+    for id in table.dependents(owner) {
+        let Some(closing) = table.take_close(id) else {
+            continue;
+        };
+        match closing.plan {
+            ClosePlan::Close => {
+                if let Some(window) = open.remove(&id) {
+                    window.window.close();
+                } else {
+                    emit(events, closed_event(id, &closing.name));
+                }
+            }
+            ClosePlan::Drop => emit(events, closed_event(id, &closing.name)),
+        }
+    }
+}
+
 fn apply_request(
     host: &AppHost,
     events: &ScriptWindowEvents,
@@ -206,6 +232,17 @@ fn apply_request(
         WindowRequest::Create(id, spec) => {
             if !table.create(id, spec.clone()) {
                 tracing::warn!(id, name = %spec.name, "脚本窗口：编号重复，忽略这次创建");
+            }
+        }
+        WindowRequest::CreateAuxiliary(id, spec) => {
+            let owner = spec.owner;
+            if !table.create_auxiliary(id, spec.clone()) {
+                tracing::warn!(
+                    id,
+                    owner,
+                    name = %spec.name,
+                    "脚本辅助窗口：编号重复或宿主不存在"
+                );
             }
         }
         WindowRequest::SetContent(id, document) => {
@@ -303,8 +340,13 @@ fn apply_request(
         WindowRequest::Show(id, position) => match table.show(id) {
             ShowPlan::Create(plan) => {
                 let name = plan.spec.name.clone();
+                let physical = position.map(physical_position).or_else(|| {
+                    plan.owner
+                        .and_then(|owner| open.get(&owner))
+                        .and_then(|owner| aux_position(owner, plan.gap, &plan.spec))
+                });
                 let Some((options, app, updates)) =
-                    build_window(id, *plan, position, events.clone())
+                    build_window(id, *plan, physical, events.clone())
                 else {
                     return;
                 };
@@ -338,16 +380,19 @@ fn apply_request(
             }
         }
         WindowRequest::Close(id) => match table.take_close(id) {
-            Some(closing) => match closing.plan {
-                ClosePlan::Close => {
-                    if let Some(window) = open.remove(&id) {
-                        window.window.close();
-                    } else {
-                        emit(events, closed_event(id, &closing.name));
+            Some(closing) => {
+                close_dependents(table, open, events, id);
+                match closing.plan {
+                    ClosePlan::Close => {
+                        if let Some(window) = open.remove(&id) {
+                            window.window.close();
+                        } else {
+                            emit(events, closed_event(id, &closing.name));
+                        }
                     }
+                    ClosePlan::Drop => emit(events, closed_event(id, &closing.name)),
                 }
-                ClosePlan::Drop => emit(events, closed_event(id, &closing.name)),
-            },
+            }
             None => tracing::warn!(id, "脚本窗口：关闭时找不到这块窗口"),
         },
         WindowRequest::Focus(id, focus) => {
@@ -369,7 +414,7 @@ fn apply_request(
 fn build_window(
     id: WindowId,
     plan: CreatePlan,
-    position: Option<(f32, f32)>,
+    position: Option<(i32, i32)>,
     events: ScriptWindowEvents,
 ) -> Option<(WindowOptions, ScriptWindowApp, Sender<WindowUpdate>)> {
     let CreatePlan {
@@ -378,12 +423,14 @@ fn build_window(
         document,
         texts,
         list_items,
+        owner,
+        gap: _,
     } = plan;
     let spec = &spec;
-    let position = position.map(physical_position);
+    let auxiliary = owner.is_some();
     let data;
     let mut app_layout;
-    let options;
+    let mut options;
     match layout {
         Some(source) => {
             data = source.data.clone();
@@ -399,7 +446,11 @@ fn build_window(
                         name = %spec.name,
                         "脚本窗口：读取 AppLayout 失败，先显示占位页"
                     );
-                    let placeholder = placeholder_layout(spec)?;
+                    let placeholder = if auxiliary {
+                        auxiliary_placeholder(spec)?
+                    } else {
+                        placeholder_layout(spec)?
+                    };
                     options = app_layout_options(&placeholder, spec, position);
                     app_layout = Some(placeholder);
                 }
@@ -412,10 +463,26 @@ fn build_window(
         }
         None => {
             data = serde_json::Value::Null;
-            let placeholder = placeholder_layout(spec)?;
+            let placeholder = if auxiliary {
+                auxiliary_placeholder(spec)?
+            } else {
+                placeholder_layout(spec)?
+            };
             options = app_layout_options(&placeholder, spec, position);
             app_layout = Some(placeholder);
         }
+    }
+    if auxiliary {
+        options.top_most = true;
+        options.movable = false;
+        options.allow_resize = false;
+        options.caption_height = None;
+        options.show_close = false;
+        options.show_maximize = false;
+        options.show_minimize = false;
+        options.no_activate = !spec.interactive;
+        options.shadow = spec.shadow;
+        options.position = position;
     }
     if let Some(layout) = &mut app_layout {
         for (name, text) in texts {
@@ -489,7 +556,7 @@ fn placeholder_layout(spec: &WindowSpec) -> Option<AppLayout> {
         "page": {
             "layout": { "direction": "column", "gap": 12, "padding": 16 },
             "children": [
-                { "type": "label", "text": "{{name}}", "style": "muted" },
+                { "type": "label", "text": spec.name, "style": "muted" },
                 {
                     "type": "text_block",
                     "text": "脚本窗口宿主已就绪；AppLayout 内容还没有加载。",
@@ -504,6 +571,34 @@ fn placeholder_layout(spec: &WindowSpec) -> Option<AppLayout> {
         Ok(layout) => Some(layout),
         Err(error) => {
             tracing::warn!(%error, name = %spec.name, "脚本窗口：生成占位 AppLayout 失败");
+            None
+        }
+    }
+}
+
+/// 辅助窗口没有内容时给一块无标题栏的空面板。
+fn auxiliary_placeholder(spec: &WindowSpec) -> Option<AppLayout> {
+    let value = json!({
+        "version": 2,
+        "window": {
+            "title": spec.name,
+            "size": [spec.width.max(1.0), spec.height.max(1.0)],
+            "title_bar": false,
+            "corner_radius": 8,
+            "show_close": false,
+            "show_maximize": false,
+            "show_minimize": false,
+            "allow_resize": false
+        },
+        "page": {
+            "layout": { "direction": "column", "padding": 8 },
+            "children": []
+        }
+    });
+    match AppLayout::parse(&value.to_string()) {
+        Ok(layout) => Some(layout),
+        Err(error) => {
+            tracing::warn!(%error, name = %spec.name, "脚本辅助窗口：生成占位 AppLayout 失败");
             None
         }
     }
@@ -937,6 +1032,39 @@ fn physical_position((x, y): (f32, f32)) -> (i32, i32) {
     position
 }
 
+/// 辅助窗口贴在宿主右侧；右边放不下就改到左侧，纵向夹在工作区里。
+fn aux_position(owner: &OpenWindow, gap: f32, spec: &WindowSpec) -> Option<(i32, i32)> {
+    let mut rect = RECT::default();
+    unsafe {
+        GetWindowRect(HWND(owner.window.raw() as *mut _), &mut rect).ok()?;
+    }
+    let dpi = dpi_near(POINT {
+        x: rect.right,
+        y: rect.top,
+    })
+    .unwrap_or_else(system_dpi);
+    let gap = points_to_pixels(gap, 0.0, dpi).0;
+    let (width, height) = points_to_pixels(spec.width, spec.height, dpi);
+    let shadow = if spec.shadow {
+        (Shadow::panel().margin() * dpi as f32 / 96.0).round() as i32
+    } else {
+        0
+    };
+    let work = work_area_near(POINT {
+        x: rect.right,
+        y: rect.top,
+    });
+    let x = if rect.right + gap + shadow + width <= work.right {
+        rect.right + gap + shadow
+    } else {
+        rect.left - gap - shadow - width
+    };
+    let y = rect
+        .top
+        .clamp(work.top, (work.bottom - height).max(work.top));
+    Some((x, y))
+}
+
 fn points_to_pixels(x: f32, y: f32, dpi: u32) -> (i32, i32) {
     let scale = dpi.max(1) as f32 / 96.0;
     ((x * scale).round() as i32, (y * scale).round() as i32)
@@ -1029,6 +1157,119 @@ mod tests {
         assert_eq!((x, y), (120, 80));
         let (x, y) = points_to_pixels(120.0, 80.0, 192);
         assert_eq!((x, y), (240, 160));
+    }
+
+    /// 真机验证：辅助窗口贴在宿主右侧，宿主关闭时一起关。
+    #[test]
+    #[ignore = "需要交互桌面"]
+    fn script_host_places_and_closes_an_auxiliary_window() {
+        use windows::Win32::Foundation::{HWND, RECT};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            FindWindowW, GetWindowRect, PostMessageW, WM_CLOSE,
+        };
+        use windows::core::{HSTRING, w};
+
+        let dir = std::env::temp_dir().join(format!("cloudime-aux-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("临时目录");
+        let aux_layout = dir.join("panel.json");
+        std::fs::write(
+            &aux_layout,
+            r##"{
+                "version": 2,
+                "window": {
+                    "title": "附注窗口",
+                    "size": [200, 120],
+                    "title_bar": false,
+                    "show_close": false,
+                    "show_maximize": false,
+                    "show_minimize": false,
+                    "allow_resize": false
+                },
+                "page": {
+                    "layout": { "direction": "column", "padding": 8 },
+                    "children": [ { "type": "label", "text": "附注内容" } ]
+                }
+            }"##,
+        )
+        .expect("写布局");
+        let parsed = AppLayout::load(&aux_layout).expect("辅助窗口布局");
+        assert_eq!(parsed.window().title, "附注窗口");
+
+        let (events, received) = event_sink();
+        let host = ScriptHostHandle::spawn(events, Box::new(crate::dispatch::NoopScriptWindowSink))
+            .expect("宿主线程");
+        host.script_window(WindowRequest::Create(1, spec("宿主验证")));
+        host.script_window(WindowRequest::Show(1, Some((260.0, 180.0))));
+        host.script_window(WindowRequest::CreateAuxiliary(
+            2,
+            cloudime_script::AuxiliarySpec {
+                name: "附注".to_owned(),
+                owner: 1,
+                width: Some(200.0),
+                height: Some(120.0),
+                gap: Some(16.0),
+                interactive: true,
+                shadow: true,
+            },
+        ));
+        host.script_window(WindowRequest::LoadLayout(
+            2,
+            LayoutSpec {
+                path: aux_layout,
+                data: serde_json::Value::Null,
+            },
+        ));
+        host.script_window(WindowRequest::Show(2, None));
+
+        let find = |title: &str| {
+            let title = HSTRING::from(title);
+            for _ in 0..30 {
+                let found =
+                    unsafe { FindWindowW(w!("CloudUIAppWindow"), &title) }.unwrap_or_default();
+                if !found.is_invalid() {
+                    return Some(found);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            None
+        };
+        let owner = find("宿主验证").expect("宿主窗口");
+        let aux = find("附注窗口").expect("辅助窗口");
+        let mut owner_rect = RECT::default();
+        let mut aux_rect = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(HWND(owner.0), &mut owner_rect);
+            let _ = GetWindowRect(HWND(aux.0), &mut aux_rect);
+        }
+        assert!(
+            aux_rect.left >= owner_rect.right,
+            "辅助窗口没有贴在宿主右侧：owner={owner_rect:?} aux={aux_rect:?}"
+        );
+
+        unsafe {
+            let _ = PostMessageW(
+                Some(owner),
+                WM_CLOSE,
+                windows::Win32::Foundation::WPARAM(0),
+                windows::Win32::Foundation::LPARAM(0),
+            );
+        }
+        let mut aux_closed = false;
+        for _ in 0..30 {
+            if received
+                .lock()
+                .expect("事件队列")
+                .iter()
+                .any(|event| event.window == 2 && matches!(event.action, WindowAction::Closed))
+            {
+                aux_closed = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(aux_closed, "宿主关闭后辅助窗口没有收到 Closed");
     }
 
     /// 真机观察：随包记事本的 AppLayout 在 CloudUI 宿主里长什么样。

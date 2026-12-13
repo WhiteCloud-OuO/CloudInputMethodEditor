@@ -2157,14 +2157,14 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
   （也可以再关掉，连阴影都不画）。随包的 `Scripts/test-caret-window/test-caret-window.lua` 就是这么画的
   （`background = false` / `shadow = false`，关闭按钮的悬停换色也全在 Lua 里），
   对应的行为测试在 `crates/cloudime-script/tests/caret_window_script.rs`，`runtime.rs` 只留宿主 API。
-- **脚本窗口宿主（2026-12-13 起）**：Server 不再把 Lua `cloudime.window.*` 的独立窗口请求送进
+- **脚本窗口宿主（2026-12-13 起）**：Server 不再把 Lua `cloudime.window.*` 的独立窗口 / 辅助窗口请求送进
   `cloudime_ui::script_window`；`Router::set_script_window_sink` 装的是
   `apps/windows/server/src/ui/script_host/ScriptHostHandle`，专用线程跑
   `cloud_ui::run_host` 的消息循环，用 `AppHost::open_window` 建 `CloudUIAppWindow`。
-  当前只接生命周期（`Create` / `SetContent` / `Show` / `Hide` / `Close` / `Focus`）与
-  `Focus` / `Blur` / `Closed` 事件；文本、列表、区域、辅助窗口、同步对话框仍留在旧栈
-  （对话框由 `ScriptHostHandle` 委托给原 UI 线程），按迁移计划逐步替换。旧 `script_window`
-  代码暂留作启动失败时的退路与辅助窗口实现，迁完后删除。
+  已接生命周期、AppLayout / 数据绑定、文本 / 列表 API、控件事件、辅助窗口（贴宿主右侧 / 置顶 /
+  随宿主关闭）；窗口事件回 `clicked` / `text_changed` / `selected_index_changed` / `value_changed` /
+  `focused` / `unfocused` / `key_pressed`。同步消息 / 文本输入对话框仍由 `ScriptHostHandle`
+  委托给原 UI 线程，`create_dialog` 资产未迁；旧 `script_window` 代码暂留作启动失败退路，迁完后删除。
 - **区域**（`region`，2026-10-17）：窗口内容里可以被鼠标**点击 / 拖拽**的范围，数据在
   `cloud_ui_render::document::Region`（名字 / `HitShape` / `draggable` + 合并 / 剪除形状），命中在
   `cloudime_ui::region::hit`（后写的盖住先写的）。形状不限于矩形：`HitShape` 支持矩形 / 圆角 / 圆 / 线段 / 路径，

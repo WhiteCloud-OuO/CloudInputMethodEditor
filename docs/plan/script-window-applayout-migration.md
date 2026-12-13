@@ -281,6 +281,19 @@ AppLayout 的窗口字段（`title` / `size` / `title_bar` / `show_*` / `allow_r
 
 验证：在线翻译窗口、消息框、文本输入框、焦点返回。
 
+**完成（2026-12-13，第一批）**
+
+- 辅助窗口已在 CloudUI 宿主里实现：
+  - `CreateAuxiliary` 登记 owner / gap，独立窗口用宿主索引校验；
+  - 第一次 `Show` 在宿主右侧按 gap 摆放，右侧放不下改左侧，纵向夹在工作区；
+  - 窗口 `top_most = true`、`movable = false`、`allow_resize = false`、无标题栏；
+  - 辅助窗口可继续用 `SetContent` / `LoadLayout` / `SetData` / `SetText` / `SetListItems`；
+  - 宿主关闭 / 用户关掉宿主时，名下辅助窗口一起关闭并回 `Closed`；
+  - `create_auxiliary` 的 `layout` 也支持 AppLayout（送 `LoadLayout`），旧布局仍走 `SetContent`。
+- 真机忽略测试：宿主 480×320、辅助 200×120，辅助外框贴在宿主右侧；关闭宿主后辅助收到 `Closed`。
+- 同步消息 / 文本输入对话框仍委托原 UI 线程（`ScriptHostHandle.dialogs`），行为不变；
+  `create_dialog` 资产与文本列表对话框尚未迁移。
+
 ### 任务 6：示例与文档
 
 - 重写 `Scripts/test-caret-window/layouts/*.json` 为 AppLayout；
