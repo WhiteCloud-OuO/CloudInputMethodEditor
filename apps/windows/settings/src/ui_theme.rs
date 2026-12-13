@@ -1,5 +1,5 @@
 //! 设置程序自己的界面主题：颜色 / 圆角仍用 CloudUI 默认浅色主题，
-//! 只在这里覆盖字号、行高与按钮配色，避免为了设置页去改共享的 `cloud_ui::Theme::default()`。
+//! 只在这里覆盖字号、行高、控件高度与按钮配色，避免为了设置页去改共享的 `cloud_ui::Theme::default()`。
 //!
 //! 字号影响 `pages/*.json` 里没写 `size` 的 `label` / `text` / `text_block`；
 //! 单个控件仍可在页面 JSON 里用 `"size": 14` 覆盖。
@@ -19,6 +19,9 @@ const TITLE_SIZE: f32 = 14.0;
 
 /// 列表 / 下拉的行高（点）；`text_list` / `list_box` / `combo_box` 共用。
 const ROW_HEIGHT: f32 = 30.0;
+
+/// 单行编辑框 / 下拉式按钮 / 文本按钮的统一高度（点）。
+const CONTROL_HEIGHT: f32 = 30.0;
 
 /// 强调色：开关 / 单选 / 复选 / 选中行 / 输入框焦点等。
 pub(crate) const ACCENT: Color = Color::rgb(51, 153, 255);
@@ -42,6 +45,9 @@ pub(crate) fn theme() -> Theme {
         muted_size: MUTED_SIZE,
         title_size: TITLE_SIZE,
         row_height: ROW_HEIGHT,
+        button_height: CONTROL_HEIGHT,
+        drop_down_height: CONTROL_HEIGHT,
+        input_height: Some(CONTROL_HEIGHT),
         accent: ACCENT,
         button_background_color: BUTTON_BACKGROUND_COLOR,
         button_border: BUTTON_BORDER,
@@ -58,12 +64,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_fonts_and_colors_are_overridden() {
+    fn control_heights_and_colors_are_overridden() {
         let base = Theme::default();
         let theme = theme();
         assert_eq!(theme.background, base.background);
         assert_eq!(theme.surface, base.surface);
-        assert_eq!(theme.button_height, base.button_height);
+        assert_eq!(theme.button_height, CONTROL_HEIGHT);
+        assert_eq!(theme.drop_down_height, CONTROL_HEIGHT);
+        assert_eq!(theme.input_height, Some(CONTROL_HEIGHT));
+        assert_eq!(theme.drop_down_button().height, CONTROL_HEIGHT);
+        assert_eq!(theme.text_edit().single_line_height, Some(CONTROL_HEIGHT));
         assert_eq!(theme.font_size, FONT_SIZE);
         assert_eq!(theme.muted_size, MUTED_SIZE);
         assert_eq!(theme.title_size, TITLE_SIZE);

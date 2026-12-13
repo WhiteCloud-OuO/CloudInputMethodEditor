@@ -1563,6 +1563,9 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
   「重置学习内容」只把 `reset_counter` 加 1，Server 看到值变了才清学习记录。`combo_box.selected` 只能写常量，
   首帧构建后用 `set_combo_selected` 同步配置值。下载窗口关闭后只 `reload_keep_selection()`：刷新名单、保留当前选择，
   只有当前词典被删了才回退到第一本并写回配置。
+- 设置页控件高度统一在 `src/ui_theme.rs` 的 `CONTROL_HEIGHT = 30`：单行 `text_edit`（`Theme::input_height`）、
+  `combo_box` / `drop_down_button`（`Theme::drop_down_height`）、`text_button`（`Theme::button_height`）都是 30 点；
+  `text_box` 多行高度仍按页面里的 `height`。
 - 「下载其他词典」辅助窗口（`src/glossary_download.rs` + `pages/glossary-download.json`）：标题栏只留关闭按钮，
   设置窗口遮罩 `dim(0.35)` 并 `EnableWindow(false)`；窗口出现时用 `ctx.set_opacity` 做 220 ms 透明淡入，
   关闭时 `ctx.set_close_fade(true)` 让窗口壳做同长度的透明淡出（标题栏 × / Esc / Alt+F4 同一条路），

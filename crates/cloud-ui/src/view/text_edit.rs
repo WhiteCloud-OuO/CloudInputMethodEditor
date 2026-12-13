@@ -211,6 +211,9 @@ pub struct TextEditStyle {
 
     /// 整个编辑框（边框 / 背景 / 文字 / 光标）的不透明度；`255` = 不透明。
     pub opacity: u8,
+
+    /// 单行编辑框的固定总高度；`None` = 字体行高 + 上下间隙。
+    pub single_line_height: Option<f32>,
 }
 
 impl Default for TextEditStyle {
@@ -238,6 +241,7 @@ impl Default for TextEditStyle {
             line_spacing: 6,
             keep_selection_on_blur: false,
             opacity: 255,
+            single_line_height: None,
         }
     }
 }
@@ -283,11 +287,13 @@ pub(crate) fn measure(
     multiline: bool,
     shaper: &mut dyn TextShaper,
 ) -> cloud_ui_core::Size {
-    // 单行高度 = 字体行高 + 上下间隙；多行仍用显式 `height`。
+    // 单行高度 = 字体行高 + 上下间隙；有固定高度时直接用固定值。多行仍用显式 `height`。
     let height = if multiline {
         style.height
     } else {
-        single_line_height(style, shaper) + control_gap(style) * 2.0
+        style
+            .single_line_height
+            .unwrap_or_else(|| single_line_height(style, shaper) + control_gap(style) * 2.0)
     };
     cloud_ui_core::Size::new(constraints.max_width, height.min(constraints.max_height))
 }
@@ -921,6 +927,12 @@ mod tests {
         );
         let multiline = measure(&style, constraints, true, &mut shaper);
         assert!((multiline.height - 99.0).abs() < 0.01, "多行仍用显式高度");
+        let fixed = TextEditStyle {
+            single_line_height: Some(30.0),
+            ..style
+        };
+        let single = measure(&fixed, constraints, false, &mut shaper);
+        assert!((single.height - 30.0).abs() < 0.01, "固定单行高度优先");
     }
 
     struct LigatureShaper;

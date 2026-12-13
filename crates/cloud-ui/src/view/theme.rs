@@ -86,6 +86,12 @@ pub struct Theme {
     /// 按钮高度。
     pub button_height: f32,
 
+    /// 下拉式按钮 / ComboBox 的主按钮高度。
+    pub drop_down_height: f32,
+
+    /// 单行编辑框的固定高度；`None` = 按字体行高自动算。
+    pub input_height: Option<f32>,
+
     /// 列表行高。
     pub row_height: f32,
 }
@@ -117,6 +123,8 @@ impl Default for Theme {
             title_size: 26.0,
             muted_size: 13.0,
             button_height: 34.0,
+            drop_down_height: 32.0,
+            input_height: None,
             row_height: 30.0,
         }
     }
@@ -246,7 +254,7 @@ impl Theme {
             enabled: true,
             expanded: false,
             width: 220.0,
-            height: 32.0,
+            height: self.drop_down_height,
             radius: CONTROL_RADIUS,
             background: self.surface_alt,
             text_color: self.text,
@@ -347,6 +355,7 @@ impl Theme {
             line_spacing: 6,
             keep_selection_on_blur: false,
             opacity: 255,
+            single_line_height: self.input_height,
         }
     }
 

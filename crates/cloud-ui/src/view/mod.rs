@@ -3618,6 +3618,7 @@ fn add_drop_down_button(
         line_spacing: 6,
         keep_selection_on_blur: false,
         opacity: 255,
+        single_line_height: None,
     };
     // 自绘文字区在按钮内部左右各留 height/2 的矩形；标签也与它左对齐。
     let text_left = edit_left + edit_height * 0.5;
