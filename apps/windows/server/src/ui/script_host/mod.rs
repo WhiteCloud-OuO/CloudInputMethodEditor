@@ -27,7 +27,7 @@ use cloudime_ui::script_window::ScriptWindowEvents;
 use serde_json::json;
 use windows::Win32::Foundation::POINT;
 
-use self::model::{ClosePlan, ScriptWindowTable, ShowPlan};
+use self::model::{ClosePlan, CreatePlan, ScriptWindowTable, ShowPlan};
 use crate::dispatch::ScriptWindowSink;
 use crate::ui::dpi_near;
 
@@ -42,7 +42,29 @@ enum WindowUpdate {
     Layout(LayoutSpec),
     Data(serde_json::Value),
     Document(Document),
-    Scroll { name: String, offset: f32 },
+    Scroll {
+        name: String,
+        offset: f32,
+    },
+    Text {
+        name: String,
+        text: String,
+    },
+    ListItems {
+        name: String,
+        items: Vec<String>,
+    },
+    ListSelected {
+        name: String,
+        index: Option<usize>,
+    },
+    FocusText(String),
+    SelectAll(String),
+    Replace {
+        name: String,
+        find: String,
+        text: String,
+    },
 }
 
 /// 宿主线程记的一块已打开窗口：CloudUI 句柄 + 往窗口应用投更新的发送端。
@@ -213,20 +235,80 @@ fn apply_request(
                 tracing::debug!(id, control = name, "脚本窗口还没显示，忽略滚动请求");
             }
         }
+        WindowRequest::SetListItems { id, name, items } => {
+            if !table.set_list_items(id, name.clone(), items.clone()) {
+                tracing::warn!(id, control = name, "脚本窗口：换列表时找不到这块窗口");
+            } else if let Some(window) = open.get(&id) {
+                window.send(WindowUpdate::ListItems { name, items });
+            }
+        }
+        WindowRequest::SetText { id, name, text } => {
+            if !table.set_text(id, name.clone(), text.clone()) {
+                tracing::warn!(id, control = name, "脚本窗口：设文本时找不到这块窗口");
+            } else if let Some(window) = open.get(&id) {
+                window.send(WindowUpdate::Text { name, text });
+            }
+        }
+        WindowRequest::ClearText { id, name } => {
+            if !table.set_text(id, name.clone(), String::new()) {
+                tracing::warn!(id, control = name, "脚本窗口：清文本时找不到这块窗口");
+            } else if let Some(window) = open.get(&id) {
+                window.send(WindowUpdate::Text {
+                    name,
+                    text: String::new(),
+                });
+            }
+        }
+        WindowRequest::FocusText { id, name } => {
+            if let Some(window) = open.get(&id) {
+                window.send(WindowUpdate::FocusText(name));
+            }
+        }
+        WindowRequest::SelectAll { id, name, select } => {
+            if select {
+                if let Some(window) = open.get(&id) {
+                    window.send(WindowUpdate::SelectAll(name));
+                }
+            } else {
+                tracing::debug!(id, control = name, "脚本窗口：AppLayout 暂不支持取消全选");
+            }
+        }
+        WindowRequest::ReplaceText {
+            id,
+            name,
+            find,
+            text,
+        } => {
+            if let Some(window) = open.get(&id) {
+                window.send(WindowUpdate::Replace { name, find, text });
+            }
+        }
+        WindowRequest::ListBoxSelect {
+            id,
+            name,
+            index,
+            offset: _,
+        } => {
+            if let Some(window) = open.get(&id) {
+                window.send(WindowUpdate::ListSelected {
+                    name,
+                    index: (index >= 0).then_some(index as usize),
+                });
+            }
+        }
+        WindowRequest::ListBoxScrollTo { id, name, .. } => {
+            tracing::debug!(id, control = name, "脚本窗口：AppLayout 暂不支持按行滚动");
+        }
         WindowRequest::Show(id, position) => match table.show(id) {
             ShowPlan::Create(plan) => {
-                let Some((options, app, updates)) = build_window(
-                    id,
-                    &plan.spec,
-                    plan.layout,
-                    plan.document,
-                    position,
-                    events.clone(),
-                ) else {
+                let name = plan.spec.name.clone();
+                let Some((options, app, updates)) =
+                    build_window(id, *plan, position, events.clone())
+                else {
                     return;
                 };
                 let Some(host_id) = host.open_window(options, app) else {
-                    tracing::warn!(id, name = %plan.spec.name, "脚本窗口：CloudUI 建窗口失败");
+                    tracing::warn!(id, name = %name, "脚本窗口：CloudUI 建窗口失败");
                     table.closed(id);
                     return;
                 };
@@ -238,7 +320,7 @@ fn apply_request(
                         updates,
                     },
                 );
-                tracing::info!(id, name = %plan.spec.name, "脚本独立窗口已由 CloudUI 宿主建出");
+                tracing::info!(id, name = %name, "脚本独立窗口已由 CloudUI 宿主建出");
             }
             ShowPlan::Show => {
                 if let Some(window) = open.get(&id) {
@@ -285,15 +367,21 @@ fn apply_request(
 /// 按脚本给的布局 / 尺寸 / 内容建窗口选项与窗口应用。
 fn build_window(
     id: WindowId,
-    spec: &WindowSpec,
-    layout: Option<LayoutSpec>,
-    document: Option<Document>,
+    plan: CreatePlan,
     position: Option<(f32, f32)>,
     events: ScriptWindowEvents,
 ) -> Option<(WindowOptions, ScriptWindowApp, Sender<WindowUpdate>)> {
+    let CreatePlan {
+        spec,
+        layout,
+        document,
+        texts,
+        list_items,
+    } = plan;
+    let spec = &spec;
     let position = position.map(physical_position);
     let data;
-    let app_layout;
+    let mut app_layout;
     let options;
     match layout {
         Some(source) => {
@@ -326,6 +414,14 @@ fn build_window(
             let placeholder = placeholder_layout(spec)?;
             options = app_layout_options(&placeholder, spec, position);
             app_layout = Some(placeholder);
+        }
+    }
+    if let Some(layout) = &mut app_layout {
+        for (name, text) in texts {
+            layout.set_text(&name, &text);
+        }
+        for (name, items) in list_items {
+            layout.set_list_items(&name, items);
         }
     }
     let (updates, receiver) = mpsc::channel();
@@ -443,7 +539,12 @@ impl ScriptWindowApp {
                         "脚本窗口：重载 AppLayout 失败，保留原界面"
                     ),
                 },
-                WindowUpdate::Data(data) => self.data = data,
+                WindowUpdate::Data(data) => {
+                    if let Some(layout) = &mut self.layout {
+                        layout.clear_list_overrides();
+                    }
+                    self.data = data;
+                }
                 WindowUpdate::Document(document) => {
                     self.document = Some(document);
                     self.layout = None;
@@ -453,6 +554,61 @@ impl ScriptWindowApp {
                         && !layout.set_scroll_offset(&name, offset)
                     {
                         tracing::debug!(id = self.id, control = name, "脚本窗口：滚动目标不存在");
+                    }
+                }
+                WindowUpdate::Text { name, text } => {
+                    if let Some(layout) = &mut self.layout
+                        && !layout.set_text(&name, &text)
+                    {
+                        tracing::debug!(id = self.id, control = name, "脚本窗口：设文本失败");
+                    }
+                }
+                WindowUpdate::ListItems { name, items } => {
+                    if let Some(layout) = &mut self.layout
+                        && !layout.set_list_items(&name, items)
+                    {
+                        tracing::debug!(id = self.id, control = name, "脚本窗口：列表不存在");
+                    }
+                }
+                WindowUpdate::ListSelected { name, index } => {
+                    if let Some(layout) = &mut self.layout
+                        && !layout.set_list_selected(&name, index)
+                    {
+                        tracing::debug!(id = self.id, control = name, "脚本窗口：列表选中失败");
+                    }
+                }
+                WindowUpdate::FocusText(name) => {
+                    if let Some(layout) = &mut self.layout
+                        && !layout.focus(&name)
+                    {
+                        tracing::debug!(id = self.id, control = name, "脚本窗口：聚焦控件失败");
+                    }
+                }
+                WindowUpdate::SelectAll(name) => {
+                    if let Some(layout) = &mut self.layout
+                        && !layout.select_all_text(&name)
+                    {
+                        tracing::debug!(id = self.id, control = name, "脚本窗口：全选失败");
+                    }
+                }
+                WindowUpdate::Replace { name, find, text } => {
+                    if let Some(layout) = &mut self.layout {
+                        if let Some(current) = layout.text(&name) {
+                            let next = current.replace(&find, &text);
+                            if next != current && !layout.set_text(&name, &next) {
+                                tracing::debug!(
+                                    id = self.id,
+                                    control = name,
+                                    "脚本窗口：替换文本失败"
+                                );
+                            }
+                        } else {
+                            tracing::debug!(
+                                id = self.id,
+                                control = name,
+                                "脚本窗口：替换时找不到控件"
+                            );
+                        }
                     }
                 }
             }
@@ -815,6 +971,32 @@ mod tests {
                 "rows": ["新行一", "新行二"]
             }),
         ));
+        std::thread::sleep(std::time::Duration::from_millis(2000));
+
+        host.script_window(WindowRequest::SetText {
+            id: 2,
+            name: "title".to_owned(),
+            text: "脚本写入".to_owned(),
+        });
+        host.script_window(WindowRequest::SetListItems {
+            id: 2,
+            name: "rows".to_owned(),
+            items: vec![
+                "脚本一".to_owned(),
+                "脚本二".to_owned(),
+                "脚本三".to_owned(),
+            ],
+        });
+        host.script_window(WindowRequest::ListBoxSelect {
+            id: 2,
+            name: "rows".to_owned(),
+            index: 1,
+            offset: None,
+        });
+        host.script_window(WindowRequest::FocusText {
+            id: 2,
+            name: "title".to_owned(),
+        });
         std::thread::sleep(std::time::Duration::from_millis(2000));
 
         unsafe {

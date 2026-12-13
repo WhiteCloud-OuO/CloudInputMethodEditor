@@ -788,6 +788,13 @@ pub enum Request {
         offset: f32,
     },
 
+    /// 运行时替换 AppLayout `list_box` 的行（只保留标题）。
+    SetListItems {
+        id: WindowId,
+        name: String,
+        items: Vec<String>,
+    },
+
     /// 列表盒虚拟化：只替换一个 `list_box` 的可见行窗口。
     SetListWindow {
         id: WindowId,
@@ -997,6 +1004,21 @@ pub(crate) fn handle(
                 set_text_requests
                     .borrow_mut()
                     .push(Request::SetText { id, name, text });
+                Ok(())
+            },
+        )?,
+    )?;
+
+    let list_requests = requests.clone();
+    handle.set(
+        "set_list_items",
+        lua.create_function(
+            move |_, (_this, name, items): (mlua::Table, String, mlua::Table)| {
+                list_requests.borrow_mut().push(Request::SetListItems {
+                    id,
+                    name,
+                    items: sequence_items(&items)?,
+                });
                 Ok(())
             },
         )?,
@@ -4665,6 +4687,21 @@ fn text_list_measure(
             .and_then(|measure| measure(text, size, 0.0, font))
             .unwrap_or_else(|| (text.chars().count() as f32 * size * 0.6, size * 1.25))
     }
+}
+
+/// 一个 Lua 数组里的字符串项；数字 / 布尔也转成文本，其它类型跳过。
+fn sequence_items(table: &mlua::Table) -> mlua::Result<Vec<String>> {
+    let mut texts = Vec::new();
+    for item in table.sequence_values::<mlua::Value>() {
+        match item? {
+            mlua::Value::String(text) => texts.push(text.to_str()?.to_owned()),
+            mlua::Value::Integer(number) => texts.push(number.to_string()),
+            mlua::Value::Number(number) => texts.push(number.to_string()),
+            mlua::Value::Boolean(flag) => texts.push(flag.to_string()),
+            _ => {}
+        }
+    }
+    Ok(texts)
 }
 
 /// `text_list.items`：字符串数组；数字 / 布尔也转成文本，其它类型跳过。

@@ -430,8 +430,9 @@ local name = input:show()        -- 返回字符串
 | `win:set_scroll(name, offset)` | AppLayout：设置名为 `name` 的 `scrollable_page` 偏移；旧 v2 是虚拟化子页面滚动 |
 | `win:get_text_at(path)` / `win:set_text_at(path, text)` | 按页面树路径读写编辑框文本（实例内同名控件用） |
 | `win:update_content_at(path, content)` | 按页面树路径更新静态控件内容 |
-| `win:get_text(name)` | 读某个 `text_edit` / `text_box` 的最近文本；没有 / 还没收到时给 `nil` |
+| `win:get_text(name)` | 读某个 `text_edit` / `text_box` 的最近文本；没有 / 还没收到时给 `nil`。AppLayout 绑定数据变化后以数据为准 |
 | `win:set_text(name, text)` | 设置某个 `text_edit` / `text_box` 的文本（按控件名找） |
+| `win:set_list_items(name, items)` | 运行时替换一个 AppLayout `list_box` 的行（字符串数组，只保留标题） |
 | `win:update_content(name, content)` | 更新静态 `label` / `text_block`：`text_block` 传字符串，`label` 传带颜色的 runs；不改尺寸、不参与交互 |
 | `win:add_item(name, item)` | `text_list` 末尾加一项（非字符串静默跳过） |
 | `win:add_items(name, items)` | 批量加字符串；数组里的非字符串、空数组都跳过 |

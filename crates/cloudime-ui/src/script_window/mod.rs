@@ -302,6 +302,9 @@ impl ScriptWindows {
             WindowRequest::SetData(_, _) | WindowRequest::SetScroll { .. } => {
                 tracing::warn!("脚本窗口：旧 UI 栈不支持 AppLayout 数据 / 滚动请求");
             }
+            WindowRequest::SetListItems { .. } => {
+                tracing::warn!("脚本窗口：旧 UI 栈不支持 AppLayout 列表替换");
+            }
         }
     }
 

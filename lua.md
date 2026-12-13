@@ -594,6 +594,10 @@ AppLayout 文件最小示例：
 `background = false` 只对旧元素表窗口生效：AppLayout 窗口的底色 / 圆角 / 阴影由 CloudUI
 窗口壳负责；脚本要改外观请改 `window` 里的字段或主题。
 
+AppLayout 里 `text` / `items` 绑定了 `{{...}}` 时，**数据是唯一来源**：优先用 `set_data` 改；
+`set_text` / `set_list_items` 是一次性写入，下一次 `set_data` / 数据变化会覆盖它。列表增删
+建议直接改数据数组，`set_list_items` 用于没有绑定的列表。
+
 **窗口句柄上的方法**：
 
 | 方法 | 说明 |
@@ -607,8 +611,9 @@ AppLayout 文件最小示例：
 | `win:update_draw_at(path, name, element)` | 按 draw 元素的唯一 `name` 替换一个元素（大小写敏感） |
 | `win:insert_draw_at(path, index, element)` / `win:remove_draw_at(path, name)` | 插入 / 删除 draw 元素 |
 | `win:update_region_at(path, name, region)` / `win:remove_region_at(path, name)` | 更新 / 删除自绘面板的局部命中区域 |
-| `win:get_text(name)` | 读某个 `text_edit` / `text_box` 最近一次文本；控件不存在 / 还没有文本时给 `nil` |
-| `win:set_text(name, text)` | 设置某个 `text_edit` / `text_box` 的文本（按控件名找，整份替换、光标放到末尾） |
+| `win:get_text(name)` | 读某个 `text_edit` / `text_box` 最近一次文本；控件不存在 / 还没有文本时给 `nil`。AppLayout 绑定数据变化后以数据为准 |
+| `win:set_text(name, text)` | 设置某个 `text_edit` / `text_box` 的文本（按控件名找，整份替换、光标放到末尾）。AppLayout 里如果 `text` 绑定了 `{{...}}`，下一次数据变化会覆盖脚本写入 |
+| `win:set_list_items(name, items)` | 运行时替换一个 AppLayout `list_box` 的行（字符串数组；只保留标题） |
 | `win:get_text_at(path)` / `win:set_text_at(path, text)` | 同上，但按页面树路径定位；子页面实例里同名控件用它避免歧义 |
 | `win:update_content(name, content)` | 更新静态控件显示内容：`text_block` 传字符串；`label` 传 `{ { text = …, color = … }, … }`，每段都必须带颜色。控件仍是静态的，不参与鼠标 / 键盘交互 |
 | `win:update_content_at(path, content)` | 同上，但按页面树路径定位 |

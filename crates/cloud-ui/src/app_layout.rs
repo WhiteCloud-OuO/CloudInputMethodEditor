@@ -307,6 +307,10 @@ struct ButtonSlideRailState {
 #[derive(Default)]
 struct LayoutState {
     lists: HashMap<String, ListBoxState>,
+    /// 应用通过 `AppLayout::set_list_items` 覆盖的列表行（控件名 → 行）。
+    list_overrides: HashMap<String, Vec<ListItemSpec>>,
+    /// 最近一帧列表实际解析出来的行，`list_items` 查询用。
+    list_cache: HashMap<String, Vec<ListItemSpec>>,
     pages: HashMap<String, ScrollablePageState>,
     combos: HashMap<String, ComboBox>,
     calendars: HashMap<String, CalendarBox>,
@@ -4761,6 +4765,99 @@ impl AppLayout {
         true
     }
 
+    /// 文本编辑框的当前文本；找不到时 `None`。
+    pub fn text(&self, name: &str) -> Option<String> {
+        let key = self.text_edit_key(name)?;
+        let state = self.state.text_edits.get(&key)?;
+        Some(state.editor.borrow().text().to_owned())
+    }
+
+    /// 直接设置文本编辑框的文本（不经过用户编辑，光标放到末尾）；找不到 / 文本不合法返回 `false`。
+    pub fn set_text(&mut self, name: &str, text: &str) -> bool {
+        let Some(key) = self.text_edit_key(name) else {
+            return false;
+        };
+        let Some(state) = self.state.text_edits.get_mut(&key) else {
+            return false;
+        };
+        let actual = {
+            let mut editor = state.editor.borrow_mut();
+            editor.set_text(text);
+            editor.text().to_owned()
+        };
+        if actual != text && actual != text.trim() {
+            return false;
+        }
+        {
+            let mut editor = state.editor.borrow_mut();
+            editor.set_cursor(cloud_ui_text::Cursor::at(actual.len()));
+        }
+        state.geometry.follow_caret.set(true);
+        self.state.caret_epoch = Some(Instant::now());
+        true
+    }
+
+    fn text_edit_key(&self, name: &str) -> Option<String> {
+        let qualified = self.qualified(name);
+        if self.state.text_edits.contains_key(name) {
+            Some(name.to_owned())
+        } else if self.state.text_edits.contains_key(&qualified) {
+            Some(qualified)
+        } else {
+            None
+        }
+    }
+
+    /// `list_box` 当前的标题列表；找不到 / 还没建出来时 `None`。
+    pub fn list_items(&self, name: &str) -> Option<Vec<String>> {
+        let qualified = self.qualified(name);
+        let key = if self.state.lists.contains_key(name) {
+            name
+        } else {
+            qualified.as_str()
+        };
+        self.state
+            .list_overrides
+            .get(key)
+            .or_else(|| self.state.list_cache.get(key))
+            .map(|items| items.iter().map(|item| item.title.clone()).collect())
+    }
+
+    /// 运行时替换一个 `list_box` 的行（只保留标题）；找不到时 `false`。
+    pub fn set_list_items(&mut self, name: &str, items: Vec<String>) -> bool {
+        let qualified = self.qualified(name);
+        let key = if self.state.lists.contains_key(name) {
+            name.to_owned()
+        } else if self.state.lists.contains_key(&qualified) {
+            qualified
+        } else {
+            return false;
+        };
+        let rows = items
+            .into_iter()
+            .enumerate()
+            .map(|(index, title)| ListItemSpec {
+                title,
+                detail: None,
+                action: Some(list_action(&key, index)),
+            })
+            .collect::<Vec<_>>();
+        self.state.actions.retain(|_, (list, _)| list != &key);
+        for index in 0..rows.len() {
+            self.state
+                .actions
+                .insert(list_action(&key, index), (key.clone(), index));
+        }
+        self.state.list_cache.insert(key.clone(), rows.clone());
+        self.state.list_overrides.insert(key, rows);
+        true
+    }
+
+    /// 清掉 `set_list_items` 的运行时覆盖；列表回到数据绑定 / 静态行。
+    pub fn clear_list_overrides(&mut self) {
+        self.state.list_overrides.clear();
+    }
+
     /// `scrollable_page` 当前垂直偏移；找不到时为 `None`。
     pub fn scroll_offset(&self, name: &str) -> Option<f32> {
         self.state
@@ -5601,7 +5698,14 @@ fn build_node(
             let mut style = theme.list_box(*height);
             style.max_visible_items = *max_visible_items;
             let list_state = state.lists.entry(name.clone()).or_default().clone();
-            let resolved_items = list_items_from_data(items, data);
+            let resolved_items = state
+                .list_overrides
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| list_items_from_data(items, data));
+            state
+                .list_cache
+                .insert(name.clone(), resolved_items.clone());
             let checkbox_slot = if *multiple {
                 style.checkbox_left.max(0.0)
                     + style.checkbox_size.max(1.0)

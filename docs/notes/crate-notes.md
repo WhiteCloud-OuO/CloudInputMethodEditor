@@ -1462,7 +1462,10 @@ v2 布局另存 `PageLayout`（页面树 + 路径索引 + 滚动偏移），`set
 `AppLayout::load` 后按 `{{...}}` 绑定建界面。`win:load_layout` / `win:set_data` 分别送 `LoadLayout` /
 `SetData`，`win:set_scroll(name, offset)` 送 `SetScroll`（宿主映射到 `AppLayout::set_scroll_offset`）。
 `set_visible` 在 AppLayout 上明确报错（改用 `visible = "{{路径}}"` + `set_data`）。旧 v1 / v2 布局仍走原
-解析与 `SetContent`，迁移完成后再删。
+解析与 `SetContent`，迁移完成后再删。CloudUI 的 `AppLayout` 补了 `text` / `set_text`、`list_items` /
+`set_list_items`：宿主把 `SetText` / `ClearText` / `FocusText` / `SelectAll` / `ReplaceText` /
+`ListBoxSelect` / `SetListItems` 落到窗口状态；`set_text` 不改 `last_external`，脚本写入能留到下一帧，
+但绑定数据变化仍由数据接管。`win:set_list_items(name, items)` 是运行时换 `list_box` 行的新入口。
 `update_content` 只改静态 `label` / `text_block`；`set_button_background(name, color)` 改
 `flat_svg_button` 三个状态的背景色（主题色动态套用时用它）。`focus_text(name)` 把键盘焦点交给
 对应 文本宿主（面板打开后自动聚焦输入框）；`set_selection_background(name, color)` 改编辑框

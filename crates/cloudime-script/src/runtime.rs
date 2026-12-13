@@ -5710,13 +5710,20 @@ error('boom')\n"
                  win:set_data{{ name = \"乙\", title = \"新标题\" }}\n\
                  win:show{{ x = 1, y = 2 }}\n\
                  win:set_scroll(\"rows\", 24)\n\
+                 win:set_list_items(\"rows\", {{ \"一\", \"二\" }})\n\
+                 win:set_text(\"title\", \"脚本写入\")\n\
+                 got_text = win:get_text(\"title\")\n\
                  after_width = win.width\n\
                  after_height = win.height\n"
             ),
         );
         let runtime = Runtime::load(&dir, &[]);
         let requests = runtime.take_window_requests();
-        assert_eq!(requests.len(), 5, "建 / 布局 / 数据 / 显示 / 滚动");
+        assert_eq!(
+            requests.len(),
+            7,
+            "建 / 布局 / 数据 / 显示 / 滚动 / 列表 / 文本"
+        );
         match &requests[0] {
             window::Request::Create(id, spec) => {
                 assert_eq!(*id, 1);
@@ -5753,7 +5760,24 @@ error('boom')\n"
             }
             other => panic!("第五条该是滚动：{other:?}"),
         }
+        match &requests[5] {
+            window::Request::SetListItems { id, name, items } => {
+                assert_eq!(*id, 1);
+                assert_eq!(name, "rows");
+                assert_eq!(items, &["一".to_owned(), "二".to_owned()]);
+            }
+            other => panic!("第六条该是换列表：{other:?}"),
+        }
+        match &requests[6] {
+            window::Request::SetText { id, name, text } => {
+                assert_eq!(*id, 1);
+                assert_eq!(name, "title");
+                assert_eq!(text, "脚本写入");
+            }
+            other => panic!("第七条该是设文本：{other:?}"),
+        }
         let globals = runtime.lua().globals();
+        assert_eq!(globals.get::<String>("got_text").unwrap(), "脚本写入");
         assert_eq!(globals.get::<f32>("after_width").unwrap(), 320.0);
         assert_eq!(globals.get::<f32>("after_height").unwrap(), 200.0);
     }

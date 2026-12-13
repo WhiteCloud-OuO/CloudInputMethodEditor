@@ -225,6 +225,23 @@ AppLayout 的窗口字段（`title` / `size` / `title_bar` / `show_*` / `allow_r
 
 验证：记事本单行 / 多行编辑、列表增删、选中切换、IME 输入、复制粘贴。
 
+**完成（2026-12-13，第一批）**
+
+- CloudUI `AppLayout` 新增公开方法：`text` / `set_text`、`list_items` / `set_list_items`；
+  `list_box` 构建时优先用 `set_list_items` 的覆盖行，并缓存最近一帧的解析结果；
+- `AppLayout::set_text` 不修改 `last_external`，脚本写入后下一帧不会被节点里的旧文本覆盖，
+  但绑定数据变化时仍由数据接管（与用户编辑同一套规则）；
+- 宿主新增 `WindowUpdate::Text` / `ListItems` / `ListSelected` / `FocusText` / `SelectAll` /
+  `Replace`，`SetText` / `ClearText` / `FocusText` / `SelectAll` / `ReplaceText` /
+  `ListBoxSelect` / `SetListItems` 在 AppLayout 窗口上落到 `AppLayout` 状态；
+- 脚本新增 `win:set_list_items(name, items)`（AppLayout `list_box` 运行时换行）；
+  `win:set_text` / `get_text` / `focus_text` / `select_all` / `replace` / `clear` 继续走原请求；
+- Windows 未显示前调用 `set_text` / `set_list_items` 会先记在登记表里，`Show` 建窗口时一起应用；
+- 真机：`SetText` 写入编辑框、`SetListItems` 换三行、`ListBoxSelect` 选中第二行均正常。
+
+剩余：`*_at` 路径 API、`text_list` 增删与 `get_item` 仍只支持旧页面树；AppLayout 请用
+`list_box` + `set_data` / `set_list_items`。文本 / 列表事件写回 Lua 在任务 4 接。
+
 ### 任务 4：窗口事件与动作
 
 - `AppEvent` / `LayoutEvent` → Lua `window` 事件；

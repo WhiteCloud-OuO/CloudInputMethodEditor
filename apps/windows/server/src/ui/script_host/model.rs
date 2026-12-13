@@ -14,6 +14,8 @@ struct Entry {
     spec: WindowSpec,
     layout: Option<LayoutSpec>,
     document: Option<Document>,
+    texts: HashMap<String, String>,
+    list_items: HashMap<String, Vec<String>>,
     open: bool,
     visible: bool,
 }
@@ -23,6 +25,8 @@ pub(super) struct CreatePlan {
     pub spec: WindowSpec,
     pub layout: Option<LayoutSpec>,
     pub document: Option<Document>,
+    pub texts: HashMap<String, String>,
+    pub list_items: HashMap<String, Vec<String>>,
 }
 
 /// 显示请求该做什么。
@@ -73,6 +77,8 @@ impl ScriptWindowTable {
                 spec,
                 layout: None,
                 document: None,
+                texts: HashMap::new(),
+                list_items: HashMap::new(),
                 open: false,
                 visible: false,
             },
@@ -102,6 +108,29 @@ impl ScriptWindowTable {
         true
     }
 
+    /// 记下一次 `set_text`；窗口还没显示时等 `Show` 再一起应用。
+    pub(super) fn set_text(&mut self, id: WindowId, name: String, text: String) -> bool {
+        let Some(entry) = self.windows.get_mut(&id) else {
+            return false;
+        };
+        entry.texts.insert(name, text);
+        true
+    }
+
+    /// 记下一次列表替换；窗口还没显示时等 `Show` 再一起应用。
+    pub(super) fn set_list_items(
+        &mut self,
+        id: WindowId,
+        name: String,
+        items: Vec<String>,
+    ) -> bool {
+        let Some(entry) = self.windows.get_mut(&id) else {
+            return false;
+        };
+        entry.list_items.insert(name, items);
+        true
+    }
+
     /// 换内容；窗口没登记 / 编号对不上返回 `false`。
     pub(super) fn set_content(&mut self, id: WindowId, document: Document) -> bool {
         let Some(entry) = self.windows.get_mut(&id) else {
@@ -125,6 +154,8 @@ impl ScriptWindowTable {
             spec: entry.spec.clone(),
             layout: entry.layout.clone(),
             document: entry.document.clone(),
+            texts: entry.texts.clone(),
+            list_items: entry.list_items.clone(),
         }))
     }
 
@@ -241,6 +272,28 @@ mod tests {
                 assert!(plan.document.is_none());
             }
             _ => panic!("应该带着 AppLayout 建窗口"),
+        }
+    }
+
+    #[test]
+    fn text_and_list_writes_before_show_are_applied_with_the_layout() {
+        let mut table = ScriptWindowTable::new();
+        table.create(6, spec("待显示"));
+        assert!(table.set_layout(
+            6,
+            LayoutSpec {
+                path: std::path::PathBuf::from("ui.json"),
+                data: serde_json::Value::Null,
+            }
+        ));
+        assert!(table.set_text(6, "title".to_owned(), "新标题".to_owned()));
+        assert!(table.set_list_items(6, "rows".to_owned(), vec!["甲".to_owned(), "乙".to_owned()]));
+        match table.show(6) {
+            ShowPlan::Create(plan) => {
+                assert_eq!(plan.texts.get("title").map(String::as_str), Some("新标题"));
+                assert_eq!(plan.list_items.get("rows").map(Vec::len), Some(2));
+            }
+            _ => panic!("应该带着文本 / 列表建窗口"),
         }
     }
 
