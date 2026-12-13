@@ -293,6 +293,15 @@ impl ScriptWindows {
                     );
                 }
             }
+            WindowRequest::LoadLayout(_, layout) => {
+                tracing::warn!(
+                    path = %layout.path.display(),
+                    "脚本窗口：旧 UI 栈不支持 AppLayout；请使用 CloudUI 脚本宿主"
+                );
+            }
+            WindowRequest::SetData(_, _) | WindowRequest::SetScroll { .. } => {
+                tracing::warn!("脚本窗口：旧 UI 栈不支持 AppLayout 数据 / 滚动请求");
+            }
         }
     }
 

@@ -355,16 +355,17 @@ Lua（cloudime.mcp.*）
 用来做面板、悬浮提示、小工具 —— 两类窗口的定义与规矩见 `docs/design/windows.md` §1–§5，这里只定
 「脚本能看见什么」。
 
-**布局规则（2026-10-18）**：新建脚本窗口时，控件布局默认写进 **JSON 布局文件**，通过
-`cloudime.window.create{ layout = … }` 或 `win:load_layout(…)` 加载；Lua 只负责交互、文本、
-位置和少量属性更新。只有确实需要运行时动态生成大量控件、或整份布局频繁变化时，才用
-`win:set_content{…}` 内联元素表。JSON 布局的字段与内联元素表一一对应，见
-`docs/design/ui-layout.md`。
+**布局规则（2026-12-13 起）**：独立窗口的控件布局默认写进 **Cloud UI AppLayout** 文件
+（顶层 `window` + `page`，`{{...}}` 绑定数据），通过 `cloudime.window.create{ layout = … }` 或
+`win:load_layout(…)` 加载。布局在 Server 的 Cloud UI 脚本宿主线程上解析，标题栏 / 拖动 / 缩放 /
+文本编辑由 CloudUI 接管；Lua 只负责交互、数据、位置和少量属性更新。旧 v1 元素表 / v2 页面树
+在迁移期仍能读，但新脚本不要再用；辅助窗口 / 对话框仍走原 IME UI 栈，迁移计划见
+`docs/plan/script-window-applayout-migration.md`。
 
-**为什么内容是声明式的**：脚本跑在工人线程、窗口在 UI 线程，两边不能直接互相调用（从 UI 线程回调 Lua
-会卡住所有应用的输入）。所以脚本不「画」，只交一份**元素表**（`Document` = 内容区尺寸 + 有序元素），
-Server 在 UI 线程上经云朵渲染器（`Renderer::render_document`）一次出图、`UpdateLayeredWindow` 整块贴上 ——
-与候选窗同一条渲染路（`docs/design/windows.md` §6）。
+**为什么内容是声明式的**：脚本跑在工人线程、窗口在 CloudUI 宿主线程，两边不能直接互相调用（从 UI 线程回调 Lua
+会卡住所有应用的输入）。独立窗口只交一份 **AppLayout 文件路径 + `{{...}}` 数据**，CloudUI 在宿主线程上
+解析布局、跑控件与输入；旧窗口 / 辅助窗口才交元素表（`Document` = 内容区尺寸 + 有序元素）。两条路都
+不会让脚本直接画，脚本再怎么写也卡不住输入。
 
 ### 建窗口
 
@@ -374,7 +375,8 @@ local win = cloudime.window.create{
     width = 240,          -- 内容区宽（点，8–2048；缺省 240）
     height = 120,         -- 内容区高（点，8–2048；缺省 120）
     interactive = true,   -- 接不接鼠标（缺省 false = 鼠标穿透，纯展示）
-    layout = cloudime.layout_path("main.json"), -- 布局放当前脚本文件夹的 layouts；尺寸以布局文件为准
+    layout = cloudime.layout_path("main.json"), -- AppLayout：尺寸 / 标题栏 / 控件树以文件为准
+    data = { total = 12 }, -- AppLayout 的 {{...}} 绑定数据
     shadow = true,        -- 要不要与候选窗同源的那层阴影（缺省 true）
     background = true,    -- 要不要输入法画的面板底色 / 圆角（缺省 true）；false = 全由元素表自己画
 }
@@ -417,15 +419,15 @@ input.title_color = "#6E6E76"
 local name = input:show()        -- 返回字符串
 ```
 
-句柄上的方法（两类窗口一套；`version: 2` 页面树是实验路径，契约见 `docs/design/ui-layout.md`）：
+句柄上的方法（两类窗口一套；独立窗口的 AppLayout 是主路径，旧 v1 / v2 布局迁移期仍兼容）：
 
 | 方法 | 意思 |
 |---|---|
-| `win:set_content{…}` | 换一整份内容（整份替换；见下），尺寸可以跟着变 |
-| `win:load_layout(path, data?)` | 读 JSON 布局文件并整份替换；`data` 是 v2 页面树的数据上下文 |
-| `win:set_data(data)` | 用当前数据重跑最近一次 v2 布局（不重新读文件） |
-| `win:set_visible(path, visible)` | 按页面树路径显示 / 隐藏节点；路径接受实例下标或 key |
-| `win:set_scroll(path, offset)` | 设置虚拟化子页面的滚动偏移（点），只重建可见窗口 |
+| `win:set_content{…}` | 旧元素表整份替换（迁移期保留） |
+| `win:load_layout(path, data?)` | 换 AppLayout 布局；`data` 是 `{{...}}` 绑定数据。旧布局仍按旧方式解析 |
+| `win:set_data(data)` | 只换 AppLayout 数据（不重读文件）；旧 v2 布局则重跑页面树 |
+| `win:set_visible(path, visible)` | 旧 v2 页面树专用；AppLayout 用 `visible = "{{路径}}"` + `set_data` |
+| `win:set_scroll(name, offset)` | AppLayout：设置名为 `name` 的 `scrollable_page` 偏移；旧 v2 是虚拟化子页面滚动 |
 | `win:get_text_at(path)` / `win:set_text_at(path, text)` | 按页面树路径读写编辑框文本（实例内同名控件用） |
 | `win:update_content_at(path, content)` | 按页面树路径更新静态控件内容 |
 | `win:get_text(name)` | 读某个 `text_edit` / `text_box` 的最近文本；没有 / 还没收到时给 `nil` |

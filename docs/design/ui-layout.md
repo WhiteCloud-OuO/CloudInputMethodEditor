@@ -1,5 +1,9 @@
 # 前台 UI 布局文件（页面树 v2）
 
+> **2026-12-13 起**：脚本独立窗口的主路径已改为 Cloud UI **AppLayout**（顶层 `window` + `page`），
+> 本文的页面树 v2 只作为迁移期兼容格式保留；新脚本请写 AppLayout。迁移计划见
+> `docs/plan/script-window-applayout-migration.md`，旧 v2 解析器在迁移完成后删除。
+
 2026-10-18 初版（v1：绝对坐标）；2026-10-21 页面树 v2 设计定稿，v2 解析、基础布局、
 子页面 `repeat` / `key` 与 `{{item.xxx}}` 声明式绑定已经接入。当前发布版本仍默认按 v1 解析；
 `lua.md` 以 v1 为准，v2 的脚本 API 待页面树稳定后统一补文档。

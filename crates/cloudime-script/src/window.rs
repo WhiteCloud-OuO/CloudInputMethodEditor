@@ -632,6 +632,19 @@ fn cached_pixels(image: &Pixmap) -> u64 {
     u64::from(image.width()) * u64::from(image.height())
 }
 
+/// AppLayout 窗口的布局来源：布局文件路径 + `{{...}}` 数据绑定。
+///
+/// 布局由 CloudUI 宿主线程解析（`AppLayout::load`），脚本侧只读 `window.size` 这一项，
+/// 用来让 `win.width` / `win.height` 与布局文件一致。
+#[derive(Debug, Clone)]
+pub struct LayoutSpec {
+    /// 布局文件（AppLayout JSON）。
+    pub path: PathBuf,
+
+    /// 这一帧的 `{{...}}` 数据。
+    pub data: serde_json::Value,
+}
+
 /// 独立窗口的创建参数（尺寸是**点**）。
 #[derive(Debug, Clone)]
 pub struct WindowSpec {
@@ -761,6 +774,19 @@ pub enum Request {
 
     /// 换一整份内容（尺寸可以跟着变）。
     SetContent(WindowId, Document),
+
+    /// 换 AppLayout 布局（路径 + 数据）；布局在 CloudUI 宿主线程上读。
+    LoadLayout(WindowId, LayoutSpec),
+
+    /// 只换 AppLayout 数据；布局文件不重读。
+    SetData(WindowId, serde_json::Value),
+
+    /// 设置 AppLayout `scrollable_page` 的垂直偏移（按控件名）。
+    SetScroll {
+        id: WindowId,
+        name: String,
+        offset: f32,
+    },
 
     /// 列表盒虚拟化：只替换一个 `list_box` 的可见行窗口。
     SetListWindow {
@@ -904,6 +930,7 @@ pub(crate) fn handle(
     initial_page: Option<crate::page_layout::PageLayout>,
     initial_layout: Option<PathBuf>,
     initial_data: serde_json::Value,
+    initial_app_layout: bool,
 ) -> mlua::Result<mlua::Table> {
     let handle = lua.create_table()?;
     handle.set("id", id)?;
@@ -914,6 +941,7 @@ pub(crate) fn handle(
 
     // 最近一次布局文件与数据上下文：`set_data` 只重跑布局，不再读文件。
     let layout_path = Rc::new(RefCell::new(initial_layout));
+    let layout_app = Rc::new(std::cell::Cell::new(initial_app_layout));
     let layout_data = Rc::new(RefCell::new(initial_data));
     // v2 页面树保留在脚本侧，节点 API 改完直接重排；v1 没有这层状态。
     let layout_page = Rc::new(RefCell::new(initial_page));
@@ -927,6 +955,7 @@ pub(crate) fn handle(
     let content_regions = regions.clone();
     let content_texts = texts.clone();
     let content_measure = layout_measure.clone();
+    let content_app = layout_app.clone();
     handle.set(
         "set_content",
         lua.create_function(move |_, (this, content): (mlua::Table, mlua::Table)| {
@@ -940,6 +969,7 @@ pub(crate) fn handle(
             cache_document_texts(&document, id, &content_texts);
             cache_document_text_lists(id);
             *content_regions.borrow_mut() = document.regions.clone();
+            content_app.set(false);
             content_requests
                 .borrow_mut()
                 .push(Request::SetContent(id, document));
@@ -1172,6 +1202,7 @@ pub(crate) fn handle(
     let current_path = layout_path.clone();
     let current_data = layout_data.clone();
     let current_page = layout_page.clone();
+    let current_app = layout_app.clone();
     let load_measure = layout_measure.clone();
     let data_measure = layout_measure;
     handle.set(
@@ -1182,6 +1213,27 @@ pub(crate) fn handle(
                     Some(data) => crate::page_layout::lua_to_json(mlua::Value::Table(data))?,
                     None => current_data.borrow().clone(),
                 };
+                match crate::layout_file::file_kind(Path::new(&path))? {
+                    crate::layout_file::FileKind::App { size } => {
+                        if let Some((width, height)) = size {
+                            this.set("width", width)?;
+                            this.set("height", height)?;
+                        }
+                        *current_path.borrow_mut() = Some(PathBuf::from(&path));
+                        *current_data.borrow_mut() = data.clone();
+                        *current_page.borrow_mut() = None;
+                        current_app.set(true);
+                        layout_requests.borrow_mut().push(Request::LoadLayout(
+                            id,
+                            LayoutSpec {
+                                path: PathBuf::from(path),
+                                data,
+                            },
+                        ));
+                        return Ok(());
+                    }
+                    crate::layout_file::FileKind::Legacy => current_app.set(false),
+                }
                 let loaded = load_layout_document(
                     lua,
                     Path::new(&path),
@@ -1220,6 +1272,7 @@ pub(crate) fn handle(
     let data_path = layout_path.clone();
     let data_state = layout_data.clone();
     let data_page = layout_page.clone();
+    let data_app = layout_app.clone();
     handle.set(
         "set_data",
         lua.create_function(move |lua, (this, data): (mlua::Table, mlua::Table)| {
@@ -1231,6 +1284,10 @@ pub(crate) fn handle(
             let Some(path) = data_path.borrow().clone() else {
                 return Ok(());
             };
+            if data_app.get() {
+                data_requests.borrow_mut().push(Request::SetData(id, data));
+                return Ok(());
+            }
             let rebuilt = {
                 let page = data_page.borrow();
                 page.as_ref()
@@ -1284,10 +1341,17 @@ pub(crate) fn handle(
     let visible_regions = regions.clone();
     let visible_texts = texts.clone();
     let visible_page = layout_page.clone();
+    let visible_app = layout_app.clone();
     handle.set(
         "set_visible",
         lua.create_function(
             move |lua, (this, path, visible): (mlua::Table, String, bool)| {
+                if visible_app.get() {
+                    return Err(mlua::Error::RuntimeError(
+                        "AppLayout 窗口用数据绑定显隐：在节点上写 visible = \"{{路径}}\"，再用 set_data 改值。"
+                            .to_owned(),
+                    ));
+                }
                 let Some(mut page) = visible_page.borrow_mut().take() else {
                     return Err(mlua::Error::RuntimeError(
                         "set_visible 只支持 v2 页面树布局".to_owned(),
@@ -1332,10 +1396,19 @@ pub(crate) fn handle(
     let scroll_regions = regions.clone();
     let scroll_texts = texts.clone();
     let scroll_page = layout_page.clone();
+    let scroll_app = layout_app.clone();
     handle.set(
         "set_scroll",
         lua.create_function(
             move |lua, (this, path, offset): (mlua::Table, String, f32)| {
+                if scroll_app.get() {
+                    scroll_requests.borrow_mut().push(Request::SetScroll {
+                        id,
+                        name: path,
+                        offset,
+                    });
+                    return Ok(());
+                }
                 let Some(page) = scroll_page.borrow_mut().take() else {
                     return Err(mlua::Error::RuntimeError(
                         "set_scroll 只支持 v2 页面树布局".to_owned(),
@@ -5617,6 +5690,7 @@ mod tests {
             None,
             None,
             serde_json::Value::Null,
+            false,
         )
         .unwrap();
         lua.globals().set("win", win).unwrap();
@@ -5925,6 +5999,7 @@ mod tests {
             None,
             None,
             serde_json::Value::Null,
+            false,
         )
         .unwrap();
         lua.globals().set("win", win).unwrap();
@@ -6257,6 +6332,7 @@ mod tests {
             None,
             None,
             serde_json::Value::Null,
+            false,
         )
         .unwrap();
         lua.globals().set("win", win).unwrap();
@@ -6348,6 +6424,7 @@ mod tests {
             None,
             None,
             serde_json::Value::Null,
+            false,
         )
         .unwrap();
         lua.globals().set("win", win).unwrap();
@@ -7472,6 +7549,7 @@ mod tests {
             None,
             None,
             serde_json::Value::Null,
+            false,
         )
         .unwrap();
         lua.globals().set("win", handle).unwrap();

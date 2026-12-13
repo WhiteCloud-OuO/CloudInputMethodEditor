@@ -528,8 +528,13 @@ local box = cloudime.ui.truncate(文本, 行宽 [, 选项])   -- → { text, lin
 ### 脚本窗口
 
 脚本可以自己建窗口：**独立窗口**（自己的生命周期）与**辅助窗口**（挂在某块脚本窗口旁边的小面板）。
-内容是一份**元素表**（矩形 / 圆 / 线 / 文字 / SVG / 图片 / 路径），窗口由输入法在 UI 线程上按模板建、
-用与候选窗同一个渲染器画 —— 脚本不直接画，也卡不住输入。
+独立窗口的内容现在默认是 **Cloud UI AppLayout**（`window` + `page`，由 CloudUI 自适应布局、处理
+标题栏 / 拖动 / 缩放 / 文本编辑），窗口由输入法在专用宿主线程上建，和候选窗互不阻塞。
+
+> **迁移期（2026-12-13 起）**：旧 v1 元素表 / v2 页面树布局仍能读，但新脚本请一律写 AppLayout。
+> 判断方式：布局文件顶层同时有 `window` 对象和 `page` 就是 AppLayout；没有 `window` 的按旧格式处理。
+> AppLayout 的完整字段见 Cloud UI 仓库的 `docs/design/app-layout.md`；本节的 `win:*` 方法说明会在
+> 迁移完成后统一改成 AppLayout 语义。
 
 > **默认规则（2026-10-18）**：凡是创建脚本窗口（独立窗口 / 辅助窗口），除非确实需要
 > **运行时动态生成大量控件**、或**整份布局频繁变化**，否则控件布局一律写进 **JSON 布局文件**，
@@ -538,23 +543,24 @@ local box = cloudime.ui.truncate(文本, 行宽 [, 选项])   -- → { text, lin
 > 这样布局可单独编辑、对比和复用，脚本不会把控件树和业务逻辑混在一起。
 
 ```lua
--- 建一块 240 × 120 点的面板（interactive = true 才接鼠标）
+-- AppLayout 布局：尺寸、标题栏与页面树都由文件决定
 local win = cloudime.window.create{
-    name = "统计", width = 240, height = 120, interactive = true,
-    layout = cloudime.layout_path("main.json"),  -- 布局放当前脚本文件夹的 layouts；尺寸以布局文件为准
-    -- background = false  -- 不要输入法画的面板底色 / 圆角，改由元素表自己画背景
+    name = "统计",
+    layout = cloudime.layout_path("main.json"),
+    data = { total = 12, rows = { "甲", "乙" } },  -- {{total}} / {{rows}} 的绑定数据
 }
-
--- 例外：确有需要时，才换一整份内联内容；坐标与尺寸都是点，左上角原点
-win:set_content{
-    { type = "rect", x = 0, y = 0, w = 240, h = 32, radius = 8, color = "#33111111" },
-    { type = "text", x = 12, y = 6, text = "今日 12 条", size = 16, color = "#FF222222" },
-    { type = "line", from = { x = 0, y = 32 }, to = { x = 240, y = 32 }, thickness = 1, color = "#22000000" },
-}
-
-win:show{ x = 100, y = 100 }      -- 屏幕坐标（点）；不写 = 上次的位置 / 光标旁
+win:set_data{ total = 13, rows = { "甲", "乙", "丙" } }  -- 只换数据，不重读布局
+win:show{ x = 100, y = 100 }      -- 屏幕坐标（点）；不写 = 上次的位置 / 居中
 -- win:hide()                     -- 收起（内容留着）
 -- win:close()                    -- 销毁
+
+-- 例外：旧脚本仍可用内联元素表（新脚本不要这么写）
+local legacy = cloudime.window.create{ name = "旧面板", width = 240, height = 120 }
+legacy:set_content{
+    { type = "rect", x = 0, y = 0, w = 240, h = 32, radius = 8, color = "#33111111" },
+    { type = "text", x = 12, y = 6, text = "今日 12 条", size = 16, color = "#FF222222" },
+}
+legacy:show()
 
 -- 辅助窗口：挂在上面那块窗旁边（贴宿主自动选边）
 local aux = cloudime.window.create_auxiliary{ owner = win, width = 160, height = 120, gap = 16 }
@@ -562,18 +568,41 @@ aux:set_content{ { type = "text", x = 8, y = 8, text = "附注", size = 12, colo
 aux:show()
 ```
 
-`background = false` 时窗口只有一块透明的内容区：输入法不画面板底色 / 圆角，脚本用一整块圆角
-`rect` 当背景；阴影仍按 `shadow` 决定（再设 `shadow = false` 就连阴影也不画），窗口长什么样完全由脚本决定。
+AppLayout 文件最小示例：
+
+```json
+{
+  "version": 2,
+  "window": {
+    "title": "统计",
+    "size": [360, 240],
+    "show_close": true,
+    "show_maximize": true,
+    "show_minimize": true,
+    "allow_resize": true
+  },
+  "page": {
+    "layout": { "direction": "column", "gap": 8, "padding": 12 },
+    "children": [
+      { "type": "label", "text": "共 {{total}} 条" },
+      { "type": "list_box", "name": "rows", "height": 160, "items": "{{rows}}" }
+    ]
+  }
+}
+```
+
+`background = false` 只对旧元素表窗口生效：AppLayout 窗口的底色 / 圆角 / 阴影由 CloudUI
+窗口壳负责；脚本要改外观请改 `window` 里的字段或主题。
 
 **窗口句柄上的方法**：
 
 | 方法 | 说明 |
 |---|---|
-| `win:set_content{ … }` | 换一整份内容（整份替换；`width` / `height` 可省，缺省用建窗口时那份） |
-| `win:load_layout(path, data?)` | 读一份 JSON 布局文件并换成整份内容；`data` 是 v2 页面树的数据上下文 |
-| `win:set_data(data)` | 用当前数据重跑最近一次 v2 布局（不重新读文件）；普通控件按控件名更新 |
-| `win:set_visible(path, visible)` | 按页面树路径显示 / 隐藏节点（`visible = false` 不占布局空间）；路径同时接受实例下标与 key，例如 `rows[1].title` / `rows[abc].title` / `rows["abc"].title` |
-| `win:set_scroll(path, offset)` | 设置虚拟化子页面的滚动偏移（点）；只重建可见窗口，横向 / 纵向由 `virtualize.axis` 决定 |
+| `win:set_content{ … }` | 旧元素表整份替换（迁移期保留；新脚本用 AppLayout） |
+| `win:load_layout(path, data?)` | 换 AppLayout 布局（顶层 `window` + `page`）；`data` 是 `{{...}}` 绑定数据。旧 v1 / v2 布局仍按旧方式解析 |
+| `win:set_data(data)` | 只换 AppLayout 的绑定数据，不重读布局文件；旧 v2 布局则是重跑页面树 |
+| `win:set_visible(path, visible)` | 旧 v2 页面树专用；AppLayout 请写 `visible = "{{路径}}"` 再用 `set_data` 改值 |
+| `win:set_scroll(name, offset)` | AppLayout：设置名为 `name` 的 `scrollable_page` 垂直偏移（点）；旧 v2 仍是虚拟化子页面的滚动偏移 |
 | `win:set_draw_at(path, draw)` | 整份替换自绘面板的 draw 列表 |
 | `win:update_draw_at(path, name, element)` | 按 draw 元素的唯一 `name` 替换一个元素（大小写敏感） |
 | `win:insert_draw_at(path, index, element)` / `win:remove_draw_at(path, name)` | 插入 / 删除 draw 元素 |
@@ -588,7 +617,7 @@ aux:show()
 | `win:select_all(name, all?)` | 全选；`all` 缺省 `true`，传 `false` 取消选择（选区收在末尾） |
 | `win:replace(name, find, text)` | 把文本里的 `find` **全部**替换成 `text`（`find` 为空不做事） |
 | `win:clear(name)` | 清空某个 `text_edit` / `text_box` |
-| `win:show{ x = …, y = … }` | 显示；坐标是**内容区左上角**的屏幕坐标（点）。不写就沿用上次的位置，没有过就摆在光标右下 |
+| `win:show{ x = …, y = … }` | 显示；坐标是**内容区左上角**的屏幕坐标（点）。不写就沿用上次的位置，没有过就居中 |
 | `win:hide()` | 收起（不销毁） |
 | `win:close()` | 销毁；独立窗口连名下资产一起放掉 |
 | `win:focus(true / false)` | 独立窗口：拿 / 放**键盘焦点**（之后 `key` 载荷里带 `window` / `window_id`）；辅助窗口：把逻辑焦点指定给它 / 交还给宿主 |
@@ -603,8 +632,9 @@ aux:show()
 `{ { text = "提示", color = "#FFCC3333" } }`，不会猜颜色。内联 `set_content` 创建的静态元素没有
 控件名表，不能用这个方法按名字更新。
 
-**JSON 布局文件**：`win:load_layout(path)` 或 `cloudime.window.create{ layout = path }` 可以直接读一份前台 UI 文件，
-控件字段与上面的元素表一致（`type` 必写，其余没写的项用元素表缺省值）。顶层格式：
+**旧 JSON 布局（迁移期保留）**：`win:load_layout(path)` 或 `cloudime.window.create{ layout = path }`
+遇到没有顶层 `window` 对象的文件时，仍按旧格式读成元素表；控件字段与上面的元素表一致
+（`type` 必写，其余没写的项用元素表缺省值）。新脚本请用本节开头的 AppLayout 格式。顶层格式：
 
 ```json
 {
@@ -650,8 +680,8 @@ aux:show()
   `Scripts/<脚本>/layouts/` 的布局可以直接写 `Images/...`（落到安装根目录），也可以把素材放在布局旁边。
   改布局文件后要重新 `load_layout` 或重启输入法服务；不会自动监听文件变化。
 
-**页面树 v2（实验）**：布局文件顶层写 `"version": 2` 时，使用页面树 / 布局算法，而不是上面的绝对坐标。
-完整契约见 [`docs/design/ui-layout.md`](docs/design/ui-layout.md)；脚本侧只需要记住：
+**旧页面树 v2（迁移期保留）**：布局文件顶层写 `"version": 2` 且**没有** `window` 对象时，仍按旧页面树 /
+布局算法解析；完整契约见 [`docs/design/ui-layout.md`](docs/design/ui-layout.md)。新脚本请写 AppLayout。脚本侧旧写法：
 
 ```lua
 local win = cloudime.window.create{

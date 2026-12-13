@@ -1456,6 +1456,13 @@ v2 布局另存 `PageLayout`（页面树 + 路径索引 + 滚动偏移），`set
 `window_icon`（2026-12-13）把设置页标题栏的 `WindowGlyph` 引到脚本：静态 `Element::WindowIcon`，
 只画不接鼠标；按钮背景 / 命中用 `flat_svg_button` 叠在下面，最小化 / 最大化 / 还原与设置页同一套
 设备像素字形。
+**AppLayout 脚本窗口**（2026-12-13）：`layout` 顶层同时有 `window` + `page` 时按 AppLayout 处理——
+`layout_file::file_kind` 只读顶层字段（`window.size` 用来同步 `win.width/height`），`create` 只送
+`Request::Create` + `Request::LoadLayout(LayoutSpec { path, data })`，不在这里解析布局；CloudUI 宿主线程
+`AppLayout::load` 后按 `{{...}}` 绑定建界面。`win:load_layout` / `win:set_data` 分别送 `LoadLayout` /
+`SetData`，`win:set_scroll(name, offset)` 送 `SetScroll`（宿主映射到 `AppLayout::set_scroll_offset`）。
+`set_visible` 在 AppLayout 上明确报错（改用 `visible = "{{路径}}"` + `set_data`）。旧 v1 / v2 布局仍走原
+解析与 `SetContent`，迁移完成后再删。
 `update_content` 只改静态 `label` / `text_block`；`set_button_background(name, color)` 改
 `flat_svg_button` 三个状态的背景色（主题色动态套用时用它）。`focus_text(name)` 把键盘焦点交给
 对应 文本宿主（面板打开后自动聚焦输入框）；`set_selection_background(name, color)` 改编辑框

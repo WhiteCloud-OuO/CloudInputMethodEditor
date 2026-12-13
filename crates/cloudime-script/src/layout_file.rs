@@ -30,6 +30,39 @@ const RUST_KEYWORDS: &[&str] = &[
     "typeof", "union", "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
 ];
 
+/// 布局文件的顶层类型：Cloud UI AppLayout 还是旧脚本布局（v1 绝对坐标 / v2 页面树）。
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum FileKind {
+    /// AppLayout；`size` 是 `window.size`，没写或写坏时为 `None`（宿主用自己的缺省值）。
+    App { size: Option<(f32, f32)> },
+
+    /// 旧布局，仍交给 `page_layout` / `layout_file::read`。
+    Legacy,
+}
+
+/// 只读顶层字段，判断这是一份 AppLayout 还是旧布局。
+///
+/// AppLayout 的判据是顶层同时有 `window` 对象与 `page`；旧 v2 只有 `page`，v1 只有 `controls`。
+pub(crate) fn file_kind(path: &Path) -> mlua::Result<FileKind> {
+    let value = read_value(path)?;
+    let Some(root) = value.as_object() else {
+        return Ok(FileKind::Legacy);
+    };
+    let is_app = root.get("window").is_some_and(Value::is_object) && root.contains_key("page");
+    if !is_app {
+        return Ok(FileKind::Legacy);
+    }
+    let size = root
+        .get("window")
+        .and_then(|window| window.get("size"))
+        .and_then(Value::as_array)
+        .filter(|size| size.len() == 2)
+        .and_then(|size| Some((size[0].as_f64()?, size[1].as_f64()?)))
+        .map(|(width, height)| (width as f32, height as f32))
+        .filter(|(width, height)| *width > 0.0 && *height > 0.0);
+    Ok(FileKind::App { size })
+}
+
 /// 一份解析后的布局：可直接交给内容解析器的 Lua 表 + 控件名索引。
 #[derive(Debug)]
 pub(crate) struct Layout {

@@ -6,24 +6,29 @@
 use std::collections::HashMap;
 
 use cloud_ui_render::Document;
-use cloudime_script::{WindowId, WindowSpec};
+use cloudime_script::{LayoutSpec, WindowId, WindowSpec};
 
 /// 一块脚本窗口在宿主里的状态。
 struct Entry {
     name: String,
     spec: WindowSpec,
+    layout: Option<LayoutSpec>,
     document: Option<Document>,
     open: bool,
     visible: bool,
 }
 
+/// 第一次显示要建的窗口参数。
+pub(super) struct CreatePlan {
+    pub spec: WindowSpec,
+    pub layout: Option<LayoutSpec>,
+    pub document: Option<Document>,
+}
+
 /// 显示请求该做什么。
 pub(super) enum ShowPlan {
     /// 还没建 CloudUI 窗口：按这份参数建一块。
-    Create {
-        spec: WindowSpec,
-        document: Option<Document>,
-    },
+    Create(Box<CreatePlan>),
     /// 已经建过：显示 / 提到前台。
     Show,
     /// 没有这块窗口（已经被关掉）。
@@ -66,11 +71,34 @@ impl ScriptWindowTable {
             Entry {
                 name: spec.name.clone(),
                 spec,
+                layout: None,
                 document: None,
                 open: false,
                 visible: false,
             },
         );
+        true
+    }
+
+    /// 换 AppLayout 布局；窗口没登记返回 `false`。
+    pub(super) fn set_layout(&mut self, id: WindowId, layout: LayoutSpec) -> bool {
+        let Some(entry) = self.windows.get_mut(&id) else {
+            return false;
+        };
+        entry.layout = Some(layout);
+        entry.document = None;
+        true
+    }
+
+    /// 只换 AppLayout 数据；当前不是 AppLayout 窗口返回 `false`。
+    pub(super) fn set_data(&mut self, id: WindowId, data: serde_json::Value) -> bool {
+        let Some(entry) = self.windows.get_mut(&id) else {
+            return false;
+        };
+        let Some(layout) = entry.layout.as_mut() else {
+            return false;
+        };
+        layout.data = data;
         true
     }
 
@@ -80,6 +108,7 @@ impl ScriptWindowTable {
             return false;
         };
         entry.document = Some(document);
+        entry.layout = None;
         true
     }
 
@@ -92,10 +121,17 @@ impl ScriptWindowTable {
         if entry.open {
             return ShowPlan::Show;
         }
-        ShowPlan::Create {
+        ShowPlan::Create(Box::new(CreatePlan {
             spec: entry.spec.clone(),
+            layout: entry.layout.clone(),
             document: entry.document.clone(),
-        }
+        }))
+    }
+
+    /// 当前窗口的 AppLayout 布局（换数据 / 重载时宿主要用）。
+    #[cfg(test)]
+    pub(super) fn layout(&self, id: WindowId) -> Option<&LayoutSpec> {
+        self.windows.get(&id)?.layout.as_ref()
     }
 
     /// 记下 CloudUI 建出来的窗口。
@@ -178,11 +214,33 @@ mod tests {
 
         assert!(table.set_content(1, document()));
         match table.show(1) {
-            ShowPlan::Create { spec, document } => {
-                assert_eq!(spec.name, "记事本");
-                assert_eq!(document.expect("内容").width, 640.0);
+            ShowPlan::Create(plan) => {
+                assert_eq!(plan.spec.name, "记事本");
+                assert_eq!(plan.document.expect("内容").width, 640.0);
             }
             _ => panic!("第一次显示应该建窗口"),
+        }
+    }
+
+    #[test]
+    fn app_layout_is_kept_until_show_and_data_updates_in_place() {
+        let mut table = ScriptWindowTable::new();
+        table.create(2, spec("AppLayout"));
+        let layout = LayoutSpec {
+            path: std::path::PathBuf::from("ui.json"),
+            data: serde_json::json!({ "name": "甲" }),
+        };
+        assert!(table.set_layout(2, layout));
+        assert!(table.set_data(2, serde_json::json!({ "name": "乙" })));
+        assert_eq!(table.layout(2).expect("布局").data["name"], "乙");
+        match table.show(2) {
+            ShowPlan::Create(plan) => {
+                let layout = plan.layout.expect("AppLayout");
+                assert_eq!(layout.data["name"], "乙");
+                assert_eq!(layout.path, std::path::PathBuf::from("ui.json"));
+                assert!(plan.document.is_none());
+            }
+            _ => panic!("应该带着 AppLayout 建窗口"),
         }
     }
 

@@ -2285,25 +2285,45 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 .unwrap_or(serde_json::Value::Null);
             let mut document = None;
             let mut page = None;
+            let mut app_layout = None;
             if let Some(path) = layout.as_deref() {
-                let parsed = window::load_layout_document(
-                    lua,
-                    Path::new(path),
-                    (Some(spec.width), Some(spec.height)),
-                    &mut create_images.borrow_mut(),
-                    &data,
-                    layout_measure.as_ref(),
-                )?;
-                spec.width = parsed.document.width;
-                spec.height = parsed.document.height;
-                document = Some(parsed.document);
-                page = parsed.page;
+                match crate::layout_file::file_kind(Path::new(path))? {
+                    crate::layout_file::FileKind::App { size } => {
+                        if let Some((width, height)) = size {
+                            spec.width = width;
+                            spec.height = height;
+                        }
+                        app_layout = Some(window::LayoutSpec {
+                            path: PathBuf::from(path),
+                            data: data.clone(),
+                        });
+                    }
+                    crate::layout_file::FileKind::Legacy => {
+                        let parsed = window::load_layout_document(
+                            lua,
+                            Path::new(path),
+                            (Some(spec.width), Some(spec.height)),
+                            &mut create_images.borrow_mut(),
+                            &data,
+                            layout_measure.as_ref(),
+                        )?;
+                        spec.width = parsed.document.width;
+                        spec.height = parsed.document.height;
+                        document = Some(parsed.document);
+                        page = parsed.page;
+                    }
+                }
             }
+            let app_layout_window = app_layout.is_some();
             let id = next_window_id(&create_seq);
             create_requests
                 .borrow_mut()
                 .push(window::Request::Create(id, spec.clone()));
-            if let Some(document) = document {
+            if let Some(layout) = app_layout {
+                create_requests
+                    .borrow_mut()
+                    .push(window::Request::LoadLayout(id, layout));
+            } else if let Some(document) = document {
                 window::cache_document_texts(&document, id, &create_texts);
                 window::cache_document_text_lists(id);
                 create_requests
@@ -2323,6 +2343,7 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 page,
                 layout.as_ref().map(PathBuf::from),
                 data,
+                app_layout_window,
             )
         })?,
     )?;
@@ -2388,6 +2409,7 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 page,
                 layout.as_ref().map(PathBuf::from),
                 data,
+                false,
             )
         })?,
     )?;
@@ -2413,6 +2435,7 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 None,
                 None,
                 serde_json::Value::Null,
+                false,
             )
         })?,
     )?;
@@ -5645,6 +5668,94 @@ error('boom')\n"
             &requests[2],
             window::Request::Show(1, Some((1.0, 2.0)))
         ));
+    }
+
+    /// AppLayout 窗口：`create` 只送布局路径 + 数据，解析与 `{{...}}` 绑定在宿主线程。
+    #[test]
+    fn an_app_layout_window_sends_layout_and_data_to_the_host() {
+        let dir = script_dir("window-app-layout");
+        let layout = dir.join("app.json");
+        std::fs::write(
+            &layout,
+            r##"{
+                "version": 2,
+                "window": {
+                    "title": "应用布局",
+                    "size": [320, 200],
+                    "title_bar": true,
+                    "show_close": true,
+                    "show_maximize": true,
+                    "show_minimize": true,
+                    "allow_resize": true
+                },
+                "page": {
+                    "layout": { "direction": "column", "gap": 8, "padding": 12 },
+                    "children": [
+                        { "type": "label", "text": "{{name}}" },
+                        { "type": "text_edit", "name": "title", "text": "{{title}}" }
+                    ]
+                }
+            }"##,
+        )
+        .unwrap();
+        let path = layout.to_string_lossy();
+        write_script(
+            &dir,
+            "app.lua",
+            &format!(
+                "local win = cloudime.window.create{{\n\
+                     name = \"脚本名\", layout = [[{path}]],\n\
+                     data = {{ name = \"甲\", title = \"标题\" }},\n\
+                 }}\n\
+                 win:set_data{{ name = \"乙\", title = \"新标题\" }}\n\
+                 win:show{{ x = 1, y = 2 }}\n\
+                 win:set_scroll(\"rows\", 24)\n\
+                 after_width = win.width\n\
+                 after_height = win.height\n"
+            ),
+        );
+        let runtime = Runtime::load(&dir, &[]);
+        let requests = runtime.take_window_requests();
+        assert_eq!(requests.len(), 5, "建 / 布局 / 数据 / 显示 / 滚动");
+        match &requests[0] {
+            window::Request::Create(id, spec) => {
+                assert_eq!(*id, 1);
+                assert_eq!((spec.width, spec.height), (320.0, 200.0));
+                assert_eq!(spec.name, "脚本名");
+            }
+            other => panic!("第一条该是建独立窗口：{other:?}"),
+        }
+        match &requests[1] {
+            window::Request::LoadLayout(id, layout) => {
+                assert_eq!(*id, 1);
+                assert_eq!(layout.path, PathBuf::from(&*path));
+                assert_eq!(layout.data["name"], "甲");
+            }
+            other => panic!("第二条该是加载 AppLayout：{other:?}"),
+        }
+        match &requests[2] {
+            window::Request::SetData(id, data) => {
+                assert_eq!(*id, 1);
+                assert_eq!(data["name"], "乙");
+                assert_eq!(data["title"], "新标题");
+            }
+            other => panic!("第三条该是换数据：{other:?}"),
+        }
+        assert!(matches!(
+            &requests[3],
+            window::Request::Show(1, Some((1.0, 2.0)))
+        ));
+        match &requests[4] {
+            window::Request::SetScroll { id, name, offset } => {
+                assert_eq!(*id, 1);
+                assert_eq!(name, "rows");
+                assert_eq!(*offset, 24.0);
+            }
+            other => panic!("第五条该是滚动：{other:?}"),
+        }
+        let globals = runtime.lua().globals();
+        assert_eq!(globals.get::<f32>("after_width").unwrap(), 320.0);
+        assert_eq!(globals.get::<f32>("after_height").unwrap(), 200.0);
     }
 
     /// 内容写错（缺颜色 / 元素类型不认识）当场报错：这个脚本判无效，别的照常。

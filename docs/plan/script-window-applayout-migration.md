@@ -194,6 +194,22 @@ AppLayout 的窗口字段（`title` / `size` / `title_bar` / `show_*` / `allow_r
 
 验证：静态 AppLayout 窗口、`{{...}}` 绑定、列表重复、可见性、滚动。
 
+**完成（2026-12-13）**
+
+- `cloudime-script` 新增 `LayoutSpec { path, data }` 与
+  `WindowRequest::LoadLayout` / `SetData` / `SetScroll`；
+- `layout_file::file_kind` 只读顶层字段区分 AppLayout（顶层同时有 `window` 与 `page`）和旧布局：
+  - AppLayout：`create` 送 `Create` + `LoadLayout`，尺寸取 `window.size`；
+  - 旧 v1 / v2：仍走原解析，送 `Create` + `SetContent`，迁移期兼容；
+- `win:load_layout` / `win:set_data` 在 AppLayout 窗口上改为送请求，布局与 `{{...}}` 绑定在宿主线程解析；
+- `win:set_scroll(name, offset)` 映射到 `AppLayout::set_scroll_offset`；
+- `win:set_visible` 在 AppLayout 上明确报错，提示改用 `visible = "{{路径}}"` + `set_data`；
+- 宿主 `ScriptWindowApp` 持有 `Data`，`LoadLayout` / `SetData` / `SetContent` 经窗口级通道投递并在下一帧落地；
+- 真机：AppLayout 窗口显示标题栏 + `{{name}}` 标签 + `{{title}}` 编辑框 + `{{rows}}` 列表，
+  `SetData` 后第二帧内容同步更新。
+
+剩余：`set_visible` 的节点级 API 与旧 `*_at` / 列表 / 文本方法留到任务 3 / 6。
+
 ### 任务 3：文本 / 列表 API
 
 文件：
