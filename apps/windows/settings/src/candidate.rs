@@ -141,12 +141,13 @@ impl CandidatePage {
     }
 
     /// 下拉的初始选中项只能写常量：首帧构建后用这些值同步控件。
-    pub(crate) fn combo_seeds(&self) -> [(&'static str, usize); 4] {
+    pub(crate) fn combo_seeds(&self) -> [(&'static str, usize); 5] {
         [
             ("local-model", self.local_model),
             ("item-number-style", self.item_number_style),
             ("mouse-word", self.mouse_word),
             ("preedit", self.preedit),
+            ("candidate-brackets", usize::from(self.brackets_page)),
         ]
     }
 
