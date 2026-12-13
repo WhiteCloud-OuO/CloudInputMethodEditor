@@ -43,6 +43,8 @@ pub(crate) fn register(layout: &mut AppLayout) {
         ("user-word-next-icon", PLUS),
         ("phrase-prev-icon", MINUS),
         ("phrase-next-icon", PLUS),
+        ("script-prev-icon", MINUS),
+        ("script-next-icon", PLUS),
         ("phrase-editor-cancel", CROSS),
         ("phrase-editor-confirm", CHECK),
     ] {

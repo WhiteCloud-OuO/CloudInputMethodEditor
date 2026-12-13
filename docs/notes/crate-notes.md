@@ -1603,10 +1603,16 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
   预览复用 `cloud-ui-render` 的 `Renderer`，字体取 `[candidate]` 四项配置，渲染器与字体库缓存复用；
   预览卡片是纯白底，三个窗口本身按主题背景色渲染（不要强制白色，否则 Panic 这类深色主题会丢背景）。
   预览的工具栏 / 提示图标直接 `include_str!` 自 `apps/windows/server/src/ui/status/icons/`。
-- 脚本页（`src/scripts.rs`）：列 `Scripts\<id>\`（根部正好一个 .lua，扫 `name` / `description`）；开关写
-  `[script] disabled`，删除先 `MessageDialog` 确认再删目录并从名单里清掉，编辑用记事本打开入口。
-  在线列表 `fetch_catalog` 与安装 `Catalog::install` 放在后台线程，结果用 `Dispatcher` 投回 UI 线程；
-  `ScriptEvent` 走 `Context::take_user_events` + `into_inner`。全局热键写 `[script] global_hotkeys`。
+- 脚本页（`src/scripts.rs`）：列 `Scripts\<id>\`（根部正好一个 .lua，扫 `name` / `description`）；每页
+  `PAGE_SIZE = 10` 条，页面用 `numeric_slide_rail` + 两个 SVG 图标按钮翻页，行内按钮的局部下标要再加
+  `current_page * PAGE_SIZE`。开关写 `[script] disabled`，删除先 `MessageDialog` 确认再删目录并从名单里清掉，
+  编辑用记事本打开入口。全局热键写 `[script] global_hotkeys`。
+- 「在线脚本」辅助窗口（`src/scripts_online.rs` + `pages/scripts-online.json`）：标题栏只留关闭按钮，
+  设置窗口遮罩 `dim(0.35)` 并 `EnableWindow(false)`；打开后自动 `fetch_catalog`，右上角「刷新」重新拉取，
+  每行「获取」走 `Catalog::install`。`fetch_catalog` / `Catalog::install` 都在后台线程，结果用 `Dispatcher`
+  投回窗口的 `Context::take_user_events`；窗口关闭时 `Drop` 发 `Closed`，设置页收到后解遮罩、恢复窗口，
+  装过脚本才刷新本地列表。出现 / 消失与「下载其他词典」窗口同一套：`WindowOptions.opacity = 0` 起、
+  `ctx.set_opacity` 做 220 ms 淡入，`ctx.set_close_fade(true)` 交给窗口壳淡出，不用高度动画。
 - 单实例仍按窗口标题「云朵输入法 设置」找已开窗口。
 
 配置是这些页面背后的唯一通路：设置程序与 Server 都只读写 `config.toml`，Server 激活期间每秒看一次 mtime，变了就 `apply_config` 热加载。

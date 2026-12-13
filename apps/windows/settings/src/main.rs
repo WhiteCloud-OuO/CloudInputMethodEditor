@@ -42,9 +42,12 @@ mod phrase;
 /// 短语编辑辅助窗口（新增 / 编辑一条短语）。
 #[cfg(windows)]
 mod phrase_editor;
-/// 打开目录 / 文档的小工具。
+/// 脚本页：本地脚本列表、分页与目录 / 重启操作。
 #[cfg(windows)]
 mod scripts;
+/// 「在线脚本」辅助窗口：拉取官方脚本列表并逐条安装。
+#[cfg(windows)]
+mod scripts_online;
 /// 脚本页迁移后才会调「重启输入法服务」。
 #[cfg(windows)]
 #[allow(dead_code)]

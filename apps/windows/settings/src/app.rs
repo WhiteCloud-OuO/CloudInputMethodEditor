@@ -21,7 +21,7 @@ use crate::geometry::Geometry;
 use crate::input::InputPage;
 use crate::log;
 use crate::phrase::{PAGE_SIZE as PHRASE_PAGE_SIZE, PhraseForm, PhrasePage};
-use crate::scripts::{RemoteState, ScriptEvent, ScriptsPage};
+use crate::scripts::{PAGE_SIZE as SCRIPT_PAGE_SIZE, ScriptsPage};
 use crate::theme::{ThemePage, preview_images};
 use crate::translate::TranslatePage;
 
@@ -76,6 +76,8 @@ pub(crate) struct SettingsApp {
     phrase_editor: Option<PhraseEditorSession>,
     /// 「下载其他词典」辅助窗口。
     glossary_download: Option<crate::glossary_download::Session>,
+    /// 「在线脚本」辅助窗口。
+    scripts_online: Option<crate::scripts_online::Session>,
     /// 编辑侧遮罩的淡出。
     aux_mask_fade: Option<MaskFade>,
     /// 候选页状态。
@@ -130,6 +132,7 @@ impl SettingsApp {
             phrase,
             phrase_editor: None,
             glossary_download: None,
+            scripts_online: None,
             aux_mask_fade: None,
             candidate,
             candidate_combo_seeded: false,
@@ -242,7 +245,7 @@ impl SettingsApp {
         let candidate_size: Vec<u32> = self.candidate.fonts.iter().map(|font| font.size).collect();
         let script_rows: Vec<serde_json::Value> = self
             .scripts
-            .rows
+            .page_rows()
             .iter()
             .map(|script| {
                 serde_json::json!({
@@ -252,37 +255,6 @@ impl SettingsApp {
                 })
             })
             .collect();
-        let mut remote_rows = Vec::new();
-        let mut remote_idle = false;
-        let mut remote_loading = false;
-        let mut remote_loaded = false;
-        let mut remote_empty = false;
-        let mut remote_failed = false;
-        let mut remote_error = String::new();
-        match &self.scripts.remote {
-            RemoteState::Idle => remote_idle = true,
-            RemoteState::Loading => remote_loading = true,
-            RemoteState::Loaded(catalog) if catalog.scripts.is_empty() => {
-                remote_empty = true;
-            }
-            RemoteState::Loaded(catalog) => {
-                remote_loaded = true;
-                remote_rows = catalog
-                    .scripts
-                    .iter()
-                    .map(|script| {
-                        serde_json::json!({
-                            "name": script.name,
-                            "description": script.description,
-                        })
-                    })
-                    .collect();
-            }
-            RemoteState::Failed(error) => {
-                remote_failed = true;
-                remote_error = error.clone();
-            }
-        }
         serde_json::json!({
             "page_visible": visible,
             "page_height": page_height,
@@ -473,15 +445,12 @@ impl SettingsApp {
             "theme_delete_enabled": self.theme.can_delete(),
             "script_dir": self.scripts.directory().display().to_string(),
             "script_rows": script_rows,
+            "script_page_label": self.scripts.page_label(),
+            "script_pages": self.scripts.page_count(),
+            "script_page_value": self.scripts.current_page() + 1,
+            "script_more_pages": self.scripts.page_count() > 1,
             "script_hotkeys": self.scripts.global_hotkeys,
             "script_status": self.scripts.status,
-            "remote_idle": remote_idle,
-            "remote_loading": remote_loading,
-            "remote_loaded": remote_loaded,
-            "remote_empty": remote_empty,
-            "remote_failed": remote_failed,
-            "remote_rows": remote_rows,
-            "remote_error": remote_error,
         })
     }
 
@@ -539,6 +508,7 @@ impl SettingsApp {
                 if row_action(&name, "script-enabled").is_some() =>
             {
                 if let Some(index) = row_action(&name, "script-enabled") {
+                    let index = self.scripts.current_page() * SCRIPT_PAGE_SIZE + index;
                     self.scripts.toggle(index, value);
                 }
             }
@@ -598,6 +568,10 @@ impl SettingsApp {
             LayoutEvent::NumericSlideRailChanged { name, value } if name == "phrase-page-rail" => {
                 let page = usize::try_from(value.saturating_sub(1)).unwrap_or(0);
                 self.phrase.set_page(page);
+            }
+            LayoutEvent::NumericSlideRailChanged { name, value } if name == "script-page-rail" => {
+                let page = usize::try_from(value.saturating_sub(1)).unwrap_or(0);
+                self.scripts.set_page(page);
             }
             LayoutEvent::NumericSlideRailChanged { name, value }
                 if name == "translate-need-times" =>
@@ -682,15 +656,21 @@ impl SettingsApp {
                     return;
                 }
                 if let Some(index) = row_action(&name, "script-remove") {
+                    let index = self.scripts.current_page() * SCRIPT_PAGE_SIZE + index;
                     self.scripts.remove(index);
                     return;
                 }
                 if let Some(index) = row_action(&name, "script-edit") {
+                    let index = self.scripts.current_page() * SCRIPT_PAGE_SIZE + index;
                     self.scripts.edit(index);
                     return;
                 }
-                if let Some(index) = row_action(&name, "script-install") {
-                    self.scripts.install_online(index, ctx);
+                if name == "script-prev-icon" {
+                    self.scripts.prev();
+                    return;
+                }
+                if name == "script-next-icon" {
+                    self.scripts.next();
                     return;
                 }
                 if let Some(index) = row_action(&name, "program-remove") {
@@ -808,7 +788,7 @@ impl SettingsApp {
                         self.theme_combo_seeded = false;
                     }
                     "theme-export" => self.theme.export(ctx.hwnd()),
-                    "script-refresh-online" => self.scripts.fetch_online(ctx),
+                    "script-online-open" => self.open_scripts_online(ctx),
                     "script-open-dir" => self.scripts.open_dir(),
                     "script-restart" => self.scripts.restart(),
                     "open-data-dir" => self.debug.open_data_dir(),
@@ -1067,6 +1047,51 @@ impl SettingsApp {
         }
     }
 
+    /// 打开「在线脚本」辅助窗口：设置窗口加遮罩并禁用，关闭后刷新本地脚本列表。
+    fn open_scripts_online(&mut self, ctx: &Context) {
+        if self.scripts_online.is_some() {
+            return;
+        }
+        match crate::scripts_online::open(ctx) {
+            Some(session) => {
+                self.scripts_online = Some(session);
+                // 上一次的遮罩淡出还没跑完就重新打开：取消它，直接恢复满强度。
+                self.aux_mask_fade = None;
+                ctx.set_mask(Some(cloud_ui::WindowMask::dim(0.35)));
+                unsafe {
+                    let _ = EnableWindow(ctx.hwnd(), false);
+                }
+            }
+            None => self.scripts.status = "打不开在线脚本窗口。".to_owned(),
+        }
+    }
+
+    /// 在线脚本窗口关掉后解遮罩、恢复设置窗口；装过脚本就刷新本地列表。
+    fn poll_scripts_online(&mut self, ctx: &Context) {
+        let Some(session) = self.scripts_online.as_ref() else {
+            return;
+        };
+        if session.window.is_open() {
+            return;
+        }
+        let changed = session.changed.load(std::sync::atomic::Ordering::Relaxed);
+        self.scripts_online = None;
+        // 先别撤遮罩：等窗口的收起动画结束、它消失的那一刻再让遮罩淡掉。
+        self.aux_mask_fade = Some(MaskFade {
+            started: std::time::Instant::now(),
+            from: 0.35,
+            to: 0.0,
+        });
+        ctx.request_redraw_after(std::time::Duration::from_millis(16));
+        unsafe {
+            let _ = EnableWindow(ctx.hwnd(), true);
+            let _ = SetForegroundWindow(ctx.hwnd());
+        }
+        if changed {
+            self.scripts.refresh();
+        }
+    }
+
     /// 推进设置页遮罩的淡出（辅助窗口关掉后用）。
     fn advance_aux_mask(&mut self, ctx: &Context) {
         let Some(fade) = &self.aux_mask_fade else {
@@ -1165,6 +1190,7 @@ impl Application for SettingsApp {
         self.advance_aux_mask(ctx);
         self.poll_phrase_editor(ctx);
         self.poll_glossary_download(ctx);
+        self.poll_scripts_online(ctx);
         for event in ctx.events() {
             match event {
                 AppEvent::Key { vk, pressed: true } if *vk == 0x1B => {
@@ -1184,11 +1210,14 @@ impl Application for SettingsApp {
             self.handle(event, ctx);
         }
         for event in ctx.take_user_events() {
-            match event.into_inner::<ScriptEvent>() {
-                Ok(event) => self.scripts.handle_event(event),
-                Err(original) => match original.into_inner::<crate::glossary_download::Closed>() {
+            match event.into_inner::<crate::glossary_download::Closed>() {
+                Ok(_) => {
+                    self.poll_glossary_download(ctx);
+                    return;
+                }
+                Err(original) => match original.into_inner::<crate::scripts_online::Closed>() {
                     Ok(_) => {
-                        self.poll_glossary_download(ctx);
+                        self.poll_scripts_online(ctx);
                         return;
                     }
                     Err(original) => {

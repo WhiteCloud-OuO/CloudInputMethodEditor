@@ -1,18 +1,20 @@
-//! 脚本页：`Scripts\<id>\` 下的用户脚本（启用 / 禁用 / 编辑 / 删除）与在线脚本获取。
+//! 脚本页：`Scripts\<id>\` 下的用户脚本（启用 / 禁用 / 编辑 / 删除）与在线脚本入口。
 //!
 //! 本地改动写 `[script] disabled`；Server 只在启动时读一次脚本与名单，所以删改后要重启输入法服务。
-//! 在线列表与安装走后台线程，结果用 `Dispatcher` 投回 UI 线程。
+//! 在线列表与安装在「在线脚本」辅助窗口里做（见 `scripts_online.rs`），结果回来自动刷新本页。
 
 use std::path::{Path, PathBuf};
 
-use cloud_ui::{Context, MessageDialog};
-use cloudime_script_store::{Catalog, InstallReport};
+use cloud_ui::MessageDialog;
 
 use crate::config;
 use crate::log;
 
 /// 脚本目录名（与 Server 读的、安装包装的同一处）。
 const DIRECTORY: &str = "Scripts";
+
+/// 当前脚本表格每页最多多少条。
+pub(crate) const PAGE_SIZE: usize = 10;
 
 /// 列表里的一项。
 pub(crate) struct ScriptRow {
@@ -22,23 +24,10 @@ pub(crate) struct ScriptRow {
     pub(crate) enabled: bool,
 }
 
-/// 在线脚本列表状态。
-pub(crate) enum RemoteState {
-    Idle,
-    Loading,
-    Loaded(Catalog),
-    Failed(String),
-}
-
-/// 后台线程投回 UI 线程的事件。
-pub(crate) enum ScriptEvent {
-    Catalog(Result<Catalog, String>),
-    Installed(Result<(String, InstallReport), String>),
-}
-
 pub(crate) struct ScriptsPage {
+    /// 全部脚本；表格只显示当前页。
     pub(crate) rows: Vec<ScriptRow>,
-    pub(crate) remote: RemoteState,
+    pub(crate) page: usize,
     pub(crate) global_hotkeys: bool,
     pub(crate) status: String,
 }
@@ -48,18 +37,58 @@ impl ScriptsPage {
         let config = config::load();
         Self {
             rows: list(&config.script.disabled),
-            remote: RemoteState::Idle,
+            page: 0,
             global_hotkeys: config.script.global_hotkeys,
             status: String::new(),
         }
     }
 
     pub(crate) fn directory(&self) -> PathBuf {
-        root().join(DIRECTORY)
+        scripts_dir()
     }
 
     pub(crate) fn refresh(&mut self) {
         self.rows = list(&config::load().script.disabled);
+        self.page = self.page.min(self.page_count() - 1);
+    }
+
+    /// 总页数（至少 1，空列表也有一页）。
+    pub(crate) fn page_count(&self) -> usize {
+        self.rows.len().div_ceil(PAGE_SIZE).max(1)
+    }
+
+    pub(crate) fn page_label(&self) -> String {
+        format!(
+            "第 {} / {} 页 · 共 {} 条 · 每页最多 {PAGE_SIZE} 条",
+            self.current_page() + 1,
+            self.page_count(),
+            self.rows.len()
+        )
+    }
+
+    /// 当前页（0 基），越界时夹到最后一页。
+    pub(crate) fn current_page(&self) -> usize {
+        self.page.min(self.page_count() - 1)
+    }
+
+    /// 当前页的脚本（行内按钮的局部下标要再加上 `current_page * PAGE_SIZE`）。
+    pub(crate) fn page_rows(&self) -> &[ScriptRow] {
+        let start = self.current_page() * PAGE_SIZE;
+        let end = (start + PAGE_SIZE).min(self.rows.len());
+        &self.rows[start..end]
+    }
+
+    /// 跳到第 `page` 页（0 基）；越界时夹到有效范围。
+    pub(crate) fn set_page(&mut self, page: usize) {
+        self.page = page.min(self.page_count() - 1);
+    }
+
+    pub(crate) fn prev(&mut self) {
+        self.page = self.current_page().saturating_sub(1);
+    }
+
+    pub(crate) fn next(&mut self) {
+        self.page = (self.current_page() + 1).min(self.page_count() - 1);
     }
 
     pub(crate) fn open_dir(&mut self) {
@@ -169,63 +198,6 @@ impl ScriptsPage {
         self.refresh();
         self.status = format!("已删除 {id}，重启输入法服务后生效。");
     }
-
-    /// 拉取在线脚本列表（后台线程）。
-    pub(crate) fn fetch_online(&mut self, ctx: &Context) {
-        self.remote = RemoteState::Loading;
-        self.status = "正在获取在线脚本列表…".to_owned();
-        let dispatcher = ctx.dispatcher();
-        std::thread::spawn(move || {
-            let result = cloudime_script_store::fetch_catalog().map_err(|error| error.to_string());
-            dispatcher.post(ScriptEvent::Catalog(result));
-        });
-    }
-
-    /// 安装在线列表里的第 `index` 个脚本（后台线程）。
-    pub(crate) fn install_online(&mut self, index: usize, ctx: &Context) {
-        let RemoteState::Loaded(catalog) = &self.remote else {
-            self.status = "先点「在线获取脚本」拉取列表。".to_owned();
-            return;
-        };
-        let Some(script) = catalog.scripts.get(index).cloned() else {
-            self.status = "在线列表已经变了，重新获取后再试。".to_owned();
-            return;
-        };
-        let catalog = catalog.clone();
-        let root = self.directory();
-        self.status = format!("正在获取 {}…", script.name);
-        let dispatcher = ctx.dispatcher();
-        std::thread::spawn(move || {
-            let result = catalog
-                .install(&script, &root)
-                .map(|report| (script.name.clone(), report))
-                .map_err(|error| format!("{} 获取失败：{error}", script.name));
-            dispatcher.post(ScriptEvent::Installed(result));
-        });
-    }
-
-    /// 后台事件回到 UI 线程。
-    pub(crate) fn handle_event(&mut self, event: ScriptEvent) {
-        match event {
-            ScriptEvent::Catalog(Ok(catalog)) => {
-                self.status = format!("在线脚本列表已更新（{} 个）。", catalog.scripts.len());
-                self.remote = RemoteState::Loaded(catalog);
-            }
-            ScriptEvent::Catalog(Err(error)) => {
-                self.status = format!("获取在线脚本列表失败：{error}");
-                self.remote = RemoteState::Failed(error);
-            }
-            ScriptEvent::Installed(Ok((name, report))) => {
-                self.status = format!(
-                    "已获取 {name}：新写入 {} 个文件，跳过 {} 个相同文件。重启输入法服务后生效。",
-                    report.written.len(),
-                    report.skipped.len()
-                );
-                self.refresh();
-            }
-            ScriptEvent::Installed(Err(error)) => self.status = error,
-        }
-    }
 }
 
 /// 随包根；开发环境没有随包资源时退回 `%APPDATA%\CloudIME`。
@@ -235,9 +207,14 @@ fn root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// 安装目录下的 `Scripts\`（设置页与「在线脚本」辅助窗口共用的安装位置）。
+pub(crate) fn scripts_dir() -> PathBuf {
+    root().join(DIRECTORY)
+}
+
 /// 列脚本：只认 `Scripts\` 下的一级文件夹，按文件夹名排序。
 fn list(disabled: &[String]) -> Vec<ScriptRow> {
-    let dir = root().join(DIRECTORY);
+    let dir = scripts_dir();
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return Vec::new();
     };
@@ -294,7 +271,7 @@ fn entry_file(folder: &Path) -> Result<PathBuf, String> {
     }
 }
 
-/// 从脚本正文里取清单字段（`name = "……"` / `description = '……'`）；注释行跳过。
+/// 从脚本正文里取清单字段（`name = "…"` / `description = '…'`）；注释行跳过。
 fn field_in(text: &str, field: &str) -> Option<String> {
     for line in text.lines() {
         let line = line.trim_start();
@@ -335,6 +312,17 @@ fn same_script(entry: &str, id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rows(count: usize) -> Vec<ScriptRow> {
+        (0..count)
+            .map(|index| ScriptRow {
+                id: format!("script-{index:02}"),
+                name: format!("脚本 {index}"),
+                description: String::new(),
+                enabled: true,
+            })
+            .collect()
+    }
 
     #[test]
     fn the_manifest_name_is_read() {
@@ -380,5 +368,30 @@ mod tests {
         assert!(same_script("demo.lua", "demo"));
         assert!(same_script("DEMO", "demo"));
         assert!(!same_script("other", "demo"));
+    }
+
+    #[test]
+    fn the_list_shows_ten_rows_per_page() {
+        let mut page = ScriptsPage {
+            rows: rows(23),
+            page: 0,
+            global_hotkeys: false,
+            status: String::new(),
+        };
+        assert_eq!(PAGE_SIZE, 10);
+        assert_eq!(page.page_count(), 3);
+        assert_eq!(page.page_rows().len(), 10);
+        assert_eq!(page.page_rows()[0].id, "script-00");
+
+        page.set_page(2);
+        assert_eq!(page.page_rows().len(), 3);
+        assert_eq!(page.page_rows()[0].id, "script-20");
+
+        page.next();
+        assert_eq!(page.current_page(), 2, "最后一页再往后仍停在最后一页");
+        page.prev();
+        assert_eq!(page.current_page(), 1);
+        assert!(page.page_label().contains("第 2 / 3 页"));
+        assert!(page.page_label().contains("共 23 条"));
     }
 }
