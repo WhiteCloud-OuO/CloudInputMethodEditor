@@ -1622,6 +1622,30 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         assert!(closed, "关窗后没有收到 Closed 事件");
+
+        // 关掉最后一块窗口后宿主线程不能退出：再开一块仍应能建出来。
+        host.script_window(WindowRequest::Create(2, spec("重开验证")));
+        host.script_window(WindowRequest::Show(2, Some((260.0, 180.0))));
+        let reopen_title = HSTRING::from("重开验证");
+        let mut reopened = None;
+        for _ in 0..30 {
+            let found =
+                unsafe { FindWindowW(w!("CloudUIAppWindow"), &reopen_title) }.unwrap_or_default();
+            if !found.is_invalid() {
+                reopened = Some(found);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let reopened = reopened.expect("关掉窗口后宿主线程应还能重开窗口");
+        unsafe {
+            let _ = PostMessageW(
+                Some(reopened),
+                WM_CLOSE,
+                windows::Win32::Foundation::WPARAM(0),
+                windows::Win32::Foundation::LPARAM(0),
+            );
+        }
     }
 
     /// 真机验证：AppLayout 文件 + `{{...}}` 数据绑定 + `set_data` 重绘。

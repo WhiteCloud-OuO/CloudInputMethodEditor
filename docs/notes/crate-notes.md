@@ -2787,3 +2787,4 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 - 2026-12-14 脚本窗口兼容残留清理：删除 `cloud-ui-render` 的旧 `Element::TextEdit` / `TextBox` 标记与控件，以及 `cloudime-script/src/window.rs` 的 v1 元素表解析、`set_content` / `text_list` / 区域 API / `create_dialog` 等旧窗口代码；`layout_file.rs` 只保留 AppLayout 顶层检查，`script_host` 只消费 AppLayout 窗口请求。
 - 2026-12-14 AppLayout `window` 新增可选 `background`（`#RRGGBB` / `#AARRGGBB`）：缺省仍用主题 `Theme::background`，设置后整窗背景（标题栏透明叠在它上面）改用它；上游 CloudUI 提交 `72c0727` 后同步回本仓库。云朵记事本布局用 `#FFFFFFFF` 统一整窗/双栏纯白背景。
 - 2026-12-14 AppLayout 根页面高度扣除标题栏（上游 CloudUI 提交 `bb76542`）：`title_bar: true` 时把根页面节点固定为 `host_height - Theme::title_bar().height`，避免 `align: stretch` / `grow` 的页面撑满整窗导致底部被裁掉。TSF 按键转发前调用 `AllowSetForegroundWindow(ASFW_ANY)`，脚本窗口在 Server 进程里 `SetForegroundWindow` 不再被系统拦下。
+- 2026-12-14 `run_host` 在最后一个窗口关闭后不再退出消息循环（`run_native` 保持原行为）：此前脚本宿主线程会在首次关闭脚本窗口后结束，`ScriptHostHandle` 之后的窗口请求全落到已断开的通道里，导致云朵记事本关一次后再也打不开。

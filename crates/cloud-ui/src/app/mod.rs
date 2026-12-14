@@ -136,6 +136,9 @@ thread_local! {
 
     /// 窗口高度动画用的可等待定时器；第一次有动画时创建，进程内复用。
     static ANIMATION_TIMER: RefCell<Option<HANDLE>> = const { RefCell::new(None) };
+
+    /// 最后一个窗口销毁时是否退出消息循环：`run_native` 是，`run_host` 否（要等 `quit`）。
+    static QUIT_WHEN_EMPTY: Cell<bool> = const { Cell::new(true) };
 }
 
 static CLASS: WindowClass = WindowClass::new();
@@ -1017,6 +1020,7 @@ where
         let _ = UpdateWindow(hwnd);
     }
 
+    QUIT_WHEN_EMPTY.with(|flag| flag.set(true));
     run_message_pump(None, || {});
     shutdown_app_state();
     Ok(())
@@ -1026,7 +1030,7 @@ where
 ///
 /// `init` 在消息循环开始前拿到 [`HostWake`]，交给别的线程后每次 `wake()` 都会让
 /// 消息循环跑一轮 `on_idle`；`on_idle` 在**宿主线程**上执行，可以建 / 显示 / 收起窗口。
-/// 关掉所有窗口或调用 [`AppHost::quit`] 后返回。
+/// 关掉所有窗口不会退出，之后仍可继续 `open_window`；只有调用 [`AppHost::quit`] 才返回。
 ///
 /// ```ignore
 /// std::thread::spawn(move || {
@@ -1056,7 +1060,9 @@ where
     init(wake.clone());
 
     let host = AppHost;
+    QUIT_WHEN_EMPTY.with(|flag| flag.set(false));
     run_message_pump(Some(event), || on_idle(&host));
+    QUIT_WHEN_EMPTY.with(|flag| flag.set(true));
     drop(wake);
     shutdown_app_state();
     Ok(())
@@ -3727,7 +3733,7 @@ unsafe extern "system" fn wndproc(
                 windows.remove(&(hwnd.0 as isize));
                 windows.is_empty()
             });
-            if empty {
+            if empty && QUIT_WHEN_EMPTY.with(Cell::get) {
                 unsafe { PostQuitMessage(0) };
             }
             unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
