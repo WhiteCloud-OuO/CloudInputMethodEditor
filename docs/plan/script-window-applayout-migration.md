@@ -367,6 +367,16 @@ AppLayout 的窗口字段（`title` / `size` / `title_bar` / `show_*` / `allow_r
 - `lua.md` / `docs/design/script.md` 标明路径 API 已退役。
 - 全 workspace 测试 / clippy / fmt 通过。
 
+**第二批第 2 步（2026-12-14）**
+
+- `list_box` 收窄到 AppLayout 需要的 `scroll_to` / `set_selected_index` /
+  `get_selected_index` / `get_scroll_offset` 与 `selected_index` / `scroll_offset` 属性；
+- 删除 `list_box.get_item` / `get_item_count` 与旧 `scroll_to` / `set_selected_index` 页面分支；
+- 删除列表虚拟窗口 `register_list_scroll` / `auto_list_scroll` / `LIST_SCROLL_*`；
+- 删除子页面脚本机制：`ensure_subpage_instances` / `dispatch_subpage_event` /
+  `WINDOW_HANDLES` / `SUBPAGE_*`，`load_layout` / `set_data` 不再维护 `PageLayout` 状态；
+- `handle` 去掉 `initial_page` 参数；`page_layout` 只剩 v2 布局加载 / 渲染用途，下一步删除。
+
 ## 6. TDD Route
 
 - 模式：`auto`；决定：`strict`。

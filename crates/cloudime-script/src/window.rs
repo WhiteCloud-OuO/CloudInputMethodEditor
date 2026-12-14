@@ -55,40 +55,9 @@ struct CachedTextList {
     measure: Option<crate::runtime::LayoutMeasureHook>,
 }
 
-type ListScrollHandler = Rc<dyn Fn(&mlua::Lua, &str, usize) -> mlua::Result<()>>;
-
-/// 一个子页面实例的脚本上下文。
-struct SubpageInstance {
-    script: String,
-    ctx: mlua::Table,
-}
-
 thread_local! {
     /// UI 线程派回来的列表盒状态镜像；查询接口读它，避免为读一个整数再走一次同步回环。
     static LIST_BOX_STATES: RefCell<HashMap<(WindowId, String), CachedListBoxState>> =
-        RefCell::new(HashMap::new());
-
-    /// 窗口句柄的 Lua 侧副本：子页面脚本的 `ctx.window` 用它。
-    static WINDOW_HANDLES: RefCell<HashMap<WindowId, mlua::Table>> =
-        RefCell::new(HashMap::new());
-
-    /// 同一窗口里按脚本绝对路径缓存已加载的子页面模块。
-    static SUBPAGE_SCRIPTS: RefCell<HashMap<(WindowId, String), mlua::Table>> =
-        RefCell::new(HashMap::new());
-
-    /// 已创建的子页面实例（实例路径 → 脚本 / 上下文）。
-    static SUBPAGE_INSTANCES: RefCell<HashMap<(WindowId, String), SubpageInstance>> =
-        RefCell::new(HashMap::new());
-
-    static LIST_SCROLL_HANDLERS: RefCell<HashMap<WindowId, ListScrollHandler>> =
-        RefCell::new(HashMap::new());
-
-    /// 上一次已经请求过的首个可见行；动画每帧都会上报，窗口没跨行时不必重建。
-    static LIST_SCROLL_LAST: RefCell<HashMap<(WindowId, String), usize>> =
-        RefCell::new(HashMap::new());
-
-    /// 关闭窗口时即使 Lua 还持有句柄，也要把页面树状态放掉。
-    static WINDOW_PAGES: RefCell<HashMap<WindowId, Rc<RefCell<Option<crate::page_layout::PageLayout>>>>> =
         RefCell::new(HashMap::new());
 
     /// 刚解析完的 `text_list`（解析时先攒在这里，`cache_document_text_lists` 再按窗口收走）。
@@ -100,239 +69,13 @@ thread_local! {
         RefCell::new(HashMap::new());
 }
 
-pub(crate) fn register_window_page(
-    id: WindowId,
-    page: Rc<RefCell<Option<crate::page_layout::PageLayout>>>,
-) {
-    WINDOW_PAGES.with(|pages| {
-        pages.borrow_mut().insert(id, page);
-    });
-}
-
-pub(crate) fn register_list_scroll(id: WindowId, handler: ListScrollHandler) {
-    LIST_SCROLL_HANDLERS.with(|handlers| {
-        handlers.borrow_mut().insert(id, handler);
-    });
-}
-
-pub(crate) fn register_window_handle(id: WindowId, handle: mlua::Table) {
-    WINDOW_HANDLES.with(|handles| {
-        handles.borrow_mut().insert(id, handle);
-    });
-}
-
 pub(crate) fn forget_window(id: WindowId) {
-    WINDOW_HANDLES.with(|handles| {
-        handles.borrow_mut().remove(&id);
-    });
-    SUBPAGE_SCRIPTS.with(|scripts| {
-        scripts.borrow_mut().retain(|(window, _), _| *window != id);
-    });
-    SUBPAGE_INSTANCES.with(|instances| {
-        instances
-            .borrow_mut()
-            .retain(|(window, _), _| *window != id);
-    });
-    LIST_SCROLL_HANDLERS.with(|handlers| {
-        handlers.borrow_mut().remove(&id);
-    });
-    LIST_SCROLL_LAST.with(|last| {
-        last.borrow_mut().retain(|(window, _), _| *window != id);
-    });
     LIST_BOX_STATES.with(|states| {
         states.borrow_mut().retain(|(window, _), _| *window != id);
     });
     TEXT_LISTS.with(|lists| {
         lists.borrow_mut().retain(|(window, _), _| *window != id);
     });
-    if let Some(page) = WINDOW_PAGES.with(|pages| pages.borrow_mut().remove(&id)) {
-        *page.borrow_mut() = None;
-    }
-}
-
-fn load_subpage_script(lua: &mlua::Lua, id: WindowId, path: &str) -> mlua::Result<mlua::Table> {
-    let key = (id, path.to_owned());
-    if let Some(script) = SUBPAGE_SCRIPTS.with(|scripts| scripts.borrow().get(&key).cloned()) {
-        return Ok(script);
-    }
-    let source = std::fs::read_to_string(path).map_err(|error| {
-        mlua::Error::RuntimeError(format!("读取子页面脚本失败 {path}：{error}"))
-    })?;
-    let script = lua
-        .load(&source)
-        .set_name(path)
-        .eval::<mlua::Table>()
-        .map_err(|error| {
-            mlua::Error::RuntimeError(format!("子页面脚本必须 return 一个表 {path}：{error}"))
-        })?;
-    SUBPAGE_SCRIPTS.with(|scripts| {
-        scripts.borrow_mut().insert(key, script.clone());
-    });
-    Ok(script)
-}
-
-fn call_subpage_hook(script: &mlua::Table, ctx: &mlua::Table, name: &str) -> mlua::Result<()> {
-    let Some(hook) = script.get::<Option<mlua::Function>>(name)? else {
-        return Ok(());
-    };
-    hook.call::<mlua::Value>((ctx.clone(),))?;
-    Ok(())
-}
-
-/// 内容/窗口变化后，为当前页树里的子页面实例建好脚本上下文并调用 `created`。
-///
-/// 同一窗口、同一实例只调用一次；列表虚拟化滚出窗口的实例调用 `destroyed` 后回收。
-pub(crate) fn ensure_subpage_instances(
-    lua: &mlua::Lua,
-    id: WindowId,
-    page: &crate::page_layout::PageLayout,
-) -> mlua::Result<()> {
-    let Some(handle) = WINDOW_HANDLES.with(|handles| handles.borrow().get(&id).cloned()) else {
-        return Ok(());
-    };
-    let mut wanted = HashMap::new();
-    for info in page.instances().values() {
-        if info.script.is_none() {
-            continue;
-        }
-        wanted.entry(info.instance.clone()).or_insert(info);
-    }
-
-    for (instance_path, info) in &wanted {
-        let script_path = info.script.clone().unwrap_or_default();
-        let existing = SUBPAGE_INSTANCES.with(|instances| {
-            instances
-                .borrow()
-                .get(&(id, instance_path.clone()))
-                .map(|state| state.script.clone())
-        });
-        if existing.as_deref() == Some(script_path.as_str()) {
-            // 同一条实例只换了 item 数据：更新上下文里的 item，不重复 created。
-            if let Some(item) = page.instance_item(instance_path)
-                && let Ok(value) = crate::layout_file::to_lua(lua, item, Path::new("."))
-            {
-                SUBPAGE_INSTANCES.with(|instances| {
-                    if let Some(state) = instances.borrow().get(&(id, instance_path.clone())) {
-                        let _ = state.ctx.set("item", value.clone());
-                    }
-                });
-            }
-            continue;
-        }
-        if let Some(old) = SUBPAGE_INSTANCES
-            .with(|instances| instances.borrow_mut().remove(&(id, instance_path.clone())))
-            && let Ok(script) = load_subpage_script(lua, id, &old.script)
-        {
-            let _ = call_subpage_hook(&script, &old.ctx, "destroyed");
-        }
-        let Ok(script) = load_subpage_script(lua, id, &script_path) else {
-            continue;
-        };
-        let ctx = lua.create_table()?;
-        ctx.set("window", handle.clone())?;
-        ctx.set("subpage", info.subpage.clone())?;
-        ctx.set("instance", info.instance.clone())?;
-        ctx.set("index", info.item_index)?;
-        ctx.set("key", info.item_key.clone())?;
-        ctx.set("script", script_path.clone())?;
-        if let Some(item) = page.instance_item(instance_path)
-            && let Ok(value) = crate::layout_file::to_lua(lua, item, Path::new("."))
-        {
-            ctx.set("item", value)?;
-        }
-        let path_instance = info.instance.clone();
-        ctx.set(
-            "path",
-            lua.create_function(move |_, name: String| Ok(format!("{path_instance}.{name}")))?,
-        )?;
-        if let Err(error) = call_subpage_hook(&script, &ctx, "created") {
-            tracing::warn!(%error, script = %script_path, "子页面脚本 created 失败");
-        }
-        SUBPAGE_INSTANCES.with(|instances| {
-            instances.borrow_mut().insert(
-                (id, instance_path.clone()),
-                SubpageInstance {
-                    script: script_path,
-                    ctx,
-                },
-            );
-        });
-    }
-
-    // 不在当前页树里的旧实例：滚出虚拟窗口 / 数据删除。
-    let stale: Vec<(WindowId, String)> = SUBPAGE_INSTANCES.with(|instances| {
-        instances
-            .borrow()
-            .keys()
-            .filter(|(window, instance)| *window == id && !wanted.contains_key(instance))
-            .cloned()
-            .collect()
-    });
-    for key in stale {
-        let old = SUBPAGE_INSTANCES.with(|instances| instances.borrow_mut().remove(&key));
-        if let Some(old) = old
-            && let Ok(script) = load_subpage_script(lua, id, &old.script)
-        {
-            let _ = call_subpage_hook(&script, &old.ctx, "destroyed");
-        }
-    }
-    Ok(())
-}
-
-/// 把一个窗口事件派给所属子页面脚本；返回 `true` 表示脚本要求吞掉父窗口处理。
-pub(crate) fn dispatch_subpage_event(lua: &mlua::Lua, payload: &mlua::Table) -> mlua::Result<bool> {
-    let Ok(id) = payload.get::<WindowId>("id") else {
-        return Ok(false);
-    };
-    let Ok(instance) = payload.get::<String>("instance") else {
-        return Ok(false);
-    };
-    let state = SUBPAGE_INSTANCES.with(|instances| {
-        instances
-            .borrow()
-            .get(&(id, instance))
-            .map(|state| (state.script.clone(), state.ctx.clone()))
-    });
-    let Some((script_path, ctx)) = state else {
-        return Ok(false);
-    };
-    let script = load_subpage_script(lua, id, &script_path)?;
-    let Some(handler) = script.get::<Option<mlua::Function>>("event")? else {
-        return Ok(false);
-    };
-    let result = handler.call::<mlua::Value>((ctx, payload.clone()))?;
-    Ok(matches!(result, mlua::Value::Boolean(true)))
-}
-
-pub(crate) fn auto_list_scroll(
-    lua: &mlua::Lua,
-    id: WindowId,
-    control: &str,
-    first: usize,
-) -> mlua::Result<bool> {
-    // 列表窗口按固定块对齐，块内滚动只移动已有行，不改 RichEdit 宿主的行内容。
-    // 每帧都按首行重建窗口会让文字宿主频繁换行/重建，滚动时肉眼看到闪烁和串行。
-    const WINDOW_STRIDE: usize = 8;
-    let window_first = first - first % WINDOW_STRIDE;
-    let key = (id, control.to_owned());
-    let changed = LIST_SCROLL_LAST.with(|last| {
-        let mut last = last.borrow_mut();
-        if last.get(&key).copied() == Some(window_first) {
-            false
-        } else {
-            last.insert(key, window_first);
-            true
-        }
-    });
-    if !changed {
-        return Ok(false);
-    }
-    let handler = LIST_SCROLL_HANDLERS.with(|handlers| handlers.borrow().get(&id).cloned());
-    let Some(handler) = handler else {
-        return Ok(false);
-    };
-    handler(lua, control, window_first)?;
-    Ok(true)
 }
 
 pub(crate) fn cache_list_box_selected(id: WindowId, name: &str, index: i32) {
@@ -934,7 +677,6 @@ pub(crate) fn handle(
     images: Rc<RefCell<ImageCache>>,
     texts: TextCache,
     layout_measure: Option<crate::runtime::LayoutMeasureHook>,
-    initial_page: Option<crate::page_layout::PageLayout>,
     initial_layout: Option<PathBuf>,
     initial_data: serde_json::Value,
     initial_app_layout: bool,
@@ -951,7 +693,6 @@ pub(crate) fn handle(
     let layout_app = Rc::new(std::cell::Cell::new(initial_app_layout));
     let layout_data = Rc::new(RefCell::new(initial_data));
     // v2 页面树保留在脚本侧，节点 API 改完直接重排；v1 没有这层状态。
-    let layout_page = Rc::new(RefCell::new(initial_page));
 
     // 这份窗口的区域镜像：`set_content` / `combine_region` / `prune_region` 时同步更新，
     // `region_contains` / `region_relation` 就在工人线程上直接查它（不用等 UI 线程回话）。
@@ -1156,7 +897,6 @@ pub(crate) fn handle(
     let layout_texts = texts.clone();
     let current_path = layout_path.clone();
     let current_data = layout_data.clone();
-    let current_page = layout_page.clone();
     let current_app = layout_app.clone();
     let load_measure = layout_measure.clone();
     let data_measure = layout_measure;
@@ -1176,7 +916,6 @@ pub(crate) fn handle(
                         }
                         *current_path.borrow_mut() = Some(PathBuf::from(&path));
                         *current_data.borrow_mut() = data.clone();
-                        *current_page.borrow_mut() = None;
                         current_app.set(true);
                         layout_requests.borrow_mut().push(Request::LoadLayout(
                             id,
@@ -1205,13 +944,6 @@ pub(crate) fn handle(
                 *layout_regions.borrow_mut() = document.regions.clone();
                 *current_path.borrow_mut() = Some(PathBuf::from(path));
                 *current_data.borrow_mut() = data;
-                *current_page.borrow_mut() = loaded.page;
-                let script_page = current_page.borrow().clone();
-                if let Some(page) = script_page.as_ref()
-                    && let Err(error) = ensure_subpage_instances(lua, id, page)
-                {
-                    tracing::warn!(%error, "子页面脚本初始化失败");
-                }
                 layout_requests
                     .borrow_mut()
                     .push(Request::SetContent(id, document));
@@ -1226,7 +958,6 @@ pub(crate) fn handle(
     let data_texts = texts.clone();
     let data_path = layout_path.clone();
     let data_state = layout_data.clone();
-    let data_page = layout_page.clone();
     let data_app = layout_app.clone();
     handle.set(
         "set_data",
@@ -1243,47 +974,20 @@ pub(crate) fn handle(
                 data_requests.borrow_mut().push(Request::SetData(id, data));
                 return Ok(());
             }
-            let rebuilt = {
-                let page = data_page.borrow();
-                page.as_ref()
-                    .map(|page| page.with_data(&data))
-                    .transpose()?
-            };
-            let loaded = match rebuilt {
-                Some(page) => {
-                    let layout = page.render(lua)?;
-                    let document = layout_document(
-                        layout,
-                        fallback_size(&this),
-                        &mut data_images.borrow_mut(),
-                    )?;
-                    LoadedLayout {
-                        document,
-                        page: Some(page),
-                    }
-                }
-                None => load_layout_document(
-                    lua,
-                    &path,
-                    fallback_size(&this),
-                    &mut data_images.borrow_mut(),
-                    &data,
-                    data_measure.as_ref(),
-                )?,
-            };
-            let document = loaded.document;
+            let document = load_layout_document(
+                lua,
+                &path,
+                fallback_size(&this),
+                &mut data_images.borrow_mut(),
+                &data,
+                data_measure.as_ref(),
+            )?
+            .document;
             cache_document_texts(&document, id, &data_texts);
             cache_document_text_lists(id);
             this.set("width", document.width)?;
             this.set("height", document.height)?;
             *data_regions.borrow_mut() = document.regions.clone();
-            *data_page.borrow_mut() = loaded.page;
-            let script_page = data_page.borrow().clone();
-            if let Some(page) = script_page.as_ref()
-                && let Err(error) = ensure_subpage_instances(lua, id, page)
-            {
-                tracing::warn!(%error, "子页面脚本更新失败");
-            }
             data_requests
                 .borrow_mut()
                 .push(Request::SetContent(id, document));
@@ -1321,55 +1025,6 @@ pub(crate) fn handle(
         )?,
     )?;
 
-    let list_scroll_page = layout_page.clone();
-    let list_scroll_requests = requests.clone();
-    let list_scroll_images = images.clone();
-    register_list_scroll(
-        id,
-        Rc::new(move |lua, control, first| {
-            let Some(page) = list_scroll_page.borrow_mut().take() else {
-                return Err(mlua::Error::RuntimeError(
-                    "list_box 自动滚动只支持 v2 页面树布局".to_owned(),
-                ));
-            };
-            let Some((path, offset)) = page.list_box_window(control, first) else {
-                *list_scroll_page.borrow_mut() = Some(page);
-                return Ok(());
-            };
-            let (next, table) = match page.render_list_window(lua, &path, offset) {
-                Ok(result) => result,
-                Err(error) => {
-                    *list_scroll_page.borrow_mut() = Some(page);
-                    return Err(error);
-                }
-            };
-            let window = match parse_list_box_window(
-                &table,
-                &mut list_scroll_images.borrow_mut(),
-                0,
-                None,
-            ) {
-                Ok(window) => window,
-                Err(error) => {
-                    *list_scroll_page.borrow_mut() = Some(page);
-                    return Err(error);
-                }
-            };
-            let name = table
-                .get::<Option<String>>("name")?
-                .unwrap_or_else(|| control.to_owned());
-            let script_page = next.clone();
-            *list_scroll_page.borrow_mut() = Some(next);
-            if let Err(error) = ensure_subpage_instances(lua, id, &script_page) {
-                tracing::warn!(%error, "列表子页面脚本更新失败");
-            }
-            list_scroll_requests
-                .borrow_mut()
-                .push(Request::SetListWindow { id, name, window });
-            Ok(())
-        }),
-    );
-
     handle.set(
         "get_selected_index",
         lua.create_function(move |_, (_this, name): (mlua::Table, String)| {
@@ -1387,246 +1042,40 @@ pub(crate) fn handle(
         })?,
     )?;
 
-    let list_box_count_page = layout_page.clone();
-    handle.set(
-        "get_item_count",
-        lua.create_function(move |_, (_this, name): (mlua::Table, String)| {
-            Ok(list_box_count_page
-                .borrow()
-                .as_ref()
-                .and_then(|page| page.list_box_count(&name))
-                .unwrap_or(0))
-        })?,
-    )?;
-
-    let list_box_handle_page = layout_page.clone();
-    let list_box_handle_requests = requests.clone();
-    let list_box_handle_images = images.clone();
-    let list_box_handle_texts = texts.clone();
+    let list_box_requests = requests.clone();
     handle.set(
         "list_box",
         lua.create_function(move |lua, (_this, name): (mlua::Table, String)| {
             let handle = lua.create_table()?;
 
-            let scroll_requests = list_box_handle_requests.clone();
-            let scroll_page = list_box_handle_page.clone();
+            let scroll_requests = list_box_requests.clone();
             let scroll_name = name.clone();
             handle.set(
                 "scroll_to",
                 lua.create_function(move |_, (_this, index): (mlua::Table, usize)| {
-                    let offset = scroll_page
-                        .borrow()
-                        .as_ref()
-                        .and_then(|page| page.list_box_scroll_to(&scroll_name, index));
                     scroll_requests.borrow_mut().push(Request::ListBoxScrollTo {
                         id,
                         name: scroll_name.clone(),
                         index,
-                        offset,
+                        offset: None,
                     });
                     Ok(())
                 })?,
             )?;
 
-            let select_requests = list_box_handle_requests.clone();
-            let select_page = list_box_handle_page.clone();
+            let select_requests = list_box_requests.clone();
             let select_name = name.clone();
             handle.set(
                 "set_selected_index",
                 lua.create_function(move |_, (_this, index): (mlua::Table, i32)| {
                     cache_list_box_selected(id, &select_name, index);
-                    let offset = (index >= 0)
-                        .then(|| {
-                            select_page.borrow().as_ref().and_then(|page| {
-                                page.list_box_scroll_to(&select_name, index as usize)
-                            })
-                        })
-                        .flatten();
                     select_requests.borrow_mut().push(Request::ListBoxSelect {
                         id,
                         name: select_name.clone(),
                         index,
-                        offset,
+                        offset: None,
                     });
                     Ok(())
-                })?,
-            )?;
-
-            let count_page = list_box_handle_page.clone();
-            let count_name = name.clone();
-            handle.set(
-                "get_item_count",
-                lua.create_function(move |_, _this: mlua::Table| {
-                    Ok(count_page
-                        .borrow()
-                        .as_ref()
-                        .and_then(|page| page.list_box_count(&count_name))
-                        .unwrap_or(0))
-                })?,
-            )?;
-
-            let item_page = list_box_handle_page.clone();
-            let item_requests = list_box_handle_requests.clone();
-            let item_images = list_box_handle_images.clone();
-            let item_texts = list_box_handle_texts.clone();
-            let item_name = name.clone();
-            handle.set(
-                "get_item",
-                lua.create_function(move |lua, (_this, index): (mlua::Table, usize)| {
-                    let count = item_page
-                        .borrow()
-                        .as_ref()
-                        .and_then(|page| page.list_box_count(&item_name))
-                        .unwrap_or(0);
-                    if index >= count {
-                        return Err(mlua::Error::RuntimeError(format!(
-                            "list_box.get_item 索引 {index} 越界（共 {count} 项）"
-                        )));
-                    }
-                    let key = item_page
-                        .borrow()
-                        .as_ref()
-                        .and_then(|page| page.list_box_item_key(&item_name, index))
-                        .flatten();
-                    let mut guard = item_page.borrow_mut();
-                    let Some(page) = guard.take() else {
-                        return Err(mlua::Error::RuntimeError(
-                            "list_box.get_item 只支持 v2 页面树布局".to_owned(),
-                        ));
-                    };
-                    let instance = page
-                        .list_box_item_path(&item_name, index)
-                        .unwrap_or_else(|| format!("items[{index}]"));
-                    if !page.pin_list_box_item(&item_name, index) {
-                        *guard = Some(page);
-                        return Err(mlua::Error::RuntimeError(
-                            "list_box.get_item 找不到目标行".to_owned(),
-                        ));
-                    }
-                    let offset = page.list_box_scroll(&item_name);
-                    let (next, table) = match page.render_list_window(lua, &item_name, offset) {
-                        Ok(result) => result,
-                        Err(error) => {
-                            *guard = Some(page);
-                            return Err(error);
-                        }
-                    };
-                    let window =
-                        match parse_list_box_window(&table, &mut item_images.borrow_mut(), 0, None)
-                        {
-                            Ok(window) => window,
-                            Err(error) => {
-                                *guard = Some(page);
-                                return Err(error);
-                            }
-                        };
-                    {
-                        let mut texts = item_texts.borrow_mut();
-                        for row in &window.rows {
-                            for element in &row.elements {
-                                let (region, text) = match element {
-                                    Element::TextEdit(edit) => (&edit.region_name, &edit.text),
-                                    Element::TextBox(edit) => (&edit.region_name, &edit.text),
-                                    _ => continue,
-                                };
-                                if !region.is_empty() {
-                                    texts.insert((id, region.clone()), text.clone());
-                                }
-                            }
-                        }
-                    }
-                    let name = table
-                        .get::<Option<String>>("name")?
-                        .unwrap_or_else(|| item_name.clone());
-                    *guard = Some(next);
-                    item_requests
-                        .borrow_mut()
-                        .push(Request::SetListWindow { id, name, window });
-                    let item = lua.create_table()?;
-                    item.set("index", index)?;
-                    item.set("key", key)?;
-                    item.set("subpage", "items")?;
-                    item.set("instance", instance.clone())?;
-
-                    let get_page = item_page.clone();
-                    let get_texts = item_texts.clone();
-                    let get_instance = instance.clone();
-                    item.set(
-                        "get_text",
-                        lua.create_function(move |_, (_this, name): (mlua::Table, String)| {
-                            let path = format!("{get_instance}.{name}");
-                            let control = get_page
-                                .borrow()
-                                .as_ref()
-                                .and_then(|page| page.control_name(&path).map(str::to_owned));
-                            Ok(control.and_then(|control| {
-                                get_texts.borrow().get(&(id, control)).cloned()
-                            }))
-                        })?,
-                    )?;
-
-                    let set_page = item_page.clone();
-                    let set_requests = item_requests.clone();
-                    let set_texts = item_texts.clone();
-                    let set_instance = instance.clone();
-                    item.set(
-                        "set_text",
-                        lua.create_function(
-                            move |_, (_this, name, text): (mlua::Table, String, String)| {
-                                let path = format!("{set_instance}.{name}");
-                                let control = set_page
-                                    .borrow()
-                                    .as_ref()
-                                    .and_then(|page| page.control_name(&path).map(str::to_owned))
-                                    .ok_or_else(|| {
-                                        mlua::Error::RuntimeError(format!(
-                                            "list_box 行里找不到控件：{path}"
-                                        ))
-                                    })?;
-                                set_texts
-                                    .borrow_mut()
-                                    .insert((id, control.clone()), text.clone());
-                                set_requests.borrow_mut().push(Request::SetText {
-                                    id,
-                                    name: control,
-                                    text,
-                                });
-                                Ok(())
-                            },
-                        )?,
-                    )?;
-
-                    let focus_requests = item_requests.clone();
-                    let focus_page = item_page.clone();
-                    let focus_instance = instance.clone();
-                    item.set(
-                        "focus",
-                        lua.create_function(move |_, (_this, name): (mlua::Table, String)| {
-                            let path = format!("{focus_instance}.{name}");
-                            let control = focus_page
-                                .borrow()
-                                .as_ref()
-                                .and_then(|page| page.control_name(&path).map(str::to_owned))
-                                .ok_or_else(|| {
-                                    mlua::Error::RuntimeError(format!(
-                                        "list_box 行里找不到控件：{path}"
-                                    ))
-                                })?;
-                            focus_requests
-                                .borrow_mut()
-                                .push(Request::FocusText { id, name: control });
-                            Ok(())
-                        })?,
-                    )?;
-
-                    let path_instance = instance.clone();
-                    item.set(
-                        "control_path",
-                        lua.create_function(move |_, (_this, name): (mlua::Table, String)| {
-                            Ok(format!("{path_instance}.{name}"))
-                        })?,
-                    )?;
-                    Ok(item)
                 })?,
             )?;
 
@@ -1646,20 +1095,12 @@ pub(crate) fn handle(
                 })?,
             )?;
 
-            let properties_page = list_box_handle_page.clone();
             let properties_name = name.clone();
             let properties = lua.create_table()?;
             properties.set(
                 "__index",
                 lua.create_function(move |_, (this, key): (mlua::Table, String)| {
                     match key.as_str() {
-                        "item_count" => Ok(mlua::Value::Integer(
-                            properties_page
-                                .borrow()
-                                .as_ref()
-                                .and_then(|page| page.list_box_count(&properties_name))
-                                .unwrap_or(0) as i64,
-                        )),
                         "selected_index" => Ok(cached_list_box_selected(id, &properties_name)
                             .map(|index| mlua::Value::Integer(index as i64))
                             .unwrap_or(mlua::Value::Nil)),
@@ -1672,10 +1113,8 @@ pub(crate) fn handle(
                     }
                 })?,
             )?;
-
-            let newindex_requests = list_box_handle_requests.clone();
-            let newindex_page = list_box_handle_page.clone();
-            let newindex_name = name.clone();
+            let newindex_requests = list_box_requests.clone();
+            let newindex_name = name;
             properties.set(
                 "__newindex",
                 lua.create_function(
@@ -1687,18 +1126,11 @@ pub(crate) fn handle(
                                 )
                             })? as i32;
                             cache_list_box_selected(id, &newindex_name, index);
-                            let offset = (index >= 0)
-                                .then(|| {
-                                    newindex_page.borrow().as_ref().and_then(|page| {
-                                        page.list_box_scroll_to(&newindex_name, index as usize)
-                                    })
-                                })
-                                .flatten();
                             newindex_requests.borrow_mut().push(Request::ListBoxSelect {
                                 id,
                                 name: newindex_name.clone(),
                                 index,
-                                offset,
+                                offset: None,
                             });
                         } else {
                             this.raw_set(key, value)?;
@@ -1712,31 +1144,7 @@ pub(crate) fn handle(
         })?,
     )?;
 
-    let list_box_scroll_requests = requests.clone();
-    let list_box_scroll_page = layout_page.clone();
-    handle.set(
-        "scroll_to",
-        lua.create_function(
-            move |_, (_this, name, index): (mlua::Table, String, usize)| {
-                let offset = list_box_scroll_page
-                    .borrow()
-                    .as_ref()
-                    .and_then(|page| page.list_box_scroll_to(&name, index));
-                list_box_scroll_requests
-                    .borrow_mut()
-                    .push(Request::ListBoxScrollTo {
-                        id,
-                        name,
-                        index,
-                        offset,
-                    });
-                Ok(())
-            },
-        )?,
-    )?;
-
     let list_box_select_requests = requests.clone();
-    let list_box_select_page = layout_page.clone();
     handle.set(
         "set_selected_index",
         lua.create_function(move |_, (_this, name, index): (mlua::Table, String, i32)| {
@@ -1750,21 +1158,13 @@ pub(crate) fn handle(
                 return Ok(());
             }
             cache_list_box_selected(id, &name, index);
-            let offset = (index >= 0)
-                .then(|| {
-                    list_box_select_page
-                        .borrow()
-                        .as_ref()
-                        .and_then(|page| page.list_box_scroll_to(&name, index as usize))
-                })
-                .flatten();
             list_box_select_requests
                 .borrow_mut()
                 .push(Request::ListBoxSelect {
                     id,
                     name,
                     index,
-                    offset,
+                    offset: None,
                 });
             Ok(())
         })?,
@@ -1792,14 +1192,12 @@ pub(crate) fn handle(
 
     let close_requests = requests.clone();
     let close_regions = regions.clone();
-    let close_page = layout_page.clone();
     let close_texts = texts.clone();
     handle.set(
         "close",
         lua.create_function(move |_, _this: mlua::Table| {
             forget_window(id);
             close_regions.borrow_mut().clear();
-            *close_page.borrow_mut() = None;
             close_texts
                 .borrow_mut()
                 .retain(|(window, _), _| *window != id);
@@ -1935,14 +1333,6 @@ pub(crate) fn handle(
             Ok(())
         })?,
     )?;
-    let script_page = layout_page.clone();
-    register_window_page(id, layout_page);
-    register_window_handle(id, handle.clone());
-    if let Some(page) = script_page.borrow().as_ref()
-        && let Err(error) = ensure_subpage_instances(lua, id, page)
-    {
-        tracing::warn!(%error, "子页面脚本初始化失败");
-    }
     Ok(handle)
 }
 
@@ -2419,6 +1809,7 @@ pub(crate) fn lua_data(value: mlua::Value) -> mlua::Result<serde_json::Value> {
 /// 一份已解析布局的运行时状态：`Document` 给 UI 线程，`PageLayout` 留在脚本侧供节点 API 使用。
 pub(crate) struct LoadedLayout {
     pub document: Document,
+    #[allow(dead_code)]
     pub page: Option<crate::page_layout::PageLayout>,
 }
 
@@ -5364,7 +4755,6 @@ mod tests {
             Rc::new(RefCell::new(HashMap::new())),
             None,
             None,
-            None,
             serde_json::Value::Null,
             false,
         )
@@ -5631,7 +5021,6 @@ mod tests {
             requests.clone(),
             Rc::new(RefCell::new(ImageCache::default())),
             Rc::new(RefCell::new(HashMap::new())),
-            None,
             None,
             None,
             serde_json::Value::Null,
@@ -5982,7 +5371,6 @@ mod tests {
             requests.clone(),
             Rc::new(RefCell::new(ImageCache::default())),
             cache.clone(),
-            None,
             None,
             None,
             serde_json::Value::Null,
@@ -7107,7 +6495,6 @@ mod tests {
             Rc::new(RefCell::new(Vec::new())),
             Rc::new(RefCell::new(ImageCache::default())),
             Rc::new(RefCell::new(std::collections::HashMap::new())),
-            None,
             None,
             None,
             serde_json::Value::Null,

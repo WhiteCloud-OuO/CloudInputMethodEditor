@@ -1269,22 +1269,6 @@ impl Runtime {
             if let (Some(id), Some(control), Some(text)) = (id, control.clone(), text) {
                 self.window_texts.borrow_mut().insert((id, control), text);
             }
-            if payload.get::<String>("action").ok().as_deref() == Some("scroll_changed")
-                && let (Some(id), Some(control)) = (id, control)
-                && let Ok(first) = payload.get::<u64>("value")
-                && let Err(error) =
-                    crate::window::auto_list_scroll(self.lua(), id, &control, first as usize)
-            {
-                tracing::warn!(%error, "list_box 虚拟窗口刷新失败");
-            }
-            match crate::window::dispatch_subpage_event(self.lua(), &payload) {
-                Ok(true) => {
-                    self.finish_mcp_scopes();
-                    return Vec::new();
-                }
-                Ok(false) => {}
-                Err(error) => tracing::warn!(%error, "子页面脚本事件处理失败"),
-            }
         }
         // `key`：组句里 Server 会派发**所有**按键，组合键脚本只该收它声明的那一组（修饰键 + 键）。
         let key = (event == "key")
@@ -2284,7 +2268,6 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 .transpose()?
                 .unwrap_or(serde_json::Value::Null);
             let mut document = None;
-            let mut page = None;
             let mut app_layout = None;
             if let Some(path) = layout.as_deref() {
                 match crate::layout_file::file_kind(Path::new(path))? {
@@ -2310,7 +2293,6 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                         spec.width = parsed.document.width;
                         spec.height = parsed.document.height;
                         document = Some(parsed.document);
-                        page = parsed.page;
                     }
                 }
             }
@@ -2340,7 +2322,6 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 create_images.clone(),
                 create_texts.clone(),
                 layout_measure,
-                page,
                 layout.as_ref().map(PathBuf::from),
                 data,
                 app_layout_window,
@@ -2372,7 +2353,6 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 .transpose()?
                 .unwrap_or(serde_json::Value::Null);
             let mut document = None;
-            let mut page = None;
             let mut app_layout = None;
             if let Some(path) = layout.as_deref() {
                 match crate::layout_file::file_kind(Path::new(path))? {
@@ -2398,7 +2378,6 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                         spec.width = Some(parsed.document.width);
                         spec.height = Some(parsed.document.height);
                         document = Some(parsed.document);
-                        page = parsed.page;
                     }
                 }
             }
@@ -2426,7 +2405,6 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 auxiliary_images.clone(),
                 auxiliary_texts.clone(),
                 layout_measure,
-                page,
                 layout.as_ref().map(PathBuf::from),
                 data,
                 app_layout_window,
@@ -2452,7 +2430,6 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 dialog_images.clone(),
                 dialog_texts.clone(),
                 layout_measure,
-                None,
                 None,
                 serde_json::Value::Null,
                 false,
