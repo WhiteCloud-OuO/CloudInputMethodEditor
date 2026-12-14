@@ -39,7 +39,6 @@ local NORMAL_Y = 140
 local ROWS = {}
 local LAST_SAVE = 0
 local DIRTY = false
-local STATUS = "就绪"
 local REFRESHING = false
 
 local function max(a, b)
@@ -283,13 +282,6 @@ local function find_note(id)
     return nil, nil
 end
 
-local function status_text(text)
-    STATUS = text or ""
-    if WIN then
-        WIN:set_data{ rows = ROWS, status = STATUS }
-    end
-end
-
 local function mark_dirty()
     DIRTY = true
 end
@@ -423,7 +415,7 @@ local function refresh_list()
     end
 
     REFRESHING = true
-    WIN:set_data{ rows = ROWS, status = STATUS }
+    WIN:set_data{ rows = ROWS }
     local selected = -1
     for index, note in ipairs(FILTERED) do
         if note.id == CURRENT_ID then
@@ -477,7 +469,6 @@ local function new_note()
     WIN:focus_text("title")
     WIN:select_all("title")
     mark_dirty()
-    status_text("新建了一条")
 end
 
 local function delete_note()
@@ -507,7 +498,6 @@ local function delete_note()
     WIN:focus_text("title")
     DIRTY = true
     save_now()
-    status_text("已删除一条")
 end
 
 local function open_window()
@@ -534,7 +524,7 @@ local function open_window()
     WIN = cloudime.window.create{
         name = "云朵记事本",
         layout = path,
-        data = { rows = {}, status = STATUS },
+        data = { rows = {} },
         interactive = true,
     }
     if not WIN then
@@ -548,7 +538,6 @@ local function open_window()
         CURRENT_ID = note.id
         show_note(note)
     end
-    status_text("就绪")
     WIN:focus_text("body")
 end
 

@@ -15,7 +15,7 @@
     "allow_resize": true
   },
   "page": {
-    "layout": { "direction": "row", "gap": 0, "padding": 0 },
+    "layout": { "direction": "row", "gap": 0, "padding": 0, "align": "stretch" },
     "children": [
       {
         "type": "panel",
@@ -34,7 +34,7 @@
           {
             "type": "list_box",
             "name": "note_list",
-            "height": 520,
+            "grow": 1,
             "items": "{{rows}}"
           }
         ]
@@ -42,7 +42,7 @@
       {
         "type": "panel",
         "grow": 1,
-        "padding": 16,
+        "padding": 12,
         "radius": 0,
         "background": "#FFFFFFFF",
         "children": [
@@ -54,7 +54,7 @@
                 "type": "text_edit",
                 "name": "title",
                 "text": "",
-                "placeholder": "标题",
+                "placeholder": "在此处编辑标题",
                 "grow": 1
               },
               {
@@ -76,14 +76,8 @@
             "type": "text_box",
             "name": "body",
             "text": "",
-            "height": 420,
-            "placeholder": "正文"
-          },
-          { "type": "spacer", "height": 6 },
-          {
-            "type": "label",
-            "text": "{{status}}",
-            "style": "muted"
+            "grow": 1,
+            "placeholder": "在此处撰写内容"
           }
         ]
       }
