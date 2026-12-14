@@ -877,7 +877,7 @@ cosmic-text 打了 `opsz` 光学字号补丁（qingjian-team/cosmic-text 分支 
 不扫系统字体、不要 svgz 与光栅图解码）解析光栅化，按 SVG 宽高比缩进 `BUTTON_SIZE` = 20 pt 的方按钮居中叠上去，解析失败返回 `RenderError::InvalidSvg`；
 `draw_svg` 收一个 `Option<Color>`，给了就按每个像素的 alpha 把整张图标染成这个颜色（工具栏 / 提示窗的图标色靠它，SVG 里写的是什么色都只取轮廓）；
 `render_status` 只画图标、不留文字格与分隔线，按钮之间与四周各留 `BUTTON_GAP` = 6 pt，返回各按钮右边界供点击命中；背景与阴影由壳按窗口传入（工具栏 / 状态切换提示各一套主题色）。
-`examples/preview.rs` 出 PNG 与真机截图并排比、`--measure` 量宽度。Windows 壳候选窗口与悬浮状态条都走这条渲染路径（`cloudime_ui::painter`，`cloudime_ui::layered` 贴位图），
+`examples/preview.rs` 出 PNG 与真机截图并排比、`--measure` 量宽度。Windows 壳候选窗口与悬浮状态条都走这条渲染路径（`cloud_ui::painter`，`cloud_ui::layered` 贴位图），
 字体库加载失败时都不绘制、不显示并记日志；`[general] font` 是候选窗字族名（空为系统字体，`fonts/directwrite.rs` 按字族名找字体文件只加载那几个，没装就回系统字体；
 设置页 `candidates.rs` 的字体框是边输入边提示的自动补全）。设计与验收见 `docs/design/rendering.md`。
 候选窗口（2026-10-22）已从直接位图绘制迁到自绘面板：`Renderer::render` 仍接收 `Frame`，但排版函数改为
@@ -902,7 +902,7 @@ cosmic-text 打了 `opsz` 光学字号补丁（qingjian-team/cosmic-text 分支 
 
 **展开（Tab）的过渡**由壳做（`ui/candidates/mod.rs`）：渲染器提供一个纯位图工具 `clip_pixmap`（按左上角裁 / 补透明）。
 壳在 300 ms 里把「内容尺寸」从切换前插值到切换后（`transition_frame`），每帧把渲染结果裁到这一块再贴出去，整张的额外不透明度走
-`UpdateLayeredWindow` 的 `SourceConstantAlpha`（`cloudime_ui::layered::present` 因此多一个 `alpha` 参数，从 170 淡入到 255）。
+`UpdateLayeredWindow` 的 `SourceConstantAlpha`（`cloud_ui::layered::present` 因此多一个 `alpha` 参数，从 170 淡入到 255）。
 **位图不缩放**——内容是逐步露出来，字始终按最终字号栅格化，不会糊。触发条件是 `RenderData.columns` 由 0 变成非 0
 （Tab 展开；释义列表临时收起也走这条），起点取上一帧真正贴出去的尺寸（`last_content`）；定时器与高亮滑动共用
 （`SLIDE_TIMER_ID` / 16 ms），两个动画都走完才 `stop_animation`；起止各留一行 `info` 日志（含帧数），排查这类问题很有用。
@@ -929,7 +929,7 @@ cosmic-text 打了 `opsz` 光学字号补丁（qingjian-team/cosmic-text 分支 
 **缩放只有一个倍数**：渲染器只认「点 → 像素」一个 `scale`，主题里所有长度（字号、留白、间距、圆角、阴影）都乘它。
 所以壳的滚轮缩放不用改渲染器：候选窗把缩放的倍数折进传给 painter 的 DPI（`ui/candidates/mod.rs::effective_dpi` =
 显示器 DPI × `1.2^级数`），框、字、留白、阴影就一起变。级数存的是整数，上去再下来精确回 100%；`hide()` 里归零
-（窗口一关就回 100%，与「收起态宽度」一样属于这次弹窗的临时状态）。两处随之放宽：`cloudime_ui::painter::scale` 不再拿 96 当下限
+（窗口一关就回 100%，与「收起态宽度」一样属于这次弹窗的临时状态）。两处随之放宽：`cloud_ui::painter::scale` 不再拿 96 当下限
 （缩小时倍数小于 1），`preferred_size` 里的最小宽度改成按点算（`m.px(theme.min_width_pixels)`，原来是
 `min_width_pixels / scale`，缩放时会朝反方向跑）。
 
@@ -1008,7 +1008,10 @@ content 宽度算列数（`floor((宽度 + 列距) / (最小列宽 + 列距))`�
 单行 `TextBlock`（`max_lines: 1` + 省略号）；`emit` 里用同一套字形比较自然宽度，刚好放得下时仍画普通
 `Element::Text`，避免边界上多出「…」。设置页「输入-模糊音 / 符号映射 / 成对补全」已改用这种网格。
 
-## crates/cloudime-ui（原 crates/cloudime-ui）
+## crates/cloudime-ui（2026-12-14 已删除，历史记录）
+
+> **2026-12-14**：Server、IDS、SSI、脚本窗口与设置程序已全部改用 `crates/cloud-ui`；`crates/cloudime-ui`
+> 与 workspace 依赖已删除。下面关于旧 IME UI 栈的内容只作历史实现记录，现行实现见上面各 crate / CloudUI 同步章节。
 
 > 2026-12-08 全量同步后：旧的 IME UI 栈改名为 `crates/cloudime-ui`（包名 `cloudime-ui`，Rust 路径 `cloudime_ui`），
 > Server / IDS / SSI 使用它。新 CloudUI（`AppLayout`、JSON 页面、新控件、自绘文本编辑）在 `crates/cloud-ui`，
@@ -1018,8 +1021,8 @@ content 宽度算列数（`floor((宽度 + 列距) / (最小列宽 + 列距))`�
 >
 > **2026-12-14**：`script_window` 模块已删除，`cloudime-ui` 不再带 `script` 特性、也不再依赖
 > `cloudime-script`。脚本独立窗口 / 辅助窗口 / 同步对话框都由 Server 的 CloudUI 宿主线程处理；
-> Server 的候选窗 / 状态条 / 状态提示 / 键位映射参考 / V 模式说明也已迁到 `cloud_ui`，
-> 本 crate 目前主要服务 IDS / SSI（以及 `key_map_spike` 的旧渲染路径对照）；
+> Server 的候选窗 / 状态条 / 状态提示 / 键位映射参考 / V 模式说明已迁到 `cloud_ui`；
+> IDS / SSI 随后也迁到 `cloud_ui` 的 `TextEditField` / 主题 / 窗口宿主，本 crate 已删除；
 > 下面提到 `ScriptWindows` 的段落是历史说明。
 
 Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）：`cloud-ui-render` 只负责把内容画成位图，
@@ -2033,7 +2036,7 @@ Caps Lock 不在 Server 手上（DLL 根本没送键过来），状态条自己�
 「上一键之后有没有报过」，报过的宿主等那一拍到齐再画（空帧 / 组句结束仍立即收窗）；从不补报的宿主与老 DLL
 保留原来的立即重画，第一键等一拍之后每键自己画（见 `docs/notes/performance.md` 第九轮）。
 
-贴图（`cloudime_ui::layered`）：`present` 用的 DIB 按 64 像素一档留容量、放 `thread_local` 里复用（预编辑行每键
+贴图（`cloud_ui::layered`）：`present` 用的 DIB 按 64 像素一档留容量、放 `thread_local` 里复用（预编辑行每键
 多一个字母、窗口宽度几乎每键都变，`CreateDIBSection` 一次 2–5 ms），像素逐行换色写进容量行距（`swap_rb_rows`），
 `UpdateLayeredWindow` 只贴左上角这一帧的大小；窗口已经可见时不再每帧 `ShowWindow`（见第十轮）。
 
@@ -2049,7 +2052,7 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
 
 **两个模板**（都是从 `general_window` 那一个拆出来的；模板只给「某一类窗口」共用，本身不是窗口）：
 
-- **独立窗口模板**（`crates/cloudime-ui/src/independent_window_template/`，`IndependentWindowTemplate`）：注册窗口类 + 建一块
+- **独立窗口模板**（`crates/cloud-ui/src/independent_window_template/`，`IndependentWindowTemplate`）：注册窗口类 + 建一块
   **分层、不抢焦点**的弹出窗（`WS_EX_LAYERED | TOOLWINDOW | NOACTIVATE`，纯展示的再加 `TRANSPARENT`），
   置顶缺省关，建好后 `set_top_most(true)` 才进 topmost band（`SetWindowPos(HWND_TOPMOST)`，撤销用 `HWND_NOTOPMOST`）；
   并且**管名下的资产**（`Assets`）：宿主建好自己那块窗之后 `assets_mut().add(...)`，`Drop` 里**先** `assets.retire()`
@@ -2057,10 +2060,10 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
   各自只留窗口过程与业务状态。**焦点**（`focused()`）也在这层：焦点缺省在自己身上，被指定给名下的资产后
   窗口过程里接鼠标的地方要按它让位；模板实现 `DesignatedAssetToGetFocus`（`designate_focus(name)` /
   `return_focus_to_owner` / `focus`，指定时自己**失焦** `unfocusing`、收回时**聚焦** `focusing`，两边都落到
-  `sync_input()` 上：`cloudime_ui::window::set_mouse_transparent` + 命中测试），所以**每块独立窗口都有**这个特性
+  `sync_input()` 上：`cloud_ui::window::set_mouse_transparent` + 命中测试），所以**每块独立窗口都有**这个特性
   （见下「辅助窗口」那条）。
-- **辅助窗口模板**（`crates/cloudime-ui/src/auxiliary_window_template/`，`AuxiliaryWindowTemplate`）：给资产用的那块**分层面板** ——
-  主题背景 + 圆角 + 阴影都出在一张预乘 RGBA 位图里，`cloudime_ui::layered::present` 换成 BGRA 后
+- **辅助窗口模板**（`crates/cloud-ui/src/auxiliary_window_template/`，`AuxiliaryWindowTemplate`）：给资产用的那块**分层面板** ——
+  主题背景 + 圆角 + 阴影都出在一张预乘 RGBA 位图里，`cloud_ui::layered::present` 换成 BGRA 后
   `UpdateLayeredWindow` 一次贴上，窗口过程**不处理 `WM_PAINT`**。
   画什么由 `Content` 三选一：`Empty`（空面板）/ `KeyMap`（键位映射参考，`set_key_map`）/ `Document`
   （脚本内容，`set_document`，出图走 `Painter::render_document`，同时把每个元素的命中框（点）与
@@ -2081,12 +2084,12 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
 - **独立窗口**（`independent window`）：候选窗口（`apps/windows/server/src/ui/candidates/`）、悬浮工具栏
   （`apps/windows/server/src/ui/status/`）、状态切换提示（`apps/windows/server/src/ui/status_tip/`）、
   脚本窗口（已迁到 CloudUI 宿主线程 `apps/windows/server/src/ui/script_host/`）—— 各有一块自己的窗与**自己的生命周期**；创建并显示后
-  **总是具备焦点**。焦点不在自己身上时整块让开：自己那块窗鼠标穿透（`cloudime_ui::window::set_mouse_transparent` 动
+  **总是具备焦点**。焦点不在自己身上时整块让开：自己那块窗鼠标穿透（`cloud_ui::window::set_mouse_transparent` 动
   `WS_EX_TRANSPARENT` 一个位），候选窗口的窗口过程在 `WM_NCHITTEST` 里另按 `CandidateWindow::focused()`
   （= 模板的 `focused()`）回 `HTTRANSPARENT`（点不着、滚轮也不是它的），缺省照常 `HTCLIENT`。宿主收起资产走
   `template.hide_assets()`（先让资产表自动归还焦点，再把自己那块窗的鼠标开关回位）。
 - **辅助窗口**（`auxiliary window`）：挂在某块独立窗口上的辅助信息 / 提示窗口，是宿主的**资产**；
-  这一层在 `crates/cloudime-ui/src/auxiliary/`（`Asset` 资产 trait、`Assets` 宿主名下的资产表、`Bridge` 桥、`Host` 宿主形状、
+  这一层在 `crates/cloud-ui/src/auxiliary/`（`Asset` 资产 trait、`Assets` 宿主名下的资产表、`Bridge` 桥、`Host` 宿主形状、
   `Focus` 焦点在谁身上、`DesignatedAssetToGetFocus` 指定资产获取焦点的 trait）。
   宿主先建好自己那块窗再 `Assets::add`；`Drop` 里先 `Assets::retire` 再 `DestroyWindow` 自己
   （这段顺序由独立窗口模板保证）；显示 / 隐藏由宿主驱动（`Asset::sync` 里经 `Bridge` 向宿主要几何与开关）。
@@ -2134,7 +2137,7 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
   删除，启动失败时由 `NoopScriptWindowSink` 丢弃请求。
 - **区域**（`region`，2026-10-17）：窗口内容里可以被鼠标**点击 / 拖拽**的范围，数据在
   `cloud_ui_render::document::Region`（名字 / `HitShape` / `draggable` + 合并 / 剪除形状），命中在
-  `cloudime_ui::region::hit`（后写的盖住先写的）。形状不限于矩形：`HitShape` 支持矩形 / 圆角 / 圆 / 线段 / 路径，
+  `cloud_ui::region::hit`（后写的盖住先写的）。形状不限于矩形：`HitShape` 支持矩形 / 圆角 / 圆 / 线段 / 路径，
   脚本 `regions` 里用 `shape = "rect" | "round_rect" | "circle" | "path"`（不写就按 `cx` / `commands` 猜）。
   `contains` 先看 `pruned`（差集）、再看原始形状与 `combined`（并集）—— 命中只做成员判断。
   **关系判断**（`contains_region` / `intersects`）另走 `i_overlay`：把形状转成多边形，依次
@@ -2304,18 +2307,18 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
   一次 10.4ms、占整帧九成，缓存后 11.3ms → 0.74ms。② **量宽缓存** —— `TextPainter::measure` 把
   (文字, 字族, 字号, 行高, 斜体) → 宽度存进 `HashMap`（512 条封顶），布局阶段同一段字一次出帧会被量两三遍，
   命中后 `measure_frame` 35µs → 1.2µs，整帧内容再省 ~20%。
-  **两处热路径**：③ **贴图前换通道**（`cloudime_ui::layered::swap_rb`）—— RGBA → BGRA 只是每组 4 字节换 R / B，
+  **两处热路径**：③ **贴图前换通道**（`cloud_ui::layered::swap_rb`）—— RGBA → BGRA 只是每组 4 字节换 R / B，
   改成字节切片 + **SSSE3**（16 字节一组 shuffle，没有就标量），640×600@200% 那块 1.46MB 从 0.46ms 降到 0.06ms；
   ④ **字形合成**（`Canvas::blend_mask`）—— 按覆盖率把颜色预乘成 256 项表（每像素少 4 次乘法）、矩形先裁到画布内、
   再按行切片（不再每像素判边界）；9 行候选整帧 551µs → 501µs。
   窗口里只准经这些 trait 画。自绘的几个窗口**一律用渲染** —— 渲染器把一整帧出成预乘 RGBA 位图
-  （就是那块**内存区域**）→ `cloudime_ui::layered::present` 换通道 → `UpdateLayeredWindow(ULW_ALPHA)` **整块一次**贴上。
+  （就是那块**内存区域**）→ `cloud_ui::layered::present` 换通道 → `UpdateLayeredWindow(ULW_ALPHA)` **整块一次**贴上。
   窗口过程**不处理 `WM_PAINT`**、窗口类**不设 `hbrBackground`**、不调 `InvalidateRect`，所以没有「刷新把画布
   擦掉」的时机：贴上去的那一帧一直在，要变只能**再贴一帧**（重新出图）或**销毁窗口**。**能画的元素**：`text`（字形管线）/ `svg`（`svg.rs`：usvg + resvg 光栅化）/ `img`
   （`image.rs`：PNG 从文件或文件句柄读 + 解码 + 按目标矩形双线性缩放）/ `line`（细矩形或细长填充路径）/
   `rect`（含圆角矩形与圆：`fill_round_rect`，圆 = 半径取半边长）/ `path`（`fill_path`，tiny-skia 的路径）。
 
-**辅助窗口**（资产模型在 `crates/cloudime-ui/src/auxiliary/`，候选窗口的键位映射参考在
+**辅助窗口**（资产模型在 `crates/cloud-ui/src/auxiliary/`，候选窗口的键位映射参考在
 `apps/windows/server/src/ui/key_map/`）：眼下只一件资产 —— **键位映射参考**（`key_map/`，`KeyMapWindow`）：
 用**辅助窗口模板**搭的实窗（分层面板：阴影 / 圆角 / 内容一张位图），
 把当前方案的键位映射画成一张**键盘**给新手对着敲
@@ -2673,13 +2676,14 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 ## apps/windows/ids
 
 组字工具窗口 `cloudime-ids.exe`（`cargo run -p cloudime-windows-ids`，调试时可 `-- --data <ids.qj>`）。
-独立普通 Win32 进程，走 `cloud-ui` 的 `run_native`；**整窗自绘**（`Decorations::None` + 自绘标题栏），
+独立普通 Win32 进程，走 `cloud-ui` 的 `run_native`；**整窗自绘**（无边框 + 自绘标题栏），
 不碰 Server / TSF / 协议。
 
 - 数据：`data/generated/ids.qj`，查找顺序是 `--data` > exe 同目录 `data/generated/ids.qj` > 当前目录；
   找不到或打不开时整窗显示错误页（带生成命令），不 panic。
 - 渲染：不用 `View` 拼布局（递归槽位表达不了），直接建 `Document`；
-  只把 `cloudime_ui::view::text_edit::build`、`cloud_ui_render::build_text_list` 与主题样式拿出来复用。
+  文本输入框用 `cloud_ui::TextEditField`（每帧借一个最小 `View` 生成自绘元素后并回 `Document`），
+  结果列表复用 `cloud_ui_render::build_text_list` 与 `cloud_ui::Theme` 样式。
 - 字体：`RenderSettings.candidate_font` / `pinyin_font` 指定「Microsoft YaHei UI」——系统 UI 字体的
   GDI 字体链接不覆盖 IDS 运算符（U+2FF0..），不指定会画成空心框；扩展区部件缺字仍可能显示占位
   （设计上的降级：结果行仍可双击复制）。
@@ -2695,17 +2699,17 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 - 交互：结构按钮（`op:<IdsOp::ALL 下标>`）拆当前槽；部件输入框（宿主名 `ids.input`）+ 填入 / ？ / 退格 / 清空；
   查询或回车把 `to_ids()` 交给 `IdsDatabase`（含 `？` 走通配，最多 200 条）；结果双击写剪贴板。
 - 复用：结果列表复用 `build_text_list`，自己补 `ids.results#<原下标>` 行区域与滚动条 `ScrollTarget`
-  （`apps/windows/ids/src/results.rs`，与 `cloudime_ui::view::text_list` 同一套几何）。
+  （`apps/windows/ids/src/results.rs`，与 `cloud_ui::view::text_list` 同一套几何）。
 - 实测：`⿰木？` 返回 2484 条、列表可滚；双击第一行复制到 `U+3B41`；输入框粘贴中文正常。
-- 窗口壳：`Decorations::None` + `caption_height: 36`，`app/chrome.rs` 画标题、最小化 / 关闭（没有最大化），
+- 窗口壳：云朵无边框窗口 + `caption_height: 36`，`app/chrome.rs` 画标题、最小化 / 关闭（没有最大化），
   尺寸与配色对齐 `cloud-ui-demo` 的浅色 / 深色标题栏（38×28、圆角 6、图标 12、关闭悬停红底）；
   窗口拖动与双击最大化由窗口壳负责，背景圆角随最大化在 12 / 0 之间切换。
 - 配色：`theme.rs` 读 `%APPDATA%\CloudIME\config.toml` 的 `[theme] curr_theme`，
   在用户 / 随包 `Themes\` 里找 JSON，把候选窗口的背景 / 正文 / 页码 / `extra` 映射成
-  `cloudime_ui::Theme`；找不到就用内置深色。打开时默认 `Composer::with_structure(⿰)`，两个空槽。
-- 交互：结构按钮显示 `⿰ 左右结构` 这类中文名（发送的仍是 `op:<下标>`）；部件输入框只保留一个汉字，
-  `TextChanged` 时直接写入当前槽并跳槽，不再需要「填入」按钮；点画布任意槽会通过
-  `Context::focus_text("ids.input")` 把焦点交回输入框，同时把该槽的内容同步进输入框：
+  `cloud_ui::Theme`；找不到就用内置深色。打开时默认 `Composer::with_structure(⿰)`，两个空槽。
+- 交互：结构按钮显示 `⿰ 左右结构` 这类中文名（发送的仍是 `op:<下标>`）；部件输入框（`TextEditField`）只保留一个汉字，
+  输入变化时直接写入当前槽并跳槽，不再需要「填入」按钮；点画布任意槽会调用 `TextEditField::focus(false)`
+  把焦点交回输入框，同时把该槽的内容同步进输入框：
   叶子就是那个字，结构子树先 `ids_at` 拼成 IDS 再 `lookup_exact`（含递归展开）换成字，
   查不到就清空。
 - 部件抽屉（V2）：右侧 300 点，三个标签 `笔画 / 分类 / 最近`；顶部搜索框按字符、码位
@@ -2751,17 +2755,17 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 - 制表符页的框线字符（U+2500..U+257F）走 `FontSlot::ItemNumber`，这一槽在 `main.rs` 配成
   「宋体-PUA」（旧版逐按钮指定的字体）；启动时用 DirectWrite `FindFamilyName` 探测，
   本机没装就退回 Microsoft YaHei UI。其余符号仍用 Segoe UI Symbol。
-- 窗口：`WindowOptions { top_most: true, no_activate: true, decorations: None }`。
-  `no_activate` 是这一轮给 `cloud-ui` 加的：创建时 `WS_EX_NOACTIVATE`、显示用 `SW_SHOWNOACTIVATE`，
-  `WM_MOUSEACTIVATE` 返回 `MA_NOACTIVATE`；`Context::set_no_activate` 可在运行时开关。
+- 窗口：`WindowOptions { top_most: true, no_activate: true, .. }`（`cloud-ui` 默认无边框分层窗口）。
+  `no_activate` 创建时加 `WS_EX_NOACTIVATE`、显示用 `SW_SHOWNOACTIVATE`，
+  `WM_MOUSEACTIVATE` 返回 `MA_NOACTIVATE`；`Context::set_no_activate` 可在运行时开关（2026-12-14 补回 `cloud-ui` 上游并同步）。
   **坑**：`SW_SHOWNOACTIVATE` 不会给分层窗口留下更新区，启动时 `UpdateWindow` 什么都不画，
   必须补一次 `InvalidateRect`（`run_native` 里已处理），否则窗口是透明的。
 - 输入：左键 `SendInput` + `KEYEVENTF_UNICODE`（代理对按两个 UTF-16 单元发），右键写
   `CF_UNICODETEXT` 剪贴板。点击不激活窗口，前台仍是目标程序；万一焦点在自己身上
   （从第 7 页切回来）就先 `AttachThreadInput` + `SetForegroundWindow` 把前台还给上一个目标窗口，
   再注入（目标窗口在启动时记一次、每次注入前用 `GetForegroundWindow` 刷新）。
-- 第 7 页：切过去时 `set_no_activate(false)`，下一帧 `SetForegroundWindow` + `focus_text("ssi.input")`
-  （窗口命令在画完这一帧才执行，所以激活要推迟一帧）；离开时恢复 `no_activate`。
+- 第 7 页：切过去时 `set_no_activate(false)`，下一帧 `SetForegroundWindow` + `TextEditField::focus(false)`
+  （窗口命令在画完这一帧才执行，所以激活要推迟一帧）；离开时恢复 `no_activate` 并失焦输入框。
   输入变化与样式点击都重算结果，`复制结果` 写剪贴板。
   样式按钮的样例是 `convert("Abc", style)`（大写 A + 小写 b、c，与旧版 `Tag` 里的三个码位一致）：
   大写 / 小写共用一个字形的样式显示成 ⒜⒝⒞ / 🅐🅑🅒 这样，有区分的显示成 Ⓐⓑⓒ / 𝐀𝐛𝐜。
@@ -2790,7 +2794,7 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 ## crates/cloud-ui / cloud-ui-render / cloud-ui-text（新 CloudUI 同步）
 
 - 这三个 crate 从 `D:\Programming\RUST\CloudUI` 整层同步；`crates/cloud-ui-core` / `cloud-ui-types` 也按上游更新。
-- 旧 IME UI 栈在 `crates/cloudime-ui`（原 `crates/cloud-ui`），承载独立窗口模板 / 资产模型 / 自绘文本宿主 / 对话框等输入法差异；脚本窗口宿主在 Server `apps/windows/server/src/ui/script_host/`，渲染器已统一到 `crates/cloud-ui-render`。
+- 旧 IME UI 栈 `crates/cloudime-ui` 已于 2026-12-14 删除：Server、IDS、SSI、设置程序与脚本窗口都改用 `crates/cloud-ui`；脚本窗口宿主在 Server `apps/windows/server/src/ui/script_host/`，渲染器已统一到 `crates/cloud-ui-render`。
 - 自绘文本宿主（`cloudime-ui` 的 `text_edit::SelfDrawnTextHost`）支持 Lua `font_flag`：字重 / 斜体参与整形，下划线 / 删除线在绘制层补线。
 - 同步 `crates/cloud-ui` 时，图片测试 fixture 在本仓库放在 `crates/cloud-ui/tests/fixtures/cloud-ui-demo-256.png`，测试路径已改；不要改回 `apps/cloud-ui-demo/resources/`。
 - 新 `cloud-ui` 的 `Cargo.toml` 额外依赖 `cloud-ui-render` / `cloud-ui-text`；根 `Cargo.toml` 已加入 `heic-decoder` / `qcms` / `unicode-segmentation`。
@@ -2812,4 +2816,5 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 - 2026-12-12 智能符号改为空格**松开时**才上屏：协议 `KeyEvent` 增加 `pressed`（`PROTOCOL_VERSION` 24→25），TSF `OnKeyUp` 只把输入法吃掉过的空格转给 Server；按住超过 1000ms 松开插入普通空格，≤1000ms 才按单 / 双击规则换符号。
 - 2026-12-13 新增无初始窗口的宿主入口 `run_host` / `AppHost` / `HostWake`：宿主线程跑消息循环，`AppHost::open_window` 建第一块窗口，`HostWake::wake()` 从别的线程唤醒并在宿主线程跑回调；`AppHost::quit()` 退出。`WindowId` 同时补了 `show(Option<(i32, i32)>)` / `hide()`，宿主可以操作别的窗口的显隐。Server 的脚本窗口线程用它（见 `apps/windows/server/src/ui/script_host/`）。
 - 2026-12-14 同步键位映射参考的通用辅助窗口能力：`cloud-ui` 的 `AuxiliaryWindowTemplate` 增加 `Content::KeyMap` / `set_key_map` / `set_symbol_key_map`（接收 `cloud_ui_render::KeyMapLayout`，沿用格子尺寸 / 最低高度 / 符号窗口逻辑），`auxiliary::Asset` / `Assets` 加同名转发；`cloud-ui` 仍不依赖 `cloudime-platform`。Server 侧新增 `ui/key_map::to_render_layout` 适配平台版面，只读 spike 在 `apps/windows/server/examples/key_map_spike.rs`，测试在 `apps/windows/server/tests/key_map_spike.rs`，结论见 `docs/plan/server-cloud-ui-migration.md`。
-- 2026-12-14 Server 候选窗 / 状态条 / 状态提示 / 键位映射参考 / V 模式说明已迁到 `cloud_ui`；Server 正常依赖不再包含 `cloudime-ui`（仅 dev 测试保留旧路径对照），候选窗口按 `in_process` 自行收起资产，真机回归记录见 `docs/plan/server-cloud-ui-migration.md`。
+- 2026-12-14 Server 候选窗 / 状态条 / 状态提示 / 键位映射参考 / V 模式说明已迁到 `cloud_ui`，候选窗口按 `in_process` 自行收起资产，真机回归记录见 `docs/plan/server-cloud-ui-migration.md`。
+- 2026-12-14 同步 `Context::set_no_activate`：上游 CloudUI 先在 `D:\Programming\RUST\CloudUI` 补回窗口命令（`WS_EX_NOACTIVATE` 运行时开关）并更新 `app-host.md` / `cloud-ui-app.md`，再同步回本仓库；SSI 第 7 页切页与 `key_map_spike` 测试不再引用 `cloudime-ui`。IDS / SSI 迁到 `cloud-ui`：窗口选项改 `minimum_width` / `minimum_height` + 无边框默认，主题改 `cloud_ui::Theme` + 本地深色映射，输入框改 `TextEditField` 并由应用处理 `take_changed` / 焦点 / IME 同步；`crates/cloudime-ui` 与 workspace 依赖已删除。

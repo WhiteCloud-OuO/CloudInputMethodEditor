@@ -18,7 +18,7 @@ mod ui;
 
 use std::path::PathBuf;
 
-use cloudime_ui::{Decorations, RenderSettings, WindowOptions, run_native};
+use cloud_ui::{RenderSettings, WindowOptions, run_native};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = tracing_subscriber::fmt()
@@ -47,8 +47,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         WindowOptions {
             title: "组字工具".to_owned(),
             size: (980.0, 660.0),
-            min_size: Some((760.0, 520.0)),
-            decorations: Decorations::None,
+            minimum_width: Some(760.0),
+            minimum_height: Some(520.0),
             shadow: true,
             corner_radius: 12.0,
             caption_height: Some(36.0),

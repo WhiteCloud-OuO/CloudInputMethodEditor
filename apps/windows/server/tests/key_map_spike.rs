@@ -1,6 +1,6 @@
 //! 键位映射参考迁移到 CloudUI 的只读 spike：
 //! - 验证 `cloudime_platform::input_schemes::KeyMapLayout` → `cloud_ui_render::KeyMapLayout` 的字段适配；
-//! - 验证适配后的版面能通过 `cloud-ui` 的 `Painter::render_key_map` 渲染，且尺寸与旧 `cloudime-ui` 一致。
+//! - 验证适配后的版面能通过 `cloud-ui` 的 `Painter::render_key_map` 渲染，尺寸与基准一致。
 #![cfg(windows)]
 
 use std::cell::RefCell;
@@ -14,8 +14,6 @@ use cloud_ui_render::{
     key_map_pixel_size, key_map_size,
 };
 use cloudime_platform::input_schemes::{KeyCap, KeyMapLayout, SAMPLES, load};
-use cloudime_ui::RenderSettings as LegacyRenderSettings;
-use cloudime_ui::painter::{Painter as LegacyPainter, SharedPainter as LegacySharedPainter};
 use cloudime_windows_server::ui::key_map::to_render_layout;
 
 fn sample_scheme_layout(id: &str) -> KeyMapLayout {
@@ -97,14 +95,8 @@ fn cloud_painter() -> CloudSharedPainter {
     shared
 }
 
-fn legacy_painter() -> LegacySharedPainter {
-    let shared: LegacySharedPainter = Rc::new(RefCell::new(None));
-    LegacyPainter::configure(&shared, &LegacyRenderSettings::default());
-    shared
-}
-
 #[test]
-fn adapted_layout_renders_through_cloud_ui_and_matches_legacy_size() {
+fn adapted_layout_renders_through_cloud_ui_with_stable_size() {
     let source = sample_scheme_layout("shoudao");
     let render_layout: RenderKeyMapLayout = to_render_layout(&source);
     let cell = key_map_cell_for_layout(&render_layout, 313.0);
@@ -120,19 +112,8 @@ fn adapted_layout_renders_through_cloud_ui_and_matches_legacy_size() {
     let pixels = key_map_pixel_size(&render_layout, cell, 1.0);
     assert_eq!(rendered.content_width, pixels.0.ceil() as u32);
     assert_eq!(rendered.content_height, pixels.1.ceil() as u32);
-
-    let legacy = legacy_painter();
-    let mut legacy_guard = legacy.borrow_mut();
-    let legacy_painter = legacy_guard.as_mut().expect("旧渲染器");
-    let legacy_rendered = legacy_painter
-        .render_key_map(&render_layout, cell, 96)
-        .expect("旧路径渲染键位映射");
     assert_eq!(
-        (
-            legacy_rendered.content_width,
-            legacy_rendered.content_height
-        ),
         (rendered.content_width, rendered.content_height),
-        "新旧路径的键位映射内容尺寸应一致"
+        (847, 315)
     );
 }

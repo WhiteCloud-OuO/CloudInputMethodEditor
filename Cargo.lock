@@ -776,20 +776,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cloudime-ui"
-version = "0.0.3"
-dependencies = [
- "cloud-ui-core",
- "cloud-ui-render",
- "cloud-ui-text",
- "cloud-ui-types",
- "cloudime-platform",
- "tracing",
- "windows",
- "windows-core",
-]
-
-[[package]]
 name = "cloudime-uiless-host"
 version = "0.0.3"
 dependencies = [
@@ -816,10 +802,10 @@ dependencies = [
 name = "cloudime-windows-ids"
 version = "0.0.3"
 dependencies = [
+ "cloud-ui",
  "cloud-ui-render",
  "cloudime-ids",
  "cloudime-platform",
- "cloudime-ui",
  "embed-manifest",
  "thiserror 2.0.21",
  "tracing",
@@ -845,7 +831,6 @@ dependencies = [
  "cloudime-platform",
  "cloudime-script",
  "cloudime-translate",
- "cloudime-ui",
  "cloudime-update",
  "embed-manifest",
  "regex",
@@ -886,9 +871,9 @@ dependencies = [
 name = "cloudime-windows-symbols"
 version = "0.0.3"
 dependencies = [
+ "cloud-ui",
  "cloud-ui-render",
  "cloudime-platform",
- "cloudime-ui",
  "embed-manifest",
  "tracing",
  "tracing-subscriber",

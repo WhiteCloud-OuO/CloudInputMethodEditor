@@ -5,8 +5,10 @@
 
 pub(crate) mod chrome;
 
+use cloud_ui::{
+    AppEvent, Application, CLOSE_ACTION, Context, MouseButton, Rect, TextEditField, Theme,
+};
 use cloud_ui_render::{Document, Element, FontSlot, Region};
-use cloudime_ui::{AppEvent, Application, CLOSE_ACTION, Context, MouseButton, Rect, Theme};
 
 use crate::data::{self, GridBox, Page};
 use crate::fancy;
@@ -55,6 +57,8 @@ pub struct SsiApp {
     target: Option<isize>,
     /// 这一帧的符号格子，右键命中用。
     glyph_rects: Vec<(Rect, String)>,
+    /// 第 7 页的英文样式输入框。
+    input_field: TextEditField,
 }
 
 impl SsiApp {
@@ -62,6 +66,12 @@ impl SsiApp {
         let pages = data::load();
         let grid = data::grid_box(&pages);
         let styles = data::load_styles();
+        let mut style = theme.text_edit();
+        style.single_line_height = Some(34.0);
+        style.size = 14.0;
+        style.fill = Some(theme.background);
+        style.border = Some(theme.border);
+        let input_field = TextEditField::new("ssi.input", "", style);
         Self {
             pages,
             styles,
@@ -80,6 +90,7 @@ impl SsiApp {
             own: None,
             target,
             glyph_rects: Vec::new(),
+            input_field,
         }
     }
 
@@ -111,6 +122,7 @@ impl SsiApp {
             ctx.set_no_activate(true);
             self.pending_activate = false;
             self.focus_input = false;
+            self.input_field.blur();
         }
     }
 
@@ -247,27 +259,33 @@ impl Application for SsiApp {
             self.focus_input = true;
         }
         let events = ctx.events().to_vec();
-        for event in events {
+        for event in &events {
+            self.input_field.handle(ctx, event);
+            if self.input_field.take_changed().is_some() {
+                self.input = self.input_field.text();
+                self.refresh_result();
+            }
             match event {
-                AppEvent::MouseMoved { x, y } => self.pointer = Some((x, y)),
+                AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
                 AppEvent::MouseLeft => self.pointer = None,
-                AppEvent::RegionClicked(name) => self.click(&name, ctx),
+                AppEvent::RegionClicked(name) => self.click(name, ctx),
                 AppEvent::MouseButton {
                     button: MouseButton::Right,
                     pressed: false,
                     x,
                     y,
-                } => self.right_click(x, y),
-                AppEvent::TextChanged { name, text } if name == "ssi.input" => {
-                    self.input = text;
-                    self.refresh_result();
-                }
+                } => self.right_click(*x, *y),
                 _ => {}
             }
         }
         if self.focus_input {
-            ctx.focus_text("ssi.input");
+            self.input_field.focus(false);
             self.focus_input = false;
+        }
+        self.input_field.sync_ime(ctx);
+        self.input_field.request_caret_redraw(ctx);
+        if !self.input_field.is_focused() {
+            ctx.set_ime_disabled(false);
         }
     }
 
@@ -330,7 +348,7 @@ impl Application for SsiApp {
         self.glyph_rects.clear();
         self.hovered = None;
         if self.page == FANCY {
-            self.paint_fancy(&mut elements, &mut regions, content, &mut measure);
+            self.paint_fancy(&mut elements, &mut regions, content, ctx, &mut measure);
         } else {
             self.paint_symbols(&mut elements, &mut regions, content, &mut measure);
         }
@@ -499,6 +517,7 @@ impl SsiApp {
         elements: &mut Vec<Element>,
         regions: &mut Vec<Region>,
         content: Rect,
+        ctx: &Context,
         measure: &mut dyn FnMut(&str, FontSlot, f32) -> (f32, f32),
     ) {
         let theme = self.theme;
@@ -523,18 +542,13 @@ impl SsiApp {
             &label_style,
             measure,
         );
-        let mut edit = theme.text_edit();
-        edit.height = 34.0;
-        edit.size = 14.0;
-        edit.fill = Some(theme.background);
-        edit.border = Some(theme.border);
         let input = Rect {
             x: inner.x,
             y: inner.y + 22.0,
             width: inner.width,
             height: 34.0,
         };
-        ui::text_edit(elements, input, "ssi.input", &self.input, &edit);
+        ui::field(elements, regions, ctx, &self.input_field, input);
 
         ui::label(
             elements,
@@ -755,7 +769,7 @@ mod tests {
 
     #[test]
     fn output_text_applies_the_kana_variant() {
-        let mut app = SsiApp::new(cloudime_ui::Theme::dark(), None);
+        let mut app = SsiApp::new(crate::theme::dark(), None);
         app.page = KANA_PAGE;
         assert_eq!(app.output_text("か"), "か");
         app.kana = Variant::Voiced;
@@ -766,7 +780,7 @@ mod tests {
 
     #[test]
     fn display_text_shows_variants_and_hides_the_rest() {
-        let mut app = SsiApp::new(cloudime_ui::Theme::dark(), None);
+        let mut app = SsiApp::new(crate::theme::dark(), None);
         app.page = KANA_PAGE;
         assert_eq!(app.display_text("か").as_deref(), Some("か"));
         app.kana = Variant::Voiced;

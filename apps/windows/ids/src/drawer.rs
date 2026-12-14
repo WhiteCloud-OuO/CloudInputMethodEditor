@@ -2,11 +2,11 @@
 
 use std::collections::HashMap;
 
+use cloud_ui::{Rect, Theme};
 use cloud_ui_render::{
     Element, FontSlot, HitShape, Region, ScrollAxis, ScrollHandle, ScrollTarget, SelfDrawingPanel,
 };
 use cloudime_ids::{Component, ComponentRole, IdsDatabase, IdsNode, parse};
-use cloudime_ui::{Rect, TextEditStyle, Theme};
 
 use crate::config::Config;
 use crate::glyph::GlyphProbe;
@@ -15,12 +15,23 @@ use crate::ui;
 /// 抽屉宽度（点）。
 pub const WIDTH: f32 = 300.0;
 
+/// 抽屉搜索框在抽屉矩形内的位置。
+pub fn search_rect(rect: Rect) -> Rect {
+    Rect {
+        x: rect.x + 12.0,
+        y: rect.y + 8.0 + HEADER_HEIGHT + 6.0 + TABS_HEIGHT + 6.0,
+        width: (rect.width - 24.0).max(1.0),
+        height: SEARCH_HEIGHT,
+    }
+}
+
 const TILE: f32 = 56.0;
 const GAP: f32 = 6.0;
 const COLUMNS: usize = 4;
 const HEADER_HEIGHT: f32 = 24.0;
 const TABS_HEIGHT: f32 = 28.0;
-const SEARCH_HEIGHT: f32 = 28.0;
+/// 抽屉搜索框高度（点）；`IdsApp` 构造自绘输入框时也用这个值。
+pub const SEARCH_HEIGHT: f32 = 28.0;
 const CHIP_HEIGHT: f32 = 24.0;
 const CHIP_GAP: f32 = 4.0;
 const PREVIEW_HEIGHT: f32 = 18.0;
@@ -289,30 +300,7 @@ impl Drawer {
                 measure,
             );
         }
-        y += TABS_HEIGHT + 6.0;
-
-        let search_rect = Rect {
-            x: inner_x,
-            y,
-            width: inner_width,
-            height: SEARCH_HEIGHT,
-        };
-        let edit_style = TextEditStyle {
-            height: SEARCH_HEIGHT,
-            radius: 6.0,
-            size: 12.0,
-            fill: Some(theme.background),
-            border: Some(theme.border),
-            ..TextEditStyle::default()
-        };
-        ui::text_edit(
-            elements,
-            search_rect,
-            "ids.drawer.search",
-            &self.search,
-            &edit_style,
-        );
-        y += SEARCH_HEIGHT + 6.0;
+        y = search_rect(rect).y + SEARCH_HEIGHT + 6.0;
 
         if !database.has_components() {
             let mut hint = theme.muted();

@@ -3,8 +3,8 @@
 //! 窗口用 `Decorations::None` + `caption_height`，这一条 36 点高的区域由窗口壳负责拖动；
 //! 关闭按钮自己的命中区域不可拖动，所以点按钮不会变成拖窗口。
 
+use cloud_ui::{CLOSE_ACTION, Rect, Theme, TitleBarIcons};
 use cloud_ui_render::{Element, FontSlot, HitShape, Region};
-use cloudime_ui::{CLOSE_ACTION, Theme, TitleBarIcons};
 
 use crate::ui;
 
@@ -21,19 +21,14 @@ pub fn paint(
     pointer: Option<(f32, f32)>,
     measure: &mut dyn FnMut(&str, FontSlot, f32) -> (f32, f32),
 ) {
-    let reference = if crate::theme::is_light(theme) {
-        Theme::light()
-    } else {
-        Theme::dark()
-    };
-    let style = reference.title_bar();
+    let style = theme.title_bar();
 
     let mut label = theme.label();
     label.size = style.title_size;
     label.color = style.title_color;
     ui::label(
         elements,
-        cloudime_ui::Rect {
+        Rect {
             x: style.padding.left,
             y: 0.0,
             width: (width - style.padding.left - style.icon.width - 8.0).max(1.0),
@@ -45,7 +40,7 @@ pub fn paint(
     );
 
     let icons = TitleBarIcons::default();
-    let rect = cloudime_ui::Rect {
+    let rect = Rect {
         x: width - style.padding.right - style.icon.width,
         y: (HEIGHT - style.icon.height) / 2.0,
         width: style.icon.width,

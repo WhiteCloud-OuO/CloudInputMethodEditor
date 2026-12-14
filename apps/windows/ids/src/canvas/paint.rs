@@ -1,7 +1,7 @@
 //! 把切好的槽位画成圆角盒子：边框、部件字、结构角标、命中区域。
 
+use cloud_ui::{Rect, Theme};
 use cloud_ui_render::{Element, FontSlot, HitShape, Region};
-use cloudime_ui::{Rect, Theme};
 
 use crate::canvas::layout::{Placed, layout};
 use crate::composer::{Composer, Node};

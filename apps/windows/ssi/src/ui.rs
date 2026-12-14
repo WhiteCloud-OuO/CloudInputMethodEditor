@@ -1,7 +1,7 @@
 //! 小部件：面板、标签、按钮、符号格子。全部直接写 `Document`，不经过 `View`。
 
+use cloud_ui::{Context, LabelStyle, Rect, TextEditField, Theme, View};
 use cloud_ui_render::{Color, Element, FontSlot, HitShape, Region};
-use cloudime_ui::{LabelStyle, Rect, TextEditStyle, Theme};
 
 /// 按钮配色。
 #[derive(Debug, Clone, Copy)]
@@ -200,15 +200,24 @@ pub fn tile(
     ));
 }
 
-/// 单行文本编辑框；宿主由窗口壳按元素自动创建。
-pub fn text_edit(
+/// 把自绘文本输入框画进 `Document`；编辑状态与事件由 [`TextEditField`] 自己管理。
+pub fn field(
     elements: &mut Vec<Element>,
+    regions: &mut Vec<Region>,
+    ctx: &Context,
+    field: &TextEditField,
     rect: Rect,
-    name: &str,
-    text: &str,
-    style: &TextEditStyle,
 ) {
-    cloudime_ui::view::text_edit::build(elements, rect, name, text, style);
+    let (width, height) = ctx.size();
+    let mut view = View::new(width, height);
+    view.set_dpi(ctx.dpi());
+    let node = field.view(&mut view);
+    view.set_width(node, rect.width);
+    view.set_height(node, rect.height);
+    view.set_position_absolute(node, rect.x, rect.y);
+    let document = view.build_with_shaper(ctx);
+    elements.extend(document.elements);
+    regions.extend(document.regions);
 }
 
 /// 鼠标是否在矩形里。

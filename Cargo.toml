@@ -16,7 +16,6 @@ members = [
     "crates/cloudime-neural",
     "crates/cloud-ui-core",
     "crates/cloud-ui-types",
-    "crates/cloudime-ui",
     "crates/cloud-ui",
     "crates/cloud-ui-render",
     "crates/cloud-ui-text",
@@ -51,7 +50,6 @@ cloudime-script-store = { path = "crates/cloudime-script-store" }
 cloudime-neural = { path = "crates/cloudime-neural" }
 cloud-ui-core = { path = "crates/cloud-ui-core" }
 cloud-ui-types = { path = "crates/cloud-ui-types" }
-cloudime-ui = { path = "crates/cloudime-ui", default-features = false }
 cloud-ui = { path = "crates/cloud-ui" }
 cloud-ui-render = { path = "crates/cloud-ui-render" }
 cloud-ui-text = { path = "crates/cloud-ui-text" }

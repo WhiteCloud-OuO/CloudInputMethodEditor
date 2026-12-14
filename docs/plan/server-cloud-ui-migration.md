@@ -1,12 +1,14 @@
 # Server 侧迁到 CloudUI
 
-状态：进行中（2026-12-14）；Phase 0 键位映射参考只读 spike 与 Phase 1 Server 主窗口迁移已完成。
+状态：已完成（2026-12-14）；Phase 0 键位映射参考只读 spike、Phase 1 Server 主窗口迁移、
+Phase 2 IDS / SSI 迁移与删除 `crates/cloudime-ui` 均已完成。
 
 ## 目标
 
-Server 的候选窗 / 状态条 / 状态提示 / 键位映射参考 / V 模式说明仍走 `crates/cloudime-ui` 旧栈。
-目标是把它们迁到 `crates/cloud-ui`，并保持 IME 专用类型（`cloudime-platform` 的方案、协议等）
-不进入 `cloud-ui`；`cloudime-platform` 到 `cloud_ui_render` 的适配放在 Server 侧。
+Server 的候选窗 / 状态条 / 状态提示 / 键位映射参考 / V 模式说明原先走 `crates/cloudime-ui` 旧栈。
+目标是把它们以及仅剩的生产使用方 IDS / SSI 全部迁到 `crates/cloud-ui`，并保持 IME 专用类型
+（`cloudime-platform` 的方案、协议等）不进入 `cloud-ui`；`cloudime-platform` 到
+`cloud_ui_render` 的适配放在 Server 侧。
 
 ## Phase 0：键位映射参考只读 spike（2026-12-14 完成）
 
@@ -25,8 +27,9 @@ Server 的候选窗 / 状态条 / 状态提示 / 键位映射参考 / V 模式�
 - `apps/windows/server/tests/key_map_spike.rs`：
   - 用内置首道双拼样例方案验证字段适配；
   - 用带全部可选字段的合成版面验证完整映射；
-  - 用 `cloud-ui` 的 `Painter::render_key_map` 渲染适配后的版面，确认尺寸与旧 `cloudime-ui`
-    渲染路径一致。
+  - 用 `cloud-ui` 的 `Painter::render_key_map` 渲染适配后的版面，确认尺寸与固定基准一致
+    （`shoudao` 样例、313 点目标宽度下内容区 847×315）；Phase 2 删掉旧 `cloudime-ui` 对照依赖后
+    改为基准断言。
 - `apps/windows/server/examples/key_map_spike.rs`：
   - 只读演示：平台样例方案 → `to_render_layout` → CloudUI `AuxiliaryWindowTemplate::set_key_map`
     → 宿主窗口右侧辅助窗口。
@@ -54,8 +57,8 @@ cargo run -p cloudime-windows-server --example key_map_spike
   改用 `cloud_ui` 的 `auxiliary` / `auxiliary_window_template` / `independent_window_template` /
   `layered` / `painter` / `monitor` / `window_class`；`dispatch::RenderSettings` 改为
   `cloud_ui::RenderSettings`。
-- `apps/windows/server/Cargo.toml` 移除正常的 `cloudime-ui` 依赖，仅保留在 `dev-dependencies`
-  供 `key_map_spike` 做旧渲染路径尺寸对照；Server 正常二进制不再链接 `cloudime-ui`。
+- `apps/windows/server/Cargo.toml` 移除正常的 `cloudime-ui` 依赖；Phase 1 期间 `dev-dependencies`
+  还保留旧渲染路径对照，Phase 2 已一并删除，Server 测试也不再链接 `cloudime-ui`。
 - `cloud-ui::auxiliary::Host` 不增加 IME 专用的 `in_process` 字段：`CandidateWindow::sync_assets`
   在 `suppressed` 或 `in_process` 时统一 `hide_assets()`，V 模式说明不再单独检查宿主字段。
 - 键位映射参考在 `CandidateWindow::set_asset_key_map` / `set_symbol_key_map` 里经
@@ -69,8 +72,31 @@ cargo run -p cloudime-windows-server --example key_map_spike
   - 临时切到双键拼音并开启 `key_map_reference = always`：候选窗右侧键位映射辅助窗口可见
     （907×375），三排键盘 + 零声母表绘制正常。
 
+### Phase 2：IDS / SSI 迁移与删除 `cloudime-ui`（2026-12-14 完成）
+
+- CloudUI 上游（`D:\Programming\RUST\CloudUI`）补回 `Context::set_no_activate(bool)`：
+  `WindowCommand::SetNoActivate` 在帧末改 `WS_EX_NOACTIVATE` 并同步 `AppWindow.no_activate`；
+  同步更新上游 `docs/design/app-host.md` / `cloud-ui-app.md`，再同步回本仓库 `crates/cloud-ui`。
+- `key_map_spike` 测试去掉对 `cloudime-ui` 的旧渲染路径对照，改为 CloudUI 渲染尺寸与固定基准
+  （847×315）比对；`apps/windows/server/Cargo.toml` 删除 `dev-dependencies` 里的 `cloudime-ui`。
+- `apps/windows/ids` / `apps/windows/ssi` 迁到 `cloud-ui`：
+  - `WindowOptions` 改为 `minimum_width` / `minimum_height`，去掉 `Decorations`（`cloud-ui` 无边框分层窗口）；
+  - 主题改用 `cloud_ui::Theme` 并在各自 `theme.rs` 本地构造旧深色默认，标题栏直接用 `theme.title_bar()`；
+  - 文本框改用 `cloud_ui::TextEditField`：应用自己持有字段、处理 `handle` / `take_changed` / `focus` /
+    `sync_ime` / `request_caret_redraw`；IDS 输入框与抽屉搜索框共用 `ui::field` 小适配把字段画进
+    裸 `Document`（借一个最小 `View` 生成元素、区域并并回）。
+  - SSI 第 7 页沿用 `set_no_activate(false/true)` 切页逻辑；离开时额外失焦输入框。
+- 删除 `crates/cloudime-ui/`、根 `Cargo.toml` 的 workspace member / 依赖，`Cargo.lock` 更新。
+- 测试与真机回归：
+  - `cargo test -p cloudime-windows-ids -p cloudime-windows-symbols` 通过（33 + 20 项）；
+  - `CLOUDIME_UIACCESS=0 cargo test -p cloudime-windows-server --test key_map_spike` 通过；
+  - 真机启动 debug IDS：点输入框聚焦，粘贴 / 输入「木」「水」写入画布与表达式，查询显示结果列表；
+    打开部件抽屉，搜索框输入「木」正常过滤，画布与结果列表随抽屉缩窄布局正常；
+  - 真机启动 debug SSI：符号页网格渲染正常；切到第 7 页后 `WS_EX_NOACTIVATE` 去掉，点击输入框
+    激活窗口并输入 `abc` 生成 `(a)(b)(c)` 结果；切回符号页后 `WS_EX_NOACTIVATE` 恢复且输入框失焦；
+  - 全 workspace `fmt` / `clippy` / `test` 见提交前检查（CI 同款）。
+
 ### 后续
 
-- Server 已完成候选窗 / 状态条 / 状态提示 / 键位映射 / V 模式说明的 CloudUI 切换；
-  下一步可清理 `cloudime-ui` 仅剩的 IME 旧栈或继续迁移 IDS / SSI 的 `cloudime-ui` 使用点，
-  并补做 release 构建 / 真机长稳回归。
+- Server / IDS / SSI 以及脚本窗口、设置程序已全部走 CloudUI，旧 `cloudime-ui` 已删除，不再维护双栈；
+  发版前按既有流程补做 release 构建 / 真机长稳回归。

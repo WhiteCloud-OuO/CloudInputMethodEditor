@@ -14,7 +14,7 @@ mod kana;
 mod theme;
 mod ui;
 
-use cloudime_ui::{Decorations, RenderSettings, WindowOptions, run_native};
+use cloud_ui::{RenderSettings, WindowOptions, run_native};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = tracing_subscriber::fmt()
@@ -43,8 +43,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         WindowOptions {
             title: "特殊字符输入器".to_owned(),
             size: (620.0, 700.0),
-            min_size: Some((540.0, 580.0)),
-            decorations: Decorations::None,
+            minimum_width: Some(540.0),
+            minimum_height: Some(580.0),
             top_most: true,
             no_activate: true,
             shadow: true,

@@ -4,12 +4,12 @@ mod chrome;
 
 use std::collections::{HashMap, HashSet};
 
+use cloud_ui::{
+    AppEvent, Application, CLOSE_ACTION, Context, LabelStyle, MAXIMIZE_ACTION, MINIMIZE_ACTION,
+    Rect, TextEditField, TextListState, Theme,
+};
 use cloud_ui_render::{Document, Element, FontSlot};
 use cloudime_ids::{IdsDatabase, IdsMatch, IdsOp, source_label};
-use cloudime_ui::{
-    AppEvent, Application, CLOSE_ACTION, Context, LabelStyle, MAXIMIZE_ACTION, MINIMIZE_ACTION,
-    Rect, TextListState, Theme,
-};
 
 use crate::canvas::{self, FallbackGlyph};
 use crate::clipboard;
@@ -35,6 +35,8 @@ pub struct IdsApp {
     database: Result<Database, String>,
     composer: Composer,
     input: String,
+    input_field: TextEditField,
+    search_field: TextEditField,
     matches: Vec<IdsMatch>,
     total: Option<usize>,
     status: Status,
@@ -62,10 +64,22 @@ impl IdsApp {
         let drawer = Drawer::with_config(&config);
         let glyphs = GlyphProbe::new(&config.font_family);
         let composer = Composer::with_structure(IdsOp::LeftRight);
+        let mut input_style = theme.text_edit();
+        input_style.single_line_height = Some(INPUT_HEIGHT);
+        let input_field = TextEditField::new("ids.input", "", input_style);
+        let mut search_style = theme.text_edit();
+        search_style.single_line_height = Some(drawer::SEARCH_HEIGHT);
+        search_style.radius = 4.0;
+        search_style.size = 12.0;
+        search_style.fill = Some(theme.background);
+        search_style.border = Some(theme.border);
+        let search_field = TextEditField::new("ids.drawer.search", "", search_style);
         Self {
             database,
             composer,
             input: String::new(),
+            input_field,
+            search_field,
             matches: Vec::new(),
             total: None,
             status: Status::Idle,
@@ -79,6 +93,19 @@ impl IdsApp {
             config,
             theme,
         }
+    }
+
+    fn on_input_changed(&mut self, text: &str) {
+        if let Some(character) = single_han(text) {
+            let changed = !self.input.starts_with(character);
+            self.input = character.to_string();
+            if changed {
+                self.insert_component(character);
+            }
+        } else {
+            self.input.clear();
+        }
+        self.input_field.set_text(self.input.clone());
     }
 
     fn save_config(&mut self) {
@@ -136,6 +163,7 @@ impl IdsApp {
         if let Some(path) = canvas::parse_slot(name) {
             self.composer.set_active(path.clone());
             self.input = self.slot_input_text(&path).unwrap_or_default();
+            self.input_field.set_text(self.input.clone());
             self.focus_input = true;
             self.status = Status::Idle;
             return;
@@ -267,7 +295,18 @@ impl IdsApp {
 
 impl Application for IdsApp {
     fn update(&mut self, ctx: &mut Context) {
-        for event in ctx.events() {
+        let events = ctx.events().to_vec();
+        for event in &events {
+            self.input_field.handle(ctx, event);
+            if let Some(text) = self.input_field.take_changed() {
+                self.on_input_changed(&text);
+            }
+            if self.drawer.open {
+                self.search_field.handle(ctx, event);
+                if let Some(text) = self.search_field.take_changed() {
+                    self.drawer.set_search(&text);
+                }
+            }
             match event {
                 AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
                 AppEvent::MouseLeft => self.pointer = None,
@@ -276,29 +315,26 @@ impl Application for IdsApp {
                 AppEvent::RegionClicked(name) if name == CLOSE_ACTION => ctx.close(),
                 AppEvent::RegionClicked(name) => self.click(name),
                 AppEvent::RegionDoubleClicked(name) => self.double_click(name),
-                AppEvent::TextChanged { name, text } if name == "ids.input" => {
-                    if let Some(character) = single_han(text) {
-                        let changed = !self.input.starts_with(character);
-                        self.input = character.to_string();
-                        if changed {
-                            self.insert_component(character);
-                        }
-                    } else {
-                        self.input.clear();
-                    }
-                }
-                AppEvent::TextChanged { name, text } if name == "ids.drawer.search" => {
-                    self.drawer.set_search(text);
-                }
-                AppEvent::TextKey { name, vk, .. } if name == "ids.input" && *vk == 0x0D => {
-                    self.query();
-                }
+                AppEvent::Key {
+                    vk: 0x0D,
+                    pressed: true,
+                } if self.input_field.is_focused() => self.query(),
                 _ => {}
             }
         }
+        if !self.drawer.open {
+            self.search_field.blur();
+        }
         if self.focus_input {
-            ctx.focus_text("ids.input");
+            self.input_field.focus(false);
             self.focus_input = false;
+        }
+        self.input_field.sync_ime(ctx);
+        self.search_field.sync_ime(ctx);
+        self.input_field.request_caret_redraw(ctx);
+        self.search_field.request_caret_redraw(ctx);
+        if !self.input_field.is_focused() && !self.search_field.is_focused() {
+            ctx.set_ime_disabled(false);
         }
     }
 
@@ -422,14 +458,12 @@ impl Application for IdsApp {
         );
 
         // 部件输入 + 操作按钮。
-        let mut edit_style = theme.text_edit();
-        edit_style.height = layout.input.height;
-        ui::text_edit(
+        ui::field(
             &mut elements,
+            &mut regions,
+            ctx,
+            &self.input_field,
             layout.input,
-            "ids.input",
-            &self.input,
-            &edit_style,
         );
         for (rect, name, text) in [
             (layout.wildcard, "wildcard", "？"),
@@ -512,6 +546,13 @@ impl Application for IdsApp {
                 &self.component_ids,
                 &self.component_svgs,
                 &mut self.glyphs,
+            );
+            ui::field(
+                &mut elements,
+                &mut regions,
+                ctx,
+                &self.search_field,
+                drawer::search_rect(rect),
             );
         }
 
