@@ -398,6 +398,18 @@ AppLayout 的窗口字段（`title` / `size` / `title_bar` / `show_*` / `allow_r
   旧 `script_window` 当作当前实现的指引。
 - `docs/notes/crate-notes.md`、`docs/contributing.md`：同步当前 crate 职责与脚本窗口宿主落点。
 
+**剩余请求 / 事件边界收敛（2026-12-14）**
+
+- 新增 `AppLayout::clear_text_selection`，接通脚本 `select_all(name, false)`；
+- `CalendarChanged` / `ColorChanged` / `FontChanged` 映射到 `value_changed`，分别带
+  `event.date` / `event.color` / `event.font`；
+- `TextPreedit` / `ActivePanelChanged` / `ActivePanelLayerChanged` / `ControlActivated` 明确不转发到 Lua；
+- `focus(false)`、`list_box:scroll_to` 直接报 Lua 错；AppLayout 窗口调用旧 v1 原地更新接口
+  （`update_content` / `set_button_background` / `set_selection_background` / 区域编辑 / `set_modal`）
+  当场报错；旧 v1 窗口排队后由宿主按请求类型记警告并忽略；
+- `script_host::apply_request` 不再用通配分支静默吞请求，所有未迁请求都按项显式警告；
+- `lua.md` / `docs/design/script.md` / crate-notes 写入当前支持边界与事件映射。
+
 ## 6. TDD Route
 
 - 模式：`auto`；决定：`strict`。

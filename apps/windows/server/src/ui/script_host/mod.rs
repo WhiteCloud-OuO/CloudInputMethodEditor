@@ -1,12 +1,13 @@
-//! 脚本窗口的 Cloud UI 宿主线程（迁移计划任务 1）。
+//! 脚本窗口的 Cloud UI 宿主线程。
 //!
 //! 脚本的 `cloudime.window.*` 请求在工人线程产出，经 [`ScriptHostHandle`] 投到这条
 //! 专用线程；线程里跑 `cloud_ui::run_host` 的消息循环，用 `AppHost::open_window`
 //! 建窗口。候选窗 / 状态条仍留在 Server 原来的 UI 线程。
 //!
-//! 这一阶段只接独立窗口的**生命周期**：`Create` / `SetContent` / `Show` / `Hide` /
-//! `Close` / `Focus`。文本、列表与控件事件接到 Lua 的映射在后续任务补；还没迁移的
-//! 请求先记 debug 日志，不阻塞窗口本身。
+//! **当前支持边界**：独立 / 辅助窗口生命周期、AppLayout 布局与数据绑定、文本与列表状态、
+//! 控件事件回写、同步消息 / 文本输入对话框。旧 v1 输入（元素表 `set_content`）只保证基本显示；
+//! 尚未迁到 CloudUI 宿主的旧请求（`create_dialog`、`set_modal`、`update_content`、区域编辑、
+//! 旧 `text_list` 刷新、按钮 / 选区底色等）在下方按项显式记警告并忽略，不再静默丢弃。
 
 mod model;
 
@@ -17,7 +18,7 @@ use std::thread;
 use cloud_ui::{
     AppEvent, AppHost, AppLayout, Application, Context, DialogStyle as CloudDialogStyle, HostWake,
     LayoutEvent, MessageDialog, TextInputDialog, Theme, View, WindowId as HostWindowId,
-    WindowOptions, run_host,
+    WindowOptions, format_date_iso, run_host,
 };
 use cloud_ui_render::{Document, Shadow};
 use cloudime_script::{
@@ -71,7 +72,10 @@ enum WindowUpdate {
         index: Option<usize>,
     },
     FocusText(String),
-    SelectAll(String),
+    SelectAll {
+        name: String,
+        select: bool,
+    },
     Replace {
         name: String,
         find: String,
@@ -352,12 +356,8 @@ fn apply_request(
             }
         }
         WindowRequest::SelectAll { id, name, select } => {
-            if select {
-                if let Some(window) = open.get(&id) {
-                    window.send(WindowUpdate::SelectAll(name));
-                }
-            } else {
-                tracing::debug!(id, control = name, "脚本窗口：AppLayout 暂不支持取消全选");
+            if let Some(window) = open.get(&id) {
+                window.send(WindowUpdate::SelectAll { name, select });
             }
         }
         WindowRequest::ReplaceText {
@@ -383,8 +383,15 @@ fn apply_request(
                 });
             }
         }
-        WindowRequest::ListBoxScrollTo { id, name, .. } => {
-            tracing::debug!(id, control = name, "脚本窗口：AppLayout 暂不支持按行滚动");
+        WindowRequest::ListBoxScrollTo {
+            id, name, index, ..
+        } => {
+            tracing::warn!(
+                id,
+                control = name,
+                index,
+                "脚本窗口：AppLayout list_box 按行滚动尚未支持（list_box:scroll_to 已忽略）"
+            );
         }
         WindowRequest::Show(id, position) => match table.show(id) {
             ShowPlan::Create(plan) => {
@@ -450,11 +457,69 @@ fn apply_request(
                     window.window.focus();
                 }
             } else {
-                tracing::debug!(id, "脚本窗口：独立窗口不支持主动失焦，先保持现状");
+                tracing::warn!(
+                    id,
+                    "脚本窗口：CloudUI 宿主不支持主动失焦（focus(false) 已忽略）"
+                );
             }
         }
-        other => {
-            tracing::debug!(?other, "脚本窗口请求尚未迁移到 CloudUI 宿主");
+        WindowRequest::CreateDialog(id, _) => {
+            tracing::warn!(
+                id,
+                "脚本窗口：create_dialog 资产对话框尚未迁到 CloudUI 宿主（已忽略；请用 message_dialog / text_input_dialog）"
+            );
+        }
+        WindowRequest::SetListWindow { id, name, .. } => {
+            tracing::warn!(
+                id,
+                control = name,
+                "脚本窗口：旧 list_box 虚拟行窗口请求已随 v2 页面树退役（已忽略）"
+            );
+        }
+        WindowRequest::SetModal(id, modal) => {
+            tracing::warn!(
+                id,
+                modal,
+                "脚本窗口：辅助窗口模态 set_modal 尚未迁到 CloudUI 宿主（已忽略）"
+            );
+        }
+        WindowRequest::EditRegion {
+            id, name, combine, ..
+        } => {
+            tracing::warn!(
+                id,
+                control = name,
+                combine,
+                "脚本窗口：旧 v1 区域编辑（combine_region / prune_region）尚未迁到 CloudUI 宿主（已忽略）"
+            );
+        }
+        WindowRequest::UpdateContent { id, name, .. } => {
+            tracing::warn!(
+                id,
+                control = name,
+                "脚本窗口：旧 v1 update_content 尚未迁到 CloudUI 宿主（已忽略；请用 AppLayout 数据绑定 + set_data）"
+            );
+        }
+        WindowRequest::SetTextList { id, name, .. } => {
+            tracing::warn!(
+                id,
+                control = name,
+                "脚本窗口：旧 v1 text_list 刷新尚未迁到 CloudUI 宿主（已忽略；请用 AppLayout list_box）"
+            );
+        }
+        WindowRequest::SetButtonBackground { id, name, .. } => {
+            tracing::warn!(
+                id,
+                control = name,
+                "脚本窗口：旧 v1 set_button_background 尚未迁到 CloudUI 宿主（已忽略）"
+            );
+        }
+        WindowRequest::SetSelectionBackground { id, name, .. } => {
+            tracing::warn!(
+                id,
+                control = name,
+                "脚本窗口：旧 v1 set_selection_background 尚未迁到 CloudUI 宿主（已忽略）"
+            );
         }
     }
 }
@@ -729,11 +794,21 @@ impl ScriptWindowApp {
                         tracing::debug!(id = self.id, control = name, "脚本窗口：聚焦控件失败");
                     }
                 }
-                WindowUpdate::SelectAll(name) => {
-                    if let Some(layout) = &mut self.layout
-                        && !layout.select_all_text(&name)
-                    {
-                        tracing::debug!(id = self.id, control = name, "脚本窗口：全选失败");
+                WindowUpdate::SelectAll { name, select } => {
+                    if let Some(layout) = &mut self.layout {
+                        let applied = if select {
+                            layout.select_all_text(&name)
+                        } else {
+                            layout.clear_text_selection(&name)
+                        };
+                        if !applied {
+                            tracing::debug!(
+                                id = self.id,
+                                control = name,
+                                select,
+                                "脚本窗口：设置文本选区失败"
+                            );
+                        }
                     }
                 }
                 WindowUpdate::Replace { name, find, text } => {
@@ -985,14 +1060,45 @@ impl Application for ScriptWindowApp {
                     event.value = Some(delta as u64);
                     emit(&self.events, event);
                 }
+                LayoutEvent::CalendarChanged { name, date } => {
+                    let mut event = self.control_event(
+                        layout,
+                        &name,
+                        WindowAction::ValueChanged,
+                        &["value_changed"],
+                    );
+                    event.date = Some(format_date_iso(&date));
+                    emit(&self.events, event);
+                }
+                LayoutEvent::ColorChanged { name, color } => {
+                    let mut event = self.control_event(
+                        layout,
+                        &name,
+                        WindowAction::ValueChanged,
+                        &["value_changed"],
+                    );
+                    event.color = Some(color.hex(true));
+                    emit(&self.events, event);
+                }
+                LayoutEvent::FontChanged { name, selection } => {
+                    let mut event = self.control_event(
+                        layout,
+                        &name,
+                        WindowAction::ValueChanged,
+                        &["value_changed"],
+                    );
+                    event.font = Some(selection.summary());
+                    emit(&self.events, event);
+                }
                 LayoutEvent::TextPreedit { .. }
-                | LayoutEvent::CalendarChanged { .. }
-                | LayoutEvent::ColorChanged { .. }
-                | LayoutEvent::FontChanged { .. }
                 | LayoutEvent::ActivePanelChanged { .. }
                 | LayoutEvent::ActivePanelLayerChanged { .. }
                 | LayoutEvent::ControlActivated { .. } => {
-                    tracing::debug!(?event, id = self.id, "脚本窗口布局事件未映射到 Lua");
+                    tracing::debug!(
+                        ?event,
+                        id = self.id,
+                        "脚本窗口布局事件不在支持边界内，未转发到 Lua"
+                    );
                 }
             }
         }
@@ -1103,6 +1209,9 @@ fn window_event(id: WindowId, name: &str, action: WindowAction) -> ScriptWindowE
         key: None,
         modifier: None,
         value: None,
+        date: None,
+        color: None,
+        font: None,
         delta: None,
         ctrl: false,
         alt: false,

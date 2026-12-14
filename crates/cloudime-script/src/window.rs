@@ -661,6 +661,16 @@ impl Kind {
     }
 }
 
+/// AppLayout 窗口不支持旧 v1 的「原地更新」接口：调用当场报 Lua 错，避免静默忽略。
+fn ensure_not_app_layout(layout_app: &Rc<std::cell::Cell<bool>>, api: &str) -> mlua::Result<()> {
+    if layout_app.get() {
+        return Err(mlua::Error::RuntimeError(format!(
+            "AppLayout 窗口不支持旧 v1 接口 {api}；请用数据绑定 + set_data 或 AppLayout 控件 API"
+        )));
+    }
+    Ok(())
+}
+
 /// 给一个窗口句柄装上方法：`set_content` / `show` / `hide` / `close` / `focus` /
 /// `combine_region` / `prune_region` / `region_contains` / `region_relation`。
 ///
@@ -766,10 +776,12 @@ pub(crate) fn handle(
     )?;
 
     let update_requests = requests.clone();
+    let update_layout = layout_app.clone();
     handle.set(
         "update_content",
         lua.create_function(
             move |_, (_this, name, value): (mlua::Table, String, mlua::Value)| {
+                ensure_not_app_layout(&update_layout, "update_content")?;
                 let content = parse_static_content(value)?;
                 update_requests
                     .borrow_mut()
@@ -782,10 +794,12 @@ pub(crate) fn handle(
     install_text_list_methods(lua, &handle, id, &requests)?;
 
     let button_requests = requests.clone();
+    let button_layout = layout_app.clone();
     handle.set(
         "set_button_background",
         lua.create_function(
             move |_, (_this, name, color): (mlua::Table, String, String)| {
+                ensure_not_app_layout(&button_layout, "set_button_background")?;
                 let color = parse_hex_color(&color).ok_or_else(|| {
                     mlua::Error::RuntimeError(format!(
                         "set_button_background 的颜色写法不认识：{color}（要 \"#RRGGBB\" 或 \"#AARRGGBB\"）"
@@ -800,10 +814,12 @@ pub(crate) fn handle(
     )?;
 
     let selection_requests = requests.clone();
+    let selection_layout = layout_app.clone();
     handle.set(
         "set_selection_background",
         lua.create_function(
             move |_, (_this, name, color): (mlua::Table, String, String)| {
+                ensure_not_app_layout(&selection_layout, "set_selection_background")?;
                 let color = parse_hex_color(&color).ok_or_else(|| {
                     mlua::Error::RuntimeError(format!(
                         "set_selection_background 的颜色写法不认识：{color}（要 \"#RRGGBB\" 或 \"#AARRGGBB\"）"
@@ -1046,18 +1062,12 @@ pub(crate) fn handle(
         lua.create_function(move |lua, (_this, name): (mlua::Table, String)| {
             let handle = lua.create_table()?;
 
-            let scroll_requests = list_box_requests.clone();
-            let scroll_name = name.clone();
             handle.set(
                 "scroll_to",
-                lua.create_function(move |_, (_this, index): (mlua::Table, usize)| {
-                    scroll_requests.borrow_mut().push(Request::ListBoxScrollTo {
-                        id,
-                        name: scroll_name.clone(),
-                        index,
-                        offset: None,
-                    });
-                    Ok(())
+                lua.create_function(move |_, (_this, _index): (mlua::Table, usize)| -> mlua::Result<()> {
+                    Err(mlua::Error::RuntimeError(
+                        "list_box.scroll_to 尚未支持：CloudUI AppLayout 暂不提供按行滚动，请用 set_scroll 或数据绑定".to_owned(),
+                    ))
                 })?,
             )?;
 
@@ -1206,10 +1216,12 @@ pub(crate) fn handle(
 
     let combine_requests = requests.clone();
     let combine_regions = regions.clone();
+    let combine_layout = layout_app.clone();
     handle.set(
         "combine_region",
         lua.create_function(
             move |_, (_this, name, shape): (mlua::Table, String, mlua::Table)| {
+                ensure_not_app_layout(&combine_layout, "combine_region")?;
                 let shape = shape_from_table(&shape)?;
                 if let Some(region) = combine_regions
                     .borrow_mut()
@@ -1231,10 +1243,12 @@ pub(crate) fn handle(
 
     let prune_requests = requests.clone();
     let prune_regions = regions.clone();
+    let prune_layout = layout_app.clone();
     handle.set(
         "prune_region",
         lua.create_function(
             move |_, (_this, name, shape): (mlua::Table, String, mlua::Table)| {
+                ensure_not_app_layout(&prune_layout, "prune_region")?;
                 let shape = shape_from_table(&shape)?;
                 if let Some(region) = prune_regions
                     .borrow_mut()
@@ -1312,9 +1326,13 @@ pub(crate) fn handle(
     handle.set(
         "focus",
         lua.create_function(move |_, (_this, focus): (mlua::Table, Option<bool>)| {
-            focus_requests
-                .borrow_mut()
-                .push(Request::Focus(id, focus.unwrap_or(true)));
+            if focus == Some(false) {
+                return Err(mlua::Error::RuntimeError(
+                    "CloudUI 宿主不支持主动失焦（win:focus(false)）；请改用 hide() 或关闭窗口"
+                        .to_owned(),
+                ));
+            }
+            focus_requests.borrow_mut().push(Request::Focus(id, true));
             Ok(())
         })?,
     )?;
@@ -1322,9 +1340,11 @@ pub(crate) fn handle(
     // `set_modal`：只有辅助窗口有模态。宿主同一时刻只允许一件模态辅助窗口；真实仲裁在 UI 线程
     // （`Assets::set_modal`），这里只排队。
     let modal_requests = requests.clone();
+    let modal_layout = layout_app.clone();
     handle.set(
         "set_modal",
         lua.create_function(move |_, (_this, modal): (mlua::Table, Option<bool>)| {
+            ensure_not_app_layout(&modal_layout, "set_modal")?;
             modal_requests
                 .borrow_mut()
                 .push(Request::SetModal(id, modal.unwrap_or(true)));
@@ -4634,6 +4654,15 @@ pub struct ScriptWindowEvent {
     /// `value_changed` 的新值；其它事件是 `None`。
     pub value: Option<u64>,
 
+    /// `calendar_box` 变更时的 ISO 日期（`YYYY-MM-DD`）。
+    pub date: Option<String>,
+
+    /// `color_box` 变更时的颜色（`#AARRGGBB`）。
+    pub color: Option<String>,
+
+    /// `font_box` 变更时的字体摘要（`字体名, 字号,代码`）。
+    pub font: Option<String>,
+
     /// 滚轮量（只有 `Wheel` 有）。
     pub delta: Option<i32>,
 
@@ -4687,6 +4716,9 @@ pub fn event_payload(lua: &mlua::Lua, event: &ScriptWindowEvent) -> mlua::Result
     }
     payload.set("modifier", event.modifier)?;
     payload.set("value", event.value)?;
+    payload.set("date", event.date.clone())?;
+    payload.set("color", event.color.clone())?;
+    payload.set("font", event.font.clone())?;
     payload.set("delta", event.delta)?;
     payload.set("ctrl", event.ctrl)?;
     payload.set("alt", event.alt)?;
@@ -5536,6 +5568,9 @@ mod tests {
             key: Some(0x41),
             modifier: Some(3),
             value: Some(42),
+            date: Some("2026-12-14".to_owned()),
+            color: Some("#FF112233".to_owned()),
+            font: Some("微软雅黑, 12,B".to_owned()),
             delta: Some(120),
             ctrl: true,
             alt: false,
@@ -5566,6 +5601,9 @@ mod tests {
         assert_eq!(payload.get::<u32>("key").unwrap(), 0x41);
         assert_eq!(payload.get::<u8>("modifier").unwrap(), 3);
         assert_eq!(payload.get::<u64>("value").unwrap(), 42);
+        assert_eq!(payload.get::<String>("date").unwrap(), "2026-12-14");
+        assert_eq!(payload.get::<String>("color").unwrap(), "#FF112233");
+        assert_eq!(payload.get::<String>("font").unwrap(), "微软雅黑, 12,B");
         assert_eq!(payload.get::<u32>("id").unwrap(), 3);
         assert_eq!(payload.get::<i32>("delta").unwrap(), 120);
         assert_eq!(payload.get::<usize>("element").unwrap(), 2);
@@ -6232,5 +6270,46 @@ mod tests {
         )
         .exec()
         .unwrap();
+    }
+
+    /// AppLayout 窗口调用旧 v1 原地更新接口要当场报错，不进入静默忽略路径。
+    #[test]
+    fn app_layout_windows_reject_legacy_in_place_apis() {
+        let lua = mlua::Lua::new();
+        let requests = Rc::new(RefCell::new(Vec::new()));
+        let handle = handle(
+            &lua,
+            Kind::Independent,
+            1,
+            "AppLayout 面板",
+            (Some(200.0), Some(100.0)),
+            requests.clone(),
+            Rc::new(RefCell::new(ImageCache::default())),
+            Rc::new(RefCell::new(HashMap::new())),
+            None,
+            None,
+            serde_json::Value::Null,
+            true,
+        )
+        .unwrap();
+        lua.globals().set("win", handle).unwrap();
+        for call in [
+            "win:update_content('hint', 'new')",
+            "win:set_button_background('save', '#FF112233')",
+            "win:set_selection_background('search', '#FF112233')",
+            "win:set_modal(true)",
+            "win:combine_region('box', { x = 0, y = 0, w = 10, h = 10 })",
+            "win:prune_region('box', { x = 0, y = 0, w = 10, h = 10 })",
+            "win:list_box('rows'):scroll_to(1)",
+            "win:focus(false)",
+        ] {
+            let error = lua.load(call).exec().expect_err(&format!("{call} 应报错"));
+            let message = error.to_string();
+            assert!(
+                message.contains("AppLayout") || message.contains("CloudUI 宿主"),
+                "{call} 错误信息不明确：{message}"
+            );
+        }
+        assert!(requests.borrow().is_empty(), "被拒绝的调用不应排入宿主请求");
     }
 }

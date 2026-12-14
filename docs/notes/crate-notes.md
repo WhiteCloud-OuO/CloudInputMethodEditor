@@ -1422,8 +1422,16 @@ CloudUI 的 `AppLayout` 补了 `text` / `set_text`、`list_items` /
 节点上的 `events` 表由 `AppLayout` 解析成 `handler(control, action)`；宿主把 `LayoutEvent` 翻成
 `ScriptWindowEvent`（`clicked` / `text_changed` / `selected_index_changed` / `value_changed` /
 `focused` / `unfocused` / `key_pressed`），文本控件聚焦时额外发 `key_pressed`（带修饰键位）。
+`CalendarChanged` / `ColorChanged` / `FontChanged` 也映射到 `value_changed`，分别把 ISO 日期 /
+`#AARRGGBB` / 字体摘要写入 `event.date` / `event.color` / `event.font`；`TextPreedit`、
+`ActivePanelChanged` / `ActivePanelLayerChanged`、`ControlActivated` 只记 debug 日志，不转发到 Lua。
+`select_all(name, false)` 通过 `AppLayout::clear_text_selection` 收起选区；旧 v1 接口在 AppLayout 窗口上
+调用当场报 Lua 错（`ensure_not_app_layout`）。
 旧 v1 接口 `update_content` / `set_button_background(name, color)` /
-`set_selection_background(name, color)` 仍留在脚本侧请求枚举里，但尚未迁到 CloudUI 宿主，调用会被忽略。
+`set_selection_background(name, color)` 仍留在脚本侧请求枚举里，但尚未迁到 CloudUI 宿主：
+AppLayout 窗口调用报错，旧 v1 窗口排队后由宿主记警告忽略。
+`focus(false)` 与 `list_box:scroll_to` 在 CloudUI 宿主下直接报 Lua 错；`create_dialog` 与旧 `text_list`
+刷新请求也尚未迁，宿主按项记警告忽略。
 `focus_text(name)` 把键盘焦点交给对应文本宿主（面板打开后自动聚焦输入框）。`candidate.width()` / `height()`
 读 Server 刷进来的候选窗内容区尺寸（点），给脚本按候选窗位置摆独立窗口。
 `img` 元素走 `ImageCache`（`Runtime::image_cache`）：按「文件长度 + 修改时间」判新旧，命中就复用同一个
@@ -2115,11 +2123,13 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
   `cloud_ui::run_host` 的消息循环，用 `AppHost::open_window` 建 `CloudUIAppWindow`。
   已接生命周期、AppLayout / 数据绑定、文本 / 列表 API、控件事件、辅助窗口（贴宿主右侧 / 置顶 /
   随宿主关闭）；窗口事件回 `clicked` / `text_changed` / `selected_index_changed` / `value_changed` /
-  `focused` / `unfocused` / `key_pressed`。同步消息 / 文本输入对话框也由宿主转成窗口级
-  `WindowUpdate`，在所有者 `Application::update` 的当前窗口上下文里调 CloudUI dialog 并回信。
-  `create_dialog` 资产与旧 v1 的若干原地更新请求（区域编辑 / 改静态文字 / 改控件颜色 / `text_list`
-  整表刷新 / `set_modal`）尚未迁到 CloudUI 宿主；旧 `script_window` 代码已于 2026-12-14 删除，
-  启动失败时由 `NoopScriptWindowSink` 丢弃请求。
+  `focused` / `unfocused` / `key_pressed`。`CalendarChanged` / `ColorChanged` / `FontChanged` 映射到
+  `value_changed` 并带 `event.date` / `event.color` / `event.font`；`TextPreedit` /
+  `ActivePanelChanged` / `ActivePanelLayerChanged` / `ControlActivated` 不转发。同步消息 / 文本输入对话框
+  也由宿主转成窗口级 `WindowUpdate`，在所有者 `Application::update` 的当前窗口上下文里调 CloudUI dialog
+  并回信。尚未迁移的请求在 `apply_request` 里按项 `tracing::warn!` 后忽略（`create_dialog`、`set_modal`、
+  旧 v1 原地更新、旧 `text_list` 刷新、`list_box:scroll_to`）；旧 `script_window` 代码已于 2026-12-14
+  删除，启动失败时由 `NoopScriptWindowSink` 丢弃请求。
 - **区域**（`region`，2026-10-17）：窗口内容里可以被鼠标**点击 / 拖拽**的范围，数据在
   `cloud_ui_render::document::Region`（名字 / `HitShape` / `draggable` + 合并 / 剪除形状），命中在
   `cloudime_ui::region::hit`（后写的盖住先写的）。形状不限于矩形：`HitShape` 支持矩形 / 圆角 / 圆 / 线段 / 路径，

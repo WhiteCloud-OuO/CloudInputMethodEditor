@@ -426,7 +426,7 @@ local name = input:show()        -- 返回字符串
 | `win:get_text(name)` | 读某个 `text_edit` / `text_box` 的最近文本；没有 / 还没收到时给 `nil`。AppLayout 绑定数据变化后以数据为准 |
 | `win:set_text(name, text)` | 设置某个 `text_edit` / `text_box` 的文本（按控件名找） |
 | `win:set_list_items(name, items)` | 运行时替换一个 AppLayout `list_box` 的行（字符串数组，只保留标题） |
-| `win:update_content(name, content)` | 旧 v1 接口：更新静态 `label` / `text_block`；CloudUI 宿主尚未接入，当前调用会被忽略 |
+| `win:update_content(name, content)` | 旧 v1 接口：AppLayout / CloudUI 宿主不支持；AppLayout 窗口调用报错，旧 v1 请求记警告后忽略 |
 | `win:add_item(name, item)` | 旧 v1 `text_list` 末尾加一项（非字符串静默跳过）；CloudUI 宿主尚未接入列表刷新，当前仅在脚本侧缓存更新 |
 | `win:add_items(name, items)` | 批量加字符串；数组里的非字符串、空数组都跳过；同样仅脚本侧缓存更新 |
 | `win:remove_item(name, index)` | 删第 `index` 项（**1 起**）；越界静默忽略；仅脚本侧缓存更新 |
@@ -440,18 +440,18 @@ local name = input:show()        -- 返回字符串
 | `win:set_selected_index(name, index)` | 设置选中项：0 起下标，`-1` 清空；`text_list` 越界报错 |
 | `win:get_item_amount(name)` | `text_list` 的项目个数（不是列表时 0） |
 | `win:text_list(name)` | `text_list` 的句柄：属性 `item_amount`（只读）、`selected_index`（0 起的原下标，`-1` 未选中；可写，写 `-1` 清空，越界报错） |
-| `win:set_button_background(name, color)` | 旧 v1 接口：改一个 `flat_svg_button` 三个状态的背景色；CloudUI 宿主尚未接入 |
-| `win:set_selection_background(name, color)` | 旧 v1 接口：改编辑框选区背景色；CloudUI 宿主尚未接入 |
-| `win:select_all(name[, all])` | 全选；`all = false` 取消选择（CloudUI 宿主当前只迁移了全选） |
+| `win:set_button_background(name, color)` | 旧 v1 接口；AppLayout 窗口调用报错，旧 v1 请求记警告后忽略 |
+| `win:set_selection_background(name, color)` | 旧 v1 接口；AppLayout 窗口调用报错，旧 v1 请求记警告后忽略 |
+| `win:select_all(name[, all])` | 全选；`all = false` 取消选择（光标收到选区末端） |
 | `win:replace(name, find, text)` | 把 `find` 的全部出现替换为 `text` |
 | `win:show{ x = …, y = … }` | 显示；`x` / `y` 是内容区左上角的**屏幕坐标（点）**，不写 = 上次的位置 / 光标右下 16 点 |
 | `win:hide()` | 收起（不销毁；内容留着，再 `show` 原样回来）；**dialog 不允许 hide**，会记警告并忽略 |
 | `win:close()` | 销毁；独立窗口连名下资产一起放掉；dialog 销毁时自动解除模态、恢复上一件模态与宿主蒙版 |
 | `win:focus(true/false)` | 独立窗口：拿 / 放**键盘焦点**（`key` 载荷里会带 `window`）；辅助窗口：把逻辑焦点指定给它 / 交还给宿主 |
-| `win:set_modal(true/false)` | 旧 v1 辅助窗口接口；CloudUI 宿主尚未接入，当前调用会被忽略 |
+| `win:set_modal(true/false)` | 旧 v1 辅助窗口接口；AppLayout 窗口调用报错，旧 v1 请求记警告后忽略 |
 | `win:focus_text(name)` | 把键盘焦点交给某个 `text_edit` / `text_box` 宿主（面板打开后自动聚焦输入框用） |
-| `win:combine_region(name, 形状)` | 旧 v1 区域接口；CloudUI 宿主尚未接入，当前调用会被忽略 |
-| `win:prune_region(name, 形状)` | 旧 v1 区域接口；CloudUI 宿主尚未接入，当前调用会被忽略 |
+| `win:combine_region(name, 形状)` | 旧 v1 区域接口；AppLayout 窗口调用报错，旧 v1 请求记警告后忽略 |
+| `win:prune_region(name, 形状)` | 旧 v1 区域接口；AppLayout 窗口调用报错，旧 v1 请求记警告后忽略 |
 | `win:region_contains(name, x, y)` | 点是否在区域里（含边界）；没有这个区域给 `nil` |
 | `win:region_relation(a, b)` | 两块区域的关系：`{ relation = "disjoint" / "intersect" / "contains" / "coincide", contains = "a" / "b" }`；没有区域给 `nil` |
 
@@ -477,6 +477,18 @@ local name = input:show()        -- 返回字符串
   `message_dialog` / `text_input_dialog` 自己管理（`docs/design/windows.md` §4.1 是旧辅助窗口模态设计）。
 - 窗口都是置顶、不抢系统焦点（`WS_EX_NOACTIVATE`）；`interactive = false` 的整块鼠标穿透。
 - 建窗口 / 换内容 / 显示只是**记一个请求**：脚本不会等 UI 线程，UI 线程按顺序执行。
+- **支持边界**：
+  - AppLayout 窗口支持：`load_layout` / `set_data` / `set_scroll` / `get_text` / `set_text` /
+    `set_list_items` / `select_all`（含 `false` 取消选区）/ `replace` / `clear` / `focus(true)` /
+    `focus_text` / `show` / `hide` / `close` / `region_contains` / `region_relation`；事件映射见上。
+  - `focus(false)`、`list_box:scroll_to(index)` 在 CloudUI 宿主下调用会报错。
+  - 旧 v1 的原地更新接口（`update_content` / `set_button_background` / `set_selection_background` /
+    `combine_region` / `prune_region` / `set_modal`）在 AppLayout 窗口上调用报错；旧 v1 窗口仍会排队，
+    但宿主记警告后忽略。
+  - 尚未迁移的请求在宿主按项记警告并忽略：`create_dialog`（请用 `message_dialog` /
+    `text_input_dialog`）、`set_modal`、旧 `text_list` 整表刷新、旧 `set_content` 的静态内容 / 颜色 /
+    选区更新。脚本窗口事件不转发 `TextPreedit` / `ActivePanelChanged` / `ActivePanelLayerChanged` /
+    `ControlActivated`。
 
 ### 旧 v1 内容（`set_content`，迁移期兼容）
 
@@ -564,7 +576,10 @@ win:set_content{
   没声明 `events` 时仍按 `event.region` / `event.element` + `event.action` 分发，完全兼容旧脚本。
   AppLayout 节点也支持 `events`，事件名沿用同一套（`clicked` / `text_changed` /
   `selected_index_changed` / `value_changed` / `focused` / `unfocused` / `key_pressed`）；
-  宿主从 `AppLayout::handler(control, action)` 取处理器名并放进 `event.handler`。
+  宿主从 `AppLayout::handler(control, action)` 取处理器名并放进 `event.handler`。日历 / 颜色 / 字体
+  变更映射到 `value_changed`，分别额外携带 `event.date`（`YYYY-MM-DD`）、`event.color`（`#AARRGGBB`）、
+  `event.font`（`字体名, 字号,代码`）。`TextPreedit`、`ActivePanelChanged` / `ActivePanelLayerChanged`、
+  `ControlActivated` 目前只记宿主 debug 日志，不转发到 Lua。
 - **路径**：JSON 里的 `svg_path` / `img.path` 先按布局文件所在目录找，再逐级向上找；放在
   `Scripts/<脚本>/layouts/` 的布局可以直接引用安装根目录的 `Images/...`，也可以把素材放在布局旁边。
 - **限额**：布局文件最大 **4 MB**；控件沿用内容限额（512 个元素、文字 4096 字符等）。
@@ -690,7 +705,10 @@ cloudime.on("window", function(event)
     -- event.text     text_changed 时的完整文本；其它事件是 nil
     -- event.key      key_pressed 的虚拟键码；其它事件是 nil
     -- event.modifier key_pressed 的修饰键位（1 shift / 2 ctrl / 4 alt / 8 win）
-    -- event.value    value_changed 的新值；其它事件是 nil
+    -- event.value    value_changed 的数值新值；其它事件是 nil
+    -- event.date     calendar_box 的 value_changed：YYYY-MM-DD；否则 nil
+    -- event.color    color_box 的 value_changed：#AARRGGBB；否则 nil
+    -- event.font     font_box 的 value_changed：字体名, 字号,代码；否则 nil
     -- event.delta    滚轮量（一格 ±120，正数往上；只有 wheel 有）
     if event.action == "wheel" then
         count = math.max(0, count + math.floor(event.delta / 120))

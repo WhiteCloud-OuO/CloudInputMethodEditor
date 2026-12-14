@@ -4750,6 +4750,24 @@ impl AppLayout {
         }
     }
 
+    /// 取消一个自绘编辑框的选区，光标收到选区末端；找不到时返回 `false`。
+    pub fn clear_text_selection(&mut self, name: &str) -> bool {
+        let Some(key) = self.text_edit_key(name) else {
+            return false;
+        };
+        let Some(state) = self.state.text_edits.get(&key) else {
+            return false;
+        };
+        let end = state.editor.borrow().cursor().selection().end;
+        state
+            .editor
+            .borrow_mut()
+            .set_cursor(cloud_ui_text::Cursor::at(end));
+        state.geometry.follow_caret.set(true);
+        self.state.caret_epoch = Some(Instant::now());
+        true
+    }
+
     /// 选中一个自绘编辑框的全部内容；搭配 [`Self::focus`] 在打开编辑窗口时用。
     pub fn select_all_text(&mut self, name: &str) -> bool {
         let qualified = self.qualified(name);
@@ -14368,5 +14386,31 @@ mod tests {
         assert_eq!(layout.scroll_offset("page"), Some(30.0));
         assert!(layout.scroll_by("page", -10.0));
         assert_eq!(layout.scroll_offset("page"), Some(20.0));
+    }
+
+    #[test]
+    fn clear_text_selection_collapses_the_selection_without_changing_text() {
+        let mut layout = AppLayout::parse(
+            r#"{ "page": { "children": [
+                { "type": "text_edit", "name": "input", "text": "hello" }
+            ] } }"#,
+        )
+        .expect("text edit");
+        layout.host_size = (400.0, 200.0);
+        panel_view(&mut layout, &serde_json::json!({}));
+        assert!(layout.select_all_text("input"));
+        {
+            let state = &layout.state.text_edits["input"];
+            assert!(state.editor.borrow().cursor().has_selection());
+        }
+        assert!(layout.clear_text_selection("input"));
+        assert_eq!(layout.text("input").as_deref(), Some("hello"));
+        {
+            let state = &layout.state.text_edits["input"];
+            let cursor = state.editor.borrow().cursor();
+            assert!(!cursor.has_selection());
+            assert_eq!(cursor.selection().end, 5);
+        }
+        assert!(!layout.clear_text_selection("missing"));
     }
 }

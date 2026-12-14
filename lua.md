@@ -593,7 +593,9 @@ AppLayout 文件最小示例：
 AppLayout 的控件可以写 `"events": { "clicked": "on_save", "text_changed": "on_title" }`，
 CloudUI 会把处理器名放进 `window` 事件的 `event.handler`；脚本仍用同一个 `window` 处理器按
 `handler` / `action` 分派。按钮是 `clicked`，文本是 `text_changed`，列表选中是
-`selected_index_changed`，开关 / 复选 / 滑轨是 `value_changed`。
+`selected_index_changed`，开关 / 复选 / 滑轨 / 下拉 / 日历 / 颜色 / 字体是 `value_changed`；
+其中日历 / 颜色 / 字体事件分别额外带 `event.date`（`YYYY-MM-DD`）/ `event.color`（`#AARRGGBB`）/
+`event.font`（`字体名, 字号,代码`）。
 
 辅助窗口同样支持 AppLayout：`cloudime.window.create_auxiliary{ layout = … }` 的布局在宿主线程加载，
 但宿主会忽略 `window` 里的标题栏字段，按 `gap` 自动贴在宿主窗口右侧（放不下改左侧），并保持置顶。
@@ -618,26 +620,36 @@ AppLayout 里 `text` / `items` 绑定了 `{{...}}` 时，**数据是唯一来源
 | `win:get_text(name)` | 读某个 `text_edit` / `text_box` 最近一次文本；控件不存在 / 还没有文本时给 `nil`。AppLayout 绑定数据变化后以数据为准 |
 | `win:set_text(name, text)` | 设置某个 `text_edit` / `text_box` 的文本（按控件名找，整份替换、光标放到末尾）。AppLayout 里如果 `text` 绑定了 `{{...}}`，下一次数据变化会覆盖脚本写入 |
 | `win:set_list_items(name, items)` | 运行时替换一个 AppLayout `list_box` 的行（字符串数组；只保留标题） |
-| `win:update_content(name, content)` | 旧 v1 接口：更新静态控件显示内容；CloudUI 宿主尚未接入，当前调用会被忽略 |
-| `win:set_button_background(name, color)` | 旧 v1 接口：改一个 `flat_svg_button` 的背景色；CloudUI 宿主尚未接入 |
-| `win:set_selection_background(name, color)` | 旧 v1 接口：改一个 `text_edit` / `text_box` 的选区背景色；CloudUI 宿主尚未接入 |
-| `win:select_all(name, all?)` | 全选；`all` 缺省 `true`，传 `false` 取消选择（CloudUI 宿主当前只迁移了全选） |
+| `win:update_content(name, content)` | 旧 v1 接口：AppLayout / CloudUI 宿主不支持；AppLayout 窗口调用报错，旧 v1 请求记警告后忽略 |
+| `win:set_button_background(name, color)` | 旧 v1 接口；AppLayout 窗口调用报错，旧 v1 请求记警告后忽略 |
+| `win:set_selection_background(name, color)` | 旧 v1 接口；AppLayout 窗口调用报错，旧 v1 请求记警告后忽略 |
+| `win:select_all(name, all?)` | 全选；`all` 缺省 `true`，传 `false` 取消选择（光标收到选区末端） |
 | `win:replace(name, find, text)` | 把文本里的 `find` **全部**替换成 `text`（`find` 为空不做事） |
 | `win:clear(name)` | 清空某个 `text_edit` / `text_box` |
 | `win:show{ x = …, y = … }` | 显示；坐标是**内容区左上角**的屏幕坐标（点）。不写就沿用上次的位置，没有过就居中 |
 | `win:hide()` | 收起（不销毁） |
 | `win:close()` | 销毁；独立窗口连名下资产一起放掉 |
-| `win:focus(true / false)` | 独立窗口：拿 / 放**键盘焦点**（之后 `key` 载荷里带 `window` / `window_id`）；辅助窗口：把逻辑焦点指定给它 / 交还给宿主 |
+| `win:focus(true / false)` | 独立窗口：拿**键盘焦点**（之后 `key` 载荷里带 `window` / `window_id`）；辅助窗口：把逻辑焦点指定给它 / 交还给宿主。CloudUI 宿主不支持 `focus(false)`（调用报错），收起请用 `hide` |
 | `win:focus_text(name)` | 把键盘焦点交给某个 `text_edit` / `text_box` 宿主（面板打开后自动聚焦输入框用） |
-| `win:combine_region(name, 形状)` | 旧 v1 区域接口；CloudUI 宿主尚未接入，当前调用会被忽略 |
-| `win:prune_region(name, 形状)` | 旧 v1 区域接口；CloudUI 宿主尚未接入，当前调用会被忽略 |
+| `win:combine_region(name, 形状)` | 旧 v1 区域接口；AppLayout 窗口调用报错，旧 v1 请求记警告后忽略 |
+| `win:prune_region(name, 形状)` | 旧 v1 区域接口；AppLayout 窗口调用报错，旧 v1 请求记警告后忽略 |
 | `win:region_contains(name, x, y)` | 点是否在区域里（含边界）；没有这个区域给 `nil` |
 | `win:region_relation(a, b)` | 两块区域的关系：`{ relation = "disjoint" / "intersect" / "contains" / "coincide", contains = "a" / "b" }`；没有区域给 `nil` |
 
 旧 v1 的原地更新方法（`update_content` / `set_button_background` / `set_selection_background` /
-`combine_region` / `prune_region` / `text_list` 增删）尚未迁到 CloudUI 宿主，调用会被忽略或只更新脚本侧缓存；
+`combine_region` / `prune_region`）在 AppLayout 窗口上会当场报错；旧 v1 窗口虽然仍排队，但 CloudUI 宿主
+尚未接入，会记警告后忽略。旧 v1 `text_list` 增删也只更新脚本侧缓存、不会重绘窗口。
 新脚本请用 AppLayout，通过改 `{{...}}` 数据绑定或 `set_data` / `set_text` / `set_list_items` 更新界面。
 `region_contains` / `region_relation` 查的是脚本侧区域镜像，仍可用。
+`win:focus(false)` 与 `list_box:scroll_to(index)` 当前在 CloudUI 宿主下调用会报错；`create_dialog` 旧资产入口
+仍在宿主侧记警告忽略，同步对话框请用 `message_dialog` / `text_input_dialog`。
+
+**事件支持边界**：AppLayout 会映射到 Lua `window` 事件的布局事件是
+`clicked` / `text_changed` / `focused` / `unfocused` / `selected_index_changed` / `value_changed`
+（开关 / 复选 / 单选 / 下拉 / 滑轨 / 日历 / 颜色 / 字体）/ `key_pressed`。
+`TextPreedit`（编辑框组合串）、`ActivePanelChanged` / `ActivePanelLayerChanged`（活动面板几何）、
+`ControlActivated`（键盘激活旁路事件）目前只记宿主 debug 日志，不生成 Lua 事件；需要这些交互的脚本
+应避免依赖对应控件，或在 Rust 侧扩展宿主映射。
 
 **旧 v1 JSON 布局（迁移期兼容）**：`win:load_layout(path)` 或 `cloudime.window.create{ layout = path }`
 遇到没有顶层 `window` 对象的文件时，按旧 v1 元素表读成内容表（控件字段与上面的元素表一致，
@@ -1010,7 +1022,10 @@ cloudime.on("window", function(event)
     -- event.text                  text_changed 时的完整文本；其它事件是 nil
     -- event.key                   key_pressed 的虚拟键码；其它事件是 nil
     -- event.modifier              key_pressed 的修饰键位（1/2/4/8 可相加）
-    -- event.value                 value_changed 的新值；其它事件是 nil
+    -- event.value                 value_changed 的数值新值；其它事件是 nil
+    -- event.date                  calendar_box 的 value_changed：YYYY-MM-DD；否则 nil
+    -- event.color                 color_box 的 value_changed：#AARRGGBB；否则 nil
+    -- event.font                  font_box 的 value_changed：字体名, 字号,代码；否则 nil
     -- event.delta                 滚轮量（一格 ±120，正数往上；只有 wheel 有）
     if event.action == "wheel" then
         count = math.max(0, count + math.floor(event.delta / 120))
