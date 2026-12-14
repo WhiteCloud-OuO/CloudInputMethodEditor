@@ -890,6 +890,8 @@ struct WindowSpec {
     title_bar: bool,
     caption_height: Option<f32>,
     corner_radius: f32,
+    /// 整窗背景色；`None` = 使用主题 `background`。
+    background: Option<Color>,
     show_close: bool,
     show_maximize: bool,
     show_minimize: bool,
@@ -5064,7 +5066,7 @@ impl AppLayout {
         let host = view.size();
         self.host_size = host;
         let host_width = host.0;
-        view.background_rounded(theme.background, radius);
+        view.background_rounded(self.window.background.unwrap_or(theme.background), radius);
         if self.window.title_bar {
             let mut title_style = theme.title_bar();
             if let Some(color) = self.window.minimize_hover_back_color {
@@ -7295,6 +7297,7 @@ fn default_window() -> WindowSpec {
         title_bar: true,
         caption_height: None,
         corner_radius: 8.0,
+        background: None,
         show_close: true,
         show_maximize: true,
         show_minimize: true,
@@ -7343,6 +7346,7 @@ fn parse_window(value: &Value) -> Result<WindowSpec, LayoutError> {
             "title_bar",
             "caption_height",
             "corner_radius",
+            "background",
             "show_close",
             "show_maximize",
             "show_minimize",
@@ -7414,6 +7418,7 @@ fn parse_window(value: &Value) -> Result<WindowSpec, LayoutError> {
         title_bar,
         caption_height,
         corner_radius,
+        background: color_attr(object, "background")?,
         use_window_animation,
         window_animation_time,
         show_close: required_bool(object, "show_close", "window.show_close")?,
@@ -10073,6 +10078,35 @@ mod tests {
         )
         .expect_err("非法颜色 token");
         assert!(error.to_string().contains("panel.border_color"));
+    }
+
+    #[test]
+    fn window_background_override_parses_and_draws() {
+        let mut layout = AppLayout::parse(
+            r##"{
+                "window": {
+                    "title": "T",
+                    "background": "#FFFFFFFF",
+                    "show_close": true,
+                    "show_maximize": true,
+                    "show_minimize": true,
+                    "allow_resize": true
+                },
+                "page": { "children": [] }
+            }"##,
+        )
+        .expect("窗口背景色");
+        assert_eq!(layout.window.background, Some(Color::rgb(255, 255, 255)));
+
+        let mut view = View::new(320.0, 200.0);
+        layout.build(&mut view, &Theme::default(), &serde_json::json!({}), false);
+        let document =
+            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
+        assert!(document.elements.iter().any(|element| matches!(
+            element,
+            cloud_ui_render::Element::Rect { color, .. }
+                if *color == Color::rgb(255, 255, 255)
+        )));
     }
 
     #[test]

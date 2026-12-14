@@ -292,7 +292,6 @@ end
 
 local function mark_dirty()
     DIRTY = true
-    status_text("编辑中…")
 end
 
 local function save_now()
@@ -335,7 +334,6 @@ local function save_now()
     end
     DIRTY = false
     LAST_SAVE = os.time()
-    status_text("已保存 " .. os.date("%H:%M:%S"))
     return true
 end
 
