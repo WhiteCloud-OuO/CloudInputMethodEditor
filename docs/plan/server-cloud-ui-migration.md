@@ -1,6 +1,6 @@
 # Server 侧迁到 CloudUI
 
-状态：进行中（2026-12-14）；先做 **Phase 0：键位映射参考只读 spike**，不动 Server 生产路径。
+状态：进行中（2026-12-14）；Phase 0 键位映射参考只读 spike 与 Phase 1 Server 主窗口迁移已完成。
 
 ## 目标
 
@@ -46,11 +46,31 @@ cargo run -p cloudime-windows-server --example key_map_spike
   不再需要 `cloudime-ui` 的 `ime` 特性专属 `Content::KeyMap`；
 - 真机冒烟：同时出现 `CloudUIAppWindow` 宿主窗和 `CloudIMEAuxiliaryWindow` 辅助窗口（只读、鼠标穿透），
   首道双拼样例渲染为 3 行键盘 + 12 个零声母；
-- 生产路径仍保持原样（Server 继续用 `cloudime-ui`），下一步再逐个迁移键位映射参考资产和候选窗口。
+- 生产路径在 Phase 0 保持原样，Phase 1 切换。
 
-### 迁移前仍需处理
+### Phase 1：候选窗 / 状态条 / 状态提示迁移（2026-12-14 完成）
 
-- `cloud-ui::auxiliary::Host` 当前没有 `cloudime-ui` 里的 `in_process` 字段（特殊候选窗口进程内自绘时
-  说明类资产要收起）；候选窗口迁移时要补进 `Host` / `Bridge` 或改由 Server 侧过滤。
-- `cloud-ui` 的 `IndependentWindowTemplate` / `AuxiliaryWindowTemplate` 与 `cloudime-ui` 仍有 IME
-  行为差异，候选窗 / 状态条迁移前要逐项对照并做真机回归。
+- `apps/windows/server/src/ui/` 的候选窗、状态条、状态提示、键位映射参考、V 模式说明全部
+  改用 `cloud_ui` 的 `auxiliary` / `auxiliary_window_template` / `independent_window_template` /
+  `layered` / `painter` / `monitor` / `window_class`；`dispatch::RenderSettings` 改为
+  `cloud_ui::RenderSettings`。
+- `apps/windows/server/Cargo.toml` 移除正常的 `cloudime-ui` 依赖，仅保留在 `dev-dependencies`
+  供 `key_map_spike` 做旧渲染路径尺寸对照；Server 正常二进制不再链接 `cloudime-ui`。
+- `cloud-ui::auxiliary::Host` 不增加 IME 专用的 `in_process` 字段：`CandidateWindow::sync_assets`
+  在 `suppressed` 或 `in_process` 时统一 `hide_assets()`，V 模式说明不再单独检查宿主字段。
+- 键位映射参考在 `CandidateWindow::set_asset_key_map` / `set_symbol_key_map` 里经
+  `key_map::to_render_layout` 转换后交给 `cloud_ui::auxiliary::Assets`；V 模式说明仍走
+  `AuxiliaryWindowTemplate::set_document`。
+- 真机回归（debug Server 临时替换安装目录 exe，测试后已还原；配置也还原为 `full_pinyin`）：
+  - 记事本输入 `nihao`：候选窗可见（240×362），截图排版 / 阴影 / 候选行正常；
+  - 悬浮状态条可见（248×92），图标正常；
+  - 单击 Shift 切中 / 英：状态切换提示可见（92×92），约 1 秒后自动收起；
+  - `v` 触发 V 模式说明辅助窗口可见，文本排版正常；
+  - 临时切到双键拼音并开启 `key_map_reference = always`：候选窗右侧键位映射辅助窗口可见
+    （907×375），三排键盘 + 零声母表绘制正常。
+
+### 后续
+
+- Server 已完成候选窗 / 状态条 / 状态提示 / 键位映射 / V 模式说明的 CloudUI 切换；
+  下一步可清理 `cloudime-ui` 仅剩的 IME 旧栈或继续迁移 IDS / SSI 的 `cloudime-ui` 使用点，
+  并补做 release 构建 / 真机长稳回归。

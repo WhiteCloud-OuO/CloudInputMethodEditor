@@ -13,7 +13,7 @@ use cloud_ui_render::{FontLibrary, FontSpec, Renderer, Theme, UiFont, system_fon
 use cloudime_script::MeasureFont;
 
 use crate::dispatch::RenderSettings;
-use cloudime_ui::painter::LOCALE;
+use cloud_ui::painter::LOCALE;
 
 /// 量尺：一个自己的渲染器 + 建它时用的字体设置。
 pub(crate) struct Measurer {

@@ -16,11 +16,11 @@ use windows::core::{PCWSTR, Result, w};
 
 use super::status::StatusIcons;
 use crate::dispatch::{StatusItems, StatusView};
-use cloudime_ui::independent_window_template::IndependentWindowTemplate;
-use cloudime_ui::layered;
-use cloudime_ui::monitor;
-use cloudime_ui::painter::SharedPainter;
-use cloudime_ui::window_class::WindowClass;
+use cloud_ui::independent_window_template::IndependentWindowTemplate;
+use cloud_ui::layered;
+use cloud_ui::monitor;
+use cloud_ui::painter::SharedPainter;
+use cloud_ui::window_class::WindowClass;
 
 const CLASS_NAME: PCWSTR = w!("CloudIMEStatusTip");
 static CLASS: WindowClass = WindowClass::new();
@@ -100,7 +100,7 @@ impl StatusTip {
         let cells = self.icons.borrow_mut().cells(view, caps, items);
         let rendered = match (cells.is_empty(), self.painter.borrow_mut().as_mut()) {
             (false, Some(painter)) => {
-                painter.render_status(&cells, dpi, cloudime_ui::painter::StatusKind::Tip)
+                painter.render_status(&cells, dpi, cloud_ui::painter::StatusKind::Tip)
             }
             _ => None,
         };

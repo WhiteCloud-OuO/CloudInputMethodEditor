@@ -1,6 +1,6 @@
 //! V 模式辅助窗口：拼音串只有一个 `v` 时贴在候选窗旁边，列出可用写法。
 //!
-//! 它和「键位映射参考」一样是候选窗口的一件资产（[`cloudime_ui::auxiliary`]），
+//! 它和「键位映射参考」一样是候选窗口的一件资产（[`cloud_ui::auxiliary`]），
 //! 用辅助窗口模板显示一块静态 `Document`；内容只描述能力，不参与按键。
 
 use std::cell::Cell;
@@ -9,10 +9,10 @@ use std::rc::Rc;
 use windows::Win32::Foundation::HWND;
 use windows::core::Result;
 
+use cloud_ui::auxiliary::{Asset, Bridge};
+use cloud_ui::auxiliary_window_template::AuxiliaryWindowTemplate;
+use cloud_ui::painter::SharedPainter;
 use cloud_ui_render::{Document, Element, FontSlot};
-use cloudime_ui::auxiliary::{Asset, Bridge};
-use cloudime_ui::auxiliary_window_template::AuxiliaryWindowTemplate;
-use cloudime_ui::painter::SharedPainter;
 
 use crate::dispatch::VModeScheme;
 
@@ -114,11 +114,7 @@ impl VModeHelpWindow {
 impl Asset for VModeHelpWindow {
     fn sync(&self, owner: &dyn Bridge) {
         let host = owner.host();
-        // 特殊候选窗口把说明并进主窗口右侧了，这扇独立窗口让位（否则同一块内容画两遍、还会被宿主盖住）。
-        if host.in_process {
-            self.hide();
-            return;
-        }
+        // 进程内自绘时宿主会在驱动资产前统一收起它们（见 CandidateWindow::sync_assets）。
         let mode = if self.calculator.get() {
             Some(HelpMode::Calculator)
         } else if self.v_mode.get() {
@@ -180,7 +176,7 @@ pub(crate) fn help_content(
 
 /// 标签用候选项颜色，正文用额外内容颜色，退出提示用角标颜色；正文按固定宽度折行。
 fn build_document(
-    painter: &mut cloudime_ui::painter::Painter,
+    painter: &mut cloud_ui::painter::Painter,
     mode: HelpMode,
     scheme: VModeScheme,
 ) -> Document {

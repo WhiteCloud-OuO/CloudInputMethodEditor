@@ -1,5 +1,5 @@
 //! 候选窗口：不抢焦点、置顶的分层窗口，跟随光标，画拼音行与候选列表，四周柔和阴影。
-//! 由云朵渲染器出位图再贴（[`cloudime_ui::painter`]）；绘制内容在 [`RenderData`]，一行的展示形态在 [`row`]。
+//! 由云朵渲染器出位图再贴（[`cloud_ui::painter`]）；绘制内容在 [`RenderData`]，一行的展示形态在 [`row`]。
 //!
 //! 方向键只移动高亮时，高亮条从一个格子滑到另一个（见 [`HIGHLIGHT_SLIDE_MS`]）：
 //! 窗口过程收 `WM_TIMER` 按经过时间算进度、原地重贴；纯展示，不改窗口位置大小。
@@ -41,12 +41,12 @@ use super::key_map::KeyMapWindow;
 use super::v_mode::VModeHelpWindow;
 use super::{CandidateEvents, Viewport};
 use crate::dispatch::{CandidateEvent, RenderSettings, VModeScheme};
-use cloudime_ui::auxiliary::{Bridge, DesignatedAssetToGetFocus, Host};
-use cloudime_ui::independent_window_template::IndependentWindowTemplate;
-use cloudime_ui::layered;
-use cloudime_ui::monitor;
-use cloudime_ui::painter::SharedPainter;
-use cloudime_ui::window_class::WindowClass;
+use cloud_ui::auxiliary::{Bridge, DesignatedAssetToGetFocus, Host};
+use cloud_ui::independent_window_template::IndependentWindowTemplate;
+use cloud_ui::layered;
+use cloud_ui::monitor;
+use cloud_ui::painter::SharedPainter;
+use cloud_ui::window_class::WindowClass;
 
 const CLASS_NAME: PCWSTR = w!("CloudIMECandidateWindow");
 static CLASS: WindowClass = WindowClass::new();
@@ -176,7 +176,7 @@ struct Transition {
 /// 候选窗口。内容经 `UpdateLayeredWindow` 一次贴上（**渲染**，不做直接绘制 —— 见
 /// `docs/design/windows.md` §6），窗口过程只额外处理滑动定时器。
 ///
-/// 它是一块**独立窗口**（见 [`cloudime_ui::independent_window_template`]）：自己那块窗与**名下的资产**
+/// 它是一块**独立窗口**（见 [`cloud_ui::independent_window_template`]）：自己那块窗与**名下的资产**
 /// （辅助窗口，眼下是键位映射参考）都交给 [`IndependentWindowTemplate`] 管。
 pub(crate) struct CandidateWindow {
     /// 独立窗口模板：自己那块分层窗 + 名下资产（销毁时先放资产、再销毁窗）。
@@ -285,8 +285,8 @@ pub(crate) struct CandidateWindow {
     /// u 模式符号窗口的临时开关与内容：与配置的「键位映射参考」互不影响。
     symbol_assets_on: Cell<bool>,
 
-    /// 配置那份键位映射参考版面；u 模式退出后恢复它。
-    normal_key_map: RefCell<Option<KeyMapLayout>>,
+    /// 配置那份键位映射参考版面（已适配成渲染器版面）；u 模式退出后恢复它。
+    normal_key_map: RefCell<Option<cloud_ui_render::KeyMapLayout>>,
 
     /// 焦点会话是不是由 DLL 在宿主进程内自绘候选窗（特殊候选窗口）：
     /// 说明类资产（V 模式介绍）这时已经并进主窗口，要及时收起。
@@ -313,7 +313,7 @@ impl CandidateWindow {
         template.set_top_most(true);
         let dpi = unsafe { GetDpiForSystem() }.max(96);
         let data = RefCell::new(RenderData::empty());
-        // 资产的寿命在宿主这块窗建好**之后**开始：先有自己，再建名下资产（见 `cloudime_ui::auxiliary`）
+        // 资产的寿命在宿主这块窗建好**之后**开始：先有自己，再建名下资产（见 `cloud_ui::auxiliary`）
         match KeyMapWindow::new(painter.clone(), template.hwnd()) {
             Ok(asset) => template.assets_mut().add(Box::new(asset)),
             Err(error) => tracing::error!(%error, "建键位映射参考窗口失败，将不显示它"),
@@ -470,12 +470,12 @@ impl CandidateWindow {
         self.data.borrow().layout
     }
 
-    /// 是不是展开着（Tab 的「更多候选项」）：展开时名下的资产要让位（见 [`cloudime_ui::auxiliary::Asset`]）。
+    /// 是不是展开着（Tab 的「更多候选项」）：展开时名下的资产要让位（见 [`cloud_ui::auxiliary::Asset`]）。
     pub(crate) fn expanded(&self) -> bool {
         self.data.borrow().columns > 0
     }
 
-    /// 这一组的焦点在不在**自己**身上（缺省在；被指定给名下资产时不在，见 [`cloudime_ui::auxiliary::Focus`]）。
+    /// 这一组的焦点在不在**自己**身上（缺省在；被指定给名下资产时不在，见 [`cloud_ui::auxiliary::Focus`]）。
     /// 不在时窗口过程让位：整块窗鼠标穿透，点不着、滚轮也不是它的；名下有模态资产时也一样。
     pub(crate) fn focused(&self) -> bool {
         self.template.accepts_input()
@@ -485,7 +485,8 @@ impl CandidateWindow {
     ///
     /// 桥接：把自己（所有者）借给它们用一下 —— 资产要什么经 [`Bridge`] 回来要，够不着别的窗口。
     fn sync_assets(&self) {
-        if self.suppressed.get() {
+        // 进程内自绘（特殊候选窗口）时说明类资产已经并进主窗口，统一收起，避免画两遍。
+        if self.suppressed.get() || self.in_process.get() {
             self.template.hide_assets();
             return;
         }
@@ -511,9 +512,10 @@ impl CandidateWindow {
 
     /// 换名下资产的内容（键位映射参考的键盘版面；方案换了就重送一份）。
     pub(crate) fn set_asset_key_map(&self, layout: KeyMapLayout) {
-        *self.normal_key_map.borrow_mut() = Some(layout.clone());
+        let render = super::key_map::to_render_layout(&layout);
+        *self.normal_key_map.borrow_mut() = Some(render.clone());
         if !self.symbol_assets_on.get() {
-            self.template.assets().set_key_map(layout);
+            self.template.assets().set_key_map(render);
         }
     }
 
@@ -522,7 +524,9 @@ impl CandidateWindow {
         match layout {
             Some(layout) => {
                 self.symbol_assets_on.set(true);
-                self.template.assets().set_symbol_key_map(layout);
+                self.template
+                    .assets()
+                    .set_symbol_key_map(super::key_map::to_render_layout(&layout));
             }
             None => {
                 self.symbol_assets_on.set(false);
@@ -533,7 +537,9 @@ impl CandidateWindow {
                     self.template.assets().set_key_map(layout.clone());
                     *self.normal_key_map.borrow_mut() = Some(layout);
                 } else {
-                    self.template.assets().set_key_map(KeyMapLayout::default());
+                    self.template
+                        .assets()
+                        .set_key_map(cloud_ui_render::KeyMapLayout::default());
                 }
             }
         }
@@ -1049,7 +1055,7 @@ fn content_hit(margin: (i32, i32), content: (u32, u32), client: (i32, i32)) -> b
 }
 
 /// 候选窗口是名下资产（辅助窗口）的**所有者**：资产要什么只能经这条**桥接**路跟它要
-/// （见 [`cloudime_ui::auxiliary`]）—— 它们够不着别的辅助窗口，也够不着别的独立窗口。
+/// （见 [`cloud_ui::auxiliary`]）—— 它们够不着别的辅助窗口，也够不着别的独立窗口。
 impl Bridge for CandidateWindow {
     /// 辅助窗口模板的桥：宿主内容区 / 排布 / 是否展开 / 是否进程内自绘。
     fn host(&self) -> Host {
@@ -1057,7 +1063,6 @@ impl Bridge for CandidateWindow {
             rect: self.content_rect.get(),
             layout: self.layout(),
             expanded: self.expanded(),
-            in_process: self.in_process.get(),
         }
     }
 

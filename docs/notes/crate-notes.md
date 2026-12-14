@@ -1017,8 +1017,10 @@ content 宽度算列数（`floor((宽度 + 列距) / (最小列宽 + 列距))`�
 > 下面这段历史说明里的 `cloud_ui::` 现在对应 `cloudime_ui::`。
 >
 > **2026-12-14**：`script_window` 模块已删除，`cloudime-ui` 不再带 `script` 特性、也不再依赖
-> `cloudime-script`。脚本独立窗口 / 辅助窗口 / 同步对话框都由 Server 的 CloudUI 宿主线程处理，
-> 候选窗 / 状态条 / 状态提示仍是本 crate 的职责；下面提到 `ScriptWindows` 的段落是历史说明。
+> `cloudime-script`。脚本独立窗口 / 辅助窗口 / 同步对话框都由 Server 的 CloudUI 宿主线程处理；
+> Server 的候选窗 / 状态条 / 状态提示 / 键位映射参考 / V 模式说明也已迁到 `cloud_ui`，
+> 本 crate 目前主要服务 IDS / SSI（以及 `key_map_spike` 的旧渲染路径对照）；
+> 下面提到 `ScriptWindows` 的段落是历史说明。
 
 Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）：`cloud-ui-render` 只负责把内容画成位图，
 这里管分层窗口、窗口模板、资产 / 焦点与文本宿主。依赖方向是
@@ -2810,3 +2812,4 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 - 2026-12-12 智能符号改为空格**松开时**才上屏：协议 `KeyEvent` 增加 `pressed`（`PROTOCOL_VERSION` 24→25），TSF `OnKeyUp` 只把输入法吃掉过的空格转给 Server；按住超过 1000ms 松开插入普通空格，≤1000ms 才按单 / 双击规则换符号。
 - 2026-12-13 新增无初始窗口的宿主入口 `run_host` / `AppHost` / `HostWake`：宿主线程跑消息循环，`AppHost::open_window` 建第一块窗口，`HostWake::wake()` 从别的线程唤醒并在宿主线程跑回调；`AppHost::quit()` 退出。`WindowId` 同时补了 `show(Option<(i32, i32)>)` / `hide()`，宿主可以操作别的窗口的显隐。Server 的脚本窗口线程用它（见 `apps/windows/server/src/ui/script_host/`）。
 - 2026-12-14 同步键位映射参考的通用辅助窗口能力：`cloud-ui` 的 `AuxiliaryWindowTemplate` 增加 `Content::KeyMap` / `set_key_map` / `set_symbol_key_map`（接收 `cloud_ui_render::KeyMapLayout`，沿用格子尺寸 / 最低高度 / 符号窗口逻辑），`auxiliary::Asset` / `Assets` 加同名转发；`cloud-ui` 仍不依赖 `cloudime-platform`。Server 侧新增 `ui/key_map::to_render_layout` 适配平台版面，只读 spike 在 `apps/windows/server/examples/key_map_spike.rs`，测试在 `apps/windows/server/tests/key_map_spike.rs`，结论见 `docs/plan/server-cloud-ui-migration.md`。
+- 2026-12-14 Server 候选窗 / 状态条 / 状态提示 / 键位映射参考 / V 模式说明已迁到 `cloud_ui`；Server 正常依赖不再包含 `cloudime-ui`（仅 dev 测试保留旧路径对照），候选窗口按 `in_process` 自行收起资产，真机回归记录见 `docs/plan/server-cloud-ui-migration.md`。
