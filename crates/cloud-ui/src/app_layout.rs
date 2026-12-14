@@ -5067,8 +5067,10 @@ impl AppLayout {
         self.host_size = host;
         let host_width = host.0;
         view.background_rounded(self.window.background.unwrap_or(theme.background), radius);
+        let mut title_height = 0.0;
         if self.window.title_bar {
             let mut title_style = theme.title_bar();
+            title_height = title_style.height;
             if let Some(color) = self.window.minimize_hover_back_color {
                 title_style.minimize_hover_background = color;
             }
@@ -5103,7 +5105,7 @@ impl AppLayout {
         self.state.focus_order.clear();
         self.state.buttons.clear();
         self.state.control_values.clear();
-        let _ = build_node(
+        let page_id = build_node(
             view,
             theme,
             data,
@@ -5114,6 +5116,12 @@ impl AppLayout {
             None,
             measure,
         );
+        if let Some(page_id) = page_id
+            && title_height > 0.0
+        {
+            // 根页面在标题栏下方：高度必须扣掉标题栏，否则会撑满整窗把底部挤出裁剪区。
+            view.set_height(page_id, (host.1 - title_height).max(0.0));
+        }
 
         drop(custom);
         self.prune_focus();
@@ -10078,6 +10086,45 @@ mod tests {
         )
         .expect_err("非法颜色 token");
         assert!(error.to_string().contains("panel.border_color"));
+    }
+
+    #[test]
+    fn root_page_height_excludes_title_bar() {
+        let mut layout = AppLayout::parse(
+            r##"{
+                "window": {
+                    "title": "T",
+                    "show_close": true,
+                    "show_maximize": true,
+                    "show_minimize": true,
+                    "allow_resize": true
+                },
+                "page": {
+                    "layout": { "direction": "row", "align": "stretch" },
+                    "children": [
+                        {
+                            "type": "panel",
+                            "grow": 1,
+                            "padding": 0,
+                            "background": "#FF112233",
+                            "children": []
+                        }
+                    ]
+                }
+            }"##,
+        )
+        .expect("标题栏与根页面");
+        let mut view = View::new(320.0, 200.0);
+        layout.build(&mut view, &Theme::default(), &serde_json::json!({}), false);
+        let document =
+            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
+        assert!(document.elements.iter().any(|element| matches!(
+            element,
+            cloud_ui_render::Element::Rect { y, height, color, .. }
+                if *color == Color::rgb(0x11, 0x22, 0x33)
+                    && (*y - 36.0).abs() < 0.01
+                    && (*height - 164.0).abs() < 0.01
+        )));
     }
 
     #[test]

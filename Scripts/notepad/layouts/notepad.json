@@ -48,7 +48,7 @@
         "children": [
           {
             "type": "stem",
-            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "layout": { "direction": "row", "gap": 8, "align": "start" },
             "children": [
               {
                 "type": "text_edit",

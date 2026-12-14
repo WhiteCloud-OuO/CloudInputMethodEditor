@@ -6,6 +6,7 @@
 use windows::Win32::Foundation::{FALSE, LPARAM, TRUE, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CAPITAL, VK_SPACE};
 use windows::Win32::UI::TextServices::{ITfContext, ITfKeyEventSink_Impl};
+use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 use windows::core::{BOOL, GUID, Ref, Result};
 
 use std::time::Instant;
@@ -411,6 +412,9 @@ impl TextService_Impl {
             let Some(client) = guard.as_mut() else {
                 return true;
             };
+            // 脚本可能在这个按键后打开独立窗口；先把前台权让给 Server，
+            // 否则它在后台进程里调 SetForegroundWindow 会被系统拦下。
+            let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
             // 组句被应用终止过：先让 Server 清掉残留的拼音（文本已在文档里，交出的丢弃）。
             let key_started = Instant::now();
             let response = if self.shared.take_server_stale() {
