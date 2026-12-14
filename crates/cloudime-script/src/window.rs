@@ -158,7 +158,7 @@ pub struct AuxiliarySpec {
 
 /// 对话框实例的外观属性（脚本侧 DTO）。
 ///
-/// 与 `cloud-ui` 的 `dialog::DialogStyle` 一一对应；两边都依赖 `cloudime-render`，
+/// 与 `cloud-ui` 的 `dialog::DialogStyle` 一一对应；两边都依赖 `cloud-ui-render`，
 /// 转换只发生在 UI 侧。
 #[derive(Debug, Clone, Default)]
 pub struct DialogStyle {
