@@ -1,5 +1,7 @@
 # cloud-ui 独立应用宿主（2026-10-28）
 
+> **2026-12-14**：`crates/cloudime-ui` 已删除，Server / IDS / SSI / 设置程序与脚本窗口全部改用 `crates/cloud-ui`；本文保留为历史设计记录，现行 CloudUI 文档以 CloudUI 主仓库 `docs/design/` 与本仓库 `docs/notes/crate-notes.md` 为准。
+
 > Cloud UI 的主仓库已迁到 `D:\Programming\RUST\CloudUI`：控件、渲染层、`apps/cloud-ui-demo` 与 Cloud UI 文档都在那边开发。
 > 本文出现的 `apps/cloud-ui-demo` 路径、`cargo run -p cloud-ui-demo` 命令均指 CloudUI 仓库里的对应目录。
 > 本文保留输入法集成的视角（`auxiliary` 等 IME 分支）；通用 Cloud UI 设计以 CloudUI 仓库的 `docs/design/cloud-ui-app.md` 为准。

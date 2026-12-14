@@ -367,7 +367,7 @@ impl Assets {
 
 两类窗口画内容只有这一种方法：**先画进一块内存区域，画完整块贴到窗口上**。云朵渲染器把一整帧（阴影、圆角、
 文字、图标）出成一块**预乘 RGBA 位图**（tiny-skia 画形状 / 路径，cosmic-text + swash 画字，resvg 画 SVG，
-阴影是手写盒式模糊），`cloudime_ui::layered` 换通道后 `UpdateLayeredWindow` **整块一次**贴上（`ULW_ALPHA`，逐像素 alpha）。
+阴影是手写盒式模糊），`cloud_ui::layered` 换通道后 `UpdateLayeredWindow` **整块一次**贴上（`ULW_ALPHA`，逐像素 alpha）。
 落地上：
 
 - 窗口过程**不处理 `WM_PAINT`**（分层窗口本来就不走这条路）；窗口类**不设 `hbrBackground`**、也不调
@@ -440,20 +440,20 @@ impl Assets {
   `Region::contains_region` / `intersects` 用 `i_overlay` 把形状转成多边形做并 / 差 / 交，
   给出内含 / 相交 / 重合 / 相离（只贴一条边不算相交）；脚本侧另有 `region_contains` 查点。
 
-实现：`cloud_ui_render::Region`（数据：名字 / 形状 / `draggable`）、`cloudime_ui::region::hit`（命中）、
+实现：`cloud_ui_render::Region`（数据：名字 / 形状 / `draggable`）、`cloud_ui::region::hit`（命中）、
 脚本窗口的 `begin_drag` 按命中区域的 `draggable` 决定要不要开始拖窗口。
 
 ## 7. 实现落点
 
-- **独立窗口模板**（`crates/cloudime-ui/src/independent_window_template/`）：注册窗口类 + 建一块**分层、不抢焦点**的弹出窗
+- **独立窗口模板**（`crates/cloud-ui/src/independent_window_template/`）：注册窗口类 + 建一块**分层、不抢焦点**的弹出窗
   （纯展示的再加 `TRANSPARENT` 让鼠标穿透；置顶缺省关，`set_top_most(true)` 才进 topmost band），并**管名下的资产** —— `Assets` 的 `add` / `sync` / `hide` /
   `set_lines` / `retire`，`Drop` 里**先 `retire` 再 `DestroyWindow` 自己**（§1 的寿命规矩由模板保证）。
   候选窗口、悬浮工具栏、状态切换提示与脚本独立窗口都用它建窗（候选 / 脚本窗口再往里挂资产）。
   **焦点**也由它兜着（§4）：焦点状态在资产表里，模板实现 `DesignatedAssetToGetFocus` —— 指定 / 收回时自己
   **失焦 / 聚焦**（`unfocusing` / `focusing`，两边都落到 `sync_input()` 上），并给窗口过程一个 `focused()`：
-  焦点不在自己身上时整块让开，自己那块窗鼠标穿透（`WS_EX_TRANSPARENT`，`cloudime_ui::window::set_mouse_transparent`），
+  焦点不在自己身上时整块让开，自己那块窗鼠标穿透（`WS_EX_TRANSPARENT`，`cloud_ui::window::set_mouse_transparent`），
   窗口过程的 `WM_NCHITTEST` 也按 `focused()` 回 `HTTRANSPARENT`。
-  - **辅助窗口模板**（`crates/cloudime-ui/src/auxiliary_window_template/`）：资产用的那块**分层面板**（主题背景 + 圆角 + 阴影
+  - **辅助窗口模板**（`crates/cloud-ui/src/auxiliary_window_template/`）：资产用的那块**分层面板**（主题背景 + 圆角 + 阴影
     都出一张预乘 RGBA 位图里；宽 / 高 / 间隙三个属性，没设过按宿主形状算默认；`show(宿主内容区矩形, 排布方向)`
     摆位 —— 宿主右边 / 下边放不下就换左边 / 上边；置顶缺省关，`set_top_most` 显式开）。画什么三选一：**空面板** / **键位映射参考** / **脚本文档**
     （`Document`，`set_document`；dialog 目前先用空面板）；出图 `Painter::render_panel` / `render_key_map` / `render_document`，
@@ -466,7 +466,7 @@ impl Assets {
     另一种内置种类是 **dialog**：`AuxiliaryWindowTemplate::dialog(painter, owner, DialogOptions { mask })`，
     `AssetKind::Dialog`、默认可获取焦点、创建即置顶；正文当前先留空（`Content::Empty`），之后按具体种类补。
     `mask = true` 时 `apply_mask` 通过 `Bridge` 记下原蒙版并切到 `WindowMask::dim(0.35)`，`restore_mask` 恢复。
-- **资产这层**（`crates/cloudime-ui/src/auxiliary/`）：`Asset`（资产：`name`、`kind`（普通 / dialog）、声明 `able_to_get_focus`、
+- **资产这层**（`crates/cloud-ui/src/auxiliary/`）：`Asset`（资产：`name`、`kind`（普通 / dialog）、声明 `able_to_get_focus`、
   收 `focusing` / `unfocusing`、`set_modal` / `raise`、生命周期末的 `detach`）、
   `Assets`（宿主名下的资产表 + 这一组的**焦点**与**模态栈**；`add` 普通资产**不动焦点**，§4 规则 8；
   `add` dialog 自动压栈并转移焦点；`retire_named` 放掉指定的一件——脚本 `close` 用；`set_modal(name, modal)`

@@ -1,5 +1,7 @@
 # 多行编辑框 `text_box`
 
+> **2026-12-14**：`crates/cloudime-ui` 已删除，所有窗口改用 `crates/cloud-ui`；本文与下表保留为历史设计记录，现行自绘文本实现见 `cloud-ui` 的 `text_field.rs` / `view/text_edit.rs` 与 `cloud-ui-text`。
+
 > 2026-12-08 更新：文本编辑已改为自绘宿主（`cloudime-ui` 的 `text_edit::SelfDrawnTextHost` +
 > `cloud-ui-text::Editor`），不再使用 windowless RichEdit。本文下面关于 RichEdit / `TxGet*` 的
 > 细节是当时的设计记录，当前实现见 `docs/notes/crate-notes.md` 的「文本编辑宿主」。

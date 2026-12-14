@@ -1,5 +1,7 @@
 # 自绘文本编辑器（edit-todo，历史）
 
+> **2026-12-14**：`crates/cloudime-ui` 已删除；现行自绘文本编辑在 `crates/cloud-ui`（`text_field.rs` / `view/text_edit.rs`）与 `crates/cloud-ui-text`。
+
 > 2026-12-08 更新：自绘文本编辑器已完成，`text_edit` / `text_box` 不再使用 Windowless RichEdit。
 > 当前实现见 `cloudime-ui` 的 `text_edit::SelfDrawnTextHost`、`dialog/text_editor.rs`、
 > `view/text_edit.rs` 与 `crates/cloud-ui-text`；本文以下内容是当时的可行性结论与分阶段计划，仅作历史记录。
