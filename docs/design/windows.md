@@ -1,5 +1,11 @@
 # Server 侧自绘窗口的模型（2026-10-14）
 
+> **2026-12-14**：脚本独立窗口 / 辅助窗口与同步对话框已迁到 CloudUI 宿主线程
+> （`apps/windows/server/src/ui/script_host/`），`crates/cloudime-ui/src/script_window/` 已删除。
+> 本文 §1–§5 的窗口关系模型（所有权 / 桥接 / 焦点 / 模态）仍适用；下文提到旧 `ScriptWindow` /
+> `script_window` 路径的段落是历史实现记录，当前脚本窗口实现见
+> `docs/notes/crate-notes.md` 的「脚本窗口宿主」一节。
+
 ## 0. 前提
 
 - Server 进程里自绘的窗口都跑在 UI 线程上（普通置顶窗会被商店 / 任务栏搜索这些高 z-band 宿主盖住，
@@ -205,8 +211,9 @@ Rust 的 `show(self)` 吃掉实例，编译期就挡住之后再改；脚本侧 
   `AuxiliaryWindowTemplate` 按相同位移一起搬（`follow_edit_host` / `follow_windows`）；文本输入对话框
   自己的编辑框宿主也登记为 follower。脚本所有者另外由 `ScriptWindow` 的 `WM_MOVE` 重新对齐缓存位置、
   RichEdit 宿主、蒙版与资产。
-- **脚本入口**：`cloudime.window.create_dialog{ owner = win, mask = true }`，返回和普通窗口一样的句柄；
-  `win:close()` 销毁，`win:set_modal(false)` 会触发异常终止。
+- **脚本入口**：`cloudime.window.create_dialog{ owner = win, mask = true }`（旧接口，当前未迁到
+  CloudUI 宿主）；`win:close()` 销毁，`win:set_modal(false)` 会触发异常终止。脚本同步对话框请用
+  `message_dialog` / `text_input_dialog`。
 
 #### 消息对话框（message dialog）
 
@@ -469,7 +476,7 @@ impl Assets {
   `Host`（宿主喂给资产的形状：内容区矩形 / 排布方向 / 是不是展开着）、`Focus`（焦点在谁身上，§4）、
   `DesignatedAssetToGetFocus`（指定资产获取焦点）、`IndependentWindowTemplate::set_asset_modal`（所有者一侧的模态开关，
   开 / 关都同步自身的鼠标穿透）。
-- **脚本窗口**（`crates/cloudime-ui/src/script_window/`，2026-10-17）：Lua（`cloudime.window.*`）建出来的两类窗口。管理器
+- **脚本窗口（历史，2026-12-14 已删除）**（原 `crates/cloudime-ui/src/script_window/`，2026-10-17）：Lua（`cloudime.window.*`）建出来的两类窗口。管理器
   `ScriptWindows` 拿脚本请求（`WindowRequest`，经 `UiCommand::ScriptWindow` 从工人线程过来）建 / 改 / 收；
   `ScriptWindow` 用**独立窗口模板**、`ScriptAuxiliary` 用**辅助窗口模板**并作为宿主资产（`Assets::add`）；
   `WindowRequest::CreateDialog` 建内置 dialog，`ScriptAuxiliary` 的 `kind = Dialog`。

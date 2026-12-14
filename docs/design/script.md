@@ -355,16 +355,17 @@ Lua（cloudime.mcp.*）
 用来做面板、悬浮提示、小工具 —— 两类窗口的定义与规矩见 `docs/design/windows.md` §1–§5，这里只定
 「脚本能看见什么」。
 
-**布局规则（2026-12-13 起）**：独立窗口的控件布局默认写进 **Cloud UI AppLayout** 文件
-（顶层 `window` + `page`，`{{...}}` 绑定数据），通过 `cloudime.window.create{ layout = … }` 或
-`win:load_layout(…)` 加载。布局在 Server 的 Cloud UI 脚本宿主线程上解析，标题栏 / 拖动 / 缩放 /
-文本编辑由 CloudUI 接管；Lua 只负责交互、数据、位置和少量属性更新。旧 v1 元素表 / v2 页面树
-在迁移期仍能读，但新脚本不要再用；辅助窗口 / 对话框仍走原 IME UI 栈，迁移计划见
+**布局规则（2026-12-14 起）**：脚本独立窗口只支持 **Cloud UI AppLayout** 文件
+（顶层 `version: 2` + `window` + `page`，`{{...}}` 绑定数据），通过 `cloudime.window.create{ layout = … }` 或
+`win:load_layout(…)` 加载。布局在 Server 的 CloudUI 脚本宿主线程上解析，标题栏 / 拖动 / 缩放 /
+文本编辑由 CloudUI 接管；Lua 只负责交互、数据、位置和少量属性更新。旧 v2 页面树已退役；
+旧 v1 元素表 / 内联 `set_content` 仅在迁移期兼容，新脚本不要再用。独立窗口 / 辅助窗口与同步
+消息、文本输入对话框都由 CloudUI 宿主线程处理；迁移记录见
 `docs/plan/script-window-applayout-migration.md`。
 
 **为什么内容是声明式的**：脚本跑在工人线程、窗口在 CloudUI 宿主线程，两边不能直接互相调用（从 UI 线程回调 Lua
 会卡住所有应用的输入）。独立窗口只交一份 **AppLayout 文件路径 + `{{...}}` 数据**，CloudUI 在宿主线程上
-解析布局、跑控件与输入；旧窗口 / 辅助窗口才交元素表（`Document` = 内容区尺寸 + 有序元素）。两条路都
+解析布局、跑控件与输入；旧 v1 元素表窗口才交内容表（`Document` = 内容区尺寸 + 有序元素）。两条路都
 不会让脚本直接画，脚本再怎么写也卡不住输入。
 
 ### 建窗口
@@ -390,12 +391,6 @@ local aux = cloudime.window.create_auxiliary{
     shadow = true,
 }
 
-local dialog = cloudime.window.create_dialog{
-    owner = win,          -- 必给：宿主独立窗口
-    name = "确认",        -- 日志 / 事件里的名字；缺省「脚本对话框」
-    mask = true,          -- 要不要要求宿主开蒙版（缺省 false）；销毁时恢复原蒙版
-}
-
 -- 对话框架：建实例 → 改属性 → :show() 同步阻塞
 local dialog = cloudime.window.message_dialog{
     owner = win,
@@ -419,56 +414,55 @@ input.title_color = "#6E6E76"
 local name = input:show()        -- 返回字符串
 ```
 
-句柄上的方法（两类窗口一套；独立窗口的 AppLayout 是主路径，旧 v1 / v2 布局迁移期仍兼容）：
+句柄上的方法（两类窗口一套；独立窗口的 AppLayout 是唯一主路径，旧 v1 元素表迁移期兼容）：
 
 | 方法 | 意思 |
 |---|---|
-| `win:set_content{…}` | 旧元素表整份替换（迁移期保留） |
-| `win:load_layout(path, data?)` | 换 AppLayout 布局；`data` 是 `{{...}}` 绑定数据。旧布局仍按旧方式解析 |
+| `win:set_content{…}` | 旧 v1 元素表整份替换（迁移期兼容；新脚本用 AppLayout） |
+| `win:load_layout(path, data?)` | 换 AppLayout 布局；`data` 是 `{{...}}` 绑定数据。旧 v1 元素表仍可读；旧 v2 页面树已退役会报错 |
 | `win:set_data(data)` | 只换 AppLayout 数据（不重读文件） |
 | `win:set_visible(path, visible)` | 已退役，调用会报错；AppLayout 用 `visible` 绑定 + `set_data` |
 | `win:set_scroll(name, offset)` | AppLayout：设置名为 `name` 的 `scrollable_page` 偏移 |
 | `win:get_text(name)` | 读某个 `text_edit` / `text_box` 的最近文本；没有 / 还没收到时给 `nil`。AppLayout 绑定数据变化后以数据为准 |
 | `win:set_text(name, text)` | 设置某个 `text_edit` / `text_box` 的文本（按控件名找） |
 | `win:set_list_items(name, items)` | 运行时替换一个 AppLayout `list_box` 的行（字符串数组，只保留标题） |
-| `win:update_content(name, content)` | 更新静态 `label` / `text_block`：`text_block` 传字符串，`label` 传带颜色的 runs；不改尺寸、不参与交互 |
-| `win:add_item(name, item)` | `text_list` 末尾加一项（非字符串静默跳过） |
-| `win:add_items(name, items)` | 批量加字符串；数组里的非字符串、空数组都跳过 |
-| `win:remove_item(name, index)` | 删第 `index` 项（**1 起**）；越界静默忽略 |
+| `win:update_content(name, content)` | 旧 v1 接口：更新静态 `label` / `text_block`；CloudUI 宿主尚未接入，当前调用会被忽略 |
+| `win:add_item(name, item)` | 旧 v1 `text_list` 末尾加一项（非字符串静默跳过）；CloudUI 宿主尚未接入列表刷新，当前仅在脚本侧缓存更新 |
+| `win:add_items(name, items)` | 批量加字符串；数组里的非字符串、空数组都跳过；同样仅脚本侧缓存更新 |
+| `win:remove_item(name, index)` | 删第 `index` 项（**1 起**）；越界静默忽略；仅脚本侧缓存更新 |
 | `win:find_item(name, text)` | 按文本精确查，返回序号（1 起），没有给 `nil` |
 | `win:query_item(name, text)` | 同上，返回 `true` / `false` |
-| `win:clear(name)` | 清空 `text_list`；名字是 `text_edit` / `text_box` 时仍清编辑框文本 |
-| `win:update_item(name, index, text)` | 把第 `index` 项（1 起）改成新文本 |
-| `win:replace_item(name, old, new)` | 把第一处等于 `old` 的项换成 `new` |
+| `win:clear(name)` | 清空 `text_list`（旧 v1，宿主未接入）；名字是 `text_edit` / `text_box` 时仍清编辑框文本 |
+| `win:update_item(name, index, text)` | 把第 `index` 项（1 起）改成新文本；仅脚本侧缓存更新 |
+| `win:replace_item(name, old, new)` | 把第一处等于 `old` 的项换成 `new`；仅脚本侧缓存更新 |
 | `win:export_to_array(name)` | 返回项目字符串数组的副本（1 起） |
-| `win:get_selected_index(name)` | 选中项序号：`text_list` 给 **0 起的原下标**，`-1` 表示未选中；列表盒沿用旧行为 |
-| `win:set_selected_index(name, index)` | 设置选中项：`text_list` 用 0 起原下标，`-1` 清空，越界报错；列表盒沿用旧行为 |
+| `win:get_selected_index(name)` | 选中项序号：`text_list` 给 **0 起的原下标**，`-1` 表示未选中；`list_box` 也是 0 起下标，`-1` 清空 |
+| `win:set_selected_index(name, index)` | 设置选中项：0 起下标，`-1` 清空；`text_list` 越界报错 |
 | `win:get_item_amount(name)` | `text_list` 的项目个数（不是列表时 0） |
 | `win:text_list(name)` | `text_list` 的句柄：属性 `item_amount`（只读）、`selected_index`（0 起的原下标，`-1` 未选中；可写，写 `-1` 清空，越界报错） |
-| `win:set_button_background(name, color)` | 改一个 `flat_svg_button` 三个状态的背景色，SVG 染色不动；颜色 `#RRGGBB` / `#AARRGGBB` |
-| `win:set_selection_background(name, color)` | 改一个 `text_edit` / `text_box` 的选区背景色（单选 / 多行都支持） |
-| `win:select_all(name[, all])` | 全选；`all = false` 取消选择 |
+| `win:set_button_background(name, color)` | 旧 v1 接口：改一个 `flat_svg_button` 三个状态的背景色；CloudUI 宿主尚未接入 |
+| `win:set_selection_background(name, color)` | 旧 v1 接口：改编辑框选区背景色；CloudUI 宿主尚未接入 |
+| `win:select_all(name[, all])` | 全选；`all = false` 取消选择（CloudUI 宿主当前只迁移了全选） |
 | `win:replace(name, find, text)` | 把 `find` 的全部出现替换为 `text` |
 | `win:show{ x = …, y = … }` | 显示；`x` / `y` 是内容区左上角的**屏幕坐标（点）**，不写 = 上次的位置 / 光标右下 16 点 |
 | `win:hide()` | 收起（不销毁；内容留着，再 `show` 原样回来）；**dialog 不允许 hide**，会记警告并忽略 |
 | `win:close()` | 销毁；独立窗口连名下资产一起放掉；dialog 销毁时自动解除模态、恢复上一件模态与宿主蒙版 |
 | `win:focus(true/false)` | 独立窗口：拿 / 放**键盘焦点**（`key` 载荷里会带 `window`）；辅助窗口：把逻辑焦点指定给它 / 交还给宿主 |
-| `win:set_modal(true/false)` | 辅助窗口：设置 / 取消**模态**；模态期间宿主暂时不响应鼠标 / 键盘但仍可桥接；同一宿主同时只能有一件生效模态；**dialog 上 `set_modal(false)` 会异常终止程序** |
+| `win:set_modal(true/false)` | 旧 v1 辅助窗口接口；CloudUI 宿主尚未接入，当前调用会被忽略 |
 | `win:focus_text(name)` | 把键盘焦点交给某个 `text_edit` / `text_box` 宿主（面板打开后自动聚焦输入框用） |
-| `win:combine_region(name, 形状)` | 把形状并进已有区域（只改命中、不重画） |
-| `win:prune_region(name, 形状)` | 从已有区域里挖掉形状（只改命中、不重画） |
+| `win:combine_region(name, 形状)` | 旧 v1 区域接口；CloudUI 宿主尚未接入，当前调用会被忽略 |
+| `win:prune_region(name, 形状)` | 旧 v1 区域接口；CloudUI 宿主尚未接入，当前调用会被忽略 |
 | `win:region_contains(name, x, y)` | 点是否在区域里（含边界）；没有这个区域给 `nil` |
 | `win:region_relation(a, b)` | 两块区域的关系：`{ relation = "disjoint" / "intersect" / "contains" / "coincide", contains = "a" / "b" }`；没有区域给 `nil` |
 
-- `text_list` 的增删改（`add_item` / `add_items` / `remove_item` / `update_item` / `replace_item` / `clear`）
+- 旧 v1 `text_list` 的增删改（`add_item` / `add_items` / `remove_item` / `update_item` / `replace_item` / `clear`）
   直接改脚本侧的副本并整块重算列表：行按当前 `query` / `sort` 重新过滤排序，选中项按行文本保留，
-  滚动偏移保留；`auto_height` 的列表高度跟着行数变，但**不会重新跑页面布局**（要让邻居跟着挪，
-  再调一次 `set_content` / `set_data`）。项目序号都从 1 起；`find_item` 没有给 `nil`，越界 / 非字符串
-  静默跳过。
+  滚动偏移保留；`auto_height` 的列表高度跟着行数变。CloudUI 宿主尚未接入旧 `text_list` 的整表刷新请求，
+  这些方法目前只更新脚本侧缓存、不会重绘窗口；项目序号都从 1 起，`find_item` 没有给 `nil`，
+  越界 / 非字符串静默跳过。
 - 辅助窗口**默认不接鼠标**：`interactive = true` 只是「能」拿焦点，真要它接还得 `aux:focus(true)`  （§4 的规矩：只有所有者能指定）。宿主被收起时名下资产跟着收起，`win:show()` 时自己回来。
-- **dialog** 用 `create_dialog` 创建：不需要 JSON 布局，正文由 Cloud UI 内部生成（当前先留空），创建即自动显示、
-  自动压到模态栈顶；宿主已有模态资产时先临时挂起它，dialog 销毁后再恢复。`mask = true` 时由宿主开蒙版，
-  销毁前恢复原蒙版。dialog 不能用 `set_modal(false)` 取消模态（会异常终止），也不能 `hide`，只能 `close`。
+- 旧 v1 `create_dialog` 资产入口尚未迁到 CloudUI 宿主，当前调用会被忽略；同步消息 / 文本输入请用
+  `message_dialog` / `text_input_dialog`。
 - **对话框都是类**：`message_dialog{…}` / `text_input_dialog{…}` 返回实例；属性（`font`、`text_size`、
   `title_size`、`background`、`title_color`、`text_color`、`button_background`、`button_text_color`）
   与内容字段在 `:show()` 之前改才有效，之后赋值会抛 Lua 错误；`:show()` 也只能调一次。
@@ -479,14 +473,12 @@ local name = input:show()        -- 返回字符串
 - **文本输入对话框**用 `cloudime.window.text_input_dialog{…}`：`:show()` 同步阻塞，返回字符串。
   `allow_multiline = true` 用多行 `text_box`，否则单行 `text_edit`；确定返回编辑框内容，
   取消返回 `default_text`（为空则空字符串）；单行模式把 `default_text` 的换行显示成字面量 `\n`。
-- 辅助窗口可以 `aux:set_modal(true)` 进入**模态**：宿主暂时不响应鼠标 / 键盘，但脚本仍能通过桥接换内容、
-  取文本、`close` 它；模态窗口始终排在宿主上面，同一宿主同时只能有一件生效的普通模态辅助窗口
-  （dialog 会压栈，见 `docs/design/windows.md` §4.1）。
-  规范顺序是「先给宿主开蒙版 → 建辅助窗口 → `show` 后 `set_modal(true)` → 辅助窗口销毁后关宿主蒙版」。
+- 旧 v1 辅助窗口的 `aux:set_modal(true)` 模态接口尚未迁到 CloudUI 宿主，当前调用会被忽略；同步对话框的模态由
+  `message_dialog` / `text_input_dialog` 自己管理（`docs/design/windows.md` §4.1 是旧辅助窗口模态设计）。
 - 窗口都是置顶、不抢系统焦点（`WS_EX_NOACTIVATE`）；`interactive = false` 的整块鼠标穿透。
 - 建窗口 / 换内容 / 显示只是**记一个请求**：脚本不会等 UI 线程，UI 线程按顺序执行。
 
-### 内容（`set_content`）
+### 旧 v1 内容（`set_content`，迁移期兼容）
 
 ```lua
 win:set_content{
@@ -515,7 +507,7 @@ win:set_content{
 | `path` | `commands`（`{"M",x,y}` / `{"L",x,y}` / `{"Q",cx,cy,x,y}` / `{"C",…}` / `{"Z"}`）；`color` 必给 |
 | `label` | `x` / `y` / `size` / `font`（缺省 `candidate`）；`runs = { { text, color }, … }`（每段独立颜色，缺省黑） |
 | `text_block` | `x` / `y` / `text`（可含 `\n`）/ `size` / `font`（缺省 `item_number`）/ `line_spacing`（点，缺省 2）/ `color`（整块同色）/ `w`（自动换行宽度，点）/ `auto_text_wrapping`（缺省 false；true 时按 `w` 折行）/ `max_lines`（最多几行，0 = 不限）/ `ellipsis`（缺省 true；截断时最后一行补「…」） |
-| `text_list` | **叶子控件**（不是容器，没有 `children`）：`x` / `y` / `w` 必给、`h` 可省（按可见行数自动算）；`items = { "…", … }`；`query` 模糊过滤 / `sort` 按文本排（缺省关）/ `selected`（`items` 原下标，0 起）/ `allow_select`（缺省 true）/ `scroll_offset` / `h_scroll_offset` / `allow_text_wrapping`（缺省 true：一行放不下就截断并在末尾补「…」；`false`：不截断，底部出水平滚动条，Shift+滚轮或拖滚动条横向滚）。样式：`item_height`（缺省 26）/ `gap`（2，项目间隙）/ `auto_height`（v2 页面树在布局里没写时自动补：省略 `h` 为 true、固定 `h` 为 false；布局显式写 `false` 时保留弹性布局分配的 `h`；true 时按可见行数算高度，项目到上下边框的间隙取 `gap`）/ `the_gap_between_border_and_content`（4，固定高度时的边框内缩）/ `show_border`（缺省 true；`false` 不画边框、也不占边框内缩）/ `radius` / `fill`（或 `back_color`）/ `edge_color` / `edge_width` / `padding_x` / `row_radius` / `size` / `font` / `color`（文字）/ `selection` / `selection_text` / `hover`。点击行派 `clicked` / `double_clicked`，选中项变了派 `selected_index_changed`：`event.index` 是当前可见行号、`event.item_key` 是行文本 |
+| `text_list` | **叶子控件**（不是容器，没有 `children`）：`x` / `y` / `w` 必给、`h` 可省（按可见行数自动算）；`items = { "…", … }`；`query` 模糊过滤 / `sort` 按文本排（缺省关）/ `selected`（`items` 原下标，0 起）/ `allow_select`（缺省 true）/ `scroll_offset` / `h_scroll_offset` / `allow_text_wrapping`（缺省 true：一行放不下就截断并在末尾补「…」；`false`：不截断，底部出水平滚动条，Shift+滚轮或拖滚动条横向滚）。样式：`item_height`（缺省 26）/ `gap`（2，项目间隙）/ `auto_height`（省略 `h` 为 true、固定 `h` 为 false；显式写 `false` 时保留给定高度，true 时按可见行数算高度，项目到上下边框的间隙取 `gap`）/ `the_gap_between_border_and_content`（4，固定高度时的边框内缩）/ `show_border`（缺省 true；`false` 不画边框、也不占边框内缩）/ `radius` / `fill`（或 `back_color`）/ `edge_color` / `edge_width` / `padding_x` / `row_radius` / `size` / `font` / `color`（文字）/ `selection` / `selection_text` / `hover`。点击行派 `clicked` / `double_clicked`，选中项变了派 `selected_index_changed`：`event.index` 是当前可见行号、`event.item_key` 是行文本 |
 | `static_shape` | `shape = line / rect / round_rect / circle / path` + 对应字段 + `color` |
 | `static_image` | `x` / `y` / `w` / `h`（可省）+ `image`（`cloudime.image.load` 句柄）或 `path`（PNG / BMP / JPG） |
 | `panel` | `x` / `y` / `w` / `h` / `radius`（缺省 6）/ `color`（边缘，缺省 `#FFE0E0E0`）/ `border_width`（缺省 1 点，100% 缩放下 1 像素）/ `fill`（可选）/ `children`（相对坐标） |
@@ -673,8 +665,8 @@ win:set_content{
     也可以显式写 `shape = "rect" | "round_rect" | "circle" | "path"`：矩形 / 圆角矩形
     `{ x, y, w, h, radius }`、圆 `{ cx, cy, radius }`、路径 `{ commands = { … } }`（与 `path` 元素同一套命令）。
   - 区域还可以带 `combine`（并集）与 `prune`（差集），各写一个形状或形状数组；命中先看 `prune`，
-    再看原始形状与 `combine`。运行时也能用 `win:combine_region(name, 形状)` /
-    `win:prune_region(name, 形状)` 改已有区域（只改命中、不重画）。
+    再看原始形状与 `combine`。旧 v1 的 `win:combine_region(name, 形状)` /
+    `win:prune_region(name, 形状)` 尚未迁到 CloudUI 宿主，当前调用会被忽略。
   - **查询**：`win:region_contains(name, x, y)` 判断点是否在区域里（与鼠标命中同一套判断，含边界），
     没有这个区域给 `nil`；`win:region_relation(a, b)` 判断两块区域的关系，返回
     `{ relation = "disjoint" | "intersect" | "contains" | "coincide", contains = "a" | "b" | nil }`
@@ -689,13 +681,11 @@ win:set_content{
 cloudime.on("window", function(event)
     -- event.window   建窗口时给的名字
     -- event.id       窗口编号
-    -- event.action   "click" / "right_click" / "hover" / "leave" / "wheel" / "focus" / "blur" / "text_changed" / "key_pressed" / "focused" / "unfocused" / "triple_clicked" / "value_changed"
+    -- event.action   "clicked" / "click" / "right_click" / "hover" / "leave" / "wheel" / "focus" / "blur" / "text_changed" / "key_pressed" / "focused" / "unfocused" / "selected_index_changed" / "triple_clicked" / "value_changed"
     -- event.x, event.y   内容区坐标（点）
     -- event.element  命中的元素（内容是 1 起的数组，这里也是 1 起；没命中是 nil）
     -- event.region   命中的区域名（内容里的 regions；没命中是 nil）
-    -- event.control  命中的控件名（布局文件里的 name；子页面实例给局部名；没命中是 nil）
-    -- event.subpage / event.instance / event.item_index / event.item_key / event.control_path
-    --                 v2 子页面实例信息；普通窗口事件是 nil
+    -- event.control  命中的控件名（布局文件里的 name；没命中是 nil）
     -- event.handler  区域 / 布局声明的事件处理器名（events 表；没声明是 nil）
     -- event.text     text_changed 时的完整文本；其它事件是 nil
     -- event.key      key_pressed 的虚拟键码；其它事件是 nil

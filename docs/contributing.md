@@ -75,9 +75,9 @@
 - **Cloud UI 的主仓库是 `D:\Programming\RUST\CloudUI`**：`crates/cloud-ui`、`cloud-ui-core`、`cloud-ui-types`、`cloud-ui-render`、`cloud-ui-text`、`apps/cloud-ui-demo` 与 Cloud UI 设计文档都在那边开发、构建和提交。
 - **输入法 UI 的改动先去 CloudUI 做原型验证**，确认可行后再同步回本仓库的输入法集成；不要在本仓库直接开新控件 / 改主题 / 改渲染行为。`cloud-ui-demo.exe` 只在 CloudUI 构建，本仓库不再保留该示例。
 - 本仓库的 `crates/cloud-ui`、`crates/cloud-ui-core`、`crates/cloud-ui-types`、`crates/cloud-ui-render`、`crates/cloud-ui-text` 是从 CloudUI 同步的上游副本。
-- IME 专用旧 UI 栈是 `crates/cloudime-ui`（原 `crates/cloud-ui`）：`script_window`、独立窗口宿主、自绘文本宿主、旧控件层只留在这套。
+- IME 专用旧 UI 栈是 `crates/cloudime-ui`（原 `crates/cloud-ui`）：独立窗口宿主、自绘文本宿主、旧控件层只留在这套；旧 `script_window` 已于 2026-12-14 删除。
 - 渲染器已统一为 `cloud-ui-render`；`TextBox` / `TextEdit` 元素现在只是文本控件的布局 / 命中 / 滚动条标记，不再是 RichEdit 宿主。
-- **改了上游 UI 库 crate 的公共接口、行为或修复，回同步到 CloudUI 的对应 crate / 文档**；本仓库独有的 IME 集成差异（`cloudime-ui` 的 `auxiliary` 键位映射、`script_window`、`cloud-ui-render` 里临时保留的 `TextBox` 布局元素等）不回同步。
+- **改了上游 UI 库 crate 的公共接口、行为或修复，回同步到 CloudUI 的对应 crate / 文档**；本仓库独有的 IME 集成差异（`cloudime-ui` 的 `auxiliary` 资产模型 / 旧窗口模板、`cloud-ui-render` 里临时保留的 `TextBox` 布局元素等）不回同步。
 - 两边分别跑 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace --locked`。
 - 不要整目录复制：两边顶部的模块说明、特性开关与依赖名可能不同（例如本仓库 IME 旧栈 `cloudime-ui`）；只改等价部分，并保持 CloudUI 仓库自己的写法。
 - CloudUI 是独立 Git 仓库，提交信息同样按 Conventional Commits 写，不要混进本仓库的提交。

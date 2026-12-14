@@ -982,6 +982,7 @@ cosmic-text 打了 `opsz` 光学字号补丁（qingjian-team/cosmic-text 分支 
 为 false 时 `edge()` 返回 0，边框描边与内缩一起去掉。
 v2 页面树建窗口时，`Runtime` 除了 `cache_document_texts` 还要 `cache_document_text_lists(id)`；
 否则首帧里的 `text_list` 不在脚本侧副本里，`add_item` / `clear` / `selected_index` 会找不到控件。
+（2026-12-14：v2 页面树已删除；v1 `set_content` / JSON 元素表路径仍走同一套缓存。）
 
 **滚动句柄**（2026-11-16，`document.rs`）：`ScrollHandle` 用 `Arc<AtomicU32>` 存 f32 位模式
 （`Document` 要从脚本工人线程交给 UI 线程，不能用 `Rc<Cell>`）。`Document.scroll_targets` 里每项
@@ -992,63 +993,13 @@ v2 页面树建窗口时，`Runtime` 除了 `cache_document_texts` 还要 `cache
 ## crates/cloud-ui-core
 
 页面树与布局核心（2026-10-21 建立）：放几何 / 约束 / 页面树节点 / measure-arrange 布局引擎，
-不依赖 Windows、脚本运行时或渲染器。目前已接入 `linear` / `flex` / `grid` / `responsive` / 绝对定位；
-`cloudime-script` 的 v2 JSON 解析负责把页面树展开成现有 `Document` 控件表，并已支持子页面模板、
-`repeat` / `key`、`{{item.xxx}}` 绑定和 `win:set_data`；`Document.instances` 保存控件到实例路径的映射，
-窗口事件据此带 `subpage` / `instance` / `item_index` / `item_key` / `control_path`。
-`PageLayout` 保留页面树与路径索引（下标 + 实例 key），`win:set_visible` / `set_text_at` /
-`update_content_at` / `set_scroll` 只改树或滚动窗口后重排，不重新读文件。
-自动尺寸通过 `LayoutMeasureHook` 调 Server 的 `SharedMeasurer`（与候选窗同一个渲染器），
-不再按字符数估算；`subpage.virtualize` 支持纵向 / 横向可见窗口、固定或 `auto` 逐项量高、`overscan`，
-滚动偏移由脚本 `win:set_scroll` 驱动；字符串 key 生成稳定的内部控件名前缀，`cloud-ui` 的
-`rebuild_text_edits` 按名字复用同名 文本宿主（keyed diff），数据没变时 `set_data` 直接跳过。
-`cloud-ui` 的窗口壳和 `cloudime-script` 的 JSON / Lua 绑定共用这里的页面树，避免 `cloud-ui` 与
-`cloudime-script` 互相依赖。
-子页面脚本由 JSON 的 `script` 字段声明，固定从**当前脚本文件夹**的 `shared/` 加载。`PageLayout` 把
-`InstanceInfo.script` / `instance_items` 带出来，`window.rs` 在窗口创建、`set_data`、列表窗口
-更新后按实例路径建 `ctx` 并调用 `created`；滚出虚拟窗口的实例调用 `destroyed`。事件在
-`Runtime::dispatch` 里先找 `event.instance` 对应的子页面脚本，返回 `true` 会跳过主窗口脚本。
-`ctx.window` 是同一份窗口句柄，`ctx.path(name)` 只是拼完整实例路径，写控件仍走已有的 `*_at` API。
-窗口句柄、脚本模块和实例上下文分别存在 worker 线程的 `WINDOW_HANDLES` / `SUBPAGE_SCRIPTS` /
-`SUBPAGE_INSTANCES`，`forget_window` 一起清掉。
-v2 `list_box` 用 `NodeKind::ListBox` 包一个行模板；解析时按 `item_state` 0 / 1 / 2 各展开一份，
-布局只量正常态，另外两份复制正常态的子树矩形，渲染按「选中优先、否则悬停」切换。状态差异走
-`{ "state": { "0": ..., "1": ..., "default": ... } }`（`bind_value` 里的状态值表），
-三份共用同一套几何，不能靠状态改行高或结构；行内控件的 hover / pressed 会同时改三份。
-`item_height` 是固定数字时，list_box 内部 subpage 自动带 `virtualize`，页树只挂可见行 + overscan；
-`cloud-ui` 滚到新的首行时发 `scroll_changed`，`Runtime` 自动用 `PageLayout::render_list_window`
-重排窗口并回 `Request::SetListWindow`，UI 原地替换该 `ListBox.rows`，保留滚动 / 选中 / 行内
-文本宿主。自动窗口按 **8 行一块** 对齐（`auto_list_scroll` 的 `WINDOW_STRIDE`），块内首行变化
-不重建窗口；`overscan` 取 8，窗口上下各多挂几行，滚轮上滚或拖动滚动条时 UI 提前到目标位置也不会
-出现顶部 / 底部空白。`item_height = "auto"` 用 `ListMetrics` 逐行高度缓存和估算值定位窗口，只测量
-进入可见窗口的行，总高度随测量修正。`PageLayout` 的布局 JSON 与数据用 `Arc<Value>` 共享，
-`with_scroll` 不再整份克隆；65k 行固定行高滚动只重排窗口行。
-行命中（悬停 / 按下 / 滚轮）要用 **相对 list_box 左上角** 的 y：`list.row_at(y - list.y)`，
-不能直接拿文档坐标，否则列表盒下移多少行就整体错位多少。
-`auto_center_selected` 缺省 `false`：选中变化只保证目标行完整可见（`scroll_to_visible`）；
-为 `true` 且 `allow_select` 时才走 `scroll_to_row` 垂直居中。点击、方向键和 API 写入
-`selected_index` 共用这一条路径。改完选中项必须立刻 `repaint()` 一次：选中态不是滚动内容，
-不能等滚动动画定时器；目标行本来就在中间时动画不会启动，否则看起来像点击没生效。
-滚动条轨道上下也按 `the_gap_between_border_and_content` 内缩，`track_rect` 的高度直接取
-`viewport_height()`，与列表内容的上下沿对齐。点击轨道空白（滑块上方或下方）都按点击位置在
-`track_height - thumb_height` 中的比例直接定位滚动偏移，不翻页（仍走 140 ms 动画）。
-绘制 / 命中 / 文本宿主统一用 `paint_scroll()`：中间位置吸附到行首，贴底时保留贴底偏移；
-`row_visible()` 只保留完整落在内容区里的行。`auto_item_gap_averaging` 缺省 `true`：需要滚动时
-`row_view_top()` 把内容区剩余高度平均分给当前可见行之间的间隙，按统一间隙铺满内容区；关闭时
-按 `gap` 定位，剩余空隙留背景。单行比视口还高时无法完整显示，才退化为部分可见。渲染器、
-`row_origin()`、`row_at()`、`hit_at()` 必须共用这一套位置判断，否则文字宿主、点击和画面会错位。
-直接跳远时 `ListBox.rows` 仍只覆盖旧窗口，`first_visible_row()` 要先找真正覆盖 offset 的行；
-找不到时用当前行高向目标方向估算，不能回退到 `row_count - 1`（会跳到底部），也不能把 offset
-小于窗口首行时误判成首行（会只挪到窗口边缘）。
-行内控件的路径行号是 `ListBox.rows` 的**向量下标**，`row_origin()` 却按**逻辑行号** `row.index`
-查；虚拟窗口从中间行开始时两者不同，`Document::text_edits()` / `text_boxes()` 必须用 `row.index`
-定位，否则整窗 文本宿主会消失或叠在同一行。
-`get_item(index)` 会把目标行 pin 进 `ListMetrics`；下一次窗口重建时页树继续实例化该行，
-`SetListWindow` 一并带回，滚动时不会被丢掉，`SetContent`（数据更新）时 pin 随 metrics 清空。
-返回的句柄带 `instance`、`control_path`、`get_text` / `set_text` / `focus`，路径指向
-`<list>.items[<index>].<control>`；完整控件对象仍由路径 API 统一寻址。
-窗口关闭时 `WindowAction::Closed` / `forget_window` 会清掉该窗口的 list_scroll handler、
-`LIST_SCROLL_LAST`、`LIST_BOX_STATES`、文本缓存和页面树，避免按窗口状态在工人线程累计。
+不依赖 Windows、脚本运行时或渲染器；`cloud-ui` / `cloudime-ui` 的 view 层（标题栏、文本列表、滚动页等）
+继续用它排版。
+
+**2026-12-14**：`cloudime-script` 的旧 v2 页面树解析器（`page_layout.rs`）、子页面脚本、列表虚拟化与
+`PageLayout` 路径 API 已删除；脚本窗口改用 CloudUI AppLayout，不再使用这里的页面树。之前关于
+`cloudime-script` v2 绑定、`PageLayout`、`subpage` 实例化与 `list_box` 虚拟窗口的说明均为历史记录；
+`Document.instances` 与事件载荷里的旧实例字段仍留在数据结构中，但当前脚本布局不再生成实例。
 
 **自动列网格与标签截断**（2026-12-10）：`LayoutSpec::Grid` 多了 `min_column_width`。给了它就按宿主
 content 宽度算列数（`floor((宽度 + 列距) / (最小列宽 + 列距))`，至少 1 列、最多每格一个），列轨道一律
@@ -1080,17 +1031,18 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
 `ThemeFile` / `ThemeColor` 与三个窗口主题；`cloudime-platform` 只 re-export 这些类型并继续负责主题目录扫描。
 
 - **共享渲染器**：`painter` 的 `Painter` / `SharedPainter` / `StatusKind` 与 `RenderSettings`（原先在
-  `dispatch/candidates/sink.rs`，现在 Server 的 `dispatch` 只做再导出）。候选窗、状态条、脚本窗口共用同一份字体缓存。
+  `dispatch/candidates/sink.rs`，现在 Server 的 `dispatch` 只做再导出）。候选窗、状态条共用同一份字体缓存；
+  脚本窗口迁到 CloudUI 后走 CloudUI 自己的渲染链路。
 - **自绘文本编辑**：`view/text_edit.rs` 的 `TextGeometry` / `add_self_drawn` / `add_self_drawn_content` /
-  `push_scroll_target` 负责几何与绘制（后者只画文字层，给脚本窗口 / 独立窗口的宿主窗口用）；
+  `push_scroll_target` 负责几何与绘制（后者只画文字层，给旧脚本窗口 / 列表行宿主窗口用）；
   `view/shaper.rs` 把 `Painter` 包装成 `TextShaper`；`text_tsf` 给 TSF 输入法提供 `ITextStoreACP` 文本存储，
-  `clipboard` / `text_menu` 提供剪贴板与右键菜单。内置 `TextInputDialog` 与脚本窗口已改用这一套
-  （`dialog/text_editor.rs`、`text_edit/self_drawn.rs`）。
+  `clipboard` / `text_menu` 提供剪贴板与右键菜单。内置 `TextInputDialog` 与旧脚本窗口文本宿主已改用这一套
+  （`dialog/text_editor.rs`、`text_edit/self_drawn.rs`；脚本窗口宿主已迁出本 crate）。
 - **窗口模板**：`independent_window_template`（独立窗口壳 + 名下资产）、`auxiliary_window_template`（辅助窗口面板，
   含内置 dialog）、`mask`（共享蒙版窗口，原先在 `app/mask.rs`；`app` 与脚本窗口共用）、
   `layered`（预乘 RGBA → BGRA → `UpdateLayeredWindow`）、`monitor` / `window_class` / `window`（工作区、窗口类、模块句柄与鼠标穿透）。
 - **资产模型**：`auxiliary` 的 `Asset` / `Assets` / `Bridge` / `Host` / `Focus` / `DesignatedAssetToGetFocus`。
-  候选窗口的键位映射参考 `KeyMapWindow` 仍是候选专属，留在 `apps/windows/server/src/ui/key_map/`；V 模式说明窗口 `VModeHelpWindow` 在 `ui/v_mode/`（静态 `Document`，标签用候选项色、正文用额外内容色；V 模式文案按当前输入方案选 `HELP_PINYIN` / `HELP_DOUBLE` / `HELP_SHAPE`，双拼说明不用手动加 `'`，形码里 `@` / `#` 写五笔编码示例）；脚本辅助窗口在 `script_window`。
+  候选窗口的键位映射参考 `KeyMapWindow` 仍是候选专属，留在 `apps/windows/server/src/ui/key_map/`；V 模式说明窗口 `VModeHelpWindow` 在 `ui/v_mode/`（静态 `Document`，标签用候选项色、正文用额外内容色；V 模式文案按当前输入方案选 `HELP_PINYIN` / `HELP_DOUBLE` / `HELP_SHAPE`，双拼说明不用手动加 `'`，形码里 `@` / `#` 写五笔编码示例）；脚本辅助窗口已迁到 Server 的 `ui/script_host/`，不在本 crate。
   **模态**：`AssetKind`（`Auxiliary` / `Dialog`）+ `Asset::set_modal` + `Assets::set_modal(name, modal)`。
   普通模态同时只允许一件（已有模态时再设另一件返回 `false`）；`Assets::modal` 是 `Vec<ModalEntry>` 栈，
   dialog（`AssetKind::Dialog`）由 `Assets::add` 自动压栈，并先把原栈顶 `set_modal(false)` 挂起，dialog 销毁时
@@ -1160,7 +1112,7 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   **克隆 / 窃取**：`Asset::as_clonable` 缺省 `None`，资产要额外实现 `Clonable` 才允许；来源侧
   `Assets::clone_asset` / `steal_asset` 先调 `ensure_cloneable`，**模态资产直接 panic**（检查放在查
   `Clonable` 之前，没实现 `Clonable` 也绕不过去）。`steal_asset` 先克隆成功才 `retire_named` 原件。
-- **脚本窗口**：`script_window`（`ScriptWindows` / `ScriptWindow` / `ScriptAuxiliary`）。文本编辑统一走
+- **脚本窗口（历史，2026-12-14 已删除）**：原 `crates/cloudime-ui/src/script_window/`（`ScriptWindows` / `ScriptWindow` / `ScriptAuxiliary`）。文本编辑统一走
   `text_edit::SelfDrawnTextHost`（2026-12-08 起）：一块弹出的分层窗，内部 `cloud_ui_text::Editor`，
   只画文字 / 选区 / 光标（`view::text_edit::add_self_drawn_content`），背景 / 边框 / 内部滚动条仍由
   脚本窗口的文档元素画；`WM_TEXT_CHANGED` / `WM_TEXT_KEY` / `WM_TEXT_FOCUS` / `WM_TEXT_SCROLL` /
@@ -1430,7 +1382,7 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 指过去）：只扫**一级脚本文件夹**，按文件夹名排序，每个文件夹根部必须**正好一个** `.lua`（入口）才执行；
 **跳过 `template.lua`**（随包的清单骨架）与 `[script] disabled` 里列到的**文件夹名**（大小写不敏感）；
 根部其它旧版平铺 `.lua` 不加载（记一条警告）。`shared\` / `layouts\` / `dlls\` / `saved\` 子目录不参与启动加载；
-子页面 JSON 的 `script` 例外，会按需从**该脚本文件夹**的 `shared\` 加载为实例脚本。
+子页面 JSON 的 `script` 实例脚本机制已随旧 v2 页面树删除。
 清单记下文件夹 `id` 与入口文件名：i 模式与 `[script] disabled` 用 `id`，日志用入口名。
 清单的 `description` 只是记下来进日志（设置页自己扫文件取它，见 `docs/design/script.md`）。
 `dispatch` 把处理函数**返回的表**按登记顺序递回调用方
@@ -1447,16 +1399,11 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 继续」的那两拍用。窗口句柄是普通表 + 闭包（`set_content` / `show` / `hide` / `close` / `focus`），`id` 由
 `window_seq` 单调递增；`window` 事件的载荷在 `event_payload` 里拼。坐标一律**点**；限额（512 元素 /
 4096 字符 / 4096² 图 / 8–2048 点）在解析时查，违规当场报 Lua 错（这一次调用中止，窗口保持原样）。
-v2 布局另存 `PageLayout`（页面树 + 路径索引 + 滚动偏移），`set_visible` / `*_at` / `set_scroll`
-走路径而不是前缀控件名；`subpage.virtualize` 在解析阶段只挂可见窗口，变高行逐项调 `LayoutMeasureHook`。
+（2026-12-14：旧 v2 `PageLayout` / 子页面虚拟化 / `*_at` 路径 API 已删除，脚本窗口改用 AppLayout。）
 `self_drawing_panel`（2026-10-22）是独立控件（不是容器）：`draw` 只收 `rect` / `line` / `circle` / `text` / `svg` /
 `img` / `path`，每项必须有大小写敏感的唯一 `name`；draw 坐标从面板左上角起，`clip` 缺省 true（离屏合成裁剪），
 先画 draw 再画 `children`。`auto_size = "draw"` 用 `LayoutMeasureHook` 量文字、按 draw 包围盒定尺寸，显式
-`w/h` 优先；v1 与 v2 都支持。局部 `regions` 展开到 `Document.regions` 时按面板原点平移。
-`PageLayout` 的 `set_draw` / `update_draw` / `insert_draw` / `remove_draw` / `update_region` /
-`remove_region` 会记覆盖并在 `set_data` / `set_scroll` 重建后重新套用；Lua 入口对应
-`win:set_draw_at` / `update_draw_at` / `insert_draw_at` / `remove_draw_at` / `update_region_at` /
-`remove_region_at`（仅 v2）。
+`w/h` 优先（v1 元素表支持）。局部 `regions` 展开到 `Document.regions` 时按面板原点平移。
 `window_icon`（2026-12-13）把设置页标题栏的 `WindowGlyph` 引到脚本：静态 `Element::WindowIcon`，
 只画不接鼠标；按钮背景 / 命中用 `flat_svg_button` 叠在下面，最小化 / 最大化 / 还原与设置页同一套
 设备像素字形。
@@ -1475,10 +1422,9 @@ CloudUI 的 `AppLayout` 补了 `text` / `set_text`、`list_items` /
 节点上的 `events` 表由 `AppLayout` 解析成 `handler(control, action)`；宿主把 `LayoutEvent` 翻成
 `ScriptWindowEvent`（`clicked` / `text_changed` / `selected_index_changed` / `value_changed` /
 `focused` / `unfocused` / `key_pressed`），文本控件聚焦时额外发 `key_pressed`（带修饰键位）。
-`update_content` 只改静态 `label` / `text_block`；`set_button_background(name, color)` 改
-`flat_svg_button` 三个状态的背景色（主题色动态套用时用它）。`focus_text(name)` 把键盘焦点交给
-对应 文本宿主（面板打开后自动聚焦输入框）；`set_selection_background(name, color)` 改编辑框
-选区底色（跟随候选高亮背景）。`candidate.width()` / `height()`
+旧 v1 接口 `update_content` / `set_button_background(name, color)` /
+`set_selection_background(name, color)` 仍留在脚本侧请求枚举里，但尚未迁到 CloudUI 宿主，调用会被忽略。
+`focus_text(name)` 把键盘焦点交给对应文本宿主（面板打开后自动聚焦输入框）。`candidate.width()` / `height()`
 读 Server 刷进来的候选窗内容区尺寸（点），给脚本按候选窗位置摆独立窗口。
 `img` 元素走 `ImageCache`（`Runtime::image_cache`）：按「文件长度 + 修改时间」判新旧，命中就复用同一个
 `Arc<Pixmap>`（`Element::Image` 存 `Arc`，多份内容共享像素、不复制），最多 8 张 / 32M 像素，超了丢最久没用的。
@@ -2124,7 +2070,7 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
 
 - **独立窗口**（`independent window`）：候选窗口（`apps/windows/server/src/ui/candidates/`）、悬浮工具栏
   （`apps/windows/server/src/ui/status/`）、状态切换提示（`apps/windows/server/src/ui/status_tip/`）、
-  脚本窗口（`crates/cloudime-ui/src/script_window/`）—— 各有一块自己的分层窗与**自己的生命周期**；创建并显示后
+  脚本窗口（已迁到 CloudUI 宿主线程 `apps/windows/server/src/ui/script_host/`）—— 各有一块自己的窗与**自己的生命周期**；创建并显示后
   **总是具备焦点**。焦点不在自己身上时整块让开：自己那块窗鼠标穿透（`cloudime_ui::window::set_mouse_transparent` 动
   `WS_EX_TRANSPARENT` 一个位），候选窗口的窗口过程在 `WM_NCHITTEST` 里另按 `CandidateWindow::focused()`
   （= 模板的 `focused()`）回 `HTTRANSPARENT`（点不着、滚轮也不是它的），缺省照常 `HTCLIENT`。宿主收起资产走
@@ -2137,7 +2083,7 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
   `Assets::retire_named(name)` 是脚本 `close` 一件资产用的「放掉这一件」：不在焦点上就只删掉，
   焦点在它身上就归还给所有者、在后面的姊妹资产身上就把下标前移（`ScriptWindow::retire_asset` 之后补一次
   `focusing()` 让宿主的鼠标开关跟上）。
-- **脚本窗口**（`crates/cloudime-ui/src/script_window/`）：Lua `cloudime.window.*` 建出来的两类窗口。`ScriptWindows` 是 UI 线程上的
+- **脚本窗口（历史实现，2026-12-14 已删除）**（原 `crates/cloudime-ui/src/script_window/`）：Lua `cloudime.window.*` 建出来的两类窗口。`ScriptWindows` 是 UI 线程上的
   管理器（`windows` / `auxiliaries` 两张表 + 共用 `SharedPainter` + 一个 `Arc<dyn Fn(ScriptWindowEvent)>` 出口）；
   `ScriptWindow` 用独立窗口模板 + `Document`（`Painter::render_document` 出图）、`ScriptAuxiliary` 用辅助窗口
   模板并作为宿主资产（`AssetHandle` 包一层 `Rc`，管理器和资产表各持一份）。脚本的请求由 Server 在每次派发后
@@ -2170,8 +2116,10 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
   已接生命周期、AppLayout / 数据绑定、文本 / 列表 API、控件事件、辅助窗口（贴宿主右侧 / 置顶 /
   随宿主关闭）；窗口事件回 `clicked` / `text_changed` / `selected_index_changed` / `value_changed` /
   `focused` / `unfocused` / `key_pressed`。同步消息 / 文本输入对话框也由宿主转成窗口级
-  `WindowUpdate`，在所有者 `Application::update` 的当前窗口上下文里调 CloudUI dialog 并回信；
-  `create_dialog` 资产未迁。旧 `script_window` 代码暂留作启动失败退路，迁完后删除。
+  `WindowUpdate`，在所有者 `Application::update` 的当前窗口上下文里调 CloudUI dialog 并回信。
+  `create_dialog` 资产与旧 v1 的若干原地更新请求（区域编辑 / 改静态文字 / 改控件颜色 / `text_list`
+  整表刷新 / `set_modal`）尚未迁到 CloudUI 宿主；旧 `script_window` 代码已于 2026-12-14 删除，
+  启动失败时由 `NoopScriptWindowSink` 丢弃请求。
 - **区域**（`region`，2026-10-17）：窗口内容里可以被鼠标**点击 / 拖拽**的范围，数据在
   `cloud_ui_render::document::Region`（名字 / `HitShape` / `draggable` + 合并 / 剪除形状），命中在
   `cloudime_ui::region::hit`（后写的盖住先写的）。形状不限于矩形：`HitShape` 支持矩形 / 圆角 / 圆 / 线段 / 路径，
@@ -2830,7 +2778,7 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 ## crates/cloud-ui / cloud-ui-render / cloud-ui-text（新 CloudUI 同步）
 
 - 这三个 crate 从 `D:\Programming\RUST\CloudUI` 整层同步；`crates/cloud-ui-core` / `cloud-ui-types` 也按上游更新。
-- 旧 IME UI 栈在 `crates/cloudime-ui`（原 `crates/cloud-ui`），承载 `script_window` / 独立窗口 / 自绘文本宿主等输入法差异；渲染器已统一到 `crates/cloud-ui-render`。
+- 旧 IME UI 栈在 `crates/cloudime-ui`（原 `crates/cloud-ui`），承载独立窗口模板 / 资产模型 / 自绘文本宿主 / 对话框等输入法差异；脚本窗口宿主在 Server `apps/windows/server/src/ui/script_host/`，渲染器已统一到 `crates/cloud-ui-render`。
 - 自绘文本宿主（`cloudime-ui` 的 `text_edit::SelfDrawnTextHost`）支持 Lua `font_flag`：字重 / 斜体参与整形，下划线 / 删除线在绘制层补线。
 - 同步 `crates/cloud-ui` 时，图片测试 fixture 在本仓库放在 `crates/cloud-ui/tests/fixtures/cloud-ui-demo-256.png`，测试路径已改；不要改回 `apps/cloud-ui-demo/resources/`。
 - 新 `cloud-ui` 的 `Cargo.toml` 额外依赖 `cloud-ui-render` / `cloud-ui-text`；根 `Cargo.toml` 已加入 `heic-decoder` / `qcms` / `unicode-segmentation`。

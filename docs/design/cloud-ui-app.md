@@ -2,14 +2,15 @@
 
 > Cloud UI 的主仓库已迁到 `D:\Programming\RUST\CloudUI`：控件、渲染层、`apps/cloud-ui-demo` 与 Cloud UI 文档都在那边开发。
 > 本文出现的 `apps/cloud-ui-demo` 路径、`cargo run -p cloud-ui-demo` 命令均指 CloudUI 仓库里的对应目录。
-> 本文保留输入法集成的视角（`auxiliary` / `script_window` 等 IME 分支）；通用 Cloud UI 设计以 CloudUI 仓库的 `docs/design/cloud-ui-app.md` 为准。
+> 本文保留输入法集成的视角（`auxiliary` 等 IME 分支）；通用 Cloud UI 设计以 CloudUI 仓库的 `docs/design/cloud-ui-app.md` 为准。
 >
 > 2026-12-08 全量同步后：本文描述的 IME 旧 UI 栈已改名为 `crates/cloudime-ui`（Rust 路径 `cloudime_ui`）；
 > 新 CloudUI（`AppLayout` / 新控件 / 自绘文本编辑）是 `crates/cloud-ui`。本文历史路径里的 `crates/cloud-ui` 指旧 IME UI。
 >
-> **2026-12-14**：`cloudime-ui` 的 `script_window` 已删除；脚本独立窗口 / 辅助窗口 / 同步对话框由
-> Server 的 CloudUI 宿主线程处理（`apps/windows/server/src/ui/script_host/`）。本文提到
-> `script_window` / `ScriptWindows` 的内容均为历史说明。
+> **2026-12-14**：`cloudime-ui` 的 `script_window` 已删除；脚本独立窗口 / 辅助窗口 / 同步消息与文本输入对话框
+> 由 Server 的 CloudUI 宿主线程处理（`apps/windows/server/src/ui/script_host/`）。本文提到
+> `script_window` / `ScriptWindows` / `script` 特性的内容均为历史说明；当前 Cloud UI 集成架构见
+> `docs/notes/crate-notes.md` 的「crates/cloudime-script」「crates/cloudime-ui」「crates/cloud-ui」几节。
 >
 > 2026-12-08 文本编辑迁移：`text_edit` 的 windowless RichEdit 宿主已删除，`text_edit` / `text_box`
 > 改由 `text_edit::SelfDrawnTextHost` 承载；本文里 “RichEdit 宿主 / `text_edit/` 目录” 的描述是历史记录，
@@ -24,16 +25,13 @@
 cloud-ui-core      页面树、布局、尺寸（无 Windows / 脚本依赖）
 cloud-ui-render    Document -> 位图（字体、主题、SVG、图片）
 cloud-ui           窗口壳、消息循环、Painter、输入、命中、文本宿主
-  ├─ app/          普通应用窗口宿主（本次新增）
+  ├─ app/          普通应用窗口宿主（本次新增；含 run_host / AppHost）
   ├─ view/         无 Lua 的控件树 + 主题
-  ├─ text_edit/    windowless RichEdit 宿主（脚本窗口 / 独立应用共用）
+  ├─ text_edit/    windowless RichEdit 宿主（历史；现为自绘文本宿主）
   ├─ layered/      分层窗口贴图（IME 悬浮窗继续用）
-  ├─ auxiliary/    辅助窗口 / 资产 / 焦点（IME 悬浮窗继续用）
-  └─ script_window/ Lua 脚本窗口（feature = "script"）
+  └─ auxiliary/    辅助窗口 / 资产 / 焦点（IME 悬浮窗继续用）
+cloudime-ui        IME 旧 UI 栈（候选窗 / 状态条 / 状态提示 / 资产模型 / 对话框；script_window 已删除）
 ```
-
-`cloud-ui` 的默认 feature 改为空；只有 Server 显式开 `script`。独立 exe 默认不拖进
-LuaJIT / 脚本窗口。
 
 ## 本次落地：普通窗口宿主
 
@@ -82,8 +80,9 @@ cargo run -p cloud-ui-demo
 `cloudime-platform` 依赖它并 re-export，原有配置代码不用改。
 `cloud-ui` 默认只依赖 `cloud-ui-types` + `cloud-ui-render`；
 `auxiliary` / `auxiliary_window_template` / `independent_window_template` 收进 `ime` 特性，
-`cloudime-platform` 变成可选依赖；`script = ["ime", "dep:cloudime-script"]`。
-Server 继续通过 `features = ["script"]` 打开全部 IME 能力。
+`cloudime-platform` 变成可选依赖。历史方案里的 `script = ["ime", "dep:cloudime-script"]` 与
+`cloudime-ui` 的 `script` 特性已删除；Server 使用 `cloudime-ui` 的 `ime` 特性，脚本窗口由
+CloudUI 脚本宿主线程处理。
 
 ## 无 Lua 的 view 层
 

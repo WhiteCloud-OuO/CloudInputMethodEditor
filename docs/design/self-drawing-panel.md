@@ -1,7 +1,11 @@
 # 自绘面板（self_drawing_panel）
 
-状态：基础实现已落地（render 元素、v1/v2 解析、draw/children、裁剪、auto_size、局部 regions、
-单元素 draw/region 更新）。自绘面板是独立控件类型，不是 `panel` 的扩展。
+> **2026-12-14**：脚本窗口的 v2 页面树已退役，`page_layout.rs` 与 `*_at` 路径 API 已删除。
+> `self_drawing_panel` 作为 v1 元素表的控件仍可用（通过 `set_content` 绘制）；本文 §4 的按路径
+> 更新接口和 v2 页面树相关内容仅作历史设计记录。
+
+状态：基础实现已落地（render 元素、v1 解析、draw/children、裁剪、auto_size、局部 regions）。
+自绘面板是独立控件类型，不是 `panel` 的扩展。
 
 ## 1. 定位
 
@@ -15,7 +19,7 @@
 
 它同时可用于：
 
-- 页面树 v2 的 JSON 控件；
+- 旧 v2 页面树（已退役）或 v1 元素表的 JSON 控件；
 - 候选窗口这类由 Rust 直接构造 `Document` 的窗口；
 - 后续作为候选窗口行、状态条等自绘界面的基础。
 
@@ -123,9 +127,9 @@
 
 面板尺寸 = draw 包围盒覆盖的最小外框；padding 不额外加在 draw 外框上（draw 是外框坐标）。没有量尺时退回现有字符估算。
 
-## 4. 更新接口
+## 4. 更新接口（历史，v2 已退役）
 
-`draw` 元素通过必需的 `name` 更新，name 比较大小写敏感；整份替换和单元素更新都保留：
+以下 `*_at` 路径接口随 v2 页面树一起删除；当前 v1 元素表通过 `set_content` 整份替换内容。
 
 | 接口 | 作用 |
 |---|---|
@@ -136,7 +140,8 @@
 | `win:update_region_at(path, name, region)` | 更新一个局部区域 |
 | `win:remove_region_at(path, name)` | 删除一个局部区域 |
 
-当前 Lua 入口只实现了 v2 页面树版本（`*_at`）；v1 / 非页面树窗口按控件名的版本尚未接入，后续补。
+当时 Lua 入口只实现了 v2 页面树版本（`*_at`）；v1 / 非页面树窗口按控件名的版本尚未接入，随后
+`*_at` 也随 v2 一起删除。
 
 单元素更新会重新走一次页面树布局并重建 Document；`auto_size` 面板改 draw 内容后尺寸会跟着更新，显式 `w/h` 不变。
 
@@ -187,4 +192,4 @@ SelfDrawingPanel {
 
 - `panel` 的语义和行为不变。
 - `draw` 里不允许放动态控件；要动态控件就放 `children`。
-- 旧 v1 / v2 布局不受影响；不写 `self_drawing_panel` 就不会走新路径。
+- 旧 v1 布局不受影响；不写 `self_drawing_panel` 就不会走新路径。

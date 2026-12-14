@@ -1,6 +1,6 @@
 # 脚本窗口迁到 Cloud UI 应用窗口宿主（AppLayout）
 
-状态：计划（2026-12-13），基于 `0.2.1-dev`；迁移分支 `feat/script-window-applayout`。
+状态：已完成（2026-12-14），基于 `0.2.1-dev`；迁移在 `feat/script-window-applayout` 分支完成。
 
 ## 1. 目标与边界
 
@@ -386,6 +386,17 @@ AppLayout 的窗口字段（`title` / `size` / `title_bar` / `show_*` / `allow_r
 - `lua.md` / `docs/design/ui-layout.md` / crate-notes 标注 v2 已退役。
 
 到此，脚本独立窗口只支持 CloudUI AppLayout；旧 v1 元素表 `set_content` 仍留作迁移期兼容。
+
+**文档整理（2026-12-14）**
+
+- `lua.md`：移除“旧 v2 页面树仍能读 / 重跑页面树 / v2 子页面事件载荷”等过期说明，统一写明 AppLayout
+  仍是 `version: 2`（顶层 `window` + `page`）、旧 v2 页面树已退役、旧 v1 元素表仅迁移期兼容；
+  修正 `text_list` / `list_box` 下标说明，并标注旧 v1 原地更新接口尚未迁到 CloudUI 宿主。
+- `docs/design/script.md`：同步 AppLayout 规则、句柄方法表、事件载荷与旧 v1 限制。
+- `docs/design/ui-layout.md` / `docs/design/self-drawing-panel.md` / `docs/design/text-box.md` /
+  `docs/design/windows.md` / `docs/design/cloud-ui-app.md`：标记历史设计文档，删除或改写把 v2 /
+  旧 `script_window` 当作当前实现的指引。
+- `docs/notes/crate-notes.md`、`docs/contributing.md`：同步当前 crate 职责与脚本窗口宿主落点。
 
 ## 6. TDD Route
 

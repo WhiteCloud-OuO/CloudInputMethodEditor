@@ -531,15 +531,14 @@ local box = cloudime.ui.truncate(文本, 行宽 [, 选项])   -- → { text, lin
 独立窗口的内容现在默认是 **Cloud UI AppLayout**（`window` + `page`，由 CloudUI 自适应布局、处理
 标题栏 / 拖动 / 缩放 / 文本编辑），窗口由输入法在专用宿主线程上建，和候选窗互不阻塞。
 
-> **迁移期（2026-12-13 起）**：旧 v1 元素表 / v2 页面树布局仍能读，但新脚本请一律写 AppLayout。
-> 判断方式：布局文件顶层同时有 `window` 对象和 `page` 就是 AppLayout；没有 `window` 的按旧格式处理。
-> AppLayout 的完整字段见 Cloud UI 仓库的 `docs/design/app-layout.md`；本节的 `win:*` 方法说明会在
-> 迁移完成后统一改成 AppLayout 语义。
+> **布局格式（2026-12-14 起）**：脚本独立窗口只支持 **Cloud UI AppLayout**（顶层 `version: 2` + `window` + `page`）。
+> AppLayout 由 CloudUI 自适应布局并处理标题栏 / 拖动 / 缩放 / 文本编辑；旧 v2 页面树已退役
+> （没有顶层 `window` 的 `"version": 2` 文件会报错）。旧 v1 元素表 / 内联 `set_content`
+> 仍保留为迁移期兼容。AppLayout 的完整字段见 CloudUI 仓库的 `docs/design/app-layout.md`。
 
-> **默认规则（2026-10-18）**：凡是创建脚本窗口（独立窗口 / 辅助窗口），除非确实需要
-> **运行时动态生成大量控件**、或**整份布局频繁变化**，否则控件布局一律写进 **JSON 布局文件**，
-> 用 `cloudime.window.create{ layout = … }` 或 `win:load_layout(…)` 加载；Lua 只负责交互、
-> 文本内容、位置和少量属性更新。`win:set_content{…}` 只作为确有必要的例外。
+> **默认规则**：脚本窗口的控件布局一律写进 **AppLayout JSON 文件**，用
+> `cloudime.window.create{ layout = … }` 或 `win:load_layout(…)` 加载；Lua 只负责交互、
+> 数据、位置和少量属性更新。`win:set_content{…}` 只作为旧 v1 元素表脚本的迁移期兼容入口。
 > 这样布局可单独编辑、对比和复用，脚本不会把控件树和业务逻辑混在一起。
 
 ```lua
@@ -611,18 +610,18 @@ AppLayout 里 `text` / `items` 绑定了 `{{...}}` 时，**数据是唯一来源
 
 | 方法 | 说明 |
 |---|---|
-| `win:set_content{ … }` | 旧元素表整份替换（迁移期保留；新脚本用 AppLayout） |
-| `win:load_layout(path, data?)` | 换 AppLayout 布局（顶层 `window` + `page`）；`data` 是 `{{...}}` 绑定数据。旧 v1 / v2 布局仍按旧方式解析 |
-| `win:set_data(data)` | 只换 AppLayout 的绑定数据，不重读布局文件；旧 v2 布局则是重跑页面树 |
+| `win:set_content{ … }` | 旧 v1 元素表整份替换（迁移期兼容；新脚本用 AppLayout） |
+| `win:load_layout(path, data?)` | 换 AppLayout 布局（顶层 `window` + `page`）；`data` 是 `{{...}}` 绑定数据。旧 v1 元素表仍可读；旧 v2 页面树已退役会报错 |
+| `win:set_data(data)` | 只换 AppLayout 的绑定数据，不重读布局文件 |
 | `win:set_visible(path, visible)` | 已退役，调用会报错；AppLayout 请写 `visible` 绑定再用 `set_data` 改值 |
 | `win:set_scroll(name, offset)` | AppLayout：设置名为 `name` 的 `scrollable_page` 垂直偏移（点） |
 | `win:get_text(name)` | 读某个 `text_edit` / `text_box` 最近一次文本；控件不存在 / 还没有文本时给 `nil`。AppLayout 绑定数据变化后以数据为准 |
 | `win:set_text(name, text)` | 设置某个 `text_edit` / `text_box` 的文本（按控件名找，整份替换、光标放到末尾）。AppLayout 里如果 `text` 绑定了 `{{...}}`，下一次数据变化会覆盖脚本写入 |
 | `win:set_list_items(name, items)` | 运行时替换一个 AppLayout `list_box` 的行（字符串数组；只保留标题） |
-| `win:update_content(name, content)` | 更新静态控件显示内容：`text_block` 传字符串；`label` 传 `{ { text = …, color = … }, … }`，每段都必须带颜色。控件仍是静态的，不参与鼠标 / 键盘交互 |
-| `win:set_button_background(name, color)` | 改一个 `flat_svg_button` 的背景色（normal / hovered / pressed 一起改，SVG 染色不变）；颜色写 `#RRGGBB` 或 `#AARRGGBB` |
-| `win:set_selection_background(name, color)` | 改一个 `text_edit` / `text_box` 的选区背景色 |
-| `win:select_all(name, all?)` | 全选；`all` 缺省 `true`，传 `false` 取消选择（选区收在末尾） |
+| `win:update_content(name, content)` | 旧 v1 接口：更新静态控件显示内容；CloudUI 宿主尚未接入，当前调用会被忽略 |
+| `win:set_button_background(name, color)` | 旧 v1 接口：改一个 `flat_svg_button` 的背景色；CloudUI 宿主尚未接入 |
+| `win:set_selection_background(name, color)` | 旧 v1 接口：改一个 `text_edit` / `text_box` 的选区背景色；CloudUI 宿主尚未接入 |
+| `win:select_all(name, all?)` | 全选；`all` 缺省 `true`，传 `false` 取消选择（CloudUI 宿主当前只迁移了全选） |
 | `win:replace(name, find, text)` | 把文本里的 `find` **全部**替换成 `text`（`find` 为空不做事） |
 | `win:clear(name)` | 清空某个 `text_edit` / `text_box` |
 | `win:show{ x = …, y = … }` | 显示；坐标是**内容区左上角**的屏幕坐标（点）。不写就沿用上次的位置，没有过就居中 |
@@ -630,19 +629,20 @@ AppLayout 里 `text` / `items` 绑定了 `{{...}}` 时，**数据是唯一来源
 | `win:close()` | 销毁；独立窗口连名下资产一起放掉 |
 | `win:focus(true / false)` | 独立窗口：拿 / 放**键盘焦点**（之后 `key` 载荷里带 `window` / `window_id`）；辅助窗口：把逻辑焦点指定给它 / 交还给宿主 |
 | `win:focus_text(name)` | 把键盘焦点交给某个 `text_edit` / `text_box` 宿主（面板打开后自动聚焦输入框用） |
-| `win:combine_region(name, 形状)` | 把形状并进已有区域（只改命中、不重画） |
-| `win:prune_region(name, 形状)` | 从已有区域里挖掉形状（只改命中、不重画） |
+| `win:combine_region(name, 形状)` | 旧 v1 区域接口；CloudUI 宿主尚未接入，当前调用会被忽略 |
+| `win:prune_region(name, 形状)` | 旧 v1 区域接口；CloudUI 宿主尚未接入，当前调用会被忽略 |
 | `win:region_contains(name, x, y)` | 点是否在区域里（含边界）；没有这个区域给 `nil` |
 | `win:region_relation(a, b)` | 两块区域的关系：`{ relation = "disjoint" / "intersect" / "contains" / "coincide", contains = "a" / "b" }`；没有区域给 `nil` |
 
-`win:update_content(name, content)` 只更新 JSON 布局里有 `name` 的 `label` / `text_block`；它们仍不参与
-鼠标 / 键盘交互。`text_block` 传字符串；`label` 必须传带颜色的 runs 表，例如
-`{ { text = "提示", color = "#FFCC3333" } }`，不会猜颜色。内联 `set_content` 创建的静态元素没有
-控件名表，不能用这个方法按名字更新。
+旧 v1 的原地更新方法（`update_content` / `set_button_background` / `set_selection_background` /
+`combine_region` / `prune_region` / `text_list` 增删）尚未迁到 CloudUI 宿主，调用会被忽略或只更新脚本侧缓存；
+新脚本请用 AppLayout，通过改 `{{...}}` 数据绑定或 `set_data` / `set_text` / `set_list_items` 更新界面。
+`region_contains` / `region_relation` 查的是脚本侧区域镜像，仍可用。
 
-**旧 JSON 布局（迁移期保留）**：`win:load_layout(path)` 或 `cloudime.window.create{ layout = path }`
-遇到没有顶层 `window` 对象的文件时，仍按旧格式读成元素表；控件字段与上面的元素表一致
-（`type` 必写，其余没写的项用元素表缺省值）。新脚本请用本节开头的 AppLayout 格式。顶层格式：
+**旧 v1 JSON 布局（迁移期兼容）**：`win:load_layout(path)` 或 `cloudime.window.create{ layout = path }`
+遇到没有顶层 `window` 对象的文件时，按旧 v1 元素表读成内容表（控件字段与上面的元素表一致，
+`type` 必写，其余没写的项用元素表缺省值）。如果文件写了 `"version": 2` 但没有 `window`，
+会按已退役的旧页面树报错。新脚本请用本节开头的 AppLayout 格式。顶层格式：
 
 ```json
 {
@@ -869,8 +869,9 @@ icon:use_path_mask({ { "M", 0, 0 }, { "L", 16, 0 }, { "L", 16, 16 }, { "L", 0, 1
   } }
 ```
 
-- `x` / `y` / `w` 必给；`h` 可省，省略时按可见行数自动算高度（v2 页面树会写 `auto_height`）。
-  v2 页面树里要让它**撑满弹性布局的剩余空间**时写 `auto_height = false`，高度就用布局算出来的 `h`。
+- `x` / `y` / `w` 必给；`h` 可省，省略时按可见行数自动算高度。
+  `auto_height` 可显式覆盖：省略 `h` 时缺省为 `true`，写了固定 `h` 时缺省为 `false`；
+  显式写 `false` 时高度用 `h`，写 `true` 时仍按可见行数计算。
 - `items` 是字符串数组；数字 / 布尔会转成文本，其它类型跳过。
 - `query` 做模糊过滤；`sort` 按文本排序；`selected` 是初始选中项（`items` 原下标，0 起）；
   `allow_select` 缺省 `true`，设为 `false` 时不能选中。
@@ -882,7 +883,9 @@ icon:use_path_mask({ { "M", 0, 0 }, { "L", 16, 0 }, { "L", 16, 16 }, { "L", 0, 1
 - 事件：
   - `clicked` / `double_clicked`：鼠标单击 / 双击某一行；
   - `selected_index_changed`：选中项变了；`event.index` 是当前可见行号，`event.item_key` 是行文本。
-- 脚本方法（增删改的序号一律 **1 起**，和 Lua 数组一致）：
+- 脚本方法（增删改的序号一律 **1 起**，和 Lua 数组一致）；旧 v1 `text_list` 的整表刷新请求尚未迁到
+  CloudUI 宿主，下面的增删改/清空目前只更新脚本侧缓存、不会重绘窗口，新脚本请用 AppLayout `list_box`
+  配合 `items` 绑定或 `set_list_items`：
   - `win:add_item(name, text)`
   - `win:add_items(name, { … })`
   - `win:remove_item(name, index)`
@@ -897,8 +900,8 @@ icon:use_path_mask({ { "M", 0, 0 }, { "L", 16, 0 }, { "L", 16, 16 }, { "L", 0, 1
   - `win:clear(name)`
   - `win:text_list(name)`：列表句柄，可读 `.item_amount`、`.selected_index`（0 起，`-1` 未选中），
     也可写 `.selected_index`
-- `text_list` 的选中项和 `list_box` 的选中项不是同一套下标：`text_list` 用 0 起原下标，
-  `list_box` 沿用旧行为。
+- `text_list` 的选中项和 `list_box` 的选中项都是 0 起下标，`-1` 表示未选中 / 清空；
+  `text_list` 用 `items` 原下标，`list_box` 用当前行下标。
 
 **滚动条（`hscroll_bar` / `vscroll_bar`）**
 
@@ -998,13 +1001,11 @@ win:set_content{
 ```lua
 cloudime.on("window", function(event)
     -- event.window / event.id      哪块窗口（名字 / 编号）
-    -- event.action                 "click" / "right_click" / "hover" / "leave" / "wheel" / "focus" / "blur" / "text_changed" / "key_pressed" / "focused" / "unfocused" / "value_changed"
+    -- event.action                 "clicked" / "click" / "right_click" / "hover" / "leave" / "wheel" / "focus" / "blur" / "text_changed" / "key_pressed" / "focused" / "unfocused" / "selected_index_changed" / "value_changed"
     -- event.x / event.y            内容区坐标（点）
     -- event.element               命中的元素（内容数组里 1 起的下标；没命中是 nil）
     -- event.region                命中的区域名（内容里的 regions；没命中是 nil）
-    -- event.control               命中的控件名（布局文件里的 name；子页面实例给局部名，没命中是 nil）
-    -- event.subpage / event.instance / event.item_index / event.item_key / event.control_path
-    --                              v2 子页面实例信息；普通窗口事件是 nil
+    -- event.control               命中的控件名（布局文件里的 name；没命中是 nil）
     -- event.handler               区域 / 布局声明的事件处理器名（events 表；没声明是 nil）
     -- event.text                  text_changed 时的完整文本；其它事件是 nil
     -- event.key                   key_pressed 的虚拟键码；其它事件是 nil

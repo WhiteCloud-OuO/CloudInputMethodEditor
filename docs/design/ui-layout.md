@@ -1,12 +1,13 @@
-# 前台 UI 布局文件（页面树 v2）
+# 前台 UI 布局文件（页面树 v2，已退役）
 
-> **2026-12-14 起**：页面树 v2 已退役，`page_layout` 解析器与相关脚本 API 已删除；
-> 脚本独立窗口只支持 Cloud UI **AppLayout**（顶层 `window` + `page`）。迁移计划见
+> **2026-12-14**：页面树 v2 已退役，`crates/cloudime-script/src/page_layout.rs` 与相关脚本 API 已删除；
+> 脚本独立窗口只支持 Cloud UI **AppLayout**（顶层 `version: 2` + `window` + `page`；注意旧页面树 v2 也是
+> `version: 2`，但顶层只有 `page`，现在会直接报错）。迁移计划见
 > `docs/plan/script-window-applayout-migration.md`。本文仅作历史设计记录保留。
 
 2026-10-18 初版（v1：绝对坐标）；2026-10-21 页面树 v2 设计定稿，v2 解析、基础布局、
-子页面 `repeat` / `key` 与 `{{item.xxx}}` 声明式绑定已经接入。当前发布版本仍默认按 v1 解析；
-`lua.md` 以 v1 为准，v2 的脚本 API 待页面树稳定后统一补文档。
+子页面 `repeat` / `key` 与 `{{item.xxx}}` 声明式绑定已经接入。v2 已于 2026-12-14 退役，
+以下内容保留作历史设计记录。
 
 本页定义窗口内容的页面树、布局算法与 JSON 契约。元素的画法、事件、窗口模板见
 `script.md` / `windows.md`；页面树与布局引擎放在 `cloud-ui-core`，`cloud-ui` 负责 Windows
@@ -431,7 +432,7 @@ return page
 
 ## 附录 A：v1 当前契约（仍生效）
 
-v2 实现之前，`layout_file.rs` 仍按这一节解析。
+`layout_file.rs` 仍按这一节解析旧 v1 JSON 元素表；旧 v2 页面树已退役，读取时会报错。
 
 - 顶层是对象（也可以直接是控件数组）；`controls` 与 `elements` 等价，根数组等价于只有控件、
   尺寸用窗口缺省。
