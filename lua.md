@@ -631,7 +631,8 @@ aux:show()
 **事件与边界**：
 
 - `interactive = true` 的窗口才接鼠标 / 焦点；辅助窗口默认鼠标穿透，要 `aux:focus(true)` 才真正接输入。
-- 窗口置顶且默认不抢系统焦点（`WS_EX_NOACTIVATE`）；`interactive = false` 的整块鼠标穿透。
+- 独立窗口是普通顶层窗口（不置顶，可正常接收系统焦点；`interactive = false` 时不抢焦点且整块鼠标穿透）；
+  辅助窗口置顶并随宿主关闭。候选窗口始终在脚本窗口上面，编辑文字时不会被脚本窗口遮住。
 - `window` 事件载荷字段保持：`window` / `id` / `action` / `x` / `y` / `element` / `region` / `control` /
   `subpage` / `instance` / `item_index` / `item_key` / `control_path` / `handler` / `text` / `index` /
   `child_action` / `key` / `modifier` / `value` / `date` / `color` / `font` / `delta` / `ctrl` / `alt` / `shift`。

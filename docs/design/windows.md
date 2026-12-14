@@ -12,8 +12,9 @@
   只有本进程配合 uiAccess 签名才能盖过）。本文规定窗口之间的关系（§1–§5）、画法（§6 渲染）与
   实现落点（§7），不管画成什么样。
 - 实现落在 `apps/windows/server/src/ui/`：两类窗口各有一个**模板**（见 §7）。
-- **置顶**（`top_most`）是模板的窗口属性，缺省 **false**；Server 建好候选窗、状态条、状态提示与脚本窗口后
-  显式 `set_top_most(true)`，需要回落时传 `false`（内部 `SetWindowPos(HWND_TOPMOST / HWND_NOTOPMOST)`）。
+- **置顶**（`top_most`）是窗口属性，缺省 **false**；Server 的候选窗、状态条、状态提示与脚本辅助窗口显式置顶，
+  脚本独立窗口保持普通顶层窗口（不置顶），避免盖住 topmost 层的候选窗；需要回落时传 `false`
+  （内部 `SetWindowPos(HWND_TOPMOST / HWND_NOTOPMOST)`）。
 
 ## 1. 两类窗口
 

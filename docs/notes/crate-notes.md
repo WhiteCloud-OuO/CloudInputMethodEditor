@@ -2095,9 +2095,12 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
   `value_changed` 并带 `event.date` / `event.color` / `event.font`；`TextPreedit` /
   `ActivePanelChanged` / `ActivePanelLayerChanged` / `ControlActivated` 不转发。同步消息 / 文本输入对话框
   也由宿主转成窗口级 `WindowUpdate`，在所有者 `Application::update` 的当前窗口上下文里调 CloudUI dialog
-  并回信。尚未迁移的请求在 `apply_request` 里按项 `tracing::warn!` 后忽略（`create_dialog`、`set_modal`、
-  旧 v1 原地更新、旧 `text_list` 刷新、`list_box:scroll_to`）；旧 `script_window` 代码已于 2026-12-14
-  删除，启动失败时由 `NoopScriptWindowSink` 丢弃请求。
+  并回信。仅 AppLayout 窗口请求保留，旧 `script_window` 代码已于 2026-12-14 删除，启动失败时由
+  `NoopScriptWindowSink` 丢弃请求。
+  **层级**：独立脚本窗口用 CloudUI 普通顶层窗口（`top_most = false`），只有辅助窗口置顶；文本编辑直接由
+  AppLayout 自绘，不再另建 topmost 文本宿主窗。旧 `cloudime-ui::script_window` 的文本宿主和脚本主窗口都在
+  topmost 层，且 `sync_text_edits` 每帧 `edit.host.raise()`，会压住同样置顶的候选窗；随旧栈删除后根因已消失，
+  候选窗无需额外改动。`AppLayout` 窗口不让候选窗被遮挡的约束由 `script_host` 的回归测试盯着。
 - **区域**（`region`，2026-10-17）：窗口内容里可以被鼠标**点击 / 拖拽**的范围，数据在
   `cloud_ui_render::document::Region`（名字 / `HitShape` / `draggable` + 合并 / 剪除形状），命中在
   `cloud_ui::region::hit`（后写的盖住先写的）。形状不限于矩形：`HitShape` 支持矩形 / 圆角 / 圆 / 线段 / 路径，

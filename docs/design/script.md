@@ -470,7 +470,8 @@ cloudime.on("window", function(event)
 end)
 ```
 
-- 窗口都是置顶、默认不抢系统焦点（`WS_EX_NOACTIVATE`）；`interactive = false` 的整块鼠标穿透。
+- 独立窗口是普通顶层窗口（不置顶，可正常接收系统焦点；`interactive = false` 时不抢焦点且整块鼠标穿透）；
+  辅助窗口置顶并随宿主关闭。候选窗口始终在脚本窗口上面，编辑文字时不会被脚本窗口遮住。
 - 建窗 / 换布局 / 换数据 / 更新文本列表都只是记一个请求：脚本不等待 CloudUI 宿主线程，宿主按顺序执行。
 - `key` 事件在脚本窗口拿到焦点时多带 `window` / `window_id`；能收到哪些键由清单的组合键配置决定。
 - `window` 事件不看清单的 `trigger_condition`。

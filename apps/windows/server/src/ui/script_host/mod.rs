@@ -538,6 +538,9 @@ fn app_layout_options(
     options.shadow = spec.shadow;
     options.no_activate = !spec.interactive;
     options.position = position;
+    // 独立脚本窗口保持普通顶层窗口，不置顶：候选窗在 topmost 层，编辑文字时才不会被
+    // 脚本窗口（或旧栈那种单独抬升的文本宿主）压住。只有辅助窗口在下面显式置顶。
+    options.top_most = false;
     options
 }
 
@@ -1213,6 +1216,19 @@ mod tests {
         assert_eq!(options.size, (480.0, 320.0));
         assert_eq!(options.caption_height, Some(36.0));
         assert!(options.allow_resize);
+    }
+
+    #[test]
+    fn independent_script_window_stays_below_the_candidate_window() {
+        let layout = placeholder_layout(&spec("记事本")).expect("占位布局");
+        let options = app_layout_options(&layout, &spec("记事本"), None);
+        assert!(!options.top_most);
+        assert!(!options.no_activate);
+        let mut passive = spec("展示");
+        passive.interactive = false;
+        let options = app_layout_options(&layout, &passive, None);
+        assert!(!options.top_most);
+        assert!(options.no_activate);
     }
 
     #[test]
