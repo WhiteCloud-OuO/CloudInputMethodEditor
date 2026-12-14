@@ -45,7 +45,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, Result, w};
 
-use cloud_ui_render::{Color, ControlName, Layout, Shadow, StaticTextContent};
+use cloud_ui_render::{
+    Color, ControlName, Layout, Shadow, StaticTextContent, key_map_cell_for_layout, key_map_size,
+};
 use cloud_ui_types::LayoutMode;
 
 use crate::WindowMask;
@@ -74,6 +76,12 @@ const VERTICAL_ROWS: usize = 9;
 
 /// 横排的默认宽度按「候选窗口装 6 个候选项」量（每个候选假定两个字）。
 const HORIZONTAL_ROWS: usize = 6;
+
+/// u 模式符号窗口的格子边长（逻辑点）：四排 × 12 列，固定大小，不跟候选窗同高。
+const SYMBOL_CELL: f32 = 52.0;
+
+/// 键位映射参考 / 符号窗口的**最低高度**（物理像素）：太矮了格子里那些字号撑不住。
+const MIN_KEY_MAP_HEIGHT: f32 = 316.0;
 
 /// 辅助窗口模板的种类：普通辅助窗口（JSON / 调用方内容）还是内置对话框。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -110,6 +118,9 @@ pub struct DialogOptions {
 enum Content {
     /// 空面板：主题背景 + 圆角 + 阴影，尺寸按宿主形状 / 用户设的属性算。
     Empty,
+
+    /// 键位映射参考 / u 模式符号窗口：格子边长按目标高度反推；`Some` 是固定的逻辑点边长。
+    KeyMap(cloud_ui_render::KeyMapLayout, Option<f32>),
 
     /// 脚本给的一份内容（`cloudime.window.create_auxiliary` + `set_content`）。
     Document(cloud_ui_render::Document),
@@ -454,6 +465,19 @@ impl AuxiliaryWindowTemplate {
         }
     }
 
+    /// 换面板里要画的键位映射参考版面（当前方案变了一整份重送）；空版面就是一块空面板。
+    pub fn set_key_map(&self, layout: cloud_ui_render::KeyMapLayout) {
+        *self.content.borrow_mut() = Content::KeyMap(layout, None);
+        // 版面变了：下次 `show` 一定重画
+        self.revision.set(self.revision.get() + 1);
+    }
+
+    /// u 模式符号窗口：四排方形格子，边长固定（逻辑点），不与候选窗同高。
+    pub fn set_symbol_key_map(&self, layout: cloud_ui_render::KeyMapLayout) {
+        *self.content.borrow_mut() = Content::KeyMap(layout, Some(SYMBOL_CELL));
+        self.revision.set(self.revision.get() + 1);
+    }
+
     /// 换面板里要画的脚本内容（`cloudime.window.create_auxiliary` + `set_content`）。
     pub fn set_document(&self, document: cloud_ui_render::Document) {
         *self.control_names.borrow_mut() = document.control_names.clone();
@@ -771,7 +795,8 @@ impl AuxiliaryWindowTemplate {
             .max(1);
         self.dpi.set(dpi);
         let spec = self.spec.get();
-        // 出图：脚本内容 / 空面板，二选一
+        let target = key_map_target(candidate, layout, dpi);
+        // 出图：键位映射参考 / 脚本内容 / 空面板，三选一
         let (rendered, hits, regions, generation) = {
             let content = self.content.borrow();
             let mut painter = self.painter.borrow_mut();
@@ -782,6 +807,31 @@ impl AuxiliaryWindowTemplate {
             };
             let generation = painter.generation();
             match &*content {
+                Content::KeyMap(layout_map, fixed_cell) if !layout_map.rows.is_empty() => {
+                    let nine_rows = painter.key_map_height_nine(dpi);
+                    let mut cell = fixed_cell.unwrap_or_else(|| {
+                        key_map_cell_for_layout(layout_map, key_map_height(target, nine_rows, dpi))
+                    });
+                    // 符号窗口至少和键位映射参考一样高（316 物理像素）；固定格子不够高时放大。
+                    if fixed_cell.is_some() {
+                        let scale = dpi.max(96) as f32 / 96.0;
+                        let min_height = MIN_KEY_MAP_HEIGHT / scale;
+                        for _ in 0..3 {
+                            let height = key_map_size(layout_map, cell).1;
+                            if height >= min_height {
+                                break;
+                            }
+                            let rows = layout_map.rows.len().max(1) as f32;
+                            cell += (min_height - height) / rows;
+                        }
+                    }
+                    (
+                        painter.render_key_map(layout_map, cell, dpi),
+                        Vec::new(),
+                        Vec::new(),
+                        generation,
+                    )
+                }
                 Content::Document(document) => {
                     // 动画期间阴影只留白不画：窗口几何不变，动画结束再重画阴影。
                     let shadow = if !self.shadow.get() {
@@ -892,6 +942,26 @@ impl AuxiliaryWindowTemplate {
             tracing::info!("窗口模板已收起");
         }
     }
+}
+
+/// 「键位映射参考」画多高（**点**）：竖排取**宿主（候选窗口）现在的内容高度** —— 两个窗口一样高，
+/// 候选窗底下多一行译文 / 多一页页码时它也就跟着高；横排宿主又扁又宽、按不了，返回 `None`
+/// （调用方按「装 9 个候选项」量一个缺省高度）；宿主没显示（高度不是正的）也返回 `None`。
+fn key_map_target(host: RECT, layout: LayoutMode, dpi: u32) -> Option<f32> {
+    match layout {
+        LayoutMode::Horizontal => None,
+        LayoutMode::Vertical => {
+            let points = (host.bottom - host.top) as f32 / (dpi.max(1) as f32 / 96.0);
+            (points > 0.0).then_some(points)
+        }
+    }
+}
+
+/// 「键位映射参考」窗口画多高（**点**）：竖排跟宿主高度、横排用「装 9 个候选项」那档，
+/// 两者都不低于 [`MIN_KEY_MAP_HEIGHT`]（物理像素折成点）。
+fn key_map_height(host: Option<f32>, nine_rows: f32, dpi: u32) -> f32 {
+    let floor = MIN_KEY_MAP_HEIGHT / (dpi.max(1) as f32 / 96.0);
+    host.unwrap_or(nine_rows).max(nine_rows).max(floor)
 }
 
 /// 按候选窗口的形状算默认大小（物理像素）。
@@ -1137,7 +1207,7 @@ fn with_template(hwnd: HWND, act: impl FnOnce(&AuxiliaryWindowTemplate)) {
 
 #[cfg(test)]
 mod tests {
-    use super::{center_in, place_in};
+    use super::{MIN_KEY_MAP_HEIGHT, center_in, key_map_height, key_map_target, place_in};
     use cloud_ui_types::LayoutMode;
     use windows::Win32::Foundation::RECT;
 
@@ -1232,5 +1302,33 @@ mod tests {
         );
         assert!(x >= work.left && x + 400 <= work.right, "x={x}");
         assert!(y >= work.top && y + 300 <= work.bottom, "y={y}");
+    }
+
+    /// 「键位映射参考」的目标高度：竖排就是宿主现在的（内容）高度，按 DPI 折回点；横排不按宿主；
+    /// 宿主没显示（高度不是正的）也交给缺省。
+    #[test]
+    fn the_key_map_target_follows_the_host_height_only_when_vertical() {
+        let host = rect(0, 0, 812, 302);
+        assert_eq!(key_map_target(host, LayoutMode::Vertical, 96), Some(302.0));
+        let scaled = key_map_target(host, LayoutMode::Vertical, 144).expect("竖排有目标");
+        assert!((scaled - 302.0 / 1.5).abs() < 0.01, "{scaled}");
+        assert_eq!(key_map_target(host, LayoutMode::Horizontal, 96), None);
+        assert_eq!(
+            key_map_target(rect(0, 0, 812, 0), LayoutMode::Vertical, 96),
+            None,
+            "宿主没显示（高度 0）→ 用「装 9 个候选项」的缺省"
+        );
+    }
+
+    /// 高度：竖排跟宿主、横排用「装 9 个候选项」那档，但两种排布都不低于最低高度。
+    #[test]
+    fn the_key_map_window_never_goes_below_the_minimum_height() {
+        let nine = 313.0_f32;
+        assert_eq!(key_map_height(Some(469.0), nine, 96), 469.0);
+        assert_eq!(key_map_height(Some(69.0), nine, 96), MIN_KEY_MAP_HEIGHT);
+        assert_eq!(key_map_height(None, nine, 96), MIN_KEY_MAP_HEIGHT);
+        assert!((key_map_height(None, 100.0, 144) - MIN_KEY_MAP_HEIGHT / 1.5).abs() < 0.01);
+        assert_eq!(key_map_height(None, 469.0, 144), 469.0);
+        assert_eq!(key_map_height(Some(500.0), 469.0, 144), 500.0);
     }
 }

@@ -38,7 +38,7 @@
 mod candidates;
 mod caps_lock;
 mod command;
-mod key_map;
+pub mod key_map;
 mod measure;
 pub(crate) use cloudime_ui::monitor::{dpi_near, work_area_near};
 mod script_host;

@@ -169,6 +169,12 @@ pub trait Asset {
     /// 收起（宿主收起、或销毁之前）。
     fn hide(&self);
 
+    /// 换版面类资产的内容（键位映射参考的键盘版面）。
+    fn set_key_map(&self, _layout: cloud_ui_render::KeyMapLayout) {}
+
+    /// u 模式符号窗口：四排固定大小的符号格子。
+    fn set_symbol_key_map(&self, _layout: cloud_ui_render::KeyMapLayout) {}
+
     /// **模态**（modal）：把这件辅助窗口设为 / 取消模态（`set_modal(true/false)`）。
     ///
     /// 模态只属于辅助窗口：设为模态后，它的**所有者**暂时不再接受鼠标 / 键盘（事件响应被屏蔽），
@@ -531,6 +537,20 @@ impl Assets {
         {
             let name = asset.name().to_owned();
             self.designate_focus(&name);
+        }
+    }
+
+    /// 换全部资产的版面内容（键位映射参考）。
+    pub fn set_key_map(&self, layout: cloud_ui_render::KeyMapLayout) {
+        for asset in &self.items {
+            asset.set_key_map(layout.clone());
+        }
+    }
+
+    /// u 模式符号窗口：四排固定大小的符号格子。
+    pub fn set_symbol_key_map(&self, layout: cloud_ui_render::KeyMapLayout) {
+        for asset in &self.items {
+            asset.set_symbol_key_map(layout.clone());
         }
     }
 

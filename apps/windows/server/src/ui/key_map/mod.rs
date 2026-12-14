@@ -13,10 +13,37 @@ use std::rc::Rc;
 use windows::Win32::Foundation::HWND;
 use windows::core::Result;
 
-use cloudime_platform::input_schemes::KeyMapLayout;
+use cloudime_platform::input_schemes::{KeyCap, KeyMapLayout};
 use cloudime_ui::auxiliary::{Asset, Bridge};
 use cloudime_ui::auxiliary_window_template::AuxiliaryWindowTemplate;
 use cloudime_ui::painter::SharedPainter;
+
+/// 把平台方案给的键位映射版面转成云朵渲染器认识的版面（只读转换）。
+///
+/// `cloudime-platform` 与 `cloud_ui_render` 各有一份 `KeyMapLayout` / `KeyCap`：前者描述方案，
+/// 后者只负责绘制。迁移到 `cloud-ui` 时不把平台类型带进 `cloud-ui`，在 Server 侧完成这层适配。
+pub fn to_render_layout(layout: &KeyMapLayout) -> cloud_ui_render::KeyMapLayout {
+    let cap = |cap: &KeyCap| cloud_ui_render::KeyCap {
+        key: cap.key.clone(),
+        initial: cap.initial.clone(),
+        mapping: cap.mapping.clone(),
+        shifted: cap.shifted.clone(),
+    };
+    cloud_ui_render::KeyMapLayout {
+        rows: layout
+            .rows
+            .iter()
+            .map(|row| row.iter().map(cap).collect())
+            .collect(),
+        zero_initials: layout.zero_initials.iter().map(cap).collect(),
+        footer: layout.footer.clone(),
+        symbol: layout.symbol,
+        fallback_family: layout.fallback_family.clone(),
+        fallback_first: layout.fallback_first,
+        roots: layout.roots,
+        roots_pua: layout.roots_pua,
+    }
+}
 
 /// 键位映射参考窗口。
 pub(crate) struct KeyMapWindow {
