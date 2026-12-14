@@ -487,28 +487,6 @@ mod tests {
         assert_eq!(layout.control_names[1].path, vec![0, 0]);
     }
 
-    /// 随包测试布局本身能解析，且名字都收集到了。
-    #[test]
-    fn the_bundled_test_layout_parses() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../Scripts/test-caret-window/layouts/test-caret-window.json");
-        let lua = Lua::new();
-        let layout = super::read(&lua, &path, (None, None), &serde_json::Value::Null, None)
-            .unwrap_or_else(|error| panic!("{}：{error}", path.display()));
-        assert!(
-            layout
-                .control_names
-                .iter()
-                .any(|control| control.name == "search")
-        );
-        assert!(
-            layout
-                .control_names
-                .iter()
-                .any(|control| control.name == "close")
-        );
-    }
-
     /// 带 UTF-8 BOM 的布局文件（Windows 记事本常见）也能读。
     #[test]
     fn layout_files_with_a_utf8_bom_are_accepted() {

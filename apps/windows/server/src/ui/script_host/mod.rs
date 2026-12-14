@@ -1370,6 +1370,54 @@ mod tests {
         assert!(aux_closed, "宿主关闭后辅助窗口没有收到 Closed");
     }
 
+    /// 真机观察：随包光标测试窗口的 AppLayout。
+    #[test]
+    #[ignore = "需要交互桌面"]
+    fn script_host_shows_bundled_caret_window() {
+        use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOSE};
+        use windows::core::{HSTRING, w};
+
+        let layout_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join("Scripts/test-caret-window/layouts/test-caret-window.json");
+        let (events, received) = event_sink();
+        let host = ScriptHostHandle::spawn(events).expect("宿主线程");
+        let mut window = spec("光标窗口测试");
+        window.width = 760.0;
+        window.height = 640.0;
+        host.script_window(WindowRequest::Create(10, window));
+        host.script_window(WindowRequest::LoadLayout(
+            10,
+            LayoutSpec {
+                path: layout_path,
+                data: serde_json::Value::Null,
+            },
+        ));
+        host.script_window(WindowRequest::Show(10, Some((200.0, 120.0))));
+
+        let title = HSTRING::from("光标窗口测试");
+        let mut hwnd = None;
+        for _ in 0..30 {
+            let found = unsafe { FindWindowW(w!("CloudUIAppWindow"), &title) }.unwrap_or_default();
+            if !found.is_invalid() {
+                hwnd = Some(found);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let hwnd = hwnd.expect("光标测试窗口没出现");
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+        unsafe {
+            let _ = PostMessageW(
+                Some(hwnd),
+                WM_CLOSE,
+                windows::Win32::Foundation::WPARAM(0),
+                windows::Win32::Foundation::LPARAM(0),
+            );
+        }
+        let _ = received;
+    }
+
     /// 真机观察：随包记事本的 AppLayout 在 CloudUI 宿主里长什么样。
     ///
     /// 需要交互桌面，CI 不跑；手工执行：
@@ -1422,6 +1470,17 @@ mod tests {
             );
         }
         let _ = received;
+    }
+
+    #[test]
+    fn the_bundled_caret_window_layouts_parse() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join("Scripts/test-caret-window/layouts");
+        let main = AppLayout::load(dir.join("test-caret-window.json")).expect("光标窗口布局");
+        assert_eq!(main.window().size, (760.0, 640.0));
+        let list = AppLayout::load(dir.join("test-list-box.json")).expect("列表盒布局");
+        assert_eq!(list.window().size, (320.0, 480.0));
     }
 
     #[test]

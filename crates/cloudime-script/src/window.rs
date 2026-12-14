@@ -5942,46 +5942,6 @@ mod tests {
         assert_eq!(parse_hex_color("gggggg"), None);
     }
 
-    /// 随包测试布局能通过内容解析器，名字也进入 Document。
-    #[test]
-    fn bundled_json_layout_parses_into_a_document() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../Scripts/test-caret-window/layouts/test-caret-window.json");
-        let lua = mlua::Lua::new();
-        let document = load_layout_document(
-            &lua,
-            &path,
-            (Some(500.0), Some(360.0)),
-            &mut ImageCache::default(),
-            &serde_json::Value::Null,
-            None,
-        )
-        .unwrap_or_else(|error| panic!("{}：{error}", path.display()))
-        .document;
-        assert_eq!((document.width, document.height), (760.0, 640.0));
-        assert!(
-            document
-                .control_names
-                .iter()
-                .any(|control| control.name == "search")
-        );
-        assert!(
-            document
-                .control_names
-                .iter()
-                .any(|control| control.name == "close")
-        );
-        for name in ["search", "notes", "close"] {
-            assert!(
-                document
-                    .control_names
-                    .iter()
-                    .any(|control| control.name == name),
-                "缺少控件 {name}"
-            );
-        }
-    }
-
     /// `set_data` 只重跑最近一次布局，不重新读文件；子页面按新数据重建实例。
     #[test]
     fn set_data_recomputes_subpage_instances() {

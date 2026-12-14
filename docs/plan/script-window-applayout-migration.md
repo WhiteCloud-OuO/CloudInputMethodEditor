@@ -320,7 +320,18 @@ AppLayout 的窗口字段（`title` / `size` / `title_bar` / `show_*` / `allow_r
   - `notepad_script` 测试改成检查 `LoadLayout` / `Show`，保存测试去掉图标依赖；
   - 真机：随包布局在宿主里正常显示双栏记事本。
 - `lua.md` / `docs/design/script.md` / crate-notes 的 AppLayout、事件表、数据绑定规则已同步。
-- 剩余：`Scripts/test-caret-window` 的 AppLayout 重写放在第二批；旧 v2 解析器删掉前它仍走兼容路径。
+- 剩余：`Scripts/test-caret-window` 已在本批重写为 AppLayout；旧 v2 解析器删掉前它仍走兼容路径。
+
+**完成（2026-12-14，第二批）**
+
+- `Scripts/test-caret-window` 整体迁到 AppLayout：
+  - 主窗口改为 `window` + `page`：标题 / 说明 / 搜索框 / 普通输入框 / 确定 / 取消 / 禁用 /
+    多行编辑框 / 状态说明；标题栏与关闭交给 CloudUI；
+  - 列表盒窗口改为 `list_box` + `items` 绑定，行模板 `test-list-box-row.json` 是 AppLayout 静态行；
+  - 脚本用 `manual` → `caret` 建窗并按光标摆位，`window` 事件按 `event.handler` 关窗 / 开列表；
+  - 删除旧 `shared/test-list-box-row.lua`（AppLayout 行模板不支持行内脚本）；
+  - `caret_window_script` 测试改为检查 `Create` / `LoadLayout` / `Show` / `Close`；
+  - 真机截图确认主窗口布局与控件正常显示。
 
 ### 任务 7：退役旧脚本窗口
 

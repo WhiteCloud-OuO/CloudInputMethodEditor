@@ -715,8 +715,8 @@ win:set_visible("rows[0].title", false)   -- 也接受 key：rows[abc].title / r
 子页面可以带自己的实例脚本（放在**当前脚本文件夹**的 `shared/`）：在子页面模板 `page` 或 `subpage` 节点写
 `"script": "row.lua"`。脚本返回一个表，支持 `created(ctx)` / `event(ctx, event)` / `destroyed(ctx)`；
 `ctx.window` 是窗口句柄，`ctx.item` / `ctx.index` / `ctx.key` 是当前实例数据，`ctx.path("title")`
-返回该实例的完整控件路径。`event` 先于主窗口脚本执行，返回 `true` 可吞掉该事件。示例见
-`Scripts/test-caret-window/shared/test-list-box-row.lua`。
+返回该实例的完整控件路径。`event` 先于主窗口脚本执行，返回 `true` 可吞掉该事件。
+（AppLayout 的 `list_box.subpage` 行模板只允许静态节点，不支持行内脚本。）
 
 大列表可在 `subpage` 上开虚拟化，只创建可见行：
 

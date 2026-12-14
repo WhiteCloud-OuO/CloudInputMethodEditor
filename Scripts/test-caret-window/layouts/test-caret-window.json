@@ -1,464 +1,114 @@
 {
   "version": 2,
+  "window": {
+    "title": "光标窗口测试",
+    "size": [760, 640],
+    "minimum_width": 640,
+    "minimum_height": 480,
+    "title_bar": true,
+    "caption_height": 36,
+    "corner_radius": 12,
+    "show_close": true,
+    "show_maximize": true,
+    "show_minimize": true,
+    "allow_resize": true
+  },
   "page": {
-    "w": 760,
-    "h": 640,
+    "layout": { "direction": "column", "gap": 8, "padding": 16 },
     "children": [
       {
-        "name": "background",
-        "type": "rect",
-        "w": 760,
-        "h": 640,
-        "radius": 12,
-        "color": "#FFFFFFFF",
-        "position": "absolute",
-        "inset": {
-          "left": 0,
-          "top": 0
-        }
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 8 },
+        "children": [
+          { "type": "label", "text": "云朵输入法", "style": "title" },
+          { "type": "spacer", "grow": 1 },
+          {
+            "type": "text_button",
+            "name": "list_demo",
+            "text": "列表盒",
+            "events": { "clicked": "open_list" }
+          },
+          {
+            "type": "text_button",
+            "name": "close",
+            "text": "关闭",
+            "events": { "clicked": "close" }
+          }
+        ]
       },
       {
-        "name": "panel",
-        "type": "panel",
-        "w": 744,
-        "h": 624,
-        "children": [
-          {
-            "name": "title",
-            "type": "label",
-            "size": 20,
-            "runs": [
-              {
-                "text": "云朵",
-                "color": "#FF4A90E2"
-              },
-              {
-                "text": "输入法",
-                "color": "#FF222222"
-              }
-            ],
-            "position": "absolute",
-            "inset": {
-              "left": 88,
-              "top": 18
-            }
-          },
-          {
-            "name": "list_demo",
-            "type": "text_button",
-            "w": 90,
-            "h": 30,
-            "text": "列表盒",
-            "text_color": "#FF1F2329",
-            "font": { "size": 13, "weight": 400 },
-            "background": { "shape": "round_rect", "radius": 3, "color": "#FFF2F4F7" },
-            "normal": { "background": "#FFF2F4F7", "text": "#FF1F2329" },
-            "hovered": { "background": "#FFE3E8EF", "text": "#FF1F2329" },
-            "pressed": { "background": "#FFD2D8E0", "text": "#FF1F2329" },
-            "enabled": true,
-            "events": { "clicked": "open_list" },
-            "position": "absolute",
-            "inset": { "left": 632, "top": 16 }
-          },
-          {
-            "name": "subtitle",
-            "type": "text_block",
-            "size": 14,
-            "line_spacing": 5,
-            "text": "760 × 640\ni 模式运行，文本按钮四态 / 阴影 / 默认键",
-            "color": "#FF888888",
-            "position": "absolute",
-            "inset": {
-              "left": 88,
-              "top": 54
-            }
-          },
-          {
-            "name": "divider",
-            "type": "static_shape",
-            "shape": "line",
-            "from": {
-              "x": 16,
-              "y": 110
-            },
-            "to": {
-              "x": 728,
-              "y": 110
-            },
-            "thickness": 1,
-            "color": "#FF888888",
-            "w": 712,
-            "h": 1,
-            "position": "absolute",
-            "inset": {
-              "left": 16,
-              "top": 110
-            }
-          },
-          {
-            "name": "demo_bar",
-            "type": "static_shape",
-            "shape": "round_rect",
-            "w": 712,
-            "h": 28,
-            "radius": 8,
-            "color": "#FFF0C8FF",
-            "position": "absolute",
-            "inset": {
-              "left": 16,
-              "top": 122
-            }
-          },
-          {
-            "name": "demo_label",
-            "type": "label",
-            "size": 14,
-            "runs": [
-              {
-                "text": "静态控件演示",
-                "color": "#FF222222"
-              }
-            ],
-            "position": "absolute",
-            "inset": {
-              "left": 28,
-              "top": 127
-            }
-          },
-          {
-            "name": "nested",
-            "type": "text_edit",
-            "w": 320,
-            "h": 32,
-            "font": "candidate",
-            "back_color": "#FFFFFFFF",
-            "edge_color": "#FFD0D0D0",
-            "edge_width": 1,
-            "text_color": "#FF222222",
-            "sel_back_color": "#FF33FF33",
-            "sel_text_color": "#FFFFFFFF",
-            "cursor_color": "#FFFF0000",
-            "font_size": 18,
-            "font_flag": 0,
-            "text": "面板里的输入框",
-            "position": "absolute",
-            "inset": {
-              "left": 16,
-              "top": 160
-            }
-          }
-        ],
-        "position": "absolute",
-        "inset": {
-          "left": 8,
-          "top": 8
-        }
+        "type": "text_block",
+        "text": "760 × 640 · i 模式运行；文本按钮四态、默认键、多行编辑框与列表盒。",
+        "style": "muted",
+        "auto_wrap": true
       },
       {
         "type": "text_edit",
         "name": "search",
-        "w": 320,
-        "h": 32,
-        "font": "candidate",
-        "svg_path": "Images/SVG/打勾.svg",
-        "svg_align": "left",
-        "back_color": "#FFFFFFFF",
-        "edge_color": "#FFD0D0D0",
-        "edge_width": 1,
-        "text_color": "#FF222222",
-        "sel_back_color": "#FF33FF33",
-        "sel_text_color": "#FFFFFFFF",
-        "cursor_color": "#FFFF0000",
-        "fill_color": "#FF00AA00",
-        "font_size": 18,
-        "font_flag": 0,
+        "text": "搜索框：在这里输入",
+        "placeholder": "搜索",
         "events": {
-          "on_key_pressed": "search_key",
-          "on_focused": "search_focus",
-          "on_unfocused": "search_blur"
-        },
-        "text": "在这里输入",
-        "position": "absolute",
-        "inset": {
-          "left": 24,
-          "top": 210
+          "text_changed": "search_changed",
+          "key_pressed": "search_key",
+          "focused": "search_focus",
+          "unfocused": "search_blur"
         }
       },
       {
         "type": "text_edit",
         "name": "plain",
-        "w": 320,
-        "h": 32,
-        "font": "candidate",
-        "back_color": "#FFFFFFFF",
-        "edge_color": "#FFD0D0D0",
-        "edge_width": 1,
-        "text_color": "#FF222222",
-        "sel_back_color": "#FF33FF33",
-        "sel_text_color": "#FFFFFFFF",
-        "cursor_color": "#FFFF0000",
-        "font_size": 18,
-        "font_flag": 2,
-        "text": "没有图标的输入框",
-        "position": "absolute",
-        "inset": {
-          "left": 24,
-          "top": 254
-        }
+        "text": "没有图标的输入框"
       },
       {
-        "type": "text_button",
-        "name": "ok",
-        "w": 120,
-        "h": 40,
-        "text": "确定\n(Enter)",
-        "text_color": "#FFFFFFFF",
-        "font": {
-          "size": 14,
-          "weight": 600,
-          "italic": false
-        },
-        "background": {
-          "shape": "round_rect",
-          "radius": 3,
-          "color": "#FF4A90E2"
-        },
-        "normal": {
-          "background": "#FF4A90E2",
-          "text": "#FFFFFFFF"
-        },
-        "hovered": {
-          "background": "#FF63A7F0",
-          "text": "#FFFFFFFF"
-        },
-        "pressed": {
-          "background": "#FF3676BC",
-          "text": "#FFFFFFFF"
-        },
-        "disabled": {
-          "background": "#FFD0D0D0",
-          "text": "#FF888888"
-        },
-        "shadow": {
-          "color": "#5A000000",
-          "offset": {
-            "x": 2,
-            "y": 6
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 8 },
+        "children": [
+          {
+            "type": "text_button",
+            "name": "ok",
+            "text": "确定 (Enter)",
+            "events": { "clicked": "confirm" }
+          },
+          {
+            "type": "text_button",
+            "name": "cancel",
+            "text": "取消",
+            "events": { "clicked": "close" }
+          },
+          {
+            "type": "text_button",
+            "name": "disabled_demo",
+            "text": "禁用",
+            "enabled": false,
+            "events": { "clicked": "disabled_click" }
           }
-        },
-        "show_shadow": true,
-        "enabled": true,
-        "default_button": "enter",
-        "events": {
-          "clicked": "confirm"
-        },
-        "position": "absolute",
-        "inset": {
-          "left": 360,
-          "top": 210
-        }
-      },
-      {
-        "type": "text_button",
-        "name": "cancel",
-        "w": 90,
-        "h": 40,
-        "text": "取消",
-        "text_color": "#FF1F2329",
-        "font": {
-          "size": 14,
-          "weight": 400
-        },
-        "background": {
-          "shape": "round_rect",
-          "radius": 3,
-          "color": "#FFF2F4F7"
-        },
-        "normal": {
-          "background": "#FFF2F4F7",
-          "text": "#FF1F2329"
-        },
-        "hovered": {
-          "background": "#FFE3E8EF",
-          "text": "#FF1F2329"
-        },
-        "pressed": {
-          "background": "#FFD2D8E0",
-          "text": "#FF1F2329"
-        },
-        "disabled": {
-          "background": "#FFE8E8E8",
-          "text": "#FFAAAAAA"
-        },
-        "shadow": {
-          "color": "#3A000000",
-          "offset": {
-            "x": 2,
-            "y": 6
-          }
-        },
-        "show_shadow": true,
-        "enabled": true,
-        "events": {
-          "clicked": "close"
-        },
-        "position": "absolute",
-        "inset": {
-          "left": 496,
-          "top": 210
-        }
-      },
-      {
-        "type": "text_button",
-        "name": "disabled_demo",
-        "w": 90,
-        "h": 40,
-        "text": "禁用",
-        "text_color": "#FFAAAAAA",
-        "font": {
-          "size": 14,
-          "weight": 400
-        },
-        "background": {
-          "shape": "round_rect",
-          "radius": 3,
-          "color": "#FFE8E8E8"
-        },
-        "normal": {
-          "background": "#FFE8E8E8",
-          "text": "#FFAAAAAA"
-        },
-        "disabled": {
-          "background": "#FFE8E8E8",
-          "text": "#FFAAAAAA"
-        },
-        "show_shadow": false,
-        "enabled": false,
-        "events": {
-          "clicked": "disabled_click"
-        },
-        "position": "absolute",
-        "inset": {
-          "left": 600,
-          "top": 210
-        }
+        ]
       },
       {
         "type": "text_box",
         "name": "notes",
-        "w": 680,
-        "h": 150,
-        "font": "candidate",
-        "font_size": 16,
-        "line_spacing": 8,
-        "auto_line_wrap": true,
-        "back_color": "#FFFFFFFF",
-        "edge_color": "#FFD0D0D0",
-        "edge_width": 1,
-        "text_color": "#FF222222",
-        "sel_back_color": "#FF33FF33",
-        "sel_text_color": "#FFFFFFFF",
-        "cursor_color": "#FFFF0000",
+        "height": 150,
+        "auto_wrap": true,
+        "text": "多行编辑框（自动换行）\n这里可以输入多行文字；内容超出可视区域后右侧出现垂直滚动条。\n第二行：云朵输入法。\n第三行：试着输入更多内容，让文本超过这个区域的高度。",
         "events": {
-          "on_key_pressed": "notes_key",
-          "on_focused": "notes_focus",
-          "on_unfocused": "notes_blur"
-        },
-        "text": "多行编辑框（自动换行）\n这里可以输入多行文字。自动换行启用时没有水平滚动条，内容超出可视区域后右侧出现垂直滚动条。\n第二行：云朵输入法。\n第三行：试着输入更多内容，让文本超过这个区域的高度。\n第四行：拖动右侧滚动条，或者用滚轮滚动。\n第五行：line_spacing = 8。\n第六行：这是一个很长很长的句子，用来检查自动换行是否会在文本区宽度处折行，而不是一直向右延伸。\n第七行：结尾。",
-        "position": "absolute",
-        "inset": {
-          "left": 24,
-          "top": 300
+          "text_changed": "notes_changed",
+          "key_pressed": "notes_key",
+          "focused": "notes_focus",
+          "unfocused": "notes_blur"
         }
       },
       {
         "type": "text_box",
         "name": "code",
-        "w": 680,
-        "h": 100,
-        "font": "candidate",
-        "font_size": 16,
-        "line_spacing": 8,
-        "auto_line_wrap": false,
-        "back_color": "#FFFFFFFF",
-        "edge_color": "#FFD0D0D0",
-        "edge_width": 1,
-        "text_color": "#FF222222",
-        "sel_back_color": "#FF33FF33",
-        "sel_text_color": "#FFFFFFFF",
-        "cursor_color": "#FFFF0000",
-        "text": "多行编辑框（不自动换行）\n这一行非常非常长，用来触发底部的水平滚动条；拖动底部滚动条可以查看这一行的后半段。\n第二行。\n第三行。\n第四行。\n第五行。",
-        "position": "absolute",
-        "inset": {
-          "left": 24,
-          "top": 466
-        }
+        "height": 100,
+        "auto_wrap": false,
+        "text": "多行编辑框（不自动换行）\n这一行非常非常长，用来触发底部的水平滚动条；拖动底部滚动条可以查看这一行的后半段。\n第二行。\n第三行。"
       },
+      { "type": "spacer", "height": 4 },
       {
-        "type": "flat_svg_button",
-        "name": "close",
-        "svg_path": "Images/SVG/打叉.svg",
-        "shape": "round_rect",
-        "radius": 3,
-        "normal": {
-          "background": "#00000000",
-          "svg": "#FF000000"
-        },
-        "hovered": {
-          "background": "#FFFF3300",
-          "svg": "#FFFFFFFF"
-        },
-        "pressed": {
-          "background": "#FFCC2900",
-          "svg": "#FFFFFFFF"
-        },
-        "events": {
-          "mouse_clicked": "close"
-        },
-        "position": "absolute",
-        "inset": {
-          "left": 732,
-          "top": 8
-        },
-        "w": 20,
-        "h": 20
-      },
-      {
-        "name": "horizontal_scroll",
-        "type": "hscroll_bar",
-        "w": 320,
-        "value": 40,
-        "min_value": 0,
-        "max_value": 100,
-        "step": 5,
-        "background_color": "#FFE0E0E0",
-        "thumb_color": "#FF4A90E2",
-        "events": {
-          "value_changed": "horizontal_changed"
-        },
-        "position": "absolute",
-        "inset": {
-          "left": 24,
-          "top": 584
-        },
-        "h": 8
-      },
-      {
-        "name": "vertical_scroll",
-        "type": "vscroll_bar",
-        "h": 76,
-        "value": 20,
-        "min_value": 0,
-        "max_value": 100,
-        "step": 5,
-        "background_color": "#FFE0E0E0",
-        "thumb_color": "#FF4A90E2",
-        "position": "absolute",
-        "inset": {
-          "left": 716,
-          "top": 210
-        },
-        "w": 8
+        "type": "label",
+        "text": "标题栏 / 最小化 / 最大化 / 关闭由 CloudUI 窗口壳提供。",
+        "style": "muted"
       }
     ]
   }
