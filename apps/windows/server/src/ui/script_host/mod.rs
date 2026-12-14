@@ -1237,9 +1237,9 @@ mod tests {
 
     #[test]
     fn placeholder_layout_uses_the_script_window_size_and_title() {
-        let layout = placeholder_layout(&spec("记事本")).expect("占位布局");
+        let layout = placeholder_layout(&spec("示例窗口")).expect("占位布局");
         let options = layout.window();
-        assert_eq!(options.title, "记事本");
+        assert_eq!(options.title, "示例窗口");
         assert_eq!(options.size, (480.0, 320.0));
         assert_eq!(options.caption_height, Some(36.0));
         assert!(options.allow_resize);
@@ -1247,8 +1247,8 @@ mod tests {
 
     #[test]
     fn independent_script_window_stays_below_the_candidate_window() {
-        let layout = placeholder_layout(&spec("记事本")).expect("占位布局");
-        let options = app_layout_options(&layout, &spec("记事本"), None);
+        let layout = placeholder_layout(&spec("示例窗口")).expect("占位布局");
+        let options = app_layout_options(&layout, &spec("示例窗口"), None);
         assert!(!options.top_most);
         assert!(!options.no_activate);
         let mut passive = spec("展示");
@@ -1428,60 +1428,6 @@ mod tests {
         let _ = received;
     }
 
-    /// 真机观察：随包记事本的 AppLayout 在 CloudUI 宿主里长什么样。
-    ///
-    /// 需要交互桌面，CI 不跑；手工执行：
-    /// `cargo test -p cloudime-windows-server --lib -- --ignored script_host_shows_bundled_notepad`
-    #[test]
-    #[ignore = "需要交互桌面"]
-    fn script_host_shows_bundled_notepad() {
-        use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOSE};
-        use windows::core::{HSTRING, w};
-
-        let layout_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../..")
-            .join("Scripts/notepad/layouts/notepad.json");
-        let (events, received) = event_sink();
-        let host = ScriptHostHandle::spawn(events).expect("宿主线程");
-        let mut notepad = spec("云朵记事本");
-        notepad.width = 960.0;
-        notepad.height = 640.0;
-        host.script_window(WindowRequest::Create(9, notepad));
-        host.script_window(WindowRequest::LoadLayout(
-            9,
-            LayoutSpec {
-                path: layout_path,
-                data: serde_json::json!({
-                    "rows": ["欢迎使用云朵记事本", "买牛奶"],
-                    "status": "就绪"
-                }),
-            },
-        ));
-        host.script_window(WindowRequest::Show(9, Some((520.0, 160.0))));
-
-        let title = HSTRING::from("云朵记事本");
-        let mut hwnd = None;
-        for _ in 0..30 {
-            let found = unsafe { FindWindowW(w!("CloudUIAppWindow"), &title) }.unwrap_or_default();
-            if !found.is_invalid() {
-                hwnd = Some(found);
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        let hwnd = hwnd.expect("记事本窗口没出现");
-        std::thread::sleep(std::time::Duration::from_millis(2500));
-        unsafe {
-            let _ = PostMessageW(
-                Some(hwnd),
-                WM_CLOSE,
-                windows::Win32::Foundation::WPARAM(0),
-                windows::Win32::Foundation::LPARAM(0),
-            );
-        }
-        let _ = received;
-    }
-
     #[test]
     fn the_bundled_caret_window_layouts_parse() {
         let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -1491,18 +1437,6 @@ mod tests {
         assert_eq!(main.window().size, (760.0, 640.0));
         let list = AppLayout::load(dir.join("test-list-box.json")).expect("列表盒布局");
         assert_eq!(list.window().size, (320.0, 480.0));
-    }
-
-    #[test]
-    fn the_bundled_notepad_layout_parses() {
-        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../..")
-            .join("Scripts/notepad/layouts/notepad.json");
-        let layout = AppLayout::load(&path).expect("记事本 AppLayout");
-        let options = layout.window();
-        assert_eq!(options.title, "云朵记事本");
-        assert_eq!(options.size, (960.0, 640.0));
-        assert!(options.show_close && options.show_maximize && options.show_minimize);
     }
 
     #[test]

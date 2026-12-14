@@ -261,13 +261,13 @@ mod tests {
     #[test]
     fn create_registers_once_and_keeps_spec_for_the_first_show() {
         let mut table = ScriptWindowTable::new();
-        assert!(table.create(1, spec("记事本")));
+        assert!(table.create(1, spec("示例窗口")));
         assert!(!table.create(1, spec("重复")), "同一个编号只认第一次");
         assert_eq!(table.len(), 1);
 
         match table.show(1) {
             ShowPlan::Create(plan) => {
-                assert_eq!(plan.spec.name, "记事本");
+                assert_eq!(plan.spec.name, "示例窗口");
                 assert_eq!((plan.spec.width, plan.spec.height), (640.0, 420.0));
             }
             _ => panic!("第一次显示应该建窗口"),

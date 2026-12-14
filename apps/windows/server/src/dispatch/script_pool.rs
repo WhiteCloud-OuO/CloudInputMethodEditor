@@ -174,8 +174,8 @@ mod tests {
     #[test]
     fn main_and_background_instances_have_distinct_ids() {
         let mut pool = ScriptPool::new();
-        pool.register_main(&[info(1, "notepad"), info(2, "other")]);
-        let background = pool.start_background("notepad", "云朵记事本");
+        pool.register_main(&[info(1, "demo"), info(2, "other")]);
+        let background = pool.start_background("demo", "示例脚本");
         assert_ne!(background, ScriptInstanceId::from_raw(1));
         assert_ne!(background, ScriptInstanceId::from_raw(2));
         assert_eq!(pool.running_count(), 3);
@@ -190,8 +190,8 @@ mod tests {
     #[test]
     fn windows_are_owned_and_released() {
         let mut pool = ScriptPool::new();
-        pool.register_main(&[info(1, "notepad")]);
-        let background = pool.start_background("notepad", "云朵记事本");
+        pool.register_main(&[info(1, "demo")]);
+        let background = pool.start_background("demo", "示例脚本");
         let main_window = spec(ScriptInstanceId::from_raw(1), "main");
         let aux = AuxiliarySpec {
             script_instance: background,
@@ -220,8 +220,8 @@ mod tests {
     #[test]
     fn background_instance_stays_while_its_windows_are_open() {
         let mut pool = ScriptPool::new();
-        pool.register_main(&[info(1, "notepad")]);
-        let background = pool.start_background("notepad", "云朵记事本");
+        pool.register_main(&[info(1, "demo")]);
+        let background = pool.start_background("demo", "示例脚本");
         pool.observe_requests(&[WindowRequest::Create(20, spec(background, "后台窗口"))]);
         pool.finish_background(background);
         assert_eq!(pool.running_count(), 2, "窗口还在时保留实例信息");
