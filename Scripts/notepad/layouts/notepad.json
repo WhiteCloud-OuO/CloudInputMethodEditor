@@ -22,7 +22,7 @@
         "width": 280,
         "padding": 12,
         "radius": 0,
-        "background": "#FFFFFFFF",
+        "background": "#00000000",
         "children": [
           {
             "type": "text_edit",
@@ -44,7 +44,7 @@
         "grow": 1,
         "padding": 12,
         "radius": 0,
-        "background": "#FFFFFFFF",
+        "background": "#00000000",
         "children": [
           {
             "type": "stem",
