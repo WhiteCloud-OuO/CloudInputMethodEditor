@@ -614,18 +614,12 @@ AppLayout 里 `text` / `items` 绑定了 `{{...}}` 时，**数据是唯一来源
 | `win:set_content{ … }` | 旧元素表整份替换（迁移期保留；新脚本用 AppLayout） |
 | `win:load_layout(path, data?)` | 换 AppLayout 布局（顶层 `window` + `page`）；`data` 是 `{{...}}` 绑定数据。旧 v1 / v2 布局仍按旧方式解析 |
 | `win:set_data(data)` | 只换 AppLayout 的绑定数据，不重读布局文件；旧 v2 布局则是重跑页面树 |
-| `win:set_visible(path, visible)` | 旧 v2 页面树专用；AppLayout 请写 `visible = "{{路径}}"` 再用 `set_data` 改值 |
-| `win:set_scroll(name, offset)` | AppLayout：设置名为 `name` 的 `scrollable_page` 垂直偏移（点）；旧 v2 仍是虚拟化子页面的滚动偏移 |
-| `win:set_draw_at(path, draw)` | 整份替换自绘面板的 draw 列表 |
-| `win:update_draw_at(path, name, element)` | 按 draw 元素的唯一 `name` 替换一个元素（大小写敏感） |
-| `win:insert_draw_at(path, index, element)` / `win:remove_draw_at(path, name)` | 插入 / 删除 draw 元素 |
-| `win:update_region_at(path, name, region)` / `win:remove_region_at(path, name)` | 更新 / 删除自绘面板的局部命中区域 |
+| `win:set_visible(path, visible)` | 已退役，调用会报错；AppLayout 请写 `visible` 绑定再用 `set_data` 改值 |
+| `win:set_scroll(name, offset)` | AppLayout：设置名为 `name` 的 `scrollable_page` 垂直偏移（点） |
 | `win:get_text(name)` | 读某个 `text_edit` / `text_box` 最近一次文本；控件不存在 / 还没有文本时给 `nil`。AppLayout 绑定数据变化后以数据为准 |
 | `win:set_text(name, text)` | 设置某个 `text_edit` / `text_box` 的文本（按控件名找，整份替换、光标放到末尾）。AppLayout 里如果 `text` 绑定了 `{{...}}`，下一次数据变化会覆盖脚本写入 |
 | `win:set_list_items(name, items)` | 运行时替换一个 AppLayout `list_box` 的行（字符串数组；只保留标题） |
-| `win:get_text_at(path)` / `win:set_text_at(path, text)` | 同上，但按页面树路径定位；子页面实例里同名控件用它避免歧义 |
 | `win:update_content(name, content)` | 更新静态控件显示内容：`text_block` 传字符串；`label` 传 `{ { text = …, color = … }, … }`，每段都必须带颜色。控件仍是静态的，不参与鼠标 / 键盘交互 |
-| `win:update_content_at(path, content)` | 同上，但按页面树路径定位 |
 | `win:set_button_background(name, color)` | 改一个 `flat_svg_button` 的背景色（normal / hovered / pressed 一起改，SVG 染色不变）；颜色写 `#RRGGBB` 或 `#AARRGGBB` |
 | `win:set_selection_background(name, color)` | 改一个 `text_edit` / `text_box` 的选区背景色 |
 | `win:select_all(name, all?)` | 全选；`all` 缺省 `true`，传 `false` 取消选择（选区收在末尾） |
@@ -704,13 +698,12 @@ local win = cloudime.window.create{
 }
 -- 或：win:load_layout(cloudime.layout_path("list.json"), { items = ... })
 win:set_data{ items = { { title = "C" } } }
-win:set_visible("rows[0].title", false)   -- 也接受 key：rows[abc].title / rows["abc"].title
 ```
 
 子页面用 `subpage` 节点 + `repeat` / `key`，模板里写 `{{item.title}}`，实例子页面内控件用局部名事件
 （例如 `event.control = "title"`），完整路径在 `event.control_path`（例如 `rows[1].title`）；
 `subpage.required = { "title", "meta" }` 可声明每个 item 必填的数据字段，缺一项整份布局失败。
-路径 API（`set_visible` / `*_at`）同时接受实例下标和 key；key 优先写成 `rows[abc]` 或 `rows["abc"]`。
+旧 v2 的路径 API（`set_visible` / `*_at`）已退役，调用会报错；新脚本用 AppLayout 的控件名 / 数据绑定。
 
 子页面可以带自己的实例脚本（放在**当前脚本文件夹**的 `shared/`）：在子页面模板 `page` 或 `subpage` 节点写
 `"script": "row.lua"`。脚本返回一个表，支持 `created(ctx)` / `event(ctx, event)` / `destroyed(ctx)`；

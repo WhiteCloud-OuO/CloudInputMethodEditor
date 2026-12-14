@@ -356,6 +356,17 @@ AppLayout 的窗口字段（`title` / `size` / `title_bar` / `show_*` / `allow_r
 剩余：`cloudime-script` 的旧 v2 页面树解析器（`page_layout.rs`）、旧 `text_list` / 路径 API 与
 相关测试仍保留，作为迁移期兼容；下一批删除并更新 `docs/design/cloud-ui-app.md`。
 
+**第二批第 1 步（2026-12-14）**
+
+- `window.rs` 删除路径 / 自绘面板旧 API：`set_text_at` / `get_text_at` / `update_content_at` /
+  `set_draw_at` / `update_draw_at` / `insert_draw_at` / `remove_draw_at` /
+  `update_region_at` / `remove_region_at`；
+- `set_visible` 保留为明确报错；`set_scroll` 只保留 AppLayout 分支；
+- 删除只测这些旧 API 的 `subpage_script` / `list_box_layout` 测试与自绘面板原地更新测试；
+- `page_layout` 暂留并 `#[allow(dead_code)]`，作为最后一步删除的过渡；
+- `lua.md` / `docs/design/script.md` 标明路径 API 已退役。
+- 全 workspace 测试 / clippy / fmt 通过。
+
 ## 6. TDD Route
 
 - 模式：`auto`；决定：`strict`。

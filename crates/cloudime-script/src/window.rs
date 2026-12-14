@@ -1024,48 +1024,6 @@ pub(crate) fn handle(
         )?,
     )?;
 
-    let path_texts = texts.clone();
-    let path_text_requests = requests.clone();
-    let path_text_page = layout_page.clone();
-    handle.set(
-        "set_text_at",
-        lua.create_function(
-            move |_, (_this, path, text): (mlua::Table, String, String)| {
-                let name = path_text_page
-                    .borrow()
-                    .as_ref()
-                    .and_then(|page| page.control_name(&path))
-                    .map(str::to_owned)
-                    .ok_or_else(|| {
-                        mlua::Error::RuntimeError(format!(
-                            "页面树里找不到可写文本的控件路径：{path}"
-                        ))
-                    })?;
-                path_texts
-                    .borrow_mut()
-                    .insert((id, name.clone()), text.clone());
-                path_text_requests
-                    .borrow_mut()
-                    .push(Request::SetText { id, name, text });
-                Ok(())
-            },
-        )?,
-    )?;
-
-    let path_get_texts = texts.clone();
-    let path_get_page = layout_page.clone();
-    handle.set(
-        "get_text_at",
-        lua.create_function(move |_, (_this, path): (mlua::Table, String)| {
-            let name = path_get_page
-                .borrow()
-                .as_ref()
-                .and_then(|page| page.control_name(&path))
-                .map(str::to_owned);
-            Ok(name.and_then(|name| path_get_texts.borrow().get(&(id, name)).cloned()))
-        })?,
-    )?;
-
     let update_requests = requests.clone();
     handle.set(
         "update_content",
@@ -1073,31 +1031,6 @@ pub(crate) fn handle(
             move |_, (_this, name, value): (mlua::Table, String, mlua::Value)| {
                 let content = parse_static_content(value)?;
                 update_requests
-                    .borrow_mut()
-                    .push(Request::UpdateContent { id, name, content });
-                Ok(())
-            },
-        )?,
-    )?;
-
-    let path_update_requests = requests.clone();
-    let path_update_page = layout_page.clone();
-    handle.set(
-        "update_content_at",
-        lua.create_function(
-            move |_, (_this, path, value): (mlua::Table, String, mlua::Value)| {
-                let name = path_update_page
-                    .borrow()
-                    .as_ref()
-                    .and_then(|page| page.control_name(&path))
-                    .map(str::to_owned)
-                    .ok_or_else(|| {
-                        mlua::Error::RuntimeError(format!(
-                            "页面树里找不到可更新内容的控件路径：{path}"
-                        ))
-                    })?;
-                let content = parse_static_content(value)?;
-                path_update_requests
                     .borrow_mut()
                     .push(Request::UpdateContent { id, name, content });
                 Ok(())
@@ -1358,118 +1291,31 @@ pub(crate) fn handle(
         })?,
     )?;
 
-    let visible_requests = requests.clone();
-    let visible_images = images.clone();
-    let visible_regions = regions.clone();
-    let visible_texts = texts.clone();
-    let visible_page = layout_page.clone();
-    let visible_app = layout_app.clone();
     handle.set(
         "set_visible",
         lua.create_function(
-            move |lua, (this, path, visible): (mlua::Table, String, bool)| {
-                if visible_app.get() {
-                    return Err(mlua::Error::RuntimeError(
-                        "AppLayout 窗口用数据绑定显隐：在节点上写 visible = \"{{路径}}\"，再用 set_data 改值。"
-                            .to_owned(),
-                    ));
-                }
-                let Some(mut page) = visible_page.borrow_mut().take() else {
-                    return Err(mlua::Error::RuntimeError(
-                        "set_visible 只支持 v2 页面树布局".to_owned(),
-                    ));
-                };
-                if !page.set_visible(&path, visible) {
-                    *visible_page.borrow_mut() = Some(page);
-                    return Err(mlua::Error::RuntimeError(format!(
-                        "页面树里找不到节点路径：{path}"
-                    )));
-                }
-                let result = page.render(lua).and_then(|layout| {
-                    layout_document(
-                        layout,
-                        fallback_size(&this),
-                        &mut visible_images.borrow_mut(),
-                    )
-                });
-                let document = match result {
-                    Ok(document) => document,
-                    Err(error) => {
-                        *visible_page.borrow_mut() = Some(page);
-                        return Err(error);
-                    }
-                };
-                cache_document_texts(&document, id, &visible_texts);
-                cache_document_text_lists(id);
-                this.set("width", document.width)?;
-                this.set("height", document.height)?;
-                *visible_regions.borrow_mut() = document.regions.clone();
-                *visible_page.borrow_mut() = Some(page);
-                visible_requests
-                    .borrow_mut()
-                    .push(Request::SetContent(id, document));
-                Ok(())
+            move |_, (_this, path, _visible): (mlua::Table, String, bool)| -> mlua::Result<()> {
+                Err(mlua::Error::RuntimeError(format!(
+                    "AppLayout 不支持 set_visible({path})；请在节点上写 visible 绑定再用 set_data 改值"
+                )))
             },
         )?,
     )?;
 
     let scroll_requests = requests.clone();
-    let scroll_images = images.clone();
-    let scroll_regions = regions.clone();
-    let scroll_texts = texts.clone();
-    let scroll_page = layout_page.clone();
     let scroll_app = layout_app.clone();
     handle.set(
         "set_scroll",
         lua.create_function(
-            move |lua, (this, path, offset): (mlua::Table, String, f32)| {
-                if scroll_app.get() {
-                    scroll_requests.borrow_mut().push(Request::SetScroll {
-                        id,
-                        name: path,
-                        offset,
-                    });
-                    return Ok(());
-                }
-                let Some(page) = scroll_page.borrow_mut().take() else {
+            move |_, (_this, name, offset): (mlua::Table, String, f32)| -> mlua::Result<()> {
+                if !scroll_app.get() {
                     return Err(mlua::Error::RuntimeError(
-                        "set_scroll 只支持 v2 页面树布局".to_owned(),
+                        "set_scroll 只支持 AppLayout 窗口".to_owned(),
                     ));
-                };
-                let next = match page.with_scroll(&path, offset) {
-                    Ok(next) => next,
-                    Err(error) => {
-                        *scroll_page.borrow_mut() = Some(page);
-                        return Err(error);
-                    }
-                };
-                let result = next.render(lua).and_then(|layout| {
-                    layout_document(
-                        layout,
-                        fallback_size(&this),
-                        &mut scroll_images.borrow_mut(),
-                    )
-                });
-                let document = match result {
-                    Ok(document) => document,
-                    Err(error) => {
-                        *scroll_page.borrow_mut() = Some(page);
-                        return Err(error);
-                    }
-                };
-                cache_document_texts(&document, id, &scroll_texts);
-                cache_document_text_lists(id);
-                this.set("width", document.width)?;
-                this.set("height", document.height)?;
-                *scroll_regions.borrow_mut() = document.regions.clone();
-                let script_page = next.clone();
-                *scroll_page.borrow_mut() = Some(next);
-                if let Err(error) = ensure_subpage_instances(lua, id, &script_page) {
-                    tracing::warn!(%error, "子页面脚本更新失败");
                 }
                 scroll_requests
                     .borrow_mut()
-                    .push(Request::SetContent(id, document));
+                    .push(Request::SetScroll { id, name, offset });
                 Ok(())
             },
         )?,
@@ -1922,171 +1768,6 @@ pub(crate) fn handle(
                 });
             Ok(())
         })?,
-    )?;
-
-    let draw_requests = requests.clone();
-    let draw_images = images.clone();
-    let draw_regions = regions.clone();
-    let draw_texts = texts.clone();
-    let draw_page = layout_page.clone();
-    handle.set(
-        "set_draw_at",
-        lua.create_function(
-            move |lua, (this, path, draw): (mlua::Table, String, mlua::Table)| {
-                let serde_json::Value::Array(draw) =
-                    crate::page_layout::lua_to_json(mlua::Value::Table(draw))?
-                else {
-                    return Err(mlua::Error::RuntimeError(
-                        "set_draw_at 的 draw 必须是数组".to_owned(),
-                    ));
-                };
-                update_page_and_render(
-                    lua,
-                    &this,
-                    id,
-                    draw_page.clone(),
-                    draw_images.clone(),
-                    draw_texts.clone(),
-                    draw_regions.clone(),
-                    draw_requests.clone(),
-                    |page| page.set_draw(&path, draw),
-                    "set_draw_at",
-                )
-            },
-        )?,
-    )?;
-
-    let update_draw_page = layout_page.clone();
-    let update_draw_images = images.clone();
-    let update_draw_regions = regions.clone();
-    let update_draw_texts = texts.clone();
-    let update_draw_requests = requests.clone();
-    handle.set(
-        "update_draw_at",
-        lua.create_function(
-            move |lua, (this, path, name, element): (mlua::Table, String, String, mlua::Table)| {
-                let element = crate::page_layout::lua_to_json(mlua::Value::Table(element))?;
-                if element.get("name").and_then(serde_json::Value::as_str) != Some(name.as_str()) {
-                    return Err(mlua::Error::RuntimeError(format!(
-                        "update_draw_at 的元素 name 必须和参数一致：{name}"
-                    )));
-                }
-                update_page_and_render(
-                    lua,
-                    &this,
-                    id,
-                    update_draw_page.clone(),
-                    update_draw_images.clone(),
-                    update_draw_texts.clone(),
-                    update_draw_regions.clone(),
-                    update_draw_requests.clone(),
-                    |page| page.update_draw(&path, &name, element),
-                    "update_draw_at",
-                )
-            },
-        )?,
-    )?;
-
-    let insert_draw_page = layout_page.clone();
-    let insert_draw_images = images.clone();
-    let insert_draw_regions = regions.clone();
-    let insert_draw_texts = texts.clone();
-    let insert_draw_requests = requests.clone();
-    handle.set(
-        "insert_draw_at",
-        lua.create_function(
-            move |lua, (this, path, index, element): (mlua::Table, String, usize, mlua::Table)| {
-                let element = crate::page_layout::lua_to_json(mlua::Value::Table(element))?;
-                update_page_and_render(
-                    lua,
-                    &this,
-                    id,
-                    insert_draw_page.clone(),
-                    insert_draw_images.clone(),
-                    insert_draw_texts.clone(),
-                    insert_draw_regions.clone(),
-                    insert_draw_requests.clone(),
-                    |page| page.insert_draw(&path, index, element),
-                    "insert_draw_at",
-                )
-            },
-        )?,
-    )?;
-
-    let remove_draw_page = layout_page.clone();
-    let remove_draw_images = images.clone();
-    let remove_draw_regions = regions.clone();
-    let remove_draw_texts = texts.clone();
-    let remove_draw_requests = requests.clone();
-    handle.set(
-        "remove_draw_at",
-        lua.create_function(
-            move |lua, (this, path, name): (mlua::Table, String, String)| {
-                update_page_and_render(
-                    lua,
-                    &this,
-                    id,
-                    remove_draw_page.clone(),
-                    remove_draw_images.clone(),
-                    remove_draw_texts.clone(),
-                    remove_draw_regions.clone(),
-                    remove_draw_requests.clone(),
-                    |page| page.remove_draw(&path, &name),
-                    "remove_draw_at",
-                )
-            },
-        )?,
-    )?;
-
-    let update_region_page = layout_page.clone();
-    let update_region_images = images.clone();
-    let update_region_regions = regions.clone();
-    let update_region_texts = texts.clone();
-    let update_region_requests = requests.clone();
-    handle.set(
-        "update_region_at",
-        lua.create_function(
-            move |lua, (this, path, name, region): (mlua::Table, String, String, mlua::Table)| {
-                let region = crate::page_layout::lua_to_json(mlua::Value::Table(region))?;
-                update_page_and_render(
-                    lua,
-                    &this,
-                    id,
-                    update_region_page.clone(),
-                    update_region_images.clone(),
-                    update_region_texts.clone(),
-                    update_region_regions.clone(),
-                    update_region_requests.clone(),
-                    |page| page.update_region(&path, &name, region),
-                    "update_region_at",
-                )
-            },
-        )?,
-    )?;
-
-    let remove_region_page = layout_page.clone();
-    let remove_region_images = images.clone();
-    let remove_region_regions = regions.clone();
-    let remove_region_texts = texts.clone();
-    let remove_region_requests = requests.clone();
-    handle.set(
-        "remove_region_at",
-        lua.create_function(
-            move |lua, (this, path, name): (mlua::Table, String, String)| {
-                update_page_and_render(
-                    lua,
-                    &this,
-                    id,
-                    remove_region_page.clone(),
-                    remove_region_images.clone(),
-                    remove_region_texts.clone(),
-                    remove_region_regions.clone(),
-                    remove_region_requests.clone(),
-                    |page| page.remove_region(&path, &name),
-                    "remove_region_at",
-                )
-            },
-        )?,
     )?;
 
     let hide_requests = requests.clone();
@@ -2797,53 +2478,6 @@ fn layout_document(
 
 fn layout_error(path: &Path, error: mlua::Error) -> mlua::Error {
     mlua::Error::RuntimeError(format!("布局文件 {}：{error}", path.display()))
-}
-
-/// 对保留的 v2 页面树做一次节点更新，然后重排、重画并排队。
-#[allow(clippy::too_many_arguments)]
-fn update_page_and_render(
-    lua: &mlua::Lua,
-    this: &mlua::Table,
-    id: WindowId,
-    page_state: Rc<RefCell<Option<crate::page_layout::PageLayout>>>,
-    images: Rc<RefCell<ImageCache>>,
-    texts: TextCache,
-    regions: Rc<RefCell<Vec<Region>>>,
-    requests: Rc<RefCell<Vec<Request>>>,
-    update: impl FnOnce(&mut crate::page_layout::PageLayout) -> bool,
-    api: &str,
-) -> mlua::Result<()> {
-    let Some(mut page) = page_state.borrow_mut().take() else {
-        return Err(mlua::Error::RuntimeError(format!(
-            "{api} 只支持 v2 页面树布局"
-        )));
-    };
-    if !update(&mut page) {
-        *page_state.borrow_mut() = Some(page);
-        return Err(mlua::Error::RuntimeError(format!(
-            "{api}：页面树里找不到目标自绘面板或元素"
-        )));
-    }
-    let result = page
-        .render(lua)
-        .and_then(|layout| layout_document(layout, fallback_size(this), &mut images.borrow_mut()));
-    let document = match result {
-        Ok(document) => document,
-        Err(error) => {
-            *page_state.borrow_mut() = Some(page);
-            return Err(error);
-        }
-    };
-    cache_document_texts(&document, id, &texts);
-    cache_document_text_lists(id);
-    this.set("width", document.width)?;
-    this.set("height", document.height)?;
-    *regions.borrow_mut() = document.regions.clone();
-    *page_state.borrow_mut() = Some(page);
-    requests
-        .borrow_mut()
-        .push(Request::SetContent(id, document));
-    Ok(())
 }
 
 /// 把一份内容里的编辑框初始文本写进脚本侧缓存（换内容 / 建布局时用）。
@@ -6291,80 +5925,6 @@ mod tests {
         .err()
         .expect("重名应失败");
         assert!(error.to_string().contains("name 重复"), "{error}");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_self_drawing_panel_draw_element_can_be_updated_in_place() {
-        let dir =
-            std::env::temp_dir().join(format!("cloudime-self-draw-update-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let layout = dir.join("layout.json");
-        std::fs::write(
-            &layout,
-            r##"{
-              "version": 2,
-              "page": {
-                "w": 120, "h": 80,
-                "children": [{
-                  "type": "self_drawing_panel", "name": "canvas",
-                  "w": 100, "h": 60,
-                  "draw": [
-                    { "name": "bg", "type": "rect", "x": 0, "y": 0,
-                      "w": 10, "h": 10, "color": "#FFFFFFFF" }
-                  ]
-                }]
-              }
-            }"##,
-        )
-        .unwrap();
-        let lua = mlua::Lua::new();
-        let requests = Rc::new(RefCell::new(Vec::new()));
-        let win = handle(
-            &lua,
-            Kind::Independent,
-            1,
-            "测试",
-            (Some(120.0), Some(80.0)),
-            requests.clone(),
-            Rc::new(RefCell::new(ImageCache::default())),
-            Rc::new(RefCell::new(HashMap::new())),
-            None,
-            None,
-            None,
-            serde_json::Value::Null,
-            false,
-        )
-        .unwrap();
-        lua.globals().set("win", win).unwrap();
-        lua.load(format!("win:load_layout([[{}]])", layout.display()))
-            .exec()
-            .unwrap();
-        lua.load(
-            r##"win:update_draw_at("canvas", "bg", {
-                name = "bg", type = "rect", x = 0, y = 0, w = 42, h = 24,
-                color = "#FFFFFFFF"
-            })"##,
-        )
-        .exec()
-        .unwrap();
-        let document = requests
-            .borrow()
-            .iter()
-            .rev()
-            .find_map(|request| match request {
-                Request::SetContent(_, document) => Some(document.clone()),
-                _ => None,
-            })
-            .expect("更新后应有新内容");
-        let Some(Element::SelfDrawingPanel(panel)) = document.elements.first() else {
-            panic!("应保留自绘面板");
-        };
-        let Some(Element::Rect { width, height, .. }) = panel.draw.first() else {
-            panic!("应保留 draw 元素");
-        };
-        assert_eq!((*width, *height), (42.0, 24.0));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
