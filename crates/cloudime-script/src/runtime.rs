@@ -2290,9 +2290,9 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                             &data,
                             layout_measure.as_ref(),
                         )?;
-                        spec.width = parsed.document.width;
-                        spec.height = parsed.document.height;
-                        document = Some(parsed.document);
+                        spec.width = parsed.width;
+                        spec.height = parsed.height;
+                        document = Some(parsed);
                     }
                 }
             }
@@ -2375,9 +2375,9 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                             &data,
                             layout_measure.as_ref(),
                         )?;
-                        spec.width = Some(parsed.document.width);
-                        spec.height = Some(parsed.document.height);
-                        document = Some(parsed.document);
+                        spec.width = Some(parsed.width);
+                        spec.height = Some(parsed.height);
+                        document = Some(parsed);
                     }
                 }
             }

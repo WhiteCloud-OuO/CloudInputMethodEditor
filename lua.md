@@ -688,45 +688,9 @@ AppLayout 里 `text` / `items` 绑定了 `{{...}}` 时，**数据是唯一来源
   `Scripts/<脚本>/layouts/` 的布局可以直接写 `Images/...`（落到安装根目录），也可以把素材放在布局旁边。
   改布局文件后要重新 `load_layout` 或重启输入法服务；不会自动监听文件变化。
 
-**旧页面树 v2（迁移期保留）**：布局文件顶层写 `"version": 2` 且**没有** `window` 对象时，仍按旧页面树 /
-布局算法解析；完整契约见 [`docs/design/ui-layout.md`](docs/design/ui-layout.md)。新脚本请写 AppLayout。脚本侧旧写法：
+**旧页面树 v2 已退役**：布局文件顶层没有 `window` 对象、但写 `"version": 2` 时，`load_layout` / `create` 会报错。
+新脚本请写 AppLayout（顶层 `window` + `page`）；旧 v2 的 `subpage` / `set_visible` / `*_at` / 虚拟化窗口均已移除。
 
-```lua
-local win = cloudime.window.create{
-    layout = cloudime.layout_path("list.json"),
-    data = { items = { { title = "A" }, { title = "B" } } },
-}
--- 或：win:load_layout(cloudime.layout_path("list.json"), { items = ... })
-win:set_data{ items = { { title = "C" } } }
-```
-
-子页面用 `subpage` 节点 + `repeat` / `key`，模板里写 `{{item.title}}`，实例子页面内控件用局部名事件
-（例如 `event.control = "title"`），完整路径在 `event.control_path`（例如 `rows[1].title`）；
-`subpage.required = { "title", "meta" }` 可声明每个 item 必填的数据字段，缺一项整份布局失败。
-旧 v2 的路径 API（`set_visible` / `*_at`）已退役，调用会报错；新脚本用 AppLayout 的控件名 / 数据绑定。
-
-子页面可以带自己的实例脚本（放在**当前脚本文件夹**的 `shared/`）：在子页面模板 `page` 或 `subpage` 节点写
-`"script": "row.lua"`。脚本返回一个表，支持 `created(ctx)` / `event(ctx, event)` / `destroyed(ctx)`；
-`ctx.window` 是窗口句柄，`ctx.item` / `ctx.index` / `ctx.key` 是当前实例数据，`ctx.path("title")`
-返回该实例的完整控件路径。`event` 先于主窗口脚本执行，返回 `true` 可吞掉该事件。
-（AppLayout 的 `list_box.subpage` 行模板只允许静态节点，不支持行内脚本。）
-
-大列表可在 `subpage` 上开虚拟化，只创建可见行：
-
-```json
-{
-  "type": "subpage", "name": "rows", "src": "row.json",
-  "repeat": "items", "key": "id",
-  "virtualize": { "axis": "y", "viewport": 300, "overscan": 1 }
-}
-```
-
-`axis` 是 `y`（默认）/ `x`；`viewport` 是可见区高度 / 宽度（点，也可省，用模板 page 的固定高 / 宽）；
-`item_height` 可写数字当固定步长，省略或写 `"auto"` 时用精确文字量尺逐项量高度（变高行）。
-`overscan` 是可见区外多建几行，缺省 `1`。滚动由脚本调 `win:set_scroll("rows", offset)` 驱动，
-窗口 `wheel` 事件里自己加减偏移即可；虚拟化时 `max_instances` 不再限制数据长度，
-但当前仍需脚本把新数据交给 `set_data`（自动触底加载和 keyed diff 尚未接入）。
-v2 目前是实验接口，细节和限制以设计文档为准。
 
 **元素表**（坐标 / 尺寸都是点，超出内容区的部分被裁掉）：
 

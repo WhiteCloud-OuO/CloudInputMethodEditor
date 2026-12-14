@@ -377,6 +377,16 @@ AppLayout 的窗口字段（`title` / `size` / `title_bar` / `show_*` / `allow_r
   `WINDOW_HANDLES` / `SUBPAGE_*`，`load_layout` / `set_data` 不再维护 `PageLayout` 状态；
 - `handle` 去掉 `initial_page` 参数；`page_layout` 只剩 v2 布局加载 / 渲染用途，下一步删除。
 
+**第二批第 3 步（2026-12-14）**
+
+- 删除 `crates/cloudime-script/src/page_layout.rs`（139 KB，含全部页面树测试）；
+- `layout_file::read` 遇到无 `window` 的 `version: 2` 直接报错，只保留旧 v1 元素表；
+- `load_layout_document` 只返回 `Document`，删除 `LoadedLayout.page`；
+- 删除依赖 v2 布局的 window / runtime 测试；`lua_data` 的 Lua → JSON 辅助函数移到 `window.rs`；
+- `lua.md` / `docs/design/ui-layout.md` / crate-notes 标注 v2 已退役。
+
+到此，脚本独立窗口只支持 CloudUI AppLayout；旧 v1 元素表 `set_content` 仍留作迁移期兼容。
+
 ## 6. TDD Route
 
 - 模式：`auto`；决定：`strict`。

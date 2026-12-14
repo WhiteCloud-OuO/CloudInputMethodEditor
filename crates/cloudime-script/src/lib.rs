@@ -14,8 +14,6 @@ mod http;
 mod install;
 mod layout_file;
 mod mcp;
-#[allow(dead_code)]
-mod page_layout;
 mod runtime;
 mod window;
 

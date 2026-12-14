@@ -1,6 +1,4 @@
-//! 控件布局文件（JSON）：把前台 UI 文件读成脚本窗口的声明式内容表。
-//!
-//! v1 是绝对坐标；`version: 2` 先由 [`crate::page_layout`] 跑页面树布局，再展开成同一份控件表。
+//! 控件布局文件（JSON）：把旧 v1 前台 UI 文件读成脚本窗口的声明式内容表。
 //! 布局文件只描述控件，真正的默认值 / 几何 / 区域生成仍走 [`crate::window`] 的同一套解析器；
 //! 这样 JSON 与 Lua `set_content` 的元素字段完全一致，只多了顶层 `controls` 数组。
 //! 文件里的路径（`svg_path` / `img.path`）先按布局文件目录找，再逐级向上找；因此放在
@@ -36,7 +34,7 @@ pub(crate) enum FileKind {
     /// AppLayout；`size` 是 `window.size`，没写或写坏时为 `None`（宿主用自己的缺省值）。
     App { size: Option<(f32, f32)> },
 
-    /// 旧布局，仍交给 `page_layout` / `layout_file::read`。
+    /// 旧布局（v1 元素表）；v2 页面树已退役，读取时会报错。
     Legacy,
 }
 
@@ -75,21 +73,22 @@ pub(crate) struct Layout {
 pub(crate) fn read(
     lua: &Lua,
     path: &Path,
-    fallback: (Option<f32>, Option<f32>),
-    data: &Value,
-    measure: Option<&crate::runtime::LayoutMeasureHook>,
+    _fallback: (Option<f32>, Option<f32>),
+    _data: &Value,
+    _measure: Option<&crate::runtime::LayoutMeasureHook>,
 ) -> mlua::Result<Layout> {
     let value = read_value(path)?;
     let base = path.parent().unwrap_or_else(|| Path::new("."));
-    let result = if matches!(
+    if matches!(
         &value,
         Value::Object(root) if root.get("version").and_then(Value::as_u64) == Some(2)
     ) {
-        crate::page_layout::load(lua, &value, base, fallback, data, measure)
-    } else {
-        content(lua, &value, base)
-    };
-    result
+        return Err(mlua::Error::RuntimeError(format!(
+            "布局文件 {}：旧 v2 页面树布局已退役，请改用 AppLayout（顶层 window + page）",
+            path.display()
+        )));
+    }
+    content(lua, &value, base)
         .map_err(|error| mlua::Error::RuntimeError(format!("布局文件 {}：{error}", path.display())))
 }
 

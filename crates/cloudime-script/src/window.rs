@@ -905,7 +905,7 @@ pub(crate) fn handle(
         lua.create_function(
             move |lua, (this, path, data): (mlua::Table, String, Option<mlua::Table>)| {
                 let data = match data {
-                    Some(data) => crate::page_layout::lua_to_json(mlua::Value::Table(data))?,
+                    Some(data) => lua_to_json(mlua::Value::Table(data))?,
                     None => current_data.borrow().clone(),
                 };
                 match crate::layout_file::file_kind(Path::new(&path))? {
@@ -928,7 +928,7 @@ pub(crate) fn handle(
                     }
                     crate::layout_file::FileKind::Legacy => current_app.set(false),
                 }
-                let loaded = load_layout_document(
+                let document = load_layout_document(
                     lua,
                     Path::new(&path),
                     fallback_size(&this),
@@ -936,7 +936,6 @@ pub(crate) fn handle(
                     &data,
                     load_measure.as_ref(),
                 )?;
-                let document = loaded.document;
                 cache_document_texts(&document, id, &layout_texts);
                 cache_document_text_lists(id);
                 this.set("width", document.width)?;
@@ -962,7 +961,7 @@ pub(crate) fn handle(
     handle.set(
         "set_data",
         lua.create_function(move |lua, (this, data): (mlua::Table, mlua::Table)| {
-            let data = crate::page_layout::lua_to_json(mlua::Value::Table(data))?;
+            let data = lua_to_json(mlua::Value::Table(data))?;
             if *data_state.borrow() == data {
                 return Ok(());
             }
@@ -981,8 +980,7 @@ pub(crate) fn handle(
                 &mut data_images.borrow_mut(),
                 &data,
                 data_measure.as_ref(),
-            )?
-            .document;
+            )?;
             cache_document_texts(&document, id, &data_texts);
             cache_document_text_lists(id);
             this.set("width", document.width)?;
@@ -1802,18 +1800,64 @@ fn fallback_size(handle: &mlua::Table) -> (Option<f32>, Option<f32>) {
 }
 
 /// Lua 数据表 → JSON 数据上下文。
+/// Lua 数据表 → JSON：只接受字符串 / 数字 / 布尔 / 表，数组和对象不能混用。
+pub(crate) fn lua_to_json(value: mlua::Value) -> mlua::Result<serde_json::Value> {
+    match value {
+        mlua::Value::Nil => Ok(serde_json::Value::Null),
+        mlua::Value::Boolean(value) => Ok(serde_json::Value::Bool(value)),
+        mlua::Value::Integer(value) => Ok(serde_json::Value::from(value)),
+        mlua::Value::Number(value) => serde_json::Number::from_f64(value)
+            .map(serde_json::Value::Number)
+            .ok_or_else(|| mlua::Error::RuntimeError("数字不是有限值".to_owned())),
+        mlua::Value::String(text) => Ok(serde_json::Value::String(text.to_str()?.to_owned())),
+        mlua::Value::Table(table) => table_to_json(table),
+        other => Err(mlua::Error::RuntimeError(format!(
+            "数据上下文只接受字符串 / 数字 / 布尔 / 表，收到 {}",
+            other.type_name()
+        ))),
+    }
+}
+
+fn table_to_json(table: mlua::Table) -> mlua::Result<serde_json::Value> {
+    let length = table.raw_len();
+    let mut array = Vec::with_capacity(length);
+    for index in 1..=length {
+        let value: mlua::Value = table.raw_get(index as i64)?;
+        array.push(lua_to_json(value)?);
+    }
+    let mut object = serde_json::Map::new();
+    for pair in table.pairs::<mlua::Value, mlua::Value>() {
+        let (key, value) = pair?;
+        match key {
+            mlua::Value::Integer(index) if index >= 1 && index as usize <= length => continue,
+            mlua::Value::String(key) => {
+                object.insert(key.to_str()?.to_owned(), lua_to_json(value)?);
+            }
+            other => {
+                return Err(mlua::Error::RuntimeError(format!(
+                    "数据表的键只能是字符串或连续整数，收到 {}",
+                    other.type_name()
+                )));
+            }
+        }
+    }
+    if !object.is_empty() && !array.is_empty() {
+        return Err(mlua::Error::RuntimeError(
+            "数据表不能同时混用数组下标和字符串键".to_owned(),
+        ));
+    }
+    if object.is_empty() {
+        Ok(serde_json::Value::Array(array))
+    } else {
+        Ok(serde_json::Value::Object(object))
+    }
+}
+
 pub(crate) fn lua_data(value: mlua::Value) -> mlua::Result<serde_json::Value> {
-    crate::page_layout::lua_to_json(value)
+    lua_to_json(value)
 }
 
-/// 一份已解析布局的运行时状态：`Document` 给 UI 线程，`PageLayout` 留在脚本侧供节点 API 使用。
-pub(crate) struct LoadedLayout {
-    pub document: Document,
-    #[allow(dead_code)]
-    pub page: Option<crate::page_layout::PageLayout>,
-}
-
-/// 读一份 JSON 布局并解析成 [`Document`]；错误里带上文件路径。
+/// 读一份旧 v1 JSON 布局并解析成 [`Document`]；错误里带上文件路径。
 pub(crate) fn load_layout_document(
     lua: &mlua::Lua,
     path: &Path,
@@ -1821,39 +1865,9 @@ pub(crate) fn load_layout_document(
     images: &mut ImageCache,
     data: &serde_json::Value,
     measure: Option<&crate::runtime::LayoutMeasureHook>,
-) -> mlua::Result<LoadedLayout> {
-    let value = crate::layout_file::read_value(path)?;
-    let is_v2 = matches!(
-        &value,
-        serde_json::Value::Object(root)
-            if root.get("version").and_then(serde_json::Value::as_u64) == Some(2)
-    );
-    if is_v2 {
-        let base = path.parent().unwrap_or_else(|| Path::new("."));
-        let page = crate::page_layout::PageLayout::build(
-            &value,
-            base,
-            fallback,
-            data,
-            &HashMap::new(),
-            measure,
-        )
-        .map_err(|error| layout_error(path, error))?;
-        let layout = page
-            .render(lua)
-            .map_err(|error| layout_error(path, error))?;
-        let document = with_parse_measure(measure, || layout_document(layout, fallback, images))?;
-        Ok(LoadedLayout {
-            document,
-            page: Some(page),
-        })
-    } else {
-        let layout = crate::layout_file::read(lua, path, fallback, data, measure)?;
-        Ok(LoadedLayout {
-            document: with_parse_measure(measure, || layout_document(layout, fallback, images))?,
-            page: None,
-        })
-    }
+) -> mlua::Result<Document> {
+    let layout = crate::layout_file::read(lua, path, fallback, data, measure)?;
+    with_parse_measure(measure, || layout_document(layout, fallback, images))
 }
 
 fn layout_document(
@@ -1865,10 +1879,6 @@ fn layout_document(
     document.control_names = layout.control_names;
     document.instances = layout.instances;
     Ok(document)
-}
-
-fn layout_error(path: &Path, error: mlua::Error) -> mlua::Error {
-    mlua::Error::RuntimeError(format!("布局文件 {}：{error}", path.display()))
 }
 
 /// 把一份内容里的编辑框初始文本写进脚本侧缓存（换内容 / 建布局时用）。
@@ -4971,236 +4981,6 @@ mod tests {
         assert_eq!(parse_hex_color("gggggg"), None);
     }
 
-    /// `set_data` 只重跑最近一次布局，不重新读文件；子页面按新数据重建实例。
-    #[test]
-    fn set_data_recomputes_subpage_instances() {
-        let dir = std::env::temp_dir().join(format!("cloudime-set-data-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let template = dir.join("row.json");
-        std::fs::write(
-            &template,
-            r##"{
-              "version": 2,
-              "page": {
-                "w": 100, "h": 30,
-                "layout": { "type": "linear" },
-                "children": [
-                  { "type": "text_block", "name": "title", "w": 100, "h": 30,
-                    "text": "{{item.title}}", "size": 14, "color": "#FF000000" }
-                ]
-              }
-            }"##,
-        )
-        .unwrap();
-        let layout = dir.join("main.json");
-        std::fs::write(
-            &layout,
-            r##"{
-              "version": 2,
-              "page": {
-                "w": 100, "h": 100,
-                "layout": { "type": "flex", "direction": "column" },
-                "children": [{
-                  "type": "subpage", "name": "rows", "src": "row.json",
-                  "repeat": "items", "key": "id"
-                }]
-              }
-            }"##,
-        )
-        .unwrap();
-
-        let lua = mlua::Lua::new();
-        let requests = Rc::new(RefCell::new(Vec::new()));
-        let win = handle(
-            &lua,
-            Kind::Independent,
-            1,
-            "测试",
-            (Some(100.0), Some(100.0)),
-            requests.clone(),
-            Rc::new(RefCell::new(ImageCache::default())),
-            Rc::new(RefCell::new(HashMap::new())),
-            None,
-            None,
-            serde_json::Value::Null,
-            false,
-        )
-        .unwrap();
-        lua.globals().set("win", win).unwrap();
-        lua.load(format!(
-            "win:load_layout([[{}]], {{ items = {{ {{ title = \"A\" }} }} }})\n\
-             win:set_data{{ items = {{ {{ title = \"B\" }} }} }}",
-            layout.display()
-        ))
-        .exec()
-        .unwrap();
-
-        let documents: Vec<Document> = requests
-            .borrow()
-            .iter()
-            .filter_map(|request| match request {
-                Request::SetContent(_, document) => Some(document.clone()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(documents.len(), 2);
-        let last = documents.last().unwrap();
-        let text = last.elements.iter().find_map(|element| match element {
-            Element::TextBlock(block) => Some(block.text.as_str()),
-            _ => None,
-        });
-        assert_eq!(text, Some("B"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// v2 页面树：flex / linear / 绝对定位先展开成同一份 Document。
-    #[test]
-    fn v2_page_tree_flattens_into_a_document() {
-        let json = r##"{
-          "version": 2,
-          "page": {
-            "w": 300,
-            "h": 100,
-            "padding": 5,
-            "layout": { "type": "flex", "direction": "column", "gap": 5 },
-            "children": [
-              { "type": "rect", "name": "background", "w": 290, "h": 90, "color": "#FFFFFFFF" },
-              { "type": "stem", "name": "row",
-                "layout": { "type": "linear", "gap": 4 },
-                "children": [
-                  { "type": "text_block", "name": "a", "w": 40, "h": 20, "text": "A", "size": 14, "color": "#FF000000" },
-                  { "type": "text_block", "name": "b", "w": 60, "h": 20, "text": "B", "size": 14, "color": "#FF000000" }
-                ]
-              },
-              { "type": "rect", "name": "overlay", "position": "absolute",
-                "inset": { "top": 2, "right": 3 }, "w": 10, "h": 10, "color": "#FF000000" }
-            ]
-          }
-        }"##;
-        let path =
-            std::env::temp_dir().join(format!("cloudime-v2-layout-{}.json", std::process::id()));
-        std::fs::write(&path, json).expect("写 v2 测试布局");
-        let lua = mlua::Lua::new();
-        let document = load_layout_document(
-            &lua,
-            &path,
-            (Some(300.0), Some(100.0)),
-            &mut ImageCache::default(),
-            &serde_json::Value::Null,
-            None,
-        )
-        .unwrap_or_else(|error| panic!("v2 布局解析失败：{error}"))
-        .document;
-        let _ = std::fs::remove_file(&path);
-        assert_eq!((document.width, document.height), (300.0, 100.0));
-        assert_eq!(document.elements.len(), 4);
-        for name in ["background", "a", "b", "overlay"] {
-            assert!(
-                document
-                    .control_names
-                    .iter()
-                    .any(|control| control.name == name),
-                "缺控件名 {name}"
-            );
-        }
-    }
-
-    /// v2 页面树里的动态控件也要生成可交互区域和事件处理器。
-    #[test]
-    fn v2_dynamic_controls_keep_their_regions_and_handlers() {
-        let json = r##"{
-          "version": 2,
-          "page": {
-            "w": 200, "h": 40,
-            "children": [{
-              "type": "text_edit", "name": "search", "w": 200, "h": 40,
-              "text": "hi", "events": { "text_changed": "search_changed" }
-            }]
-          }
-        }"##;
-        let path =
-            std::env::temp_dir().join(format!("cloudime-v2-dynamic-{}.json", std::process::id()));
-        std::fs::write(&path, json).expect("写 v2 动态控件布局");
-        let lua = mlua::Lua::new();
-        let document = load_layout_document(
-            &lua,
-            &path,
-            (Some(200.0), Some(40.0)),
-            &mut ImageCache::default(),
-            &serde_json::Value::Null,
-            None,
-        )
-        .unwrap_or_else(|error| panic!("v2 动态控件解析失败：{error}"))
-        .document;
-        let _ = std::fs::remove_file(&path);
-        assert!(matches!(
-            document.elements.first(),
-            Some(Element::TextEdit(_))
-        ));
-        let region = document
-            .regions
-            .iter()
-            .find(|region| region.name == "search")
-            .expect("动态控件该有自动区域");
-        assert!(
-            region
-                .handlers
-                .iter()
-                .any(|(action, handler)| action == "text_changed" && handler == "search_changed")
-        );
-    }
-
-    #[test]
-    fn a_self_drawing_panel_parses_draw_and_local_regions() {
-        let json = r##"{
-          "version": 2,
-          "page": {
-            "w": 100, "h": 100,
-            "children": [{
-              "type": "self_drawing_panel", "name": "canvas",
-              "x": 5, "y": 7, "w": 80, "h": 60, "clip": true,
-              "draw": [
-                { "name": "bg", "type": "rect", "x": 0, "y": 0, "w": 80, "h": 60,
-                  "color": "#FFFFFFFF" },
-                { "name": "BG", "type": "text", "x": 4, "y": 4,
-                  "text": "A", "size": 14, "color": "#FF000000" }
-              ],
-              "regions": [{
-                "name": "row", "shape": "rect", "x": 0, "y": 0, "w": 80, "h": 20,
-                "events": { "mouse_clicked": "hit" }
-              }]
-            }]
-          }
-        }"##;
-        let path =
-            std::env::temp_dir().join(format!("cloudime-self-panel-{}.json", std::process::id()));
-        std::fs::write(&path, json).expect("写自绘面板布局");
-        let lua = mlua::Lua::new();
-        let document = load_layout_document(
-            &lua,
-            &path,
-            (Some(100.0), Some(100.0)),
-            &mut ImageCache::default(),
-            &serde_json::Value::Null,
-            None,
-        )
-        .unwrap_or_else(|error| panic!("自绘面板解析失败：{error}"))
-        .document;
-        let _ = std::fs::remove_file(&path);
-        let Some(Element::SelfDrawingPanel(panel)) = document.elements.first() else {
-            panic!("应得到自绘面板");
-        };
-        assert_eq!(panel.draw.len(), 2);
-        assert_eq!(panel.regions.len(), 1);
-        let region = document
-            .regions
-            .iter()
-            .find(|region| region.name == "row")
-            .expect("局部区域应展开到 Document.regions");
-        assert!(region.shape.contains(6.0, 8.0));
-    }
-
     #[test]
     fn a_v1_self_drawing_panel_can_auto_size_with_the_parse_measure() {
         let lua = mlua::Lua::new();
@@ -5231,90 +5011,6 @@ mod tests {
             panic!("应得到自绘面板");
         };
         assert_eq!((panel.width, panel.height), (123.0, 25.0));
-    }
-
-    #[test]
-    fn v2_self_drawing_panel_nests_its_children_inside_the_panel() {
-        let json = r##"{
-          "version": 2,
-          "page": {
-            "w": 120, "h": 80,
-            "children": [{
-              "type": "self_drawing_panel", "name": "canvas", "w": 100, "h": 60,
-              "draw": [
-                { "name": "bg", "type": "rect", "x": 0, "y": 0, "w": 100, "h": 60,
-                  "color": "#FFFFFFFF" }
-              ],
-              "children": [{
-                "type": "text_block", "name": "child", "w": 40, "h": 20,
-                "text": "inside", "size": 14, "color": "#FF000000"
-              }]
-            }]
-          }
-        }"##;
-        let path = std::env::temp_dir().join(format!(
-            "cloudime-self-panel-child-{}.json",
-            std::process::id()
-        ));
-        std::fs::write(&path, json).unwrap();
-        let lua = mlua::Lua::new();
-        let document = load_layout_document(
-            &lua,
-            &path,
-            (Some(120.0), Some(80.0)),
-            &mut ImageCache::default(),
-            &serde_json::Value::Null,
-            None,
-        )
-        .unwrap_or_else(|error| panic!("自绘面板子控件解析失败：{error}"))
-        .document;
-        let _ = std::fs::remove_file(&path);
-        let Some(Element::SelfDrawingPanel(panel)) = document.elements.first() else {
-            panic!("应得到自绘面板");
-        };
-        assert_eq!(panel.children.len(), 1);
-        assert!(matches!(
-            panel.children.first(),
-            Some(Element::TextBlock(_))
-        ));
-    }
-
-    #[test]
-    fn self_drawing_panel_rejects_duplicate_or_non_primitive_draw_elements() {
-        let json = r##"{
-          "version": 2,
-          "page": {
-            "w": 100, "h": 100,
-            "children": [{
-              "type": "self_drawing_panel", "name": "canvas", "w": 80, "h": 60,
-              "draw": [
-                { "name": "same", "type": "rect", "x": 0, "y": 0, "w": 80, "h": 60,
-                  "color": "#FFFFFFFF" },
-                { "name": "same", "type": "rect", "x": 0, "y": 0, "w": 80, "h": 60,
-                  "color": "#FFFFFFFF" }
-              ]
-            }]
-          }
-        }"##;
-        let dir =
-            std::env::temp_dir().join(format!("cloudime-self-panel-bad-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("layout.json");
-        std::fs::write(&path, json).unwrap();
-        let lua = mlua::Lua::new();
-        let error = load_layout_document(
-            &lua,
-            &path,
-            (Some(100.0), Some(100.0)),
-            &mut ImageCache::default(),
-            &serde_json::Value::Null,
-            None,
-        )
-        .err()
-        .expect("重名应失败");
-        assert!(error.to_string().contains("name 重复"), "{error}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// 嵌套在 `panel.children` 里的 `text_edit`：绝对位置、区域和自动名字都要有。
