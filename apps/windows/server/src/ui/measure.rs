@@ -102,23 +102,6 @@ impl Measurer {
         let (spec, family) = self.font_for(font);
         self.renderer.measure_font(text, &spec, family.as_ref())
     }
-
-    /// 页面树自动尺寸：按控件自己的字号 / 行距量，返回（宽, 高）单位**点**。
-    /// 高度按行数累加行距；宽度取渲染器整形后的最大行宽。
-    fn measure_layout(
-        &mut self,
-        text: &str,
-        size: f32,
-        line_spacing: f32,
-        font: MeasureFont,
-    ) -> (f32, f32) {
-        let (_, family) = self.font_for(font);
-        let spec = FontSpec::with_size(size);
-        let (width, line_height) = self.renderer.measure_font(text, &spec, family.as_ref());
-        let lines = text.lines().count().max(1) as f32;
-        let height = line_height * lines + line_spacing.max(0.0) * (lines - 1.0);
-        (width, height)
-    }
 }
 
 /// 字族名：空白当没写（用系统界面字体）。
@@ -144,23 +127,6 @@ impl SharedMeasurer {
     ) -> Option<(f32, f32)> {
         self.rebuild(settings);
         Some(self.measurer.as_mut()?.measure(text, font))
-    }
-
-    /// 页面树自动尺寸：按控件字号 / 行距量。
-    pub(crate) fn measure_layout(
-        &mut self,
-        settings: &RenderSettings,
-        text: &str,
-        size: f32,
-        line_spacing: f32,
-        font: MeasureFont,
-    ) -> Option<(f32, f32)> {
-        self.rebuild(settings);
-        Some(
-            self.measurer
-                .as_mut()?
-                .measure_layout(text, size, line_spacing, font),
-        )
     }
 
     fn rebuild(&mut self, settings: &RenderSettings) {

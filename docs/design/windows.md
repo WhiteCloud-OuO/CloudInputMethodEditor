@@ -211,8 +211,7 @@ Rust 的 `show(self)` 吃掉实例，编译期就挡住之后再改；脚本侧 
   `AuxiliaryWindowTemplate` 按相同位移一起搬（`follow_edit_host` / `follow_windows`）；文本输入对话框
   自己的编辑框宿主也登记为 follower。脚本所有者另外由 `ScriptWindow` 的 `WM_MOVE` 重新对齐缓存位置、
   RichEdit 宿主、蒙版与资产。
-- **脚本入口**：`cloudime.window.create_dialog{ owner = win, mask = true }`（旧接口，当前未迁到
-  CloudUI 宿主）；`win:close()` 销毁，`win:set_modal(false)` 会触发异常终止。脚本同步对话框请用
+- **脚本入口**：旧的 `cloudime.window.create_dialog` / `set_modal` 已随脚本窗口 AppLayout 收口删除（2026-12-14）；脚本同步对话框请用
   `message_dialog` / `text_input_dialog`。
 
 #### 消息对话框（message dialog）

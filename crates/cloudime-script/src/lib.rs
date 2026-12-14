@@ -26,9 +26,9 @@ pub use runtime::{
     is_reserved_combination,
 };
 pub use window::{
-    AuxiliarySpec, DialogSpec, DialogStyle, LayoutSpec, MessageDialogRequest,
-    Request as WindowRequest, ScriptWindowEvent, ScriptWindowEvents, TextInputDialogRequest,
-    WindowAction, WindowId, WindowSpec, event_payload as window_event_payload,
+    AuxiliarySpec, DialogStyle, LayoutSpec, MessageDialogRequest, Request as WindowRequest,
+    ScriptWindowEvent, ScriptWindowEvents, TextInputDialogRequest, WindowAction, WindowId,
+    WindowSpec, event_payload as window_event_payload,
 };
 
 #[cfg(test)]

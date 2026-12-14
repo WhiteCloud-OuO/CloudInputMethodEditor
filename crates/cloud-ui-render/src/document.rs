@@ -20,7 +20,7 @@ use tiny_skia::{PathBuilder, Pixmap};
 use crate::color::Color;
 use crate::control::{
     FlatSvgButton, Label, LabelRun, Panel, ScrollAxis, ScrollBar, StaticImage, StaticShape,
-    TextBlock, TextBox, TextEdit,
+    TextBlock,
 };
 
 /// 一个静态文本控件的新内容：`label` 要带每段颜色的 runs，`text_block` 是整段文字。
@@ -100,219 +100,6 @@ pub struct ControlName {
     pub path: Vec<usize>,
 }
 
-/// 一个 `text_edit` 在内容区里的位置（控件左上角，点）；嵌套在面板里时由所有父面板偏移累加。
-#[derive(Debug, Clone, PartialEq)]
-pub struct TextEditPlacement {
-    /// 元素路径（0 起），可交给 [`Document::element_at_path`] 取回控件。
-    pub path: Vec<usize>,
-
-    /// 控件左上角的绝对内容坐标（点）。
-    pub x: f32,
-    pub y: f32,
-
-    /// 列表盒等容器的裁剪矩形（左上角 + 宽高）；普通控件为 `None`。
-    pub clip: Option<(f32, f32, f32, f32)>,
-
-    /// 这一项当前是否应该显示。列表盒里尚未完整进入视口的行仍保留宿主，
-    /// 但先隐藏；滚动到它时不重新建窗，避免底部新露出的行出现空编辑框。
-    pub visible: bool,
-}
-impl Document {
-    /// 内容里所有 `text_edit`（含面板里的）的绝对位置。
-    pub fn text_edits(&self) -> Vec<TextEditPlacement> {
-        let mut placements = Vec::new();
-        collect_text_edits(
-            &self.elements,
-            (0.0, 0.0),
-            None,
-            true,
-            &mut Vec::new(),
-            &mut placements,
-        );
-        placements
-    }
-
-    /// 内容里所有 `text_box` 的绝对位置。
-    pub fn text_boxes(&self) -> Vec<TextEditPlacement> {
-        let mut placements = Vec::new();
-        collect_text_boxes(
-            &self.elements,
-            (0.0, 0.0),
-            None,
-            true,
-            &mut Vec::new(),
-            &mut placements,
-        );
-        placements
-    }
-}
-
-fn collect_text_edits(
-    elements: &[Element],
-    origin: (f32, f32),
-    clip: Option<(f32, f32, f32, f32)>,
-    visible: bool,
-    path: &mut Vec<usize>,
-    placements: &mut Vec<TextEditPlacement>,
-) {
-    for (index, element) in elements.iter().enumerate() {
-        path.push(index);
-        match element {
-            Element::TextEdit(edit) => placements.push(TextEditPlacement {
-                path: path.clone(),
-                x: origin.0 + edit.x,
-                y: origin.1 + edit.y,
-                clip,
-                visible,
-            }),
-            Element::Panel(panel) => collect_text_edits(
-                &panel.children,
-                (origin.0 + panel.x, origin.1 + panel.y),
-                clip,
-                visible,
-                path,
-                placements,
-            ),
-            Element::SelfDrawingPanel(panel) => {
-                let panel_origin = (origin.0 + panel.x, origin.1 + panel.y);
-                let panel_clip = panel.clip.then_some((
-                    panel_origin.0,
-                    panel_origin.1,
-                    panel.width,
-                    panel.height,
-                ));
-                collect_text_edits(
-                    &panel.children,
-                    panel_origin,
-                    panel_clip.map_or(clip, |panel_clip| merge_clip(clip, panel_clip)),
-                    visible,
-                    path,
-                    placements,
-                )
-            }
-            Element::ListBox(list) => {
-                let content = (
-                    origin.0 + list.x + list.edge_width + list.content_gap,
-                    origin.1 + list.y + list.edge_width + list.content_gap,
-                    list.content_width(list.scrollbar_visible()),
-                    list.viewport_height(),
-                );
-                let content = merge_clip(clip, content);
-                for (row_index, row) in list.rows.iter().enumerate() {
-                    // 路径里的行号是 `rows` 向量下标，行位置却按逻辑行号查。
-                    // 窗口从中间行开始时两者不相等，混用会让整窗编辑框全部消失或叠在一起。
-                    let Some((row_x, row_y)) = list.row_origin(row.index) else {
-                        continue;
-                    };
-                    path.push(row_index);
-                    collect_text_edits(
-                        &row.elements,
-                        (origin.0 + list.x + row_x, origin.1 + list.y + row_y),
-                        content,
-                        visible && list.row_visible(row),
-                        path,
-                        placements,
-                    );
-                    path.pop();
-                }
-            }
-            _ => {}
-        }
-        path.pop();
-    }
-}
-
-fn merge_clip(
-    outer: Option<(f32, f32, f32, f32)>,
-    inner: (f32, f32, f32, f32),
-) -> Option<(f32, f32, f32, f32)> {
-    let Some(outer) = outer else {
-        return Some(inner);
-    };
-    let left = outer.0.max(inner.0);
-    let top = outer.1.max(inner.1);
-    let right = (outer.0 + outer.2).min(inner.0 + inner.2);
-    let bottom = (outer.1 + outer.3).min(inner.1 + inner.3);
-    if right > left && bottom > top {
-        Some((left, top, right - left, bottom - top))
-    } else {
-        // 交集为空也要保留裁剪信息，让宿主窗口隐藏，而不是退回“不裁剪”。
-        Some((left, top, 0.0, 0.0))
-    }
-}
-
-fn collect_text_boxes(
-    elements: &[Element],
-    origin: (f32, f32),
-    clip: Option<(f32, f32, f32, f32)>,
-    visible: bool,
-    path: &mut Vec<usize>,
-    placements: &mut Vec<TextEditPlacement>,
-) {
-    for (index, element) in elements.iter().enumerate() {
-        path.push(index);
-        match element {
-            Element::TextBox(edit) => placements.push(TextEditPlacement {
-                path: path.clone(),
-                x: origin.0 + edit.x,
-                y: origin.1 + edit.y,
-                clip,
-                visible,
-            }),
-            Element::Panel(panel) => collect_text_boxes(
-                &panel.children,
-                (origin.0 + panel.x, origin.1 + panel.y),
-                clip,
-                visible,
-                path,
-                placements,
-            ),
-            Element::SelfDrawingPanel(panel) => {
-                let panel_origin = (origin.0 + panel.x, origin.1 + panel.y);
-                let panel_clip = panel.clip.then_some((
-                    panel_origin.0,
-                    panel_origin.1,
-                    panel.width,
-                    panel.height,
-                ));
-                collect_text_boxes(
-                    &panel.children,
-                    panel_origin,
-                    panel_clip.map_or(clip, |panel_clip| merge_clip(clip, panel_clip)),
-                    visible,
-                    path,
-                    placements,
-                )
-            }
-            Element::ListBox(list) => {
-                let content = (
-                    origin.0 + list.x + list.edge_width + list.content_gap,
-                    origin.1 + list.y + list.edge_width + list.content_gap,
-                    list.content_width(list.scrollbar_visible()),
-                    list.viewport_height(),
-                );
-                let content = merge_clip(clip, content);
-                for (row_index, row) in list.rows.iter().enumerate() {
-                    let Some((row_x, row_y)) = list.row_origin(row.index) else {
-                        continue;
-                    };
-                    path.push(row_index);
-                    collect_text_boxes(
-                        &row.elements,
-                        (origin.0 + list.x + row_x, origin.1 + list.y + row_y),
-                        content,
-                        visible && list.row_visible(row),
-                        path,
-                        placements,
-                    );
-                    path.pop();
-                }
-            }
-            _ => {}
-        }
-        path.pop();
-    }
-}
 impl Document {
     /// 按元素路径取可变元素。
     pub fn element_at_path_mut(&mut self, path: &[usize]) -> Option<&mut Element> {
@@ -1083,10 +870,6 @@ pub enum Element {
     ScrollBar(ScrollBar),
 
     /// 自绘面板：内部 Render 基础元素 + 子控件，默认裁剪在面板矩形内。
-    TextBox(TextBox),
-
-    TextEdit(TextEdit),
-
     SelfDrawingPanel(SelfDrawingPanel),
 }
 
@@ -1706,11 +1489,6 @@ impl std::fmt::Debug for Element {
                 .field("value", &bar.value)
                 .field("min", &bar.min)
                 .field("max", &bar.max)
-                .finish(),
-            Self::TextBox(edit) => f.debug_struct("TextBox").field("text", &edit.text).finish(),
-            Self::TextEdit(edit) => f
-                .debug_struct("TextEdit")
-                .field("text", &edit.text)
                 .finish(),
             Self::SelfDrawingPanel(panel) => f
                 .debug_struct("SelfDrawingPanel")

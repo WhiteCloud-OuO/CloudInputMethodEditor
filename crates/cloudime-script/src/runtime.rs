@@ -689,10 +689,6 @@ impl MeasureFont {
 /// `cloudime.ui.measure` 背后的量尺：由 Server 装（[`Runtime::set_measure`]），单位是**点**。
 pub type MeasureHook = Rc<dyn Fn(&str, MeasureFont) -> Option<(f32, f32)>>;
 
-/// 页面树自动尺寸用的精确量尺：`(文本, 字号, 行距, 字体槽) -> (宽, 高)`，单位是点。
-/// 由 Server 装（[`Runtime::set_layout_measure`]），与候选窗共用同一个渲染器。
-pub type LayoutMeasureHook = Rc<dyn Fn(&str, f32, f32, MeasureFont) -> Option<(f32, f32)>>;
-
 /// `cloudime.get_theme()` 背后的主题：由 Server 装（[`Runtime::set_theme_hook`]），每次调用现读当前主题。
 /// 表形如 `{ candidate = { … }, bar = { … }, tip = { … } }`，颜色是 `#AARRGGBB`。
 pub type ThemeHook = Rc<dyn Fn(&Lua) -> mlua::Result<Table>>;
@@ -884,9 +880,6 @@ pub struct Runtime {
     /// 量尺（`cloudime.ui.measure`）：Server 用 [`Runtime::set_measure`] 装进来。
     measure: Rc<RefCell<Option<MeasureHook>>>,
 
-    /// 页面树自动尺寸量尺：Server 用 [`Runtime::set_layout_measure`] 装进来。
-    layout_measure: Rc<RefCell<Option<LayoutMeasureHook>>>,
-
     /// 当前主题（`cloudime.get_theme()`）：Server 用 [`Runtime::set_theme_hook`] 装进来。
     theme_hook: Rc<RefCell<Option<ThemeHook>>>,
 
@@ -942,12 +935,8 @@ pub struct Runtime {
     /// 窗口编号（脚本句柄上的 `id`；UI 线程按它认窗口）。
     window_seq: Rc<Cell<u32>>,
 
-    /// 脚本窗口内容里的图像缓存（按路径判新旧）：同一张图不用每次 `set_content` 都重新解码。
     /// 脚本侧看到的编辑框文本缓存（UI 线程的 `text_changed` 事件刷新）。
     window_texts: window::TextCache,
-
-    /// 脚本窗口要的图像缓存（按路径 + 修改时间；同一张图不会每次 `set_content` 都重新解码）。
-    image_cache: Rc<RefCell<window::ImageCache>>,
 }
 
 impl Runtime {
@@ -977,7 +966,6 @@ impl Runtime {
             theme: Rc::new(RefCell::new(None)),
             viewport: Rc::new(RefCell::new(None)),
             measure: Rc::new(RefCell::new(None)),
-            layout_measure: Rc::new(RefCell::new(None)),
             theme_hook: Rc::new(RefCell::new(None)),
             text_hook: Rc::new(RefCell::new(None)),
             clipboard_set: Rc::new(RefCell::new(None)),
@@ -997,7 +985,6 @@ impl Runtime {
             needs_context: false,
             window_requests: Rc::new(RefCell::new(Vec::new())),
             window_seq: Rc::new(Cell::new(0)),
-            image_cache: Rc::new(RefCell::new(window::ImageCache::default())),
             window_texts: Rc::new(RefCell::new(HashMap::new())),
         };
         if let Err(error) = install_host_api(&runtime) {
@@ -1593,11 +1580,6 @@ impl Runtime {
     /// 那时脚本调 measure 会报「量不了」）。
     pub fn set_measure(&self, hook: MeasureHook) {
         *self.measure.borrow_mut() = Some(hook);
-    }
-
-    /// 装页面树自动尺寸量尺（与候选窗同一个渲染器；单位点）。
-    pub fn set_layout_measure(&self, hook: LayoutMeasureHook) {
-        *self.layout_measure.borrow_mut() = Some(hook);
     }
 
     /// 装「当前主题」（`cloudime.get_theme()`）：Server 每次调用现读当前生效的主题，
@@ -2251,13 +2233,10 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
     let text_input_dialog_state = runtime.text_input_dialog_hook.clone();
     let create_requests = runtime.window_requests.clone();
     let create_seq = runtime.window_seq.clone();
-    let create_images = runtime.image_cache.clone();
     let create_texts = runtime.window_texts.clone();
-    let create_layout_measure = runtime.layout_measure.clone();
     window_table.set(
         "create",
         lua.create_function(move |lua, options: mlua::Table| {
-            let layout_measure = create_layout_measure.borrow().clone();
             let mut spec = window::parse_window(&options)?;
             let layout = options
                 .get::<Option<String>>("layout")?
@@ -2267,36 +2246,18 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 .map(|table| window::lua_data(mlua::Value::Table(table)))
                 .transpose()?
                 .unwrap_or(serde_json::Value::Null);
-            let mut document = None;
-            let mut app_layout = None;
-            if let Some(path) = layout.as_deref() {
-                match crate::layout_file::file_kind(Path::new(path))? {
-                    crate::layout_file::FileKind::App { size } => {
-                        if let Some((width, height)) = size {
-                            spec.width = width;
-                            spec.height = height;
-                        }
-                        app_layout = Some(window::LayoutSpec {
-                            path: PathBuf::from(path),
-                            data: data.clone(),
-                        });
-                    }
-                    crate::layout_file::FileKind::Legacy => {
-                        let parsed = window::load_layout_document(
-                            lua,
-                            Path::new(path),
-                            (Some(spec.width), Some(spec.height)),
-                            &mut create_images.borrow_mut(),
-                            &data,
-                            layout_measure.as_ref(),
-                        )?;
-                        spec.width = parsed.width;
-                        spec.height = parsed.height;
-                        document = Some(parsed);
-                    }
+            let app_layout = if let Some(path) = layout.as_deref() {
+                if let Some((width, height)) = crate::layout_file::app_size(Path::new(path))? {
+                    spec.width = width;
+                    spec.height = height;
                 }
-            }
-            let app_layout_window = app_layout.is_some();
+                Some(window::LayoutSpec {
+                    path: PathBuf::from(path),
+                    data: data.clone(),
+                })
+            } else {
+                None
+            };
             let id = next_window_id(&create_seq);
             create_requests
                 .borrow_mut()
@@ -2305,12 +2266,6 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 create_requests
                     .borrow_mut()
                     .push(window::Request::LoadLayout(id, layout));
-            } else if let Some(document) = document {
-                window::cache_document_texts(&document, id, &create_texts);
-                window::cache_document_text_lists(id);
-                create_requests
-                    .borrow_mut()
-                    .push(window::Request::SetContent(id, document));
             }
             window::handle(
                 lua,
@@ -2319,29 +2274,18 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 &spec.name,
                 (Some(spec.width), Some(spec.height)),
                 create_requests.clone(),
-                create_images.clone(),
                 create_texts.clone(),
-                layout_measure,
                 layout.as_ref().map(PathBuf::from),
                 data,
-                app_layout_window,
             )
         })?,
     )?;
     let auxiliary_requests = runtime.window_requests.clone();
     let auxiliary_seq = runtime.window_seq.clone();
-    let auxiliary_images = runtime.image_cache.clone();
     let auxiliary_texts = runtime.window_texts.clone();
-    let auxiliary_layout_measure = runtime.layout_measure.clone();
-    let dialog_requests = runtime.window_requests.clone();
-    let dialog_seq = runtime.window_seq.clone();
-    let dialog_images = runtime.image_cache.clone();
-    let dialog_texts = runtime.window_texts.clone();
-    let dialog_layout_measure = runtime.layout_measure.clone();
     window_table.set(
         "create_auxiliary",
         lua.create_function(move |lua, options: mlua::Table| {
-            let layout_measure = auxiliary_layout_measure.borrow().clone();
             let id = next_window_id(&auxiliary_seq);
             let mut spec = window::parse_auxiliary(&options, id)?;
             let layout = options
@@ -2352,36 +2296,18 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 .map(|table| window::lua_data(mlua::Value::Table(table)))
                 .transpose()?
                 .unwrap_or(serde_json::Value::Null);
-            let mut document = None;
-            let mut app_layout = None;
-            if let Some(path) = layout.as_deref() {
-                match crate::layout_file::file_kind(Path::new(path))? {
-                    crate::layout_file::FileKind::App { size } => {
-                        if let Some((width, height)) = size {
-                            spec.width = Some(width);
-                            spec.height = Some(height);
-                        }
-                        app_layout = Some(window::LayoutSpec {
-                            path: PathBuf::from(path),
-                            data: data.clone(),
-                        });
-                    }
-                    crate::layout_file::FileKind::Legacy => {
-                        let parsed = window::load_layout_document(
-                            lua,
-                            Path::new(path),
-                            (spec.width, spec.height),
-                            &mut auxiliary_images.borrow_mut(),
-                            &data,
-                            layout_measure.as_ref(),
-                        )?;
-                        spec.width = Some(parsed.width);
-                        spec.height = Some(parsed.height);
-                        document = Some(parsed);
-                    }
+            let app_layout = if let Some(path) = layout.as_deref() {
+                if let Some((width, height)) = crate::layout_file::app_size(Path::new(path))? {
+                    spec.width = Some(width);
+                    spec.height = Some(height);
                 }
-            }
-            let app_layout_window = app_layout.is_some();
+                Some(window::LayoutSpec {
+                    path: PathBuf::from(path),
+                    data: data.clone(),
+                })
+            } else {
+                None
+            };
             auxiliary_requests
                 .borrow_mut()
                 .push(window::Request::CreateAuxiliary(id, spec.clone()));
@@ -2389,11 +2315,6 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 auxiliary_requests
                     .borrow_mut()
                     .push(window::Request::LoadLayout(id, layout));
-            } else if let Some(document) = document {
-                window::cache_document_texts(&document, id, &auxiliary_texts);
-                auxiliary_requests
-                    .borrow_mut()
-                    .push(window::Request::SetContent(id, document));
             }
             window::handle(
                 lua,
@@ -2402,37 +2323,9 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 &spec.name,
                 (spec.width, spec.height),
                 auxiliary_requests.clone(),
-                auxiliary_images.clone(),
                 auxiliary_texts.clone(),
-                layout_measure,
                 layout.as_ref().map(PathBuf::from),
                 data,
-                app_layout_window,
-            )
-        })?,
-    )?;
-    window_table.set(
-        "create_dialog",
-        lua.create_function(move |lua, options: mlua::Table| {
-            let layout_measure = dialog_layout_measure.borrow().clone();
-            let id = next_window_id(&dialog_seq);
-            let spec = window::parse_dialog(&options, id)?;
-            dialog_requests
-                .borrow_mut()
-                .push(window::Request::CreateDialog(id, spec.clone()));
-            window::handle(
-                lua,
-                window::Kind::Dialog,
-                id,
-                &spec.name,
-                (None, None),
-                dialog_requests.clone(),
-                dialog_images.clone(),
-                dialog_texts.clone(),
-                layout_measure,
-                None,
-                serde_json::Value::Null,
-                false,
             )
         })?,
     )?;
@@ -2455,18 +2348,6 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
         })?,
     )?;
     table.set("window", window_table)?;
-    // 图像句柄：`cloudime.image.load(路径)` → 用户数据（`Arc<Pixmap>`），可以反复放进
-    // `static_image` / `img` 的 `image` 字段；Lua 丢掉句柄后，已经放进内容的图仍由元素持有。
-    let image = lua.create_table()?;
-    let image_cache = runtime.image_cache.clone();
-    image.set(
-        "load",
-        lua.create_function(move |_, path: String| {
-            let pixmap = image_cache.borrow_mut().load(Path::new(&path))?;
-            Ok(window::ImageHandle::new(pixmap))
-        })?,
-    )?;
-    table.set("image", image)?;
     // 输入框文本：`cloudime.text.all(上限?)` / `cloudime.text.before(上限?)` → `{ text, truncated }`；
     // 这一拍还拿不到（DLL 要读一趟、走个来回）给 `nil`，脚本下一次调用再试。
     // 上限按**显示宽度**算：西文 / 半角 1、中文 / 全角 2；缺省 2^64-1（等于不限）
@@ -5316,31 +5197,33 @@ error('boom')\n"
     }
 
     /// `cloudime.window.*`：脚本只产出请求（窗口在 UI 线程上建），句柄上的方法按调用顺序排队，
-    /// `take_window_requests` 取一次就清。内容里的七类元素都读得出来。
+    /// `take_window_requests` 取一次就清；AppLayout 窗口按创建 / 布局 / 显示 / 辅助 / 关闭顺序排队。
     #[test]
     fn window_requests_are_queued_in_order_and_taken_once() {
         let dir = script_dir("window-api");
+        let layout = dir.join("app.json");
+        std::fs::write(
+            &layout,
+            r##"{
+                "version": 2,
+                "window": { "title": "面板", "size": [200, 80] },
+                "page": { "layout": { "direction": "column" }, "children": [] }
+            }"##,
+        )
+        .unwrap();
+        let path = layout.to_string_lossy();
         write_script(
             &dir,
             "win.lua",
-            r##"
-            local win = cloudime.window.create{ name = "面板", width = 200, height = 80, interactive = true }
-            win:set_content{
-                { type = "rect", x = 0, y = 0, w = 200, h = 24, radius = 6, color = "#33111111" },
-                { type = "text", x = 8, y = 4, text = "你好", size = 14, color = "#FF222222" },
-                { type = "line", from = { 0, 24 }, to = { 200, 24 }, thickness = 1, color = "#22000000" },
-                { type = "circle", cx = 40, cy = 60, radius = 10, color = "#FF00FF00" },
-                { type = "path", color = "#FF0000FF", commands = { { "M", 0, 0 }, { "L", 10, 0 }, { "Z" } } },
-            }
-            win:show{ x = 10, y = 20 }
-            local aux = cloudime.window.create_auxiliary{ owner = win, width = 120, height = 60 }
-            aux:set_content{ { type = "rect", x = 0, y = 0, w = 120, h = 60, color = "#FFFFFFFF" } }
-            aux:show()
-            aux:focus(true)
-            aux:set_modal(true)
-            win:hide()
-            win:close()
-            "##,
+            &format!(
+                "local win = cloudime.window.create{{ name = \"面板\", layout = [[{path}]], interactive = true }}\n\
+                 win:show{{ x = 10, y = 20 }}\n\
+                 local aux = cloudime.window.create_auxiliary{{ owner = win, layout = [[{path}]] }}\n\
+                 aux:show()\n\
+                 aux:focus(true)\n\
+                 win:hide()\n\
+                 win:close()\n"
+            ),
         );
         let runtime = Runtime::load(&dir, &[]);
         assert!(runtime.has_window_requests());
@@ -5348,8 +5231,8 @@ error('boom')\n"
         assert!(!runtime.has_window_requests(), "取了就清");
         assert_eq!(
             requests.len(),
-            10,
-            "建 / 内容 / 显示 / 建辅助 / 内容 / 显示 / 焦点 / 模态 / 收起 / 关"
+            9,
+            "建 / 布局 / 显示 / 建辅助 / 布局 / 显示 / 焦点 / 收起 / 关"
         );
         match &requests[0] {
             window::Request::Create(id, spec) => {
@@ -5361,12 +5244,11 @@ error('boom')\n"
             other => panic!("第一条该是建独立窗口：{other:?}"),
         }
         match &requests[1] {
-            window::Request::SetContent(id, document) => {
+            window::Request::LoadLayout(id, spec) => {
                 assert_eq!(*id, 1);
-                assert_eq!(document.elements.len(), 5);
-                assert_eq!((document.width, document.height), (200.0, 80.0));
+                assert_eq!(spec.path, PathBuf::from(&*path));
             }
-            other => panic!("第二条该是换内容：{other:?}"),
+            other => panic!("第二条该是加载布局：{other:?}"),
         }
         assert!(matches!(
             &requests[2],
@@ -5376,15 +5258,15 @@ error('boom')\n"
             window::Request::CreateAuxiliary(id, spec) => {
                 assert_eq!(*id, 2);
                 assert_eq!(spec.owner, 1, "owner 读的是句柄上的 id");
+                assert_eq!((spec.width, spec.height), (Some(200.0), Some(80.0)));
             }
             other => panic!("第四条该是建辅助窗口：{other:?}"),
         }
-        assert!(matches!(&requests[4], window::Request::SetContent(2, _)));
+        assert!(matches!(&requests[4], window::Request::LoadLayout(2, _)));
         assert!(matches!(&requests[5], window::Request::Show(2, None)));
-        assert!(matches!(&requests[6], window::Request::Focus(2, true)));
-        assert!(matches!(&requests[7], window::Request::SetModal(2, true)));
-        assert!(matches!(&requests[8], window::Request::Hide(1)));
-        assert!(matches!(&requests[9], window::Request::Close(1)));
+        assert!(matches!(&requests[6], window::Request::Focus(2)));
+        assert!(matches!(&requests[7], window::Request::Hide(1)));
+        assert!(matches!(&requests[8], window::Request::Close(1)));
     }
 
     /// 辅助窗口也能直接挂 AppLayout 文件。
@@ -5441,35 +5323,6 @@ error('boom')\n"
             other => panic!("第三条该是加载辅助窗口布局：{other:?}"),
         }
         assert!(matches!(&requests[3], window::Request::Show(2, None)));
-    }
-
-    /// 脚本创建内置对话框：只排队 CreateDialog，正文由 Cloud UI 生成，不走 JSON。
-    #[test]
-    fn dialog_requests_are_queued_with_mask() {
-        let dir = script_dir("dialog-api");
-        write_script(
-            &dir,
-            "dialog.lua",
-            r##"
-            local win = cloudime.window.create{ name = "宿主", width = 200, height = 80 }
-            local dlg = cloudime.window.create_dialog{ owner = win, name = "确认", mask = true }
-            dlg:close()
-            "##,
-        );
-        let runtime = Runtime::load(&dir, &[]);
-        let requests = runtime.take_window_requests();
-        assert_eq!(requests.len(), 3, "建宿主 / 建对话框 / 关对话框");
-        assert!(matches!(&requests[0], window::Request::Create(1, _)));
-        match &requests[1] {
-            window::Request::CreateDialog(id, spec) => {
-                assert_eq!(*id, 2);
-                assert_eq!(spec.owner, 1);
-                assert_eq!(spec.name, "确认");
-                assert!(spec.mask);
-            }
-            other => panic!("第二条该是建对话框：{other:?}"),
-        }
-        assert!(matches!(&requests[2], window::Request::Close(2)));
     }
 
     /// `cloudime.window.message_dialog`：建实例、改属性，再同步调用 UI 钩子并返回结果。
@@ -5614,7 +5467,7 @@ error('boom')\n"
         );
     }
 
-    /// `win:load_layout(path)`：运行中换布局，句柄尺寸跟着文件更新。
+    /// `win:load_layout(path)`：运行中换 AppLayout，句柄尺寸跟着文件更新。
     #[test]
     fn load_layout_replaces_the_window_content() {
         let dir = script_dir("window-load-layout");
@@ -5622,12 +5475,9 @@ error('boom')\n"
         std::fs::write(
             &layout,
             r##"{
-                "width": 180,
-                "height": 70,
-                "controls": [
-                    { "name": "background", "type": "rect", "x": 0, "y": 0, "w": 180, "h": 70,
-                      "color": "#FF000000" }
-                ]
+                "version": 2,
+                "window": { "title": "布局", "size": [180, 70] },
+                "page": { "layout": { "direction": "column" }, "children": [] }
             }"##,
         )
         .unwrap();
@@ -5644,7 +5494,7 @@ error('boom')\n"
         );
         let runtime = Runtime::load(&dir, &[]);
         let requests = runtime.take_window_requests();
-        assert_eq!(requests.len(), 2, "建 / 换内容");
+        assert_eq!(requests.len(), 2, "建 / 加载布局");
         match &requests[0] {
             window::Request::Create(id, spec) => {
                 assert_eq!(*id, 1);
@@ -5653,19 +5503,18 @@ error('boom')\n"
             other => panic!("第一条该是建独立窗口：{other:?}"),
         }
         match &requests[1] {
-            window::Request::SetContent(id, document) => {
+            window::Request::LoadLayout(id, spec) => {
                 assert_eq!(*id, 1);
-                assert_eq!((document.width, document.height), (180.0, 70.0));
-                assert_eq!(document.elements.len(), 1);
+                assert_eq!(spec.path, PathBuf::from(&*path));
             }
-            other => panic!("第二条该是换内容：{other:?}"),
+            other => panic!("第二条该是加载布局：{other:?}"),
         }
         let globals = runtime.lua().globals();
         assert_eq!(globals.get::<f32>("after_width").unwrap(), 180.0);
         assert_eq!(globals.get::<f32>("after_height").unwrap(), 70.0);
     }
 
-    /// `create{ layout = path }`：JSON 布局直接成为初始内容，尺寸取布局文件。
+    /// `create{ layout = path }`：AppLayout 布局直接成为初始布局，尺寸取布局文件。
     #[test]
     fn a_window_can_be_created_from_a_json_layout() {
         let dir = script_dir("window-layout");
@@ -5673,16 +5522,12 @@ error('boom')\n"
         std::fs::write(
             &layout,
             r##"{
-                "width": 260,
-                "height": 90,
-                "controls": [
-                    { "name": "background", "type": "rect", "x": 0, "y": 0, "w": 260, "h": 90,
-                      "radius": 8, "color": "#FFFFFFFF" },
-                    { "type": "flat_svg_button", "name": "close", "x": 232, "y": 8,
-                      "w": 20, "h": 20,
-                      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 20\"><rect width=\"20\" height=\"20\"/></svg>",
-                      "events": { "mouse_clicked": "close_window" } }
-                ]
+                "version": 2,
+                "window": { "title": "布局", "size": [260, 90] },
+                "page": {
+                    "layout": { "direction": "column" },
+                    "children": [ { "type": "label", "text": "内容" } ]
+                }
             }"##,
         )
         .unwrap();
@@ -5697,7 +5542,7 @@ error('boom')\n"
         );
         let runtime = Runtime::load(&dir, &[]);
         let requests = runtime.take_window_requests();
-        assert_eq!(requests.len(), 3, "建 / 内容 / 显示");
+        assert_eq!(requests.len(), 3, "建 / 布局 / 显示");
         match &requests[0] {
             window::Request::Create(id, spec) => {
                 assert_eq!(*id, 1);
@@ -5706,16 +5551,11 @@ error('boom')\n"
             other => panic!("第一条该是建独立窗口：{other:?}"),
         }
         match &requests[1] {
-            window::Request::SetContent(id, document) => {
+            window::Request::LoadLayout(id, spec) => {
                 assert_eq!(*id, 1);
-                assert_eq!(document.elements.len(), 2);
-                assert_eq!(document.regions.len(), 1);
-                assert_eq!(
-                    document.regions[0].handler("mouse_clicked"),
-                    Some("close_window")
-                );
+                assert_eq!(spec.path, PathBuf::from(&*path));
             }
-            other => panic!("第二条该是换内容：{other:?}"),
+            other => panic!("第二条该是加载布局：{other:?}"),
         }
         assert!(matches!(
             &requests[2],
@@ -5835,58 +5675,24 @@ error('boom')\n"
         assert_eq!(globals.get::<f32>("after_height").unwrap(), 200.0);
     }
 
-    /// 内容写错（缺颜色 / 元素类型不认识）当场报错：这个脚本判无效，别的照常。
+    /// 旧 v1 布局在 `load_layout` 时明确报错：这个脚本判无效，别的照常。
     #[test]
-    fn a_broken_window_content_invalidates_only_that_script() {
+    fn a_legacy_layout_invalidates_only_that_script() {
         let dir = script_dir("window-broken");
+        let legacy = dir.join("old.json");
+        std::fs::write(&legacy, r#"{ "width": 10, "height": 10, "controls": [] }"#).unwrap();
+        let path = legacy.to_string_lossy();
         write_script(
             &dir,
             "broken.lua",
-            "local win = cloudime.window.create{}\n\
-             win:set_content{ { type = 'rect', x = 0, y = 0, w = 10, h = 10 } }\n",
+            &format!(
+                "local win = cloudime.window.create{{}}\n\
+                 win:load_layout([[{path}]])\n"
+            ),
         );
         write_script(&dir, "fine.lua", "loaded = 1\n");
         let runtime = Runtime::load(&dir, &[]);
         assert_eq!(runtime.scripts().to_vec(), ["fine"]);
-    }
-
-    /// `combine_region` / `prune_region`：各排一条 `EditRegion` 请求（合并 / 剪除）。
-    #[test]
-    fn region_edit_methods_queue_requests() {
-        let dir = script_dir("region-edit");
-        write_script(
-            &dir,
-            "edit.lua",
-            r##"
-            local win = cloudime.window.create{ name = "面板", width = 120, height = 60 }
-            win:combine_region("box", { x = 10, y = 10, w = 20, h = 20 })
-            win:prune_region("box", { x = 5, y = 5, w = 8, h = 8, radius = 2 })
-            "##,
-        );
-        let runtime = Runtime::load(&dir, &[]);
-        let requests = runtime.take_window_requests();
-        assert_eq!(requests.len(), 3, "create + combine + prune");
-        match &requests[1] {
-            window::Request::EditRegion {
-                id: 1,
-                name,
-                shape,
-                combine,
-            } => {
-                assert_eq!(name, "box");
-                assert!(combine);
-                assert!(matches!(shape, cloud_ui_render::HitShape::Rect(_)));
-            }
-            other => panic!("第二条该是合并：{other:?}"),
-        }
-        match &requests[2] {
-            window::Request::EditRegion {
-                combine: false,
-                shape: cloud_ui_render::HitShape::RoundRect { .. },
-                ..
-            } => {}
-            other => panic!("第三条该是剪除（圆角）：{other:?}"),
-        }
     }
 
     /// `time_range`：同一天 / 跨夜两套时间段，左闭右开；窗口开始那天跨夜算昨天。

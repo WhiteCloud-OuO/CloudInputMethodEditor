@@ -316,7 +316,6 @@ cloudime.v_mode.register(前缀, 候选表)      -- 登记 V 模式静态候选�
 | `cloudime.dll_path(文件名)` | **当前脚本文件夹** `dlls\` 里的 DLL 绝对路径；不存在给 `nil`，跑出该目录**报错** |
 | `cloudime.saved_path(相对路径?)` | **当前脚本文件夹** `saved\` 下的可写路径；自动建父目录，空参数返回 saved 根目录，`..` / 绝对路径**报错** |
 | `cloudime.get_theme()` | 当前生效主题的颜色表（`{ candidate = { … }, bar = { … }, tip = { … } }`，颜色是 `#AARRGGBB`）；详见下面「主题颜色」 |
-| `cloudime.image.load(路径)` | 读一张图（PNG / BMP / JPG）→ 图像句柄（用户数据），给 `static_image` 的 `image` 字段；同一文件按长度 + 修改时间缓存 |
 | `cloudime.get_time()` | 当前**本地时间** → `{ year, month, day, hour, minute, second, weekday, unix }`；`weekday` 1 = 周一 … 7 = 周日，`unix` 是 Unix 秒（标准库的 `os.date` / `os.time` 也能用，这一份是不依赖标准库的稳定形状） |
 | `cloudime.get_curr_config()` | 当前**配置**的一张表：**键名与 `config.toml` 一致**、分节同名（`candidate` / `input` / `general` / `theme` / `translate` / `status_bar` / `debugging` / `script` / `word_bank` / `phrase` / `update`）；`theme` 那一节多一个 `available`（可选主题名列表）。每次调用读的都是**当前**那份（配置热加载后跟着变） |
 | `cloudime.foreground_app()` | 当前**前台程序**的 exe 名（如 `"notepad.exe"`）；没聚焦任何程序给 `nil`。**随时可问**，不必等事件 —— 事件载荷里的 `app` 也是同一个值（`key` / `candidates` / `time` / 回调都带） |
@@ -528,46 +527,41 @@ local box = cloudime.ui.truncate(文本, 行宽 [, 选项])   -- → { text, lin
 ### 脚本窗口
 
 脚本可以自己建窗口：**独立窗口**（自己的生命周期）与**辅助窗口**（挂在某块脚本窗口旁边的小面板）。
-独立窗口的内容现在默认是 **Cloud UI AppLayout**（`window` + `page`，由 CloudUI 自适应布局、处理
-标题栏 / 拖动 / 缩放 / 文本编辑），窗口由输入法在专用宿主线程上建，和候选窗互不阻塞。
+两类窗口都由输入法在专用 CloudUI 宿主线程上建，和候选窗互不阻塞。
 
-> **布局格式（2026-12-14 起）**：脚本独立窗口只支持 **Cloud UI AppLayout**（顶层 `version: 2` + `window` + `page`）。
-> AppLayout 由 CloudUI 自适应布局并处理标题栏 / 拖动 / 缩放 / 文本编辑；旧 v2 页面树已退役
-> （没有顶层 `window` 的 `"version": 2` 文件会报错）。旧 v1 元素表 / 内联 `set_content`
-> 仍保留为迁移期兼容。AppLayout 的完整字段见 CloudUI 仓库的 `docs/design/app-layout.md`。
+> **布局格式（2026-12-14 起）**：窗口内容只支持 **Cloud UI AppLayout**（顶层 `version: 2` + `window` + `page`，
+> `{{...}}` 数据绑定）。旧 v2 页面树、旧 v1 元素表、内联 `set_content` 与 `cloudime.image.load`
+> 均已移除；布局文件不是 AppLayout 时会明确报错。AppLayout 的完整字段见 CloudUI 仓库的
+> `docs/design/app-layout.md`。
 
-> **默认规则**：脚本窗口的控件布局一律写进 **AppLayout JSON 文件**，用
-> `cloudime.window.create{ layout = … }` 或 `win:load_layout(…)` 加载；Lua 只负责交互、
-> 数据、位置和少量属性更新。`win:set_content{…}` 只作为旧 v1 元素表脚本的迁移期兼容入口。
-> 这样布局可单独编辑、对比和复用，脚本不会把控件树和业务逻辑混在一起。
+**默认规则**：控件布局写在 **AppLayout JSON 文件**里，用 `cloudime.window.create{ layout = 路径 }` 或
+`win:load_layout(路径)` 加载；Lua 只负责交互、数据、位置和少量属性更新。
 
 ```lua
--- AppLayout 布局：尺寸、标题栏与页面树都由文件决定
 local win = cloudime.window.create{
     name = "统计",
     layout = cloudime.layout_path("main.json"),
     data = { total = 12, rows = { "甲", "乙" } },  -- {{total}} / {{rows}} 的绑定数据
+    interactive = true,                           -- 接不接鼠标（缺省 false = 鼠标穿透，纯展示）
+    shadow = true,                                -- 与候选窗同源的阴影（缺省 true）
 }
 win:set_data{ total = 13, rows = { "甲", "乙", "丙" } }  -- 只换数据，不重读布局
-win:show{ x = 100, y = 100 }      -- 屏幕坐标（点）；不写 = 上次的位置 / 居中
+win:show{ x = 100, y = 100 }      -- 屏幕坐标（点）；不写 = 上次位置 / 居中
 -- win:hide()                     -- 收起（内容留着）
 -- win:close()                    -- 销毁
 
--- 例外：旧脚本仍可用内联元素表（新脚本不要这么写）
-local legacy = cloudime.window.create{ name = "旧面板", width = 240, height = 120 }
-legacy:set_content{
-    { type = "rect", x = 0, y = 0, w = 240, h = 32, radius = 8, color = "#33111111" },
-    { type = "text", x = 12, y = 6, text = "今日 12 条", size = 16, color = "#FF222222" },
-}
-legacy:show()
-
 -- 辅助窗口：挂在上面那块窗旁边（贴宿主自动选边）
-local aux = cloudime.window.create_auxiliary{ owner = win, width = 160, height = 120, gap = 16 }
-aux:set_content{ { type = "text", x = 8, y = 8, text = "附注", size = 12, color = "#FF666666" } }
+local aux = cloudime.window.create_auxiliary{
+    owner = win,
+    layout = cloudime.layout_path("aux.json"),
+    data = { note = "附注" },
+    gap = 16,
+    interactive = false,
+}
 aux:show()
 ```
 
-AppLayout 文件最小示例：
+布局文件最小示例：
 
 ```json
 {
@@ -590,474 +584,60 @@ AppLayout 文件最小示例：
 }
 ```
 
-AppLayout 的控件可以写 `"events": { "clicked": "on_save", "text_changed": "on_title" }`，
-CloudUI 会把处理器名放进 `window` 事件的 `event.handler`；脚本仍用同一个 `window` 处理器按
-`handler` / `action` 分派。按钮是 `clicked`，文本是 `text_changed`，列表选中是
-`selected_index_changed`，开关 / 复选 / 滑轨 / 下拉 / 日历 / 颜色 / 字体是 `value_changed`；
-其中日历 / 颜色 / 字体事件分别额外带 `event.date`（`YYYY-MM-DD`）/ `event.color`（`#AARRGGBB`）/
-`event.font`（`字体名, 字号,代码`）。
-
-辅助窗口同样支持 AppLayout：`cloudime.window.create_auxiliary{ layout = … }` 的布局在宿主线程加载，
-但宿主会忽略 `window` 里的标题栏字段，按 `gap` 自动贴在宿主窗口右侧（放不下改左侧），并保持置顶。
-辅助窗口跟随宿主关闭；`message_dialog` / `text_input_dialog` 也由宿主在所有者窗口上方同步弹出。
-
-`background = false` 只对旧元素表窗口生效：AppLayout 窗口的底色 / 圆角 / 阴影由 CloudUI
-窗口壳负责；脚本要改外观请改 `window` 里的字段或主题。
-
-AppLayout 里 `text` / `items` 绑定了 `{{...}}` 时，**数据是唯一来源**：优先用 `set_data` 改；
-`set_text` / `set_list_items` 是一次性写入，下一次 `set_data` / 数据变化会覆盖它。列表增删
-建议直接改数据数组，`set_list_items` 用于没有绑定的列表。
+- `create{ name, width?, height?, interactive?, shadow?, layout?, data? }`：`width` / `height` 是布局缺省尺寸，
+  加载 AppLayout 后以 `window.size` 为准；不写 `layout` 时先建空窗，之后再 `load_layout`。
+- `create_auxiliary{ owner, name?, width?, height?, gap?, interactive?, shadow?, layout?, data? }`：
+  `owner` 必给（脚本建过的独立窗口句柄）；忽略布局里的标题栏字段，自动贴在宿主右侧（放不下改左侧），
+  保持置顶并随宿主关闭。
+- AppLayout 控件可以写 `"events": { "clicked": "on_save", "text_changed": "on_title" }`，
+  宿主会把处理器名放进 `event.handler`；按钮是 `clicked`，文本是 `text_changed`，列表选中是
+  `selected_index_changed`，开关 / 复选 / 滑轨 / 下拉 / 日历 / 颜色 / 字体是 `value_changed`。
+  日历 / 颜色 / 字体事件分别额外带 `event.date`（`YYYY-MM-DD`）、`event.color`（`#AARRGGBB`）、
+  `event.font`（`字体名, 字号,代码`）。`TextPreedit`、`ActivePanelChanged` / `ActivePanelLayerChanged`、
+  `ControlActivated` 目前只记宿主 debug 日志，不转发到 Lua。
+- AppLayout 的 `text` / `items` 绑定 `{{...}}` 时，**数据是唯一来源**：优先用 `set_data` 改；
+  `set_text` / `set_list_items` 是一次性写入，下一次 `set_data` / 数据变化会覆盖它。
 
 **窗口句柄上的方法**：
 
 | 方法 | 说明 |
 |---|---|
-| `win:set_content{ … }` | 旧 v1 元素表整份替换（迁移期兼容；新脚本用 AppLayout） |
-| `win:load_layout(path, data?)` | 换 AppLayout 布局（顶层 `window` + `page`）；`data` 是 `{{...}}` 绑定数据。旧 v1 元素表仍可读；旧 v2 页面树已退役会报错 |
+| `win:load_layout(path, data?)` | 换 AppLayout 布局（顶层 `window` + `page`）；`data` 是 `{{...}}` 绑定数据；旧 v1 / v2 布局会报错 |
 | `win:set_data(data)` | 只换 AppLayout 的绑定数据，不重读布局文件 |
 | `win:set_visible(path, visible)` | 已退役，调用会报错；AppLayout 请写 `visible` 绑定再用 `set_data` 改值 |
-| `win:set_scroll(name, offset)` | AppLayout：设置名为 `name` 的 `scrollable_page` 垂直偏移（点） |
-| `win:get_text(name)` | 读某个 `text_edit` / `text_box` 最近一次文本；控件不存在 / 还没有文本时给 `nil`。AppLayout 绑定数据变化后以数据为准 |
-| `win:set_text(name, text)` | 设置某个 `text_edit` / `text_box` 的文本（按控件名找，整份替换、光标放到末尾）。AppLayout 里如果 `text` 绑定了 `{{...}}`，下一次数据变化会覆盖脚本写入 |
+| `win:set_scroll(name, offset)` | 设置名为 `name` 的 `scrollable_page` 垂直偏移（点） |
+| `win:get_text(name)` | 读某个 `text_edit` / `text_box` 最近一次文本；控件不存在 / 还没有文本时是 `nil` |
+| `win:set_text(name, text)` | 设置某个 `text_edit` / `text_box` 的文本（按控件名找，整份替换、光标放到末尾） |
 | `win:set_list_items(name, items)` | 运行时替换一个 AppLayout `list_box` 的行（字符串数组；只保留标题） |
-| `win:update_content(name, content)` | 旧 v1 接口：AppLayout / CloudUI 宿主不支持；AppLayout 窗口调用报错，旧 v1 请求记警告后忽略 |
-| `win:set_button_background(name, color)` | 旧 v1 接口；AppLayout 窗口调用报错，旧 v1 请求记警告后忽略 |
-| `win:set_selection_background(name, color)` | 旧 v1 接口；AppLayout 窗口调用报错，旧 v1 请求记警告后忽略 |
-| `win:select_all(name, all?)` | 全选；`all` 缺省 `true`，传 `false` 取消选择（光标收到选区末端） |
-| `win:replace(name, find, text)` | 把文本里的 `find` **全部**替换成 `text`（`find` 为空不做事） |
+| `win:select_all(name, all?)` | 全选；`all` 缺省 `true`，传 `false` 取消选择 |
+| `win:replace(name, find, text)` | 把文本里的 `find` 全部替换成 `text`（`find` 为空不做事） |
 | `win:clear(name)` | 清空某个 `text_edit` / `text_box` |
-| `win:show{ x = …, y = … }` | 显示；坐标是**内容区左上角**的屏幕坐标（点）。不写就沿用上次的位置，没有过就居中 |
+| `win:show{ x = …, y = … }` | 显示；坐标是内容区左上角的屏幕坐标（点），不写沿用上次位置 / 居中 |
 | `win:hide()` | 收起（不销毁） |
 | `win:close()` | 销毁；独立窗口连名下资产一起放掉 |
-| `win:focus(true / false)` | 独立窗口：拿**键盘焦点**（之后 `key` 载荷里带 `window` / `window_id`）；辅助窗口：把逻辑焦点指定给它 / 交还给宿主。CloudUI 宿主不支持 `focus(false)`（调用报错），收起请用 `hide` |
-| `win:focus_text(name)` | 把键盘焦点交给某个 `text_edit` / `text_box` 宿主（面板打开后自动聚焦输入框用） |
-| `win:combine_region(name, 形状)` | 旧 v1 区域接口；AppLayout 窗口调用报错，旧 v1 请求记警告后忽略 |
-| `win:prune_region(name, 形状)` | 旧 v1 区域接口；AppLayout 窗口调用报错，旧 v1 请求记警告后忽略 |
-| `win:region_contains(name, x, y)` | 点是否在区域里（含边界）；没有这个区域给 `nil` |
-| `win:region_relation(a, b)` | 两块区域的关系：`{ relation = "disjoint" / "intersect" / "contains" / "coincide", contains = "a" / "b" }`；没有区域给 `nil` |
+| `win:focus(true / false)` | 独立窗口 / 辅助窗口拿键盘焦点或把逻辑焦点指定给它；`focus(false)` 报错，收起请用 `hide` |
+| `win:focus_text(name)` | 把键盘焦点交给某个 `text_edit` / `text_box` 控件 |
+| `win:get_selected_index(name)` | 读 `list_box` 选中项（0 起下标，`-1` 表示未选中） |
+| `win:set_selected_index(name, index)` | 设置 `list_box` 选中项（0 起下标，`-1` 清空） |
+| `win:get_scroll_offset(name)` | 读 `list_box` 最近一次滚动偏移 |
+| `win:list_box(name)` | `list_box` 句柄：属性 `selected_index` / `scroll_offset`（可读，`selected_index` 可写）；`scroll_to(index)` 当前报错，请用 `set_scroll` 或数据绑定 |
 
-旧 v1 的原地更新方法（`update_content` / `set_button_background` / `set_selection_background` /
-`combine_region` / `prune_region`）在 AppLayout 窗口上会当场报错；旧 v1 窗口虽然仍排队，但 CloudUI 宿主
-尚未接入，会记警告后忽略。旧 v1 `text_list` 增删也只更新脚本侧缓存、不会重绘窗口。
-新脚本请用 AppLayout，通过改 `{{...}}` 数据绑定或 `set_data` / `set_text` / `set_list_items` 更新界面。
-`region_contains` / `region_relation` 查的是脚本侧区域镜像，仍可用。
-`win:focus(false)` 与 `list_box:scroll_to(index)` 当前在 CloudUI 宿主下调用会报错；`create_dialog` 旧资产入口
-仍在宿主侧记警告忽略，同步对话框请用 `message_dialog` / `text_input_dialog`。
+**同步对话框**（仍可用）：`message_dialog{…}` / `text_input_dialog{…}` 返回实例，属性（`font`、`text_size`、
+`title_size`、`background`、`title_color`、`text_color`、`button_background`、`button_text_color`）与内容字段
+在 `:show()` 之前改才有效，`:show()` 同步阻塞且只能调用一次。`message_dialog` 的 `buttons` 必须 1–4 个；
+`text_input_dialog` 的 `allow_multiline` 决定多行 / 单行，取消时返回 `default_text`。
+旧的 `create_dialog` 与 `set_modal` 接口已移除。
 
-**事件支持边界**：AppLayout 会映射到 Lua `window` 事件的布局事件是
-`clicked` / `text_changed` / `focused` / `unfocused` / `selected_index_changed` / `value_changed`
-（开关 / 复选 / 单选 / 下拉 / 滑轨 / 日历 / 颜色 / 字体）/ `key_pressed`。
-`TextPreedit`（编辑框组合串）、`ActivePanelChanged` / `ActivePanelLayerChanged`（活动面板几何）、
-`ControlActivated`（键盘激活旁路事件）目前只记宿主 debug 日志，不生成 Lua 事件；需要这些交互的脚本
-应避免依赖对应控件，或在 Rust 侧扩展宿主映射。
+**事件与边界**：
 
-**旧 v1 JSON 布局（迁移期兼容）**：`win:load_layout(path)` 或 `cloudime.window.create{ layout = path }`
-遇到没有顶层 `window` 对象的文件时，按旧 v1 元素表读成内容表（控件字段与上面的元素表一致，
-`type` 必写，其余没写的项用元素表缺省值）。如果文件写了 `"version": 2` 但没有 `window`，
-会按已退役的旧页面树报错。新脚本请用本节开头的 AppLayout 格式。顶层格式：
-
-```json
-{
-  "width": 500,
-  "height": 360,
-  "controls": [
-    { "name": "background", "type": "rect", "x": 0, "y": 0, "w": 500, "h": 360, "radius": 12, "color": "#FFFFFFFF" },
-    { "name": "close", "type": "flat_svg_button", "x": 468, "y": 8, "w": 24, "h": 24,
-      "svg_path": "Images/SVG/打叉.svg", "shape": "round_rect", "radius": 4,
-      "normal": { "background": "#00000000", "svg": "#FF000000" },
-      "events": { "mouse_clicked": "close_window" } }
-  ],
-  "regions": [
-    { "name": "content", "x": 0, "y": 0, "w": 500, "h": 360, "drag": false }
-  ]
-}
-```
-
-- `controls` 与 `elements` 等价；`width` / `height` / `regions` 可省（尺寸缺省用窗口那份）。根也可以直接写控件数组。
-- **每个控件必须写 `name`**：英文字母开头，只能包含英文字母 / 数字 / 下划线，最长 255 个字符，
-  同一份布局里唯一（区分大小写），且不能是 Rust 关键字。这个名称会作为控件标识符出现在
-  窗口事件的 `event.control` 里。
-- 动态控件（`flat_svg_button` / `text_edit` / `text_box` / `hscroll_bar` / `vscroll_bar`）可以写
-  `events = { 事件名 = "处理器名" }`；事件名用
-  `click` / `right_click` / `hover` / `leave` / `wheel` / `focus` / `blur` / `mouse_enter` / `mouse_leave` /
-  `mouse_pressed` / `mouse_released` / `mouse_clicked` / `mouse_double_clicked` / `text_changed` /
-  `key_pressed` / `focused` / `unfocused` / `triple_clicked` / `value_changed`（`text_edit` / `text_box` 也接受
-  `on_key_pressed` / `onKeyPressed`、`on_focused` / `onFocused`、`on_unfocused` / `onUnfocused`、
-  `on_triple_clicked`；滚动条也接受 `on_value_changed`），
-  处理器名由脚本自己分发。
-  窗口事件载荷里会多一个 `event.handler`（没声明时是 `nil`），例如：
-
-  ```lua
-  cloudime.on("window", function(event)
-      if event.handler == "close_window" then
-          win:close()
-      end
-  end)
-  ```
-
-  没有声明 `events` 的普通交互仍按 `event.region` / `event.element` + `event.action` 分发。
-- 布局文件里的 `svg_path` / `img.path` 先按布局文件所在目录找，再逐级向上找；因此放在
-  `Scripts/<脚本>/layouts/` 的布局可以直接写 `Images/...`（落到安装根目录），也可以把素材放在布局旁边。
-  改布局文件后要重新 `load_layout` 或重启输入法服务；不会自动监听文件变化。
-
-**旧页面树 v2 已退役**：布局文件顶层没有 `window` 对象、但写 `"version": 2` 时，`load_layout` / `create` 会报错。
-新脚本请写 AppLayout（顶层 `window` + `page`）；旧 v2 的 `subpage` / `set_visible` / `*_at` / 虚拟化窗口均已移除。
-
-
-**元素表**（坐标 / 尺寸都是点，超出内容区的部分被裁掉）：
-
-| `type` | 字段 |
-|---|---|
-| `rect` | `x` / `y` / `w` / `h` 必给；`radius`（圆角，0 = 直角）；`color` 必给 |
-| `circle` | `cx` / `cy` / `radius` / `color` |
-| `line` | `from` / `to`（`{ x = …, y = … }` 或 `{ x, y }`）、`thickness`（缺省 1 点，100% 缩放下 1 像素）、`color` |
-| `text` | `x` / `y`（行框左上角）/ `text` / `size`（点，缺省 16）/ `font`（`candidate` 缺省、`pinyin`、`item_number`、`translate`）/ `color`（缺省黑）/ `italic` |
-| `svg` | `x` / `y` / `size`（见方）/ `source`（整段 SVG 文本）**或** `path`（SVG 文件，常用 `cloudime.install_path`）/ `tint`（可选，按 alpha 染色） |
-| `img` | `x` / `y` / `w` / `h` / `path`（PNG / BMP / JPG；相对路径按安装目录算） |
-| `path` | `commands` = `{ {"M",x,y}, {"L",x,y}, {"Q",cx,cy,x,y}, {"C",…}, {"Z"} }`、`color` |
-| `label` | `x` / `y` / `size` / `font`（缺省 `candidate`）；`runs = { { text = "云朵", color = "#FF0000FF" }, … }`，每段可单独着色 |
-| `text_block` | `x` / `y` / `text`（可含 `\n`）/ `size` / `font`（缺省 `item_number`）/ `line_spacing`（点，缺省 2）/ `color`（整块同色）/ `w`（自动换行宽度，点）/ `auto_text_wrapping`（缺省 false；true 时按 `w` 折行）/ `max_lines`（最多几行，0 = 不限）/ `ellipsis`（缺省 true；截断时最后一行补「…」） |
-| `static_shape` | `shape` = `line` / `rect` / `round_rect` / `circle` / `path`；字段与该形状同名（`from`/`to`/`x`/`y`/`w`/`h`/`radius`/`cx`/`cy`/`commands`）+ `color` |
-| `static_image` | `x` / `y` / `w` / `h`（可省，缺省图片像素尺寸）+ `image`（`cloudime.image.load` 的句柄）或 `path`（PNG / BMP / JPG） |
-| `panel` | `x` / `y` / `w` / `h` / `radius`（缺省 6）/ `color`（**边缘**颜色，缺省 `#FFE0E0E0`）/ `border_width`（缺省 1 点，100% 缩放下 1 像素）/ `fill`（可选填充，不写 = 无填充）/ `children = { …元素… }`；子控件用面板内相对坐标 |
-| `self_drawing_panel` | 自绘容器：`name` / `x` / `y` / `w` / `h`（可省，写 `auto_size = "draw"` 时按 draw 量尺寸）/ `clip`（缺省 true）/ `draw = { … }` / `regions = { … }` / `children = { … }`。`draw` 只接受 `rect` / `line` / `circle` / `text` / `svg` / `img` / `path`，每项必须有唯一非空 `name`（大小写敏感）；draw 用面板左上角局部坐标，不扣 padding；draw 先画，children 后画 |
-| `flat_svg_button` | `x` / `y`；`w` / `h` 可省（缺省取 SVG 画板）；`svg`（整段 SVG）或 `svg_path`（文件）；`icon_size`（图标边长，缺省按钮短边）；`shape = rect / round_rect / circle / path` + `radius`；`name`（自动区域名）；`normal` / `hovered` / `pressed = { background = …, svg = … }`；`events = { 动作名 = "处理器名" }` |
-| `window_icon` | 设置页标题栏同款的设备像素字形：`x` / `y` / `size`（点）/ `glyph = minimize / maximize / restore` / `color`；只画不接鼠标（按钮背景 / 命中用 `flat_svg_button` 叠在下面） |
-| `text_edit` | `x` / `y` / `w` / `h`；`radius`（缺省 `h/2`）；`read_only` / `passkey` / `deselect_on_blur`（缺省 true）；`back_color`（背景）/ `edge_color`（边框）/ `edge_width`（缺省 1 点，100% 缩放下 1 像素；0 不显示）；`text_color` / `cursor_color` / `sel_back_color` / `sel_text_color` / `fill_color`；`svg` / `svg_path` + `svg_align = left / right`；`font_name` / `font_size` / `font_flag`；`text` 初始文本；`font`（缺省 `candidate`）；`name`（自动区域名）；`events`；旧名 `fill` / `color` / `border_width` / `caret_color` / `selection_background` / `selection_color` / `svg_color` / `size` 仍兼容 |
-| `text_box` | 多行编辑框：`x` / `y` / `w` / `h`；`radius`（缺省 6）；`read_only` / `deselect_on_blur`（缺省 true）；`back_color` / `edge_color` / `edge_width`（缺省 1 点，100% 缩放下 1 像素；0 不显示）；`text_color` / `cursor_color` / `sel_back_color` / `sel_text_color`；`font_name` / `font_size` / `font_flag`；`auto_line_wrap`（缺省 true，启用时无水平滚动条）/ `line_spacing`（u16，缺省 8）；`text` / `font` / `name` / `events`；没有 `passkey` 和 SVG 属性；`text_edit` 的文本方法 / 事件都适用 |
-| `hscroll_bar` | 水平滚动条：`x` / `y` 必给；`w` / `h` 可省，缺省都是 8（水平条通常写长度 `w`，只写 `h` 就是 8 点厚）；`value` / `min_value` / `max_value`（非负整数，缺省 0 / 0 / 100）/ `step`（滚轮和点轨道的步长，u64，缺省 1，不能为 0）；`background_color`（兼容 `back_color` / `background` / `color` / `fill`）/ `thumb_color`（兼容 `slider_color` / `thumb` / `highlight`）；`name`；`events` |
-| `vscroll_bar` | 垂直滚动条，字段同 `hscroll_bar`，`w` / `h` 缺省都是 8；也接受拼写 `vhscroll_bar` / `vhsroll_bar` |
-
-颜色写 `"#RRGGBB"` / `"#AARRGGBB"` / `"#RGB"`，或 `{ r = …, g = …, b = …, a = … }`（0–255）。
-
-**静态控件**（`label` / `text_block` / `static_shape` / `static_image` / `panel`）只是显示内容：
-**没有命中框**，不参与 hover / click / `event.element`。面板只做分组：`children` 的坐标相对面板左上角，
-绘制时整体平移；面板缺省**无填充**，只画 `#FFE0E0E0`、1 点的圆角边框（要底色写 `fill`）。
-
-```lua
-win:set_content{
-    width = 240, height = 120,
-    { type = "panel", x = 8, y = 8, w = 224, h = 104,
-      children = {
-          { type = "label", x = 12, y = 12, size = 18,
-            runs = { { text = "云朵", color = "#FF2F6FED" },
-                     { text = "输入法", color = "#FF222222" } } },
-          { type = "text_block", x = 12, y = 44, size = 12, line_spacing = 4,
-            text = "第一行\n第二行", color = "#FF666666" },
-          { type = "static_shape", shape = "round_rect", x = 12, y = 78,
-            w = 80, h = 20, radius = 6, color = "#FF4A90E2" },
-      } },
-}
-```
-
-`static_image` 的 `image` 句柄：`local icon = cloudime.image.load(cloudime.install_path("Images/a.png"))`，
-之后 `{ type = "static_image", x = 8, y = 8, w = 32, h = 32, image = icon }`。句柄是用户数据，Lua 丢掉它
-之后已经放进内容的位图仍由元素持有；`path` 直接给文件也行（只解码一次，按文件长度 + 修改时间缓存）。
-`w` / `h` 可省，缺省用图片自身像素尺寸。
-
-图像句柄上的方法（**直接改句柄里的位图**，下次 `set_content` 生效；坐标 / 尺寸都是图片像素）：
-
-```lua
-icon:scale(0.5)                 -- 按比例；也可以 icon:scale(64, 64) 指定宽高
-icon:rotate(90)                 -- 顺时针 90 / 180 / 270
-icon:flip("horizontal")         -- 或 "vertical"
-icon:to_gray()                  -- BT.601 灰度（0–255），alpha 不变
-icon:use_path_mask({ { "M", 0, 0 }, { "L", 16, 0 }, { "L", 16, 16 }, { "L", 0, 16 }, { "Z" } })
--- use_path_mask 也接受 { commands = { … } }；只保留路径内部（非零环绕）
-```
-
-### 扁平 SVG 按钮（动态控件）
-
-`flat_svg_button` 把「区域 + 背景形状 + SVG」打包成一个按钮，鼠标状态由窗口自动维护：
-
-```lua
-{ type = "flat_svg_button", name = "close", x = 152, y = 8,
-  svg_path = cloudime.install_path("Images/SVG/打叉.svg"),
-  shape = "round_rect", radius = 3,
-  normal  = { background = "#00000000", svg = "#FF000000" },
-  hovered = { background = "#FFFF3300", svg = "#FFFFFFFF" },
-  pressed = { background = "#FFCC2900", svg = "#FFFFFFFF" } }
-```
-
-- **区域就是背景形状**：自动注册一个 `name`（缺省 `flat_svg_button_N`）、`drag = false` 的区域；
-  点击事件里 `event.region` 是这个名字，`event.element` 是按钮下标。
-- `w` / `h` 不写时，背景尺寸取 **SVG 画板尺寸**（`viewBox` / 宽高）；只写一个就按画板比例补另一个。
-  `shape` 缺省 `rect`，`round_rect` 的 `radius` 缺省 3；`circle` 缺省内切圆。
-- 背景先画、SVG 后画（居中，取短边）；颜色只在三个状态里取，窗口在 hover / 按下 / 松开时自动切换并重画。
-- **SVG 可以随时换**：重新 `set_content` 时给新的 `svg` / `svg_path` 即可（例如 hover 时把叉换成勾）。
-  按钮状态会从 normal 重新开始，下一次鼠标移动再按位置切换。
-
-**按钮事件**（仍走 `cloudime.on("window", …)`，用 `event.action` 区分）：
-
-| action | 什么时候 |
-|---|---|
-| `mouse_enter` | 鼠标进入按钮区域 |
-| `mouse_leave` | 鼠标离开按钮区域 |
-| `mouse_pressed` | 在按钮上按下左键；载荷带 `ctrl` / `alt` / `shift`，任意组合都派 |
-| `mouse_released` | 在按钮上松开左键 |
-| `mouse_clicked` | 单击（没有拖拽、**没有修饰键**） |
-| `mouse_double_clicked` | 双击（第二次单击，仍要求没有修饰键） |
-
-`event.element` / `event.region` 都指向这个按钮；`mouse_clicked` 在每次单击都派，双击时第二次会依次收到
-`mouse_clicked` 和 `mouse_double_clicked`。按下 / 松开 / 单击 / 双击的载荷都带 `ctrl` / `alt` / `shift`。
-
-### 单行编辑框（`text_edit`）
-
-```lua
-{ type = "text_edit", name = "search", x = 24, y = 172, w = 320, h = 32,
-  svg_path = cloudime.install_path("Images/SVG/打勾.svg"), svg_align = "left",
-  text = "在这里输入…", size = 14 }
-```
-
-- 背景缺省是**胶囊**（`radius = h/2`）、透明填充、边框缺省 `#FFC8C8C8`，
-  线宽缺省 1 **物理像素**（不随缩放变化）。
-- 属性（新名字；括号里是兼容旧写法）：
-  - `read_only`：是否只读。
-  - `passkey`（`password`）：密码输入，显示 `*`，真实文本仍可由 API 读写。
-  - `back_color`（`fill`）：背景颜色。
-  - `edge_color`（`color`）：边框颜色。
-  - `edge_width`（`border_width`）：边框粗细，缺省 1 像素且不缩放；显式写数值时按点缩放，`0` 不显示。
-  - `text_color`：正常文本颜色，缺省主题正文色。
-  - `cursor_color`（`caret_color`）：光标颜色。
-  - `sel_back_color`（`selection_background`）：选中文字背景。
-  - `sel_text_color`（`selection_color`）：选中文字颜色。
-  - `fill_color`（`svg_color`）：SVG 图形填充 / 染色。
-  - `font_name`：字体名称；不写用字体槽位的主题字体。
-  - `font_size`（`size`）：字号（点）；不写用主题字号。
-  - `font_flag`：字体标志，`0` 正常、`1` 加粗、`2` 斜体、`4` 下划线、`8` 删除线，可相加；
-    例如 `3` = 加粗 + 斜体，只接受 `0–15`。
-- 文本区由 **RichEdit** 承载（Windowless RichEdit，不是系统 `EDIT` 控件），点一下就能用鼠标 / 键盘输入，
-  支持选区、剪贴板和 **CloudIME / 系统 TSF 输入法**。`text` 是初始文本；`font` 仍是字体槽位
-  （`candidate` 缺省 / `pinyin` / `item_number` / `translate`），`font_name` 覆盖字体族。
-- 没有 SVG：文本区宽 `w - h`，在背景里水平居中。
-- 有 SVG：SVG 按 `h` 缩放，文本区宽 `w - h - svg宽度 - 4`，放在图标旁边；`svg_align` 决定图标在左 / 右。
-- 自动区域名取 `name`（缺省 `text_edit_N`），`drag = false`；点文本区边距也会把焦点交给 RichEdit。
-- **嵌套面板**：`panel.children` 里的 `text_edit` 也会建宿主；坐标按所有父面板偏移累加，
-  自动区域名用 `name`（没写时按路径生成 `text_edit_0_1` 这种合法名字）。
-- **横向滚动**：单行文本超过编辑区时，内容跟随光标横向滚动；点击 / 拖选按滚动后的位置命中。
-- **读写文本**：`win:get_text(name)` 读最近文本，`win:set_text(name, text)` 整份替换（排队到 UI 线程）。
-  宿主每次文字变化会派 `text_changed` 事件，载荷带 `event.control` / `event.text`；脚本收到后
-  缓存已在运行时刷新，所以事件处理函数里再 `get_text` 能读到新值。
-- **编辑方法**：`win:select_all(name[, false])` 全选 / 取消选择；`win:replace(name, find, text)` 把
-  `find` 的全部出现替换成 `text`；`win:clear(name)` 清空。
-- **事件**：`on_key_pressed` / `onKeyPressed`（`event.key` 虚拟键码，`event.modifier` 位：
-  1 shift / 2 ctrl / 4 alt / 8 win，可相加）；`on_focused` / `onFocused` 进入编辑；
-  `on_unfocused` / `onUnfocused` 离开编辑。可以在 JSON 的 `events` 里声明，也可以直接按
-  `event.action == "key_pressed" / "focused" / "unfocused"` 和 `event.control` 分发。
-
-### 多行编辑框（`text_box`）
-
-```lua
-{ type = "text_box", name = "notes", x = 24, y = 300, w = 680, h = 150,
-  auto_line_wrap = true, line_spacing = 8, font_size = 16,
-  text = "第一行\n第二行\n内容超过可视区域时右侧出现滚动条。" }
-```
-
-- 背景是普通圆角矩形（`radius` 缺省 6），没有 SVG，也没有 `passkey`。
-- 边框缺省 `#FFC8C8C8`，线宽缺省 1 **物理像素**（不随缩放变化）；`edge_width` 显式写数值时按点缩放。
-- `auto_line_wrap` 缺省 `true`：打开 RichEdit 的自动换行并隐藏水平滚动条；设为 `false` 可横向滚动。
-- `line_spacing` 为 `u16`，缺省 `8`，表示两行的行距（点，100% 缩放下等于像素）。
-- 文本区由 Windowless RichEdit 多行排版；内容超出可视区时才显示内部水平 / 垂直滚动条，
-  滚动条厚 8 点、与文本区间隔 4 点。拖滑块、点轨道和滚轮都能滚动；内部滚动条不是脚本控件，
-  不派 `value_changed`。
-- 文本方法、`text_changed` / `key_pressed` / `focused` / `unfocused` 事件与 `text_edit` 相同。
-  嵌套在 `panel.children` 里的 `text_box` 也会建宿主并接收文本事件。
-
-### 文本列表（`text_list`）
-
-`text_list` 是 Cloud UI 的**叶子文本列表**：每行只有一段纯文本，不支持下挂按钮 / 编辑框；
-需要在行里放按钮、输入框等控件时用 `list_box`，不要用 `text_list`。
-
-```lua
-{ type = "text_list", name = "logs",
-  x = 24, y = 48, w = 320,
-  items = { "第一项", "第二项" },
-  item_height = 26, gap = 2, allow_select = true,
-  allow_text_wrapping = true,
-  events = {
-      clicked = "log_click",
-      double_clicked = "log_double_click",
-      selected_index_changed = "log_selected",
-  } }
-```
-
-- `x` / `y` / `w` 必给；`h` 可省，省略时按可见行数自动算高度。
-  `auto_height` 可显式覆盖：省略 `h` 时缺省为 `true`，写了固定 `h` 时缺省为 `false`；
-  显式写 `false` 时高度用 `h`，写 `true` 时仍按可见行数计算。
-- `items` 是字符串数组；数字 / 布尔会转成文本，其它类型跳过。
-- `query` 做模糊过滤；`sort` 按文本排序；`selected` 是初始选中项（`items` 原下标，0 起）；
-  `allow_select` 缺省 `true`，设为 `false` 时不能选中。
-- `scroll_offset` / `h_scroll_offset` 控制初始滚动；`allow_text_wrapping` 缺省 `true`，
-  一行放不下时截断并在末尾补「…」；设为 `false` 时底部出水平滚动条，可用 Shift+滚轮或拖滚动条横向滚。
-- 样式：`item_height`（缺省 26）、`gap`（项目间隙）、`auto_height`、`show_border`、`radius`、
-  `fill` / `back_color`、`edge_color`、`edge_width`、`padding_x`、`row_radius`、`size`、`font`、
-  `color`（文字）、`selection`、`selection_text`、`hover`。
-- 事件：
-  - `clicked` / `double_clicked`：鼠标单击 / 双击某一行；
-  - `selected_index_changed`：选中项变了；`event.index` 是当前可见行号，`event.item_key` 是行文本。
-- 脚本方法（增删改的序号一律 **1 起**，和 Lua 数组一致）；旧 v1 `text_list` 的整表刷新请求尚未迁到
-  CloudUI 宿主，下面的增删改/清空目前只更新脚本侧缓存、不会重绘窗口，新脚本请用 AppLayout `list_box`
-  配合 `items` 绑定或 `set_list_items`：
-  - `win:add_item(name, text)`
-  - `win:add_items(name, { … })`
-  - `win:remove_item(name, index)`
-  - `win:find_item(name, text)` → 第一次出现的 1 起序号；没有返回 `nil`
-  - `win:query_item(name, text)` → 是否存在完全相同的文本
-  - `win:update_item(name, index, text)`
-  - `win:replace_item(name, old, new)` → 把第一处 `old` 换成 `new`
-  - `win:export_to_array(name)` → 当前全部项目组成的 Lua 数组
-  - `win:get_item_amount(name)`
-  - `win:get_selected_index(name)` / `win:set_selected_index(name, index)`：
-    选中项用 **0 起原下标**，`-1` 表示未选中 / 清空
-  - `win:clear(name)`
-  - `win:text_list(name)`：列表句柄，可读 `.item_amount`、`.selected_index`（0 起，`-1` 未选中），
-    也可写 `.selected_index`
-- `text_list` 的选中项和 `list_box` 的选中项都是 0 起下标，`-1` 表示未选中 / 清空；
-  `text_list` 用 `items` 原下标，`list_box` 用当前行下标。
-
-**滚动条（`hscroll_bar` / `vscroll_bar`）**
-
-```lua
-{ type = "hscroll_bar", name = "hours", x = 24, y = 300, w = 320,
-  value = 40, min_value = 0, max_value = 100,
-  background_color = "#FFE0E0E0", thumb_color = "#FF4A90E2",
-  events = { value_changed = "hours_changed" } }
-```
-
-- 背景和滑块都是胶囊形状、纯填充无边框；背景就是鼠标命中区域。
-  不写颜色时，背景缺省 `#FFC8C8C8`、滑块缺省 `#FF888888`；多行编辑框的内部滚动条也用
-  这一组缺省颜色。
-- `value` / `min_value` / `max_value` 是非负整数，缺省 `0 / 0 / 100`；`step` 是滚轮 / 点击轨道的步长
-  （u64，缺省 1，不能为 0）；解析时把 `value` 夹到值域。
-- 滑块长度为轨道 1/4（至少一个厚度），点击滑块可以拖动；点击**非滑块**区域按方向改 `step`
-  （左 / 上减，右 / 下加），等价于滚轮那一格。滚轮 / 点轨道这类非拖拽改变有约 140 ms 的平滑过渡，
-  拖动滑块时则立即跟手。
-- 鼠标滚轮落在滚动条上时按 `step` 改值（向上滚减、向下滚加），并吞掉这次滚轮；值变化派
-  `value_changed`，载荷是 `event.control` / `event.value`，也可以声明 `events.value_changed` 处理器。
-- 垂直滚动条同字段；`vhscroll_bar` / `vhsroll_bar` 是兼容拼写。
-
-**区域（region）**：一块可以被鼠标**点击 / 拖拽**的范围 —— 元素只管画，交互看区域：
-
-```lua
-win:set_content{
-    width = 220, height = 96,
-    regions = {
-        { name = "counter", x = 12, y = 36, w = 196, h = 44, radius = 10 },
-        { name = "label",   x = 12, y = 6,  w = 196, h = 24, drag = false },
-    },
-    { type = "rect", x = 12, y = 36, w = 196, h = 44, radius = 10, color = "#FF4A90E2" },
-    -- …元素照常写…
-}
-```
-
-- `name` 必写、同一份内容里唯一；`drag` 缺省 `true` = 按住它拖会移动整块窗口，
-  `false` = 按住它不拖窗口（点击照常）。
-- **形状不必是矩形**。不写 `shape` 时按字段猜（有 `commands` 当路径、有 `cx` / `cy` 当圆、其余当矩形），
-  也可以显式写 `shape`：
-  - `shape = "rect"` / `"round_rect"`：`{ x, y, w, h, radius }`，`radius > 0` 就是圆角矩形；
-  - `shape = "circle"`：`{ cx, cy, radius }`；
-  - `shape = "path"`：`{ commands = { {"M",…}, … } }`，与 `path` 元素同一套命令（自动闭合填充）。
-
-  ```lua
-  regions = {
-      { name = "dot",    shape = "circle", cx = 60, cy = 60, radius = 24 },
-      { name = "corner", x = 0, y = 0, w = 120, h = 120, radius = 12 },
-      { name = "arrow",  shape = "path",
-        commands = { {"M", 10, 80}, {"L", 60, 30}, {"L", 110, 80}, {"Z"} } },
-  }
-  ```
-- 鼠标事件里的 **`event.region`** 就是命中的区域名；没命中 / 没声明区域是 `nil`。
-- 后写的区域盖住先写的（与元素绘制顺序一致）。没声明 `regions` 时仍按元素命中（`event.element`）。
-- **合并（combine）/ 剪除（prune）**：区域声明里可以带这两个字段（一个形状，或形状数组）：
-
-  ```lua
-  regions = {
-      { name = "keys", x = 0, y = 0, w = 200, h = 120,
-        combine = { x = 200, y = 0, w = 40, h = 120 },       -- 并进来（绿框并蓝框）
-        prune   = { { x = 20, y = 20, w = 30, h = 30 } },    -- 挖掉（红框减黑框）
-      },
-  }
-  ```
-
-  命中判定：**先看 `prune`**（任一剪除形状命中就不算命中），再看原始形状或 `combine` 里的任一形状。
-  运行时也能改**已有区域**：`win:combine_region("keys", { x, y, w, h })` /
-  `win:prune_region("keys", { x, y, w, h })` —— 只改命中、不重画；下一次 `set_content` 会重置成
-  内容里声明的那份。
-- **查询区域**：`win:region_contains(name, x, y)` 判断点是否在区域里（与鼠标命中同一套判断，含边界），
-  没有这个区域给 `nil`；`win:region_relation(a, b)` 判断两块区域的关系，返回
-  `{ relation = … , contains = … }`（没有区域给 `nil`）：
-
-  | `relation` | 含义 |
-  | --- | --- |
-  | `"disjoint"` | 相离（只贴一条边也算相离） |
-  | `"intersect"` | 相交（有面积上的重叠） |
-  | `"contains"` | 内含；`contains = "a"` 表示前者包住后者，`"b"` 反过来 |
-  | `"coincide"` | 重合 |
-
-  ```lua
-  if win:region_contains("dot", event.x, event.y) then … end
-  local rel = win:region_relation("dot", "corner")
-  if rel and rel.relation == "contains" and rel.contains == "a" then … end
-  ```
-
-  查的是脚本这一侧的区域镜像（`set_content` / 合并 / 剪除之后同步更新），不占 UI 线程。
-
-**命中按形状**：圆角矩形抠掉四个角、圆按边界、线段按粗细、路径按非零环绕填充；文字 / 图像 / SVG 按外框。
-`img` 按路径**缓存**解码结果（最多 8 张 / 32M 像素，文件改过下一次 `set_content` 生效），同一张图不用反复解码。
-
-**限额**（超了当场报 Lua 错误，窗口保持原样）：一份内容最多 512 个元素；一段文字最多 4096 字符；
-图片不超过 4096 × 4096；内容区尺寸夹到 8–2048 点。
-
-**鼠标 / 滚轮 / 拖动 / 键盘**（`interactive = true` 的窗口才会收到）：
-
-```lua
-cloudime.on("window", function(event)
-    -- event.window / event.id      哪块窗口（名字 / 编号）
-    -- event.action                 "clicked" / "click" / "right_click" / "hover" / "leave" / "wheel" / "focus" / "blur" / "text_changed" / "key_pressed" / "focused" / "unfocused" / "selected_index_changed" / "value_changed"
-    -- event.x / event.y            内容区坐标（点）
-    -- event.element               命中的元素（内容数组里 1 起的下标；没命中是 nil）
-    -- event.region                命中的区域名（内容里的 regions；没命中是 nil）
-    -- event.control               命中的控件名（布局文件里的 name；没命中是 nil）
-    -- event.handler               区域 / 布局声明的事件处理器名（events 表；没声明是 nil）
-    -- event.text                  text_changed 时的完整文本；其它事件是 nil
-    -- event.key                   key_pressed 的虚拟键码；其它事件是 nil
-    -- event.modifier              key_pressed 的修饰键位（1/2/4/8 可相加）
-    -- event.value                 value_changed 的数值新值；其它事件是 nil
-    -- event.date                  calendar_box 的 value_changed：YYYY-MM-DD；否则 nil
-    -- event.color                 color_box 的 value_changed：#AARRGGBB；否则 nil
-    -- event.font                  font_box 的 value_changed：字体名, 字号,代码；否则 nil
-    -- event.delta                 滚轮量（一格 ±120，正数往上；只有 wheel 有）
-    if event.action == "wheel" then
-        count = math.max(0, count + math.floor(event.delta / 120))
-        win:set_content{ { type = "text", x = 8, y = 8, text = "计到 " .. count } }
-    elseif event.action == "click" then
-        win:set_content{ { type = "text", x = 8, y = 8, text = "点到了 " .. tostring(event.element) } }
-    end
-end)
-```
-
-- `click` / `right_click` 在按键抬起时派；`hover` 只在停到**另一个元素**上时派一次；`leave` 是鼠标离开窗口。
-- **拖动**：按住左键在窗口上拖就移动整块窗口（超过 4 像素才算拖，拖过就不算点击），辅助窗口跟着摆；
-  拖到另一块 DPI 不同的显示器上会按新 DPI 重画。
-- **键盘焦点**：点一下窗口（或 `win:focus()`）它就拿到键盘焦点，`window` 事件收到 `focus`；
-  点别的窗口 / 收起 / 关闭时收到 `blur`。拿到焦点期间 `key` 载荷多两个字段 `window` / `window_id`：
-
-  ```lua
-  cloudime.on("key", function(event)
-      if event.window_id ~= win.id then return end    -- 不是这块面板的键
-      if event.vk == 0x1B then win:hide() end         -- Esc 收起
-  end)
-  ```
-
-  ⚠️ 窗口不抢系统的键盘焦点：能收到哪些键由清单决定（`combination_key` 的 `combination_modifiers` +
-  `keys` 那一组），**不是**有焦点就能拿到所有键；需要文字输入时放一个 `text_edit`。
-- `window` 事件**不看清单的 `trigger_condition`**（与 `startup`、HTTP 回调一样，所有脚本都能收）。
-- 辅助窗口默认鼠标穿透：`create_auxiliary{ interactive = true }` 之后还要 `aux:focus(true)` 才真正接鼠标
-  （焦点一组里只有一个：给了它，宿主那块窗就让开）。
-- 返回值按「没有按键的那一拍」处理：`notice` / `online` / `theme` / `adjust` 认，`passthrough` / `commit` 忽略。
-
-窗口活到 `close` 或输入法服务退出；`hide` 不销毁。已经有单行 / 多行编辑框与文本列表；
-还没有富文本和可自由拖动的元素（滑块之类），拖动只移动整块窗口。
+- `interactive = true` 的窗口才接鼠标 / 焦点；辅助窗口默认鼠标穿透，要 `aux:focus(true)` 才真正接输入。
+- 窗口置顶且默认不抢系统焦点（`WS_EX_NOACTIVATE`）；`interactive = false` 的整块鼠标穿透。
+- `window` 事件载荷字段保持：`window` / `id` / `action` / `x` / `y` / `element` / `region` / `control` /
+  `subpage` / `instance` / `item_index` / `item_key` / `control_path` / `handler` / `text` / `index` /
+  `child_action` / `key` / `modifier` / `value` / `date` / `color` / `font` / `delta` / `ctrl` / `alt` / `shift`。
+- `key` 载荷在脚本窗口拿到焦点时多带 `window` / `window_id`；能收到哪些键仍由清单的组合键配置决定。
+- `cloudime.image.load`、`set_content`、`text_list`、`update_content`、`combine_region` / `prune_region`、
+  `set_button_background` / `set_selection_background` 等旧元素表接口已移除。
 
 ## 7. 标准库与运行环境
 

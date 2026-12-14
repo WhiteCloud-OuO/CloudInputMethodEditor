@@ -410,6 +410,13 @@ AppLayout 的窗口字段（`title` / `size` / `title_bar` / `show_*` / `allow_r
 - `script_host::apply_request` 不再用通配分支静默吞请求，所有未迁请求都按项显式警告；
 - `lua.md` / `docs/design/script.md` / crate-notes 写入当前支持边界与事件映射。
 
+**兼容残留清理（2026-12-14 完成）**
+
+- 删除 `cloud-ui-render` 里旧的 `Element::TextEdit` / `TextBox`、`SvgAlign`、`TextBoxScroll`、`Document::text_edits` / `text_boxes` / `TextEditPlacement` 及对应绘制分支，渲染器与 CloudUI 上游对齐。
+- 删除 `cloudime-script/src/window.rs` 的 v1 元素表解析（`parse_document` / 各 `parse_*` / `Document` 缓存）与旧窗口句柄方法（`set_content` / `update_content` / `text_list` 增删查改 / `combine_region` / `prune_region` / `region_contains` / `region_relation` / `set_button_background` / `set_selection_background` / `set_modal`）；`Request` 只保留 AppLayout 窗口需要的创建 / 布局 / 数据 / 滚动 / 文本 / 列表选中 / 显示隐藏关闭焦点请求。
+- 删除 `cloudime.image.load` / `ImageCache` / `ImageHandle` 与 `LayoutMeasureHook` / `set_layout_measure`；`layout_file.rs` 只保留 `app_size`（顶层 `window` + `page` 检查与尺寸读取），非 AppLayout 布局直接报错。
+- `apps/windows/server/src/ui/script_host/` 移除 `Document` 窗口路径、`document_options` 与旧请求警告分支；`lua.md` / `docs/design/script.md` / `Scripts/template.lua` / crate-notes 同步为仅 AppLayout 的脚本窗口 API。
+
 ## 6. TDD Route
 
 - 模式：`auto`；决定：`strict`。

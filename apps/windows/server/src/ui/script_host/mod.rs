@@ -4,10 +4,8 @@
 //! 专用线程；线程里跑 `cloud_ui::run_host` 的消息循环，用 `AppHost::open_window`
 //! 建窗口。候选窗 / 状态条仍留在 Server 原来的 UI 线程。
 //!
-//! **当前支持边界**：独立 / 辅助窗口生命周期、AppLayout 布局与数据绑定、文本与列表状态、
-//! 控件事件回写、同步消息 / 文本输入对话框。旧 v1 输入（元素表 `set_content`）只保证基本显示；
-//! 尚未迁到 CloudUI 宿主的旧请求（`create_dialog`、`set_modal`、`update_content`、区域编辑、
-//! 旧 `text_list` 刷新、按钮 / 选区底色等）在下方按项显式记警告并忽略，不再静默丢弃。
+//! 独立 / 辅助窗口生命周期、AppLayout 布局与数据绑定、文本与列表状态、控件事件回写、
+//! 同步消息 / 文本输入对话框都在这里处理；旧 v1 元素表与未迁接口已从请求枚举里删除。
 
 mod model;
 
@@ -50,11 +48,10 @@ enum HostCommand {
     Shutdown,
 }
 
-/// 窗口建出来之后，脚本再换布局 / 数据 / 内容时投给这块窗口的更新。
+/// 窗口建出来之后，脚本再换布局 / 数据 / 文本 / 列表时投给这块窗口的更新。
 enum WindowUpdate {
     Layout(LayoutSpec),
     Data(serde_json::Value),
-    Document(Document),
     Scroll {
         name: String,
         offset: f32,
@@ -298,13 +295,6 @@ fn apply_request(
                 );
             }
         }
-        WindowRequest::SetContent(id, document) => {
-            if !table.set_content(id, document.clone()) {
-                tracing::warn!(id, "脚本窗口：换内容时找不到这块窗口");
-            } else if let Some(window) = open.get(&id) {
-                window.send(WindowUpdate::Document(document));
-            }
-        }
         WindowRequest::LoadLayout(id, layout) => {
             if !table.set_layout(id, layout.clone()) {
                 tracing::warn!(id, "脚本窗口：换布局时找不到这块窗口");
@@ -370,28 +360,13 @@ fn apply_request(
                 window.send(WindowUpdate::Replace { name, find, text });
             }
         }
-        WindowRequest::ListBoxSelect {
-            id,
-            name,
-            index,
-            offset: _,
-        } => {
+        WindowRequest::ListBoxSelect { id, name, index } => {
             if let Some(window) = open.get(&id) {
                 window.send(WindowUpdate::ListSelected {
                     name,
                     index: (index >= 0).then_some(index as usize),
                 });
             }
-        }
-        WindowRequest::ListBoxScrollTo {
-            id, name, index, ..
-        } => {
-            tracing::warn!(
-                id,
-                control = name,
-                index,
-                "脚本窗口：AppLayout list_box 按行滚动尚未支持（list_box:scroll_to 已忽略）"
-            );
         }
         WindowRequest::Show(id, position) => match table.show(id) {
             ShowPlan::Create(plan) => {
@@ -451,75 +426,10 @@ fn apply_request(
             }
             None => tracing::warn!(id, "脚本窗口：关闭时找不到这块窗口"),
         },
-        WindowRequest::Focus(id, focus) => {
-            if focus {
-                if let Some(window) = open.get(&id) {
-                    window.window.focus();
-                }
-            } else {
-                tracing::warn!(
-                    id,
-                    "脚本窗口：CloudUI 宿主不支持主动失焦（focus(false) 已忽略）"
-                );
+        WindowRequest::Focus(id) => {
+            if let Some(window) = open.get(&id) {
+                window.window.focus();
             }
-        }
-        WindowRequest::CreateDialog(id, _) => {
-            tracing::warn!(
-                id,
-                "脚本窗口：create_dialog 资产对话框尚未迁到 CloudUI 宿主（已忽略；请用 message_dialog / text_input_dialog）"
-            );
-        }
-        WindowRequest::SetListWindow { id, name, .. } => {
-            tracing::warn!(
-                id,
-                control = name,
-                "脚本窗口：旧 list_box 虚拟行窗口请求已随 v2 页面树退役（已忽略）"
-            );
-        }
-        WindowRequest::SetModal(id, modal) => {
-            tracing::warn!(
-                id,
-                modal,
-                "脚本窗口：辅助窗口模态 set_modal 尚未迁到 CloudUI 宿主（已忽略）"
-            );
-        }
-        WindowRequest::EditRegion {
-            id, name, combine, ..
-        } => {
-            tracing::warn!(
-                id,
-                control = name,
-                combine,
-                "脚本窗口：旧 v1 区域编辑（combine_region / prune_region）尚未迁到 CloudUI 宿主（已忽略）"
-            );
-        }
-        WindowRequest::UpdateContent { id, name, .. } => {
-            tracing::warn!(
-                id,
-                control = name,
-                "脚本窗口：旧 v1 update_content 尚未迁到 CloudUI 宿主（已忽略；请用 AppLayout 数据绑定 + set_data）"
-            );
-        }
-        WindowRequest::SetTextList { id, name, .. } => {
-            tracing::warn!(
-                id,
-                control = name,
-                "脚本窗口：旧 v1 text_list 刷新尚未迁到 CloudUI 宿主（已忽略；请用 AppLayout list_box）"
-            );
-        }
-        WindowRequest::SetButtonBackground { id, name, .. } => {
-            tracing::warn!(
-                id,
-                control = name,
-                "脚本窗口：旧 v1 set_button_background 尚未迁到 CloudUI 宿主（已忽略）"
-            );
-        }
-        WindowRequest::SetSelectionBackground { id, name, .. } => {
-            tracing::warn!(
-                id,
-                control = name,
-                "脚本窗口：旧 v1 set_selection_background 尚未迁到 CloudUI 宿主（已忽略）"
-            );
         }
     }
 }
@@ -534,7 +444,6 @@ fn build_window(
     let CreatePlan {
         spec,
         layout,
-        document,
         texts,
         list_items,
         owner,
@@ -569,11 +478,6 @@ fn build_window(
                     app_layout = Some(placeholder);
                 }
             }
-        }
-        None if document.is_some() => {
-            data = serde_json::Value::Null;
-            app_layout = None;
-            options = document_options(spec, position);
         }
         None => {
             data = serde_json::Value::Null;
@@ -611,7 +515,6 @@ fn build_window(
         id,
         name: spec.name.clone(),
         layout: app_layout,
-        document,
         data,
         updates: receiver,
         pointer: None,
@@ -636,20 +539,6 @@ fn app_layout_options(
     options.no_activate = !spec.interactive;
     options.position = position;
     options
-}
-
-fn document_options(spec: &WindowSpec, position: Option<(i32, i32)>) -> WindowOptions {
-    WindowOptions {
-        title: spec.name.clone(),
-        size: (spec.width.max(1.0), spec.height.max(1.0)),
-        minimum_width: Some(spec.width.max(1.0)),
-        minimum_height: Some(spec.height.max(1.0)),
-        position,
-        shadow: spec.shadow,
-        no_activate: !spec.interactive,
-        allow_resize: true,
-        ..WindowOptions::default()
-    }
 }
 
 /// 还没有 AppLayout 的窗口先给一块占位界面：CloudUI 标题栏 + 说明 + 关闭按钮。
@@ -718,12 +607,11 @@ fn auxiliary_placeholder(spec: &WindowSpec) -> Option<AppLayout> {
     }
 }
 
-/// 一块脚本窗口的 CloudUI 应用：AppLayout 或迁移期间的旧 `Document`。
+/// 一块脚本窗口的 CloudUI 应用（AppLayout）。
 struct ScriptWindowApp {
     id: WindowId,
     name: String,
     layout: Option<AppLayout>,
-    document: Option<Document>,
     data: serde_json::Value,
     updates: Receiver<WindowUpdate>,
     pointer: Option<(f32, f32)>,
@@ -739,7 +627,6 @@ impl ScriptWindowApp {
                 WindowUpdate::Layout(spec) => match AppLayout::load(&spec.path) {
                     Ok(layout) => {
                         self.layout = Some(layout);
-                        self.document = None;
                         self.data = spec.data;
                     }
                     Err(error) => tracing::warn!(
@@ -754,10 +641,6 @@ impl ScriptWindowApp {
                         layout.clear_list_overrides();
                     }
                     self.data = data;
-                }
-                WindowUpdate::Document(document) => {
-                    self.document = Some(document);
-                    self.layout = None;
                 }
                 WindowUpdate::Scroll { name, offset } => {
                     if let Some(layout) = &mut self.layout
@@ -1115,20 +998,7 @@ impl Application for ScriptWindowApp {
             layout.build(&mut view, &theme, &self.data, ctx.is_maximized());
             return view.build_with_shaper(ctx);
         }
-        let mut document = self.document.clone().unwrap_or_else(|| Document {
-            width,
-            height,
-            elements: Vec::new(),
-            regions: Vec::new(),
-            control_names: Vec::new(),
-            instances: HashMap::new(),
-            scroll_targets: Vec::new(),
-            animating: false,
-        });
-        // 旧 v2 内容的元素位置不变，只把画布铺到当前客户区，避免最大化后露出空白。
-        document.width = width;
-        document.height = height;
-        document
+        Document::empty(width, height)
     }
 }
 
@@ -1332,7 +1202,6 @@ mod tests {
             height: 320.0,
             interactive: true,
             shadow: true,
-            background: true,
         }
     }
 
@@ -1344,17 +1213,6 @@ mod tests {
         assert_eq!(options.size, (480.0, 320.0));
         assert_eq!(options.caption_height, Some(36.0));
         assert!(options.allow_resize);
-    }
-
-    #[test]
-    fn document_window_keeps_shadow_and_size() {
-        let mut spec = spec("旧内容");
-        spec.shadow = false;
-        let options = document_options(&spec, Some((120, 80)));
-        assert_eq!(options.size, (480.0, 320.0));
-        assert_eq!(options.minimum_width, Some(480.0));
-        assert_eq!(options.position, Some((120, 80)));
-        assert!(!options.shadow);
     }
 
     #[test]
@@ -1629,7 +1487,6 @@ mod tests {
             id: 3,
             name: "事件".to_owned(),
             layout: Some(layout),
-            document: None,
             data: serde_json::Value::Null,
             updates: receiver,
             pointer: Some((12.0, 34.0)),
@@ -1862,7 +1719,6 @@ mod tests {
             id: 2,
             name: "rows".to_owned(),
             index: 1,
-            offset: None,
         });
         host.script_window(WindowRequest::FocusText {
             id: 2,

@@ -1,8 +1,6 @@
 # 自绘面板（self_drawing_panel）
 
-> **2026-12-14**：脚本窗口的 v2 页面树已退役，`page_layout.rs` 与 `*_at` 路径 API 已删除。
-> `self_drawing_panel` 作为 v1 元素表的控件仍可用（通过 `set_content` 绘制）；本文 §4 的按路径
-> 更新接口和 v2 页面树相关内容仅作历史设计记录。
+> **2026-12-14**：脚本窗口的 v2 页面树与 v1 元素表（`set_content`）均已删除；`self_drawing_panel` 的旧解析 / 渲染实现随 `cloudime-ui` 与 `cloudime-script` 旧窗口代码一并退役，本文仅作历史设计记录。
 
 状态：基础实现已落地（render 元素、v1 解析、draw/children、裁剪、auto_size、局部 regions）。
 自绘面板是独立控件类型，不是 `panel` 的扩展。

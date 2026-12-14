@@ -5,7 +5,6 @@
 
 use std::collections::HashMap;
 
-use cloud_ui_render::Document;
 use cloudime_script::{AuxiliarySpec, LayoutSpec, WindowId, WindowSpec};
 
 /// 一块脚本窗口在宿主里的状态。
@@ -13,7 +12,6 @@ struct Entry {
     name: String,
     spec: WindowSpec,
     layout: Option<LayoutSpec>,
-    document: Option<Document>,
     texts: HashMap<String, String>,
     list_items: HashMap<String, Vec<String>>,
     /// 辅助窗口的宿主；独立窗口是 `None`。
@@ -28,7 +26,6 @@ struct Entry {
 pub(super) struct CreatePlan {
     pub spec: WindowSpec,
     pub layout: Option<LayoutSpec>,
-    pub document: Option<Document>,
     pub texts: HashMap<String, String>,
     pub list_items: HashMap<String, Vec<String>>,
     pub owner: Option<WindowId>,
@@ -82,7 +79,6 @@ impl ScriptWindowTable {
                 name: spec.name.clone(),
                 spec,
                 layout: None,
-                document: None,
                 texts: HashMap::new(),
                 list_items: HashMap::new(),
                 owner: None,
@@ -105,7 +101,6 @@ impl ScriptWindowTable {
             height: spec.height.unwrap_or(120.0),
             interactive: spec.interactive,
             shadow: spec.shadow,
-            background: true,
         };
         self.windows.insert(
             id,
@@ -113,7 +108,6 @@ impl ScriptWindowTable {
                 name: window_spec.name.clone(),
                 spec: window_spec,
                 layout: None,
-                document: None,
                 texts: HashMap::new(),
                 list_items: HashMap::new(),
                 owner: Some(spec.owner),
@@ -131,7 +125,6 @@ impl ScriptWindowTable {
             return false;
         };
         entry.layout = Some(layout);
-        entry.document = None;
         true
     }
 
@@ -170,16 +163,6 @@ impl ScriptWindowTable {
         true
     }
 
-    /// 换内容；窗口没登记 / 编号对不上返回 `false`。
-    pub(super) fn set_content(&mut self, id: WindowId, document: Document) -> bool {
-        let Some(entry) = self.windows.get_mut(&id) else {
-            return false;
-        };
-        entry.document = Some(document);
-        entry.layout = None;
-        true
-    }
-
     /// 显示请求：第一次显示要建 CloudUI 窗口，之后只显示 / 提前台。
     pub(super) fn show(&mut self, id: WindowId) -> ShowPlan {
         let Some(entry) = self.windows.get_mut(&id) else {
@@ -192,7 +175,6 @@ impl ScriptWindowTable {
         ShowPlan::Create(Box::new(CreatePlan {
             spec: entry.spec.clone(),
             layout: entry.layout.clone(),
-            document: entry.document.clone(),
             texts: entry.texts.clone(),
             list_items: entry.list_items.clone(),
             owner: entry.owner,
@@ -269,35 +251,20 @@ mod tests {
             height: 420.0,
             interactive: true,
             shadow: true,
-            background: true,
-        }
-    }
-
-    fn document() -> Document {
-        Document {
-            width: 640.0,
-            height: 420.0,
-            elements: Vec::new(),
-            regions: Vec::new(),
-            control_names: Vec::new(),
-            instances: HashMap::new(),
-            scroll_targets: Vec::new(),
-            animating: false,
         }
     }
 
     #[test]
-    fn create_registers_once_and_keeps_content_for_the_first_show() {
+    fn create_registers_once_and_keeps_spec_for_the_first_show() {
         let mut table = ScriptWindowTable::new();
         assert!(table.create(1, spec("记事本")));
         assert!(!table.create(1, spec("重复")), "同一个编号只认第一次");
         assert_eq!(table.len(), 1);
 
-        assert!(table.set_content(1, document()));
         match table.show(1) {
             ShowPlan::Create(plan) => {
                 assert_eq!(plan.spec.name, "记事本");
-                assert_eq!(plan.document.expect("内容").width, 640.0);
+                assert_eq!((plan.spec.width, plan.spec.height), (640.0, 420.0));
             }
             _ => panic!("第一次显示应该建窗口"),
         }
@@ -319,7 +286,6 @@ mod tests {
                 let layout = plan.layout.expect("AppLayout");
                 assert_eq!(layout.data["name"], "乙");
                 assert_eq!(layout.path, std::path::PathBuf::from("ui.json"));
-                assert!(plan.document.is_none());
             }
             _ => panic!("应该带着 AppLayout 建窗口"),
         }
@@ -407,7 +373,6 @@ mod tests {
     fn unknown_ids_are_reported_instead_of_panicking() {
         let mut table = ScriptWindowTable::new();
         assert!(matches!(table.show(99), ShowPlan::Missing));
-        assert!(!table.set_content(99, document()));
         assert!(!table.hide(99));
         assert!(table.take_close(99).is_none());
     }

@@ -809,8 +809,8 @@ Server 对低于 `PROTOCOL_VERSION` 的会话仍照常服务（老 DLL 忽略新
 ## crates/cloud-ui-render
 
 > 本节讲统一后的 `crates/cloud-ui-render`（从 CloudUI 同步）：候选窗 / 状态条 / 脚本窗口都走它。
-> 旧 `crates/cloudime-render` 已删除；`TextBox` / `TextEdit` 现在是文本控件的布局 / 命中 / 滚动条标记，
-> 不是 RichEdit 宿主。
+> 旧 `crates/cloudime-render` 已删除；旧的 `Element::TextEdit` / `TextBox` 布局标记、`SvgAlign`、
+> `TextBoxScroll`、`Document::text_edits/text_boxes` 已于 2026-12-14 清理，IME 自有的候选纠错等扩展仍按内容合并保留。
 
 矩阵：`Frame::columns` 不为 0 时走 `renderer/matrix.rs`（展开「更多候选项」就是这条；竖排 5 列 / 横排 5 行都是它），
 每格一样宽——取收起时那条高亮条的宽度（`Frame::min_cell_width`），比它长的候选截尾加「…」；没给这个宽度时
@@ -980,9 +980,7 @@ cosmic-text 打了 `opsz` 光学字号补丁（qingjian-team/cosmic-text 分支 
 `TextListStyle.auto_height`（缺省 true）按可见行数算高度，并用 `content_inset()` 把项目到上下边框的
 间隙取成 `gap`；`auto_height = false` 时才用显式 `height` 与 `content_gap`。`show_border`（缺省 true）
 为 false 时 `edge()` 返回 0，边框描边与内缩一起去掉。
-v2 页面树建窗口时，`Runtime` 除了 `cache_document_texts` 还要 `cache_document_text_lists(id)`；
-否则首帧里的 `text_list` 不在脚本侧副本里，`add_item` / `clear` / `selected_index` 会找不到控件。
-（2026-12-14：v2 页面树已删除；v1 `set_content` / JSON 元素表路径仍走同一套缓存。）
+（2026-12-14：v2 页面树与旧 v1 元素表 / `text_list` 缓存均已删除；脚本窗口只走 AppLayout，`cloud-ui::view` 仍使用本节的文本列表与滚动几何。）
 
 **滚动句柄**（2026-11-16，`document.rs`）：`ScrollHandle` 用 `Arc<AtomicU32>` 存 f32 位模式
 （`Document` 要从脚本工人线程交给 UI 线程，不能用 `Rc<Cell>`）。`Document.scroll_targets` 里每项
@@ -1397,50 +1395,15 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 `script_wants_text`（见 apps/windows server 一节的触发条件）。
 
 **脚本窗口**（`window.rs`，`cloudime.window.*`）：脚本能建独立窗口 / 辅助窗口（规则见 `docs/design/script.md`
-「脚本窗口」）。本 crate 只把 Lua 的参数读成**纯数据**：`WindowSpec` / `AuxiliarySpec` + `cloud_ui_render::Document`
-（元素表 —— 2026-10-17 起本 crate 依赖 `cloud-ui-render`；这些值都是 `Send` 的，能经命令通道交给 UI 线程），
-操作排进 `Runtime::window_requests`（`Request::Create` / `CreateAuxiliary` / `SetContent` / `Show` / `Hide` /
-`Close` / `Focus`），Server 每次派发后 `take_window_requests` 取走；`has_window_requests` 给「响应为空也要
-继续」的那两拍用。窗口句柄是普通表 + 闭包（`set_content` / `show` / `hide` / `close` / `focus`），`id` 由
-`window_seq` 单调递增；`window` 事件的载荷在 `event_payload` 里拼。坐标一律**点**；限额（512 元素 /
-4096 字符 / 4096² 图 / 8–2048 点）在解析时查，违规当场报 Lua 错（这一次调用中止，窗口保持原样）。
-（2026-12-14：旧 v2 `PageLayout` / 子页面虚拟化 / `*_at` 路径 API 已删除，脚本窗口改用 AppLayout。）
-`self_drawing_panel`（2026-10-22）是独立控件（不是容器）：`draw` 只收 `rect` / `line` / `circle` / `text` / `svg` /
-`img` / `path`，每项必须有大小写敏感的唯一 `name`；draw 坐标从面板左上角起，`clip` 缺省 true（离屏合成裁剪），
-先画 draw 再画 `children`。`auto_size = "draw"` 用 `LayoutMeasureHook` 量文字、按 draw 包围盒定尺寸，显式
-`w/h` 优先（v1 元素表支持）。局部 `regions` 展开到 `Document.regions` 时按面板原点平移。
-`window_icon`（2026-12-13）把设置页标题栏的 `WindowGlyph` 引到脚本：静态 `Element::WindowIcon`，
-只画不接鼠标；按钮背景 / 命中用 `flat_svg_button` 叠在下面，最小化 / 最大化 / 还原与设置页同一套
-设备像素字形。
-**AppLayout 脚本窗口**（2026-12-13）：`layout` 顶层同时有 `window` + `page` 时按 AppLayout 处理——
-`layout_file::file_kind` 只读顶层字段（`window.size` 用来同步 `win.width/height`），`create` 只送
-`Request::Create` + `Request::LoadLayout(LayoutSpec { path, data })`，不在这里解析布局；CloudUI 宿主线程
-`AppLayout::load` 后按 `{{...}}` 绑定建界面。`win:load_layout` / `win:set_data` 分别送 `LoadLayout` /
-`SetData`，`win:set_scroll(name, offset)` 送 `SetScroll`（宿主映射到 `AppLayout::set_scroll_offset`）。
-`set_visible` 在 AppLayout 上明确报错（改用 `visible = "{{路径}}"` + `set_data`）。
-**2026-12-14**：旧 v2 页面树解析器 `page_layout.rs`、子页面脚本、列表虚拟化与路径 API 已删除；
-`version: 2` 且顶层没有 `window` 的布局文件会报错；旧 v1 元素表仍保留为迁移期兼容。
-CloudUI 的 `AppLayout` 补了 `text` / `set_text`、`list_items` /
-`set_list_items`：宿主把 `SetText` / `ClearText` / `FocusText` / `SelectAll` / `ReplaceText` /
-`ListBoxSelect` / `SetListItems` 落到窗口状态；`set_text` 不改 `last_external`，脚本写入能留到下一帧，
-但绑定数据变化仍由数据接管。`win:set_list_items(name, items)` 是运行时换 `list_box` 行的新入口。
-节点上的 `events` 表由 `AppLayout` 解析成 `handler(control, action)`；宿主把 `LayoutEvent` 翻成
-`ScriptWindowEvent`（`clicked` / `text_changed` / `selected_index_changed` / `value_changed` /
-`focused` / `unfocused` / `key_pressed`），文本控件聚焦时额外发 `key_pressed`（带修饰键位）。
-`CalendarChanged` / `ColorChanged` / `FontChanged` 也映射到 `value_changed`，分别把 ISO 日期 /
-`#AARRGGBB` / 字体摘要写入 `event.date` / `event.color` / `event.font`；`TextPreedit`、
-`ActivePanelChanged` / `ActivePanelLayerChanged`、`ControlActivated` 只记 debug 日志，不转发到 Lua。
-`select_all(name, false)` 通过 `AppLayout::clear_text_selection` 收起选区；旧 v1 接口在 AppLayout 窗口上
-调用当场报 Lua 错（`ensure_not_app_layout`）。
-旧 v1 接口 `update_content` / `set_button_background(name, color)` /
-`set_selection_background(name, color)` 仍留在脚本侧请求枚举里，但尚未迁到 CloudUI 宿主：
-AppLayout 窗口调用报错，旧 v1 窗口排队后由宿主记警告忽略。
-`focus(false)` 与 `list_box:scroll_to` 在 CloudUI 宿主下直接报 Lua 错；`create_dialog` 与旧 `text_list`
-刷新请求也尚未迁，宿主按项记警告忽略。
-`focus_text(name)` 把键盘焦点交给对应文本宿主（面板打开后自动聚焦输入框）。`candidate.width()` / `height()`
-读 Server 刷进来的候选窗内容区尺寸（点），给脚本按候选窗位置摆独立窗口。
-`img` 元素走 `ImageCache`（`Runtime::image_cache`）：按「文件长度 + 修改时间」判新旧，命中就复用同一个
-`Arc<Pixmap>`（`Element::Image` 存 `Arc`，多份内容共享像素、不复制），最多 8 张 / 32M 像素，超了丢最久没用的。
+「脚本窗口」）。窗口内容统一走 CloudUI AppLayout：`create{ layout, data }` 只产出 `Request::Create` +
+`Request::LoadLayout(LayoutSpec { path, data })`，后续 `load_layout` / `set_data` / `set_scroll` /
+`set_text` / `set_list_items` / `set_selected_index` / `show` / `hide` / `close` / `focus` 等排进
+`Runtime::window_requests`，Server 每次派发后 `take_window_requests` 取走；窗口句柄是普通表 + 闭包，
+`id` 由 `window_seq` 单调递增；`window` 事件载荷在 `event_payload` 里拼。`layout_file::app_size` 只读 AppLayout
+顶层 `window.size`，非 AppLayout 布局（旧 v1 / v2）明确报错。2026-12-14 兼容残留清理后，旧 v1 元素表 /
+`set_content` / `Document` 解析 / `cloudime.image.load`、旧 `text_list` / 区域编辑 / 按钮底色 / `create_dialog` /
+`set_modal` 请求、`LayoutMeasureHook` 与 `ImageCache` 已全部删除；`cloud-ui-render` 里对应的旧 `Element::TextEdit` /
+`TextBox` 标记也已删除，Lua 侧文本 / 列表状态只通过 AppLayout 控件 API 读写。
 
 **HTTP**（`http.rs`）：`cloudime.http_get(url, timeout_ms, callback)` 与
 `cloudime.http_post(url, body, { timeout_ms, headers }, callback)` 共用同一条管线
@@ -2798,7 +2761,7 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 - 自绘文本宿主（`cloudime-ui` 的 `text_edit::SelfDrawnTextHost`）支持 Lua `font_flag`：字重 / 斜体参与整形，下划线 / 删除线在绘制层补线。
 - 同步 `crates/cloud-ui` 时，图片测试 fixture 在本仓库放在 `crates/cloud-ui/tests/fixtures/cloud-ui-demo-256.png`，测试路径已改；不要改回 `apps/cloud-ui-demo/resources/`。
 - 新 `cloud-ui` 的 `Cargo.toml` 额外依赖 `cloud-ui-render` / `cloud-ui-text`；根 `Cargo.toml` 已加入 `heic-decoder` / `qcms` / `unicode-segmentation`。
-- `crates/cloud-ui-render` 在本仓库是上游的超集：`Element::TextEdit` / `TextBox`、`SvgAlign`、`TextBoxScroll`、`Document::text_edits` / `text_boxes` 是 IME 自绘文本宿主用的，CloudUI 没有。同步 render 时按内容合并（`git merge-file` 以 `CloudUI` 上次同步点为基准），不要拿上游文件整份覆盖。
+- `crates/cloud-ui-render` 已于 2026-12-14 清掉本地旧元素表扩展（`Element::TextEdit` / `TextBox`、`SvgAlign`、`TextBoxScroll`、`Document::text_edits` / `text_boxes`），与上游 CloudUI 对齐；同步时仍按内容合并并保留本仓库需要的 IME 扩展。
 - `crates/cloud-ui` 的 `app_layout.rs` 也有 IME 侧扩展，同步时要保留：`numeric_slide_rail.maximum` 支持 `{{path}}` 绑定（页数这类运行时范围），`custom` 节点名登记进按钮集合（自定义 `icon_button` 的点击按 `ButtonClicked` 报上来），`focus` / `select_all_text` 用于打开编辑窗口时聚焦并全选。`app/mod.rs` 的 `Context::set_opacity`（当前窗口自己淡入 / 淡出）也是本仓库加的，窗口壳在 `update` 之后把 `ctx.opacity` 写进 `AppWindow.opacity`。
 - 2026-12-09 同步：CloudUI 把积压改动整理成 6 个提交（MessageDialog 图标、HEIF/ICC、统一圆角与滚动条、数据驱动控件与焦点导航、settings-demo、文档）；库代码本仓库在 2026-12-08 已按工作树同步，这次只更新 `Images/SVG/cloud-ui-message-dialog` 与 `cloud-ui` / `cloudime-ui` 两处 `dialog/message.rs` 内嵌 SVG。
 - 2026-12-11 同步窗口高度动画：`WindowOptions::use_window_animation`（缺省 false）/ `window_animation_time`（毫秒，缺省 220），JSON `window` 同名。开启后窗口出现时客户区高度 1 → 目标高度（ease-out），关闭（标题栏 ×、Alt+F4、`Context::close`）先缩到 1 再销毁；动画在窗口壳里按每帧文档高度驱动，分层窗口贴图会自动改窗口大小。动画期间吞掉鼠标 / 键盘 / IME / 光标消息，控件暂时不可交互。动画开始前按目标高度把整帧预渲染一次（含阴影留白），过程中每帧只从缓存位图按当前高度裁一段贴出去，不逐帧重排 / 重绘；展开是最终界面自上而下展开，收起是同一张缓存帧从下往上收起。演示在 CloudUI 的 `apps/window-animation`。
@@ -2818,3 +2781,4 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 - 2026-12-14 同步键位映射参考的通用辅助窗口能力：`cloud-ui` 的 `AuxiliaryWindowTemplate` 增加 `Content::KeyMap` / `set_key_map` / `set_symbol_key_map`（接收 `cloud_ui_render::KeyMapLayout`，沿用格子尺寸 / 最低高度 / 符号窗口逻辑），`auxiliary::Asset` / `Assets` 加同名转发；`cloud-ui` 仍不依赖 `cloudime-platform`。Server 侧新增 `ui/key_map::to_render_layout` 适配平台版面，只读 spike 在 `apps/windows/server/examples/key_map_spike.rs`，测试在 `apps/windows/server/tests/key_map_spike.rs`，结论见 `docs/plan/server-cloud-ui-migration.md`。
 - 2026-12-14 Server 候选窗 / 状态条 / 状态提示 / 键位映射参考 / V 模式说明已迁到 `cloud_ui`，候选窗口按 `in_process` 自行收起资产，真机回归记录见 `docs/plan/server-cloud-ui-migration.md`。
 - 2026-12-14 同步 `Context::set_no_activate`：上游 CloudUI 先在 `D:\Programming\RUST\CloudUI` 补回窗口命令（`WS_EX_NOACTIVATE` 运行时开关）并更新 `app-host.md` / `cloud-ui-app.md`，再同步回本仓库；SSI 第 7 页切页与 `key_map_spike` 测试不再引用 `cloudime-ui`。IDS / SSI 迁到 `cloud-ui`：窗口选项改 `minimum_width` / `minimum_height` + 无边框默认，主题改 `cloud_ui::Theme` + 本地深色映射，输入框改 `TextEditField` 并由应用处理 `take_changed` / 焦点 / IME 同步；`crates/cloudime-ui` 与 workspace 依赖已删除。
+- 2026-12-14 脚本窗口兼容残留清理：删除 `cloud-ui-render` 的旧 `Element::TextEdit` / `TextBox` 标记与控件，以及 `cloudime-script/src/window.rs` 的 v1 元素表解析、`set_content` / `text_list` / 区域 API / `create_dialog` 等旧窗口代码；`layout_file.rs` 只保留 AppLayout 顶层检查，`script_host` 只消费 AppLayout 窗口请求。

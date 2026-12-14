@@ -38,7 +38,7 @@ cloudime/
 │   ├── cloudime-neural/        # 字级 Transformer 的本地推理（candle）：SentenceScorer 的实现，给整句前几条路径重打分
 │   ├── cloudime-format/        # .qj 数据容器：mmap 打开、零拷贝视图、写入器、可落盘的哈希索引（dictionary / lm 依赖它）
 │   ├── cloudime-platform/      # 平台层的公共部分：配置文件、协议类型
-│   ├── cloud-ui-render/        # 统一渲染器：候选窗 / 状态条 / 脚本窗口 / 新 CloudUI；TextBox / TextEdit 是文本控件的布局标记
+│   ├── cloud-ui-render/        # 统一渲染器：候选窗 / 状态条 / 脚本窗口 / 新 CloudUI（从 CloudUI 同步）
 │   ├── cloudime-script/        # 用户脚本运行时（LuaJIT）
 │   ├── cloudime-script-store/  # 在线脚本仓库：读索引、下载并安装到 Scripts\
 │   ├── cloudime-mcp-client/    # MCP Client 的 mcp.toml、命名管道帧与 sidecar IPC 协议

@@ -2416,7 +2416,7 @@ fn script_window_requests_reach_the_ui_sink_in_order() {
          end)\n\
          cloudime.on('key', function(event)\n\
              if event.vk == 0x57 then\n\
-                 win:set_content{ { type = 'rect', x = 0, y = 0, w = 120, h = 60, color = '#FF00FF00' } }\n\
+                 win:set_text('field', 'updated')\n\
              end\n\
          end)\n",
     )
@@ -2453,7 +2453,7 @@ fn script_window_requests_reach_the_ui_sink_in_order() {
     assert_eq!(requests.len(), 1);
     assert!(matches!(
         requests[0],
-        cloudime_script::WindowRequest::SetContent(1, _)
+        cloudime_script::WindowRequest::SetText { id: 1, .. }
     ));
 }
 

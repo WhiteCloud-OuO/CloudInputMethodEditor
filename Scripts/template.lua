@@ -16,8 +16,8 @@
 --      当前脚本文件夹的 saved\ 下（可再建子目录），不要写安装目录其它位置。
 --   5. 唯一允许的「等」是 cloudime.http_get 与 cloudime.http_post（异步；时限必给，且不能超过清单里的 timeout）。
 --   6. 建脚本窗口时默认把控件布局写进 JSON 布局文件（放当前脚本文件夹的 layouts\，用 cloudime.layout_path）；
---      独立窗口用 Cloud UI AppLayout（顶层 window + page，{{...}} 绑定数据）；
---      set_content 只留给确有需要的旧式内联元素表。
+--      独立窗口只支持 Cloud UI AppLayout（顶层 window + page，{{...}} 绑定数据）；
+--      旧 v1 元素表 / set_content 已退役（窗口内容只写 AppLayout JSON）。
 --
 -- 目录约定（都在安装目录 \Scripts\ 下；一个脚本一个文件夹，文件夹名就是脚本名）：
 --   <脚本名>\<脚本名>.lua = 入口（根部只能有一个 .lua，可加载、可在设置页看到）；

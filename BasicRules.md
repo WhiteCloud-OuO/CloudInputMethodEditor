@@ -34,7 +34,7 @@ Windows 输入法（只做 Windows，上游的 macOS / Linux 壳已删除）。C
 - `crates/cloud-ui-core`：页面树、布局约束与尺寸核心，不依赖 Windows / 脚本运行时（从 CloudUI 同步）。
 - `crates/cloud-ui-types`：`cloud-ui` 与平台共用的轻量 UI 类型（排布、序号样式、主题），不依赖 Windows / 词库（从 CloudUI 同步）。
 - `crates/cloud-ui`：CloudUI 应用库（从 CloudUI 同步）：`AppLayout` JSON 页面、新控件、自绘文本编辑、对话框、独立窗口宿主与辅助窗口模板；设置程序、Server、IDS、SSI 都用它。旧 IME 专用栈 `crates/cloudime-ui` 已于 2026-12-14 全部迁完并删除。
-- `crates/cloud-ui-render`：渲染器（从 CloudUI 同步）；`TextBox` / `TextEdit` 元素是文本控件的布局 / 命中 / 滚动条标记，不再是 RichEdit 宿主。
+- `crates/cloud-ui-render`：渲染器（从 CloudUI 同步）；老的 `Element::TextEdit` / `TextBox` 布局标记已随脚本窗口 AppLayout 收口删除（2026-12-14）。
 - `crates/cloud-ui-text`：CloudUI 自绘文本编辑核心（从 CloudUI 同步）。
 - `crates/cloudime-update`：检查更新：读官网的 `releases.json`、验 ed25519 签名、按平台与渠道挑新版本，只提示不安装；发版侧的签名工具是 `tools/release-sign`。见 `docs/design/update.md`。
 - `apps/cli`：Core 的验证工具：查询、逐键计时、输入日志回放、整句评测、常数扫描。排序 / 整句 / 纠错的改动先跑它再合。
@@ -79,7 +79,7 @@ cargo run -p cloudime-cli -- <拼音>...          # Core 的主要验证方式�
   `D:\Programming\RUST\CloudUI` 做原型、验证、提交；本仓库的 `crates/cloud-ui-core`、`cloud-ui-types`、
   `cloud-ui`、`cloud-ui-render`、`cloud-ui-text` 是从 CloudUI 同步的上游副本。
   旧 IME 专用栈 `crates/cloudime-ui` 已于 2026-12-14 全部迁完并删除；所有窗口统一走 `cloud-ui`。
-  渲染器已统一为 `cloud-ui-render`；`TextBox` / `TextEdit` 现在只是文本控件的布局 / 命中 / 滚动条标记，不再是 RichEdit 宿主。
+  渲染器已统一为 `cloud-ui-render`；旧 `TextBox` / `TextEdit` 布局标记已删除，自绘文本由 `cloud-ui-text` / `TextEditField` 承载。
   通用改动先回同步到 CloudUI；详见 `docs/contributing.md`「CloudUI 同步」。
 
 @docs/contributing.md
