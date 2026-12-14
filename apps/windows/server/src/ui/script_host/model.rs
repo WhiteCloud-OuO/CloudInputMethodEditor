@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use cloudime_script::{AuxiliarySpec, LayoutSpec, WindowId, WindowSpec};
+use cloudime_script::{AuxiliarySpec, LayoutSpec, ScriptInstanceId, WindowId, WindowSpec};
 
 /// 一块脚本窗口在宿主里的状态。
 struct Entry {
@@ -54,6 +54,7 @@ pub(super) enum ClosePlan {
 pub(super) struct Closing {
     pub plan: ClosePlan,
     pub name: String,
+    pub script_instance: ScriptInstanceId,
 }
 
 /// 脚本窗口登记表；只在 CloudUI 宿主线程上使用。
@@ -96,6 +97,7 @@ impl ScriptWindowTable {
             return false;
         }
         let window_spec = WindowSpec {
+            script_instance: spec.script_instance,
             name: spec.name,
             width: spec.width.unwrap_or(160.0),
             height: spec.height.unwrap_or(120.0),
@@ -230,6 +232,7 @@ impl ScriptWindowTable {
         Some(Closing {
             plan,
             name: entry.name,
+            script_instance: entry.spec.script_instance,
         })
     }
 
@@ -246,6 +249,7 @@ mod tests {
 
     fn spec(name: &str) -> WindowSpec {
         WindowSpec {
+            script_instance: ScriptInstanceId::from_raw(1),
             name: name.to_owned(),
             width: 640.0,
             height: 420.0,
@@ -320,6 +324,7 @@ mod tests {
         assert!(table.create_auxiliary(
             11,
             AuxiliarySpec {
+                script_instance: ScriptInstanceId::from_raw(1),
                 name: "附注".to_owned(),
                 owner: 10,
                 width: Some(180.0),

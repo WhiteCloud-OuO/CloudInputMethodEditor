@@ -21,7 +21,7 @@ pub use cloud_ui_core as layout_core;
 pub use mlua;
 pub use runtime::{
     AppHook, ClipboardGetHook, ClipboardSetHook, ConfigHook, DIRECTORY, KeyboardHook, MeasureFont,
-    MessageDialogHook, Runtime, ScriptInfo, SizeRequest, TEMPLATE_FILE, TextHook,
+    MessageDialogHook, Runtime, ScriptInfo, ScriptInstanceId, SizeRequest, TEMPLATE_FILE, TextHook,
     TextInputDialogHook, TextRange, ThemeHook, TriggerCondition, combination_name,
     is_reserved_combination,
 };

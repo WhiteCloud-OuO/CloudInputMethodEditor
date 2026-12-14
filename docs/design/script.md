@@ -359,6 +359,11 @@ Lua 只负责交互、数据、位置和少量属性更新。旧 v2 页面树、
 文本与列表更新 / 显示隐藏 / 焦点 / 关闭），由宿主线程的 `ScriptWindowApp` 消费；窗口事件反向经
 `ScriptWindowEvents` 回到工人线程派给 Lua `window` 事件。
 
+**运行实例**：每次加载脚本、每次 i 模式后台运行都会分配一个进程内唯一、单调递增不复用的
+`ScriptInstanceId`（文件夹名仍是脚本身份）。窗口请求带建窗实例归属，`window` 事件载荷带
+`script_instance`，工人线程维护实例登记表与 `window -> 实例` 归属，并只把事件回派给拥有该窗口的实例。
+第一版主运行时里的脚本仍共用同一个 Lua 状态串行执行；后台脚本只先登记实例和归属，不迁移运行时、也不并行跑多份 Lua。
+
 ### 建窗口
 
 ```lua
@@ -455,7 +460,7 @@ AppLayout 控件可以写 `"events": { "action": "handler" }`，CloudUI 把处�
 
 ```lua
 cloudime.on("window", function(event)
-    -- event.window / event.id      哪块窗口（名字 / 编号）
+    -- event.window / event.id / event.script_instance  哪块窗口（名字 / 编号 / 所属运行实例）
     -- event.action                 clicked / text_changed / key_pressed / focused / unfocused /
     --                              selected_index_changed / value_changed / focus / blur / closed
     -- event.x / event.y            内容区坐标（点）

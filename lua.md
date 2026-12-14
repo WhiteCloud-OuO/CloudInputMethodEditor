@@ -528,6 +528,8 @@ local box = cloudime.ui.truncate(文本, 行宽 [, 选项])   -- → { text, lin
 
 脚本可以自己建窗口：**独立窗口**（自己的生命周期）与**辅助窗口**（挂在某块脚本窗口旁边的小面板）。
 两类窗口都由输入法在专用 CloudUI 宿主线程上建，和候选窗互不阻塞。
+每个窗口与 `window` 事件都带 `script_instance`（这一次运行的实例编号；同一脚本多开时不同，进程内不复用），
+窗口事件只派给拥有该窗口的脚本实例。
 
 > **布局格式（2026-12-14 起）**：窗口内容只支持 **Cloud UI AppLayout**（顶层 `version: 2` + `window` + `page`，
 > `{{...}}` 数据绑定）。旧 v2 页面树、旧 v1 元素表、内联 `set_content` 与 `cloudime.image.load`
@@ -633,7 +635,7 @@ aux:show()
 - `interactive = true` 的窗口才接鼠标 / 焦点；辅助窗口默认鼠标穿透，要 `aux:focus(true)` 才真正接输入。
 - 独立窗口是普通顶层窗口（不置顶，可正常接收系统焦点；`interactive = false` 时不抢焦点且整块鼠标穿透）；
   辅助窗口置顶并随宿主关闭。候选窗口始终在脚本窗口上面，编辑文字时不会被脚本窗口遮住。
-- `window` 事件载荷字段保持：`window` / `id` / `action` / `x` / `y` / `element` / `region` / `control` /
+- `window` 事件载荷字段保持：`window` / `id` / `script_instance` / `action` / `x` / `y` / `element` / `region` / `control` /
   `subpage` / `instance` / `item_index` / `item_key` / `control_path` / `handler` / `text` / `index` /
   `child_action` / `key` / `modifier` / `value` / `date` / `color` / `font` / `delta` / `ctrl` / `alt` / `shift`。
 - `key` 载荷在脚本窗口拿到焦点时多带 `window` / `window_id`；能收到哪些键仍由清单的组合键配置决定。

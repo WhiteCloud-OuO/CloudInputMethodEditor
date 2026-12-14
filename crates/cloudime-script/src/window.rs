@@ -14,6 +14,8 @@ use std::sync::Arc;
 
 use cloud_ui_render::{Color, FontSlot, InstanceInfo};
 
+use crate::runtime::ScriptInstanceId;
+
 use crate::mlua;
 
 /// 窗口编号：脚本那一侧只当句柄的一部分，UI 线程按它认窗口。
@@ -115,6 +117,9 @@ pub struct LayoutSpec {
 /// 独立窗口的创建参数（尺寸是**点**）。
 #[derive(Debug, Clone)]
 pub struct WindowSpec {
+    /// 建这块窗口的脚本运行实例编号。
+    pub script_instance: ScriptInstanceId,
+
     /// 日志与 `window` 事件里的名字。
     pub name: String,
 
@@ -134,6 +139,9 @@ pub struct WindowSpec {
 /// 辅助窗口（宿主名下的资产）的创建参数。
 #[derive(Debug, Clone)]
 pub struct AuxiliarySpec {
+    /// 建这件辅助窗口的脚本运行实例编号。
+    pub script_instance: ScriptInstanceId,
+
     /// 日志与事件里的名字。
     pub name: String,
 
@@ -703,12 +711,16 @@ fn sequence_items(table: &mlua::Table) -> mlua::Result<Vec<String>> {
 }
 
 /// `create{…}` 的参数：`name` / `width` / `height` / `interactive` / `shadow`。
-pub(crate) fn parse_window(options: &mlua::Table) -> mlua::Result<WindowSpec> {
+pub(crate) fn parse_window(
+    options: &mlua::Table,
+    script_instance: ScriptInstanceId,
+) -> mlua::Result<WindowSpec> {
     let name = options
         .get::<Option<String>>("name")?
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| "脚本窗口".to_owned());
     Ok(WindowSpec {
+        script_instance,
         name,
         width: size(options, "width", 240.0)?,
         height: size(options, "height", 120.0)?,
@@ -718,7 +730,11 @@ pub(crate) fn parse_window(options: &mlua::Table) -> mlua::Result<WindowSpec> {
 }
 
 /// `create_auxiliary{…}` 的参数：`owner` 必给，尺寸 / 间隙可选。
-pub(crate) fn parse_auxiliary(options: &mlua::Table, id: WindowId) -> mlua::Result<AuxiliarySpec> {
+pub(crate) fn parse_auxiliary(
+    options: &mlua::Table,
+    id: WindowId,
+    script_instance: ScriptInstanceId,
+) -> mlua::Result<AuxiliarySpec> {
     let owner = match options.get::<mlua::Value>("owner")? {
         mlua::Value::Table(handle) => handle.get::<WindowId>("id").map_err(|_| {
             mlua::Error::RuntimeError(
@@ -739,6 +755,7 @@ pub(crate) fn parse_auxiliary(options: &mlua::Table, id: WindowId) -> mlua::Resu
         ));
     }
     Ok(AuxiliarySpec {
+        script_instance,
         name: options
             .get::<Option<String>>("name")?
             .filter(|name| !name.trim().is_empty())
@@ -1402,6 +1419,9 @@ pub type ScriptWindowEvents = Arc<dyn Fn(ScriptWindowEvent) + Send + Sync>;
 /// 一次窗口鼠标 / 键盘事件：UI 线程 → 工人线程（经 `Work` 通道）。
 #[derive(Debug, Clone)]
 pub struct ScriptWindowEvent {
+    /// 这块窗口所属的脚本运行实例编号。
+    pub script_instance: ScriptInstanceId,
+
     /// 哪一块窗口（`cloudime.window.create` 给的编号）。
     pub window: WindowId,
 
@@ -1476,6 +1496,7 @@ pub fn event_payload(lua: &mlua::Lua, event: &ScriptWindowEvent) -> mlua::Result
     let payload = lua.create_table()?;
     payload.set("window", event.name.clone())?;
     payload.set("id", event.window)?;
+    payload.set("script_instance", event.script_instance.raw())?;
     payload.set("action", event.action.as_str())?;
     payload.set("x", event.x)?;
     payload.set("y", event.y)?;
@@ -1533,8 +1554,9 @@ mod tests {
     fn windows_default_to_shadow() {
         let lua = mlua::Lua::new();
         let options = lua.load("return {}").eval::<mlua::Table>().unwrap();
-        let spec = parse_window(&options).unwrap();
+        let spec = parse_window(&options, ScriptInstanceId::from_raw(1)).unwrap();
         assert!(spec.shadow);
+        assert_eq!(spec.script_instance, ScriptInstanceId::from_raw(1));
     }
 
     /// 颜色三种写法（`#RGB` / `#RRGGBB` / `#AARRGGBB`）与非法写法。
@@ -1573,6 +1595,7 @@ mod tests {
     fn the_window_event_payload_carries_delta_and_element() {
         let lua = mlua::Lua::new();
         let event = ScriptWindowEvent {
+            script_instance: ScriptInstanceId::from_raw(7),
             window: 3,
             name: "面板".to_owned(),
             action: WindowAction::Wheel,
@@ -1611,6 +1634,7 @@ mod tests {
         assert!(!payload.get::<bool>("alt").unwrap());
         assert!(payload.get::<bool>("shift").unwrap());
         assert_eq!(payload.get::<String>("window").unwrap(), "面板");
+        assert_eq!(payload.get::<u64>("script_instance").unwrap(), 7);
         assert_eq!(payload.get::<String>("region").unwrap(), "plus");
         assert_eq!(payload.get::<String>("control").unwrap(), "title");
         assert_eq!(payload.get::<String>("subpage").unwrap(), "rows");

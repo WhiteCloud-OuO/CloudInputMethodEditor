@@ -48,6 +48,7 @@ use cloudime_platform::Config;
 use cloudime_platform::protocol::{
     InputMode, KeyEvent, KeyModifiers, OnlineLine, OnlineState, ScreenRect,
 };
+use cloudime_script::ScriptInstanceId;
 use cloudime_script::SizeRequest;
 use cloudime_script::TriggerCondition;
 use cloudime_script::mlua;
@@ -144,6 +145,9 @@ pub(super) enum OnlineCommand {
 
 /// 一个后台脚本实例跑完之后送回工人线程的东西。
 pub(super) struct BackgroundScript {
+    /// 这一次运行的脚本实例编号（工人线程启动前分配）。
+    instance: ScriptInstanceId,
+
     /// 脚本返回的动作（`notice` / `online` / `theme` / `commit` 等）。
     actions: ScriptActions,
 
@@ -537,7 +541,7 @@ impl Router {
     /// Shift+数字：在新的线程里用新的脚本运行时跑这个脚本，允许多开。
     ///
     /// 独立线程起一个新的 Lua 运行时；跑完把动作和窗口请求送回工人线程，窗口编号抬到高位。
-    pub(super) fn spawn_manual_script(&self, id: &str) {
+    pub(super) fn spawn_manual_script(&mut self, id: &str) {
         let Some(dir) = &self.config.scripts_dir else {
             tracing::warn!(id, "没有脚本目录，i 模式无法后台运行");
             return;
@@ -557,6 +561,7 @@ impl Router {
             return;
         }
         let id = info.id.clone();
+        let name = info.name.clone();
         let entry = info.file.clone();
         let trigger = info.trigger;
         let mask = info.combination_modifiers;
@@ -565,53 +570,69 @@ impl Router {
         let app = self.focused_app().map(str::to_owned);
         let surrounding = self.surrounding.clone();
         let sender = self.background_sender.clone();
+        let instance = self.script_pool.start_background(&id, &name);
         let window_base = NEXT_BACKGROUND_WINDOW.fetch_add(1000, Ordering::Relaxed);
         std::thread::spawn(move || {
-            let runtime = cloudime_script::Runtime::load_file(&path);
-            runtime.set_context(&surrounding);
-            runtime.set_window_id_base(window_base);
-            let responses = if trigger == TriggerCondition::CombinationKey {
-                let Some(vk) = first_key else {
-                    tracing::warn!(id, "组合键脚本没有声明 keys，i 模式无法后台运行");
-                    return;
-                };
-                let event = KeyEvent::new(vk, None, modifiers_from_mask(mask));
-                let payload =
-                    match key_payload(runtime.lua(), app.as_deref(), mode, false, "", &event, None)
-                    {
+            let result = (|| -> Option<(ScriptActions, Vec<cloudime_script::WindowRequest>)> {
+                let runtime = cloudime_script::Runtime::load_file_instance(&path, instance);
+                runtime.set_context(&surrounding);
+                runtime.set_window_id_base(window_base);
+                let responses = if trigger == TriggerCondition::CombinationKey {
+                    let Some(vk) = first_key else {
+                        tracing::warn!(id, "组合键脚本没有声明 keys，i 模式无法后台运行");
+                        return None;
+                    };
+                    let event = KeyEvent::new(vk, None, modifiers_from_mask(mask));
+                    let payload = match key_payload(
+                        runtime.lua(),
+                        app.as_deref(),
+                        mode,
+                        false,
+                        "",
+                        &event,
+                        None,
+                    ) {
                         Ok(payload) => payload,
                         Err(error) => {
                             tracing::warn!(%error, id, "后台脚本组合键载荷创建失败");
-                            return;
+                            return None;
                         }
                     };
-                runtime.dispatch_to_script(&id, "key", payload, app.as_deref())
-            } else {
-                let payload = match runtime.lua().create_table() {
-                    Ok(table) => table,
-                    Err(error) => {
-                        tracing::warn!(%error, id, "后台脚本载荷创建失败");
-                        return;
-                    }
+                    runtime.dispatch_to_script(&id, "key", payload, app.as_deref())
+                } else {
+                    let payload = match runtime.lua().create_table() {
+                        Ok(table) => table,
+                        Err(error) => {
+                            tracing::warn!(%error, id, "后台脚本载荷创建失败");
+                            return None;
+                        }
+                    };
+                    let _ = payload.set("app", app.as_deref());
+                    let _ = payload.set("file", id.as_str());
+                    let _ = payload.set("entry", entry.as_str());
+                    let _ = payload.set("source", "i_mode");
+                    runtime.dispatch_to_script(&id, "manual", payload, app.as_deref())
                 };
-                let _ = payload.set("app", app.as_deref());
-                let _ = payload.set("file", id.as_str());
-                let _ = payload.set("entry", entry.as_str());
-                let _ = payload.set("source", "i_mode");
-                runtime.dispatch_to_script(&id, "manual", payload, app.as_deref())
-            };
-            let mut actions = ScriptActions::default();
-            for response in &responses {
-                actions.merge(response);
-            }
-            let windows = runtime.take_window_requests();
-            tracing::info!(
-                script = %id,
-                responses = responses.len(),
-                windows = windows.len(),
-                "i 模式后台脚本结束"
-            );
-            let _ = sender.send(BackgroundScript { actions, windows });
+                let mut actions = ScriptActions::default();
+                for response in &responses {
+                    actions.merge(response);
+                }
+                let windows = runtime.take_window_requests();
+                tracing::info!(
+                    script = %id,
+                    instance = instance.raw(),
+                    responses = responses.len(),
+                    windows = windows.len(),
+                    "i 模式后台脚本结束"
+                );
+                Some((actions, windows))
+            })();
+            let (actions, windows) = result.unwrap_or_default();
+            let _ = sender.send(BackgroundScript {
+                instance,
+                actions,
+                windows,
+            });
         });
     }
 
@@ -884,6 +905,26 @@ impl Router {
         actions
     }
 
+    /// 只把事件派给指定运行实例（脚本窗口事件按窗口归属回派）。
+    fn with_script_actions_for_instance(
+        &self,
+        instance: ScriptInstanceId,
+        event: &str,
+        payload: mlua::Table,
+        app: Option<&str>,
+    ) -> ScriptActions {
+        self.scripts.set_context(&self.surrounding);
+        self.scripts.set_viewport(self.candidates.viewport());
+        let mut actions = ScriptActions::default();
+        for response in self
+            .scripts
+            .dispatch_to_instance(instance, event, payload, app)
+        {
+            actions.merge(&response);
+        }
+        actions
+    }
+
     /// 把脚本要的重排 / 改显示落到 `composed` 的布局上。
     fn apply_candidate_actions(
         &mut self,
@@ -1005,6 +1046,8 @@ impl Router {
                 tracing::warn!("后台脚本返回了 commit：没有对应会话，忽略");
             }
             self.apply_manual_actions(&result.actions);
+            self.script_pool.observe_requests(&result.windows);
+            self.script_pool.finish_background(result.instance);
             for request in result.windows {
                 if self.script_windows_ready {
                     self.script_windows.borrow().script_window(request);
@@ -1095,6 +1138,21 @@ impl Router {
         }
         if matches!(event.action, cloudime_script::WindowAction::Closed) {
             self.scripts.forget_window(event.window);
+            self.script_pool.window_closed(event.window);
+        }
+        // 窗口事件按窗口归属回派；没有归属记录时退回事件自带的实例编号。
+        let instance = self
+            .script_pool
+            .owner_of_window(event.window)
+            .unwrap_or(event.script_instance);
+        if let Some(owner) = self.script_pool.instance(instance) {
+            tracing::trace!(
+                window = event.window,
+                instance = instance.raw(),
+                folder = %owner.folder,
+                name = %owner.name,
+                "脚本窗口事件"
+            );
         }
         // `scroll_changed` 还要驱动 list_box 的虚拟窗口；即使脚本没注册 `window` 处理器，
         // 也得让 Runtime 的自动窗口回调跑一次。
@@ -1109,7 +1167,8 @@ impl Router {
                 return;
             }
         };
-        let actions = self.with_script_actions("window", payload, self.focused_app());
+        let actions =
+            self.with_script_actions_for_instance(instance, "window", payload, self.focused_app());
         // 没有按键的那一拍：`passthrough` / `commit` 由 `apply_common_actions` 记日志忽略
         self.apply_common_actions(&actions);
         self.flush_script_windows();
@@ -1154,7 +1213,9 @@ impl Router {
     /// 脚本在工人线程产出请求、窗口在 UI 线程上建：这条队伍是单向的，不会等回话。
     /// 输出端还没装（`Router::new` 里的 `startup` 早于 `set_script_window_sink`）就先攒着。
     fn flush_script_windows(&mut self) {
-        for request in self.scripts.take_window_requests() {
+        let requests = self.scripts.take_window_requests();
+        self.script_pool.observe_requests(&requests);
+        for request in requests {
             if self.script_windows_ready {
                 self.script_windows.borrow().script_window(request);
             } else {

@@ -1388,6 +1388,11 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 子页面 JSON 的 `script` 实例脚本机制已随旧 v2 页面树删除。
 清单记下文件夹 `id` 与入口文件名：i 模式与 `[script] disabled` 用 `id`，日志用入口名。
 清单的 `description` 只是记下来进日志（设置页自己扫文件取它，见 `docs/design/script.md`）。
+**脚本运行实例**：`ScriptInstanceId(u64)` 由进程内 `AtomicU64` 单调递增分配、不复用；`Runtime::load` 里的每个
+脚本、每次后台运行各有一个，`Manifest` 与 `ScriptInfo` 都带 `instance_id`，`Runtime::current_instance_id()`
+可查当前处理函数 / 定时器 / 回调所属实例，`Runtime::dispatch_to_instance` 只派给指定实例。
+第一版主运行时的多个脚本仍共享同一个 Lua 状态串行执行，不迁移运行时、不并行跑多份 Lua；
+`Runtime::load_file_instance(path, id)` 供后台线程使用工人线程预分配的实例编号加载。
 `dispatch` 把处理函数**返回的表**按登记顺序递回调用方
 （返回 `nil` / 别的类型的跳过）—— 返回值是什么意思本 crate 不管，由派发方（Server）定；`has_handlers(事件名)`
 让派发方在没人关心时连载荷都不拼。`wanted_keys()` 汇总清单里 `keys` 声明的那几个虚拟键码、
@@ -1399,7 +1404,9 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 `Request::LoadLayout(LayoutSpec { path, data })`，后续 `load_layout` / `set_data` / `set_scroll` /
 `set_text` / `set_list_items` / `set_selected_index` / `show` / `hide` / `close` / `focus` 等排进
 `Runtime::window_requests`，Server 每次派发后 `take_window_requests` 取走；窗口句柄是普通表 + 闭包，
-`id` 由 `window_seq` 单调递增；`window` 事件载荷在 `event_payload` 里拼。`layout_file::app_size` 只读 AppLayout
+`id` 由 `window_seq` 单调递增；`window` 事件载荷在 `event_payload` 里拼。`WindowSpec` / `AuxiliarySpec` 与
+`ScriptWindowEvent` 都带 `script_instance`（建窗脚本实例），`window` 事件载荷带 `script_instance` 字段。
+`layout_file::app_size` 只读 AppLayout
 顶层 `window.size`，非 AppLayout 布局（旧 v1 / v2）明确报错。2026-12-14 兼容残留清理后，旧 v1 元素表 /
 `set_content` / `Document` 解析 / `cloudime.image.load`、旧 `text_list` / 区域编辑 / 按钮底色 / `create_dialog` /
 `set_modal` 请求、`LayoutMeasureHook` 与 `ImageCache` 已全部删除；`cloud-ui-render` 里对应的旧 `Element::TextEdit` /
@@ -2096,7 +2103,8 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
   `ActivePanelChanged` / `ActivePanelLayerChanged` / `ControlActivated` 不转发。同步消息 / 文本输入对话框
   也由宿主转成窗口级 `WindowUpdate`，在所有者 `Application::update` 的当前窗口上下文里调 CloudUI dialog
   并回信。仅 AppLayout 窗口请求保留，旧 `script_window` 代码已于 2026-12-14 删除，启动失败时由
-  `NoopScriptWindowSink` 丢弃请求。
+  `NoopScriptWindowSink` 丢弃请求。窗口请求 / 事件自带 `script_instance` 归属，`script_pool` 在工人线程维护
+  窗口归属并把 `window` 事件派回对应脚本实例（后台实例退场后窗口归属保留到关窗）。
   **层级**：独立脚本窗口用 CloudUI 普通顶层窗口（`top_most = false`），只有辅助窗口置顶；文本编辑直接由
   AppLayout 自绘，不再另建 topmost 文本宿主窗。旧 `cloudime-ui::script_window` 的文本宿主和脚本主窗口都在
   topmost 层，且 `sync_text_edits` 每帧 `edit.host.raise()`，会压住同样置顶的候选窗；随旧栈删除后根因已消失，
@@ -2337,6 +2345,12 @@ u 模式复用同一件资产，但走 `CandidateSink::set_symbol_aux(Option<Key
 `commit`，`finish_i_mode` 都清组句并收起候选窗口（只清输入法组句，脚本自己的独立窗口不动）。后台线程用
 `Runtime::load_file` 建新 Lua 状态，窗口编号从 `0x4000_0000` 起，结果经 mpsc 回工人线程，由
 `poll_background_scripts` 在 `tick` 里落地。
+工人线程的 `dispatch/script_pool.rs::ScriptPool` 登记主运行时脚本与后台实例的 `ScriptInstanceId -> 实例信息`，
+并维护 `window -> ScriptInstanceId` 归属（`flush_script_windows` / 后台结果落地时 `observe_requests`，窗口
+`Closed` 事件 `window_closed` 释放）。后台脚本启动前在工人线程 `start_background` 分配并登记实例，后台线程用
+`Runtime::load_file_instance(path, instance)` 加载，结果 `BackgroundScript` 带回实例编号；结束或提前失败都由
+`finish_background` 回收（窗口还开着时保留归属到期，最后一个窗口关闭后回收）。`window` 事件按归属只回派给
+对应实例（`dispatch_to_instance`）。
 
 「更多候选项」（`Router::show_more`，组句里 `Tab` 切、只活在一次组句里，`recompose` 收组句时清）：展开后一页从
 `candidate_count`（5–9）变成**一整屏** `5 × candidate_count`（`Router::page_size`），`CandidateLayout::set_page_size`

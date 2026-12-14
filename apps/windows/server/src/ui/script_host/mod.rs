@@ -20,7 +20,7 @@ use cloud_ui::{
 };
 use cloud_ui_render::{Document, Shadow};
 use cloudime_script::{
-    LayoutSpec, MessageDialogRequest, ScriptWindowEvent, ScriptWindowEvents,
+    LayoutSpec, MessageDialogRequest, ScriptInstanceId, ScriptWindowEvent, ScriptWindowEvents,
     TextInputDialogRequest, WindowAction, WindowId, WindowRequest, WindowSpec,
 };
 use serde_json::json;
@@ -263,10 +263,16 @@ fn close_dependents(
                 if let Some(window) = open.remove(&id) {
                     window.window.close();
                 } else {
-                    emit(events, closed_event(id, &closing.name));
+                    emit(
+                        events,
+                        closed_event(id, &closing.name, closing.script_instance),
+                    );
                 }
             }
-            ClosePlan::Drop => emit(events, closed_event(id, &closing.name)),
+            ClosePlan::Drop => emit(
+                events,
+                closed_event(id, &closing.name, closing.script_instance),
+            ),
         }
     }
 }
@@ -418,10 +424,16 @@ fn apply_request(
                         if let Some(window) = open.remove(&id) {
                             window.window.close();
                         } else {
-                            emit(events, closed_event(id, &closing.name));
+                            emit(
+                                events,
+                                closed_event(id, &closing.name, closing.script_instance),
+                            );
                         }
                     }
-                    ClosePlan::Drop => emit(events, closed_event(id, &closing.name)),
+                    ClosePlan::Drop => emit(
+                        events,
+                        closed_event(id, &closing.name, closing.script_instance),
+                    ),
                 }
             }
             None => tracing::warn!(id, "脚本窗口：关闭时找不到这块窗口"),
@@ -513,6 +525,7 @@ fn build_window(
     let (updates, receiver) = mpsc::channel();
     let app = ScriptWindowApp {
         id,
+        instance: spec.script_instance,
         name: spec.name.clone(),
         layout: app_layout,
         data,
@@ -613,6 +626,7 @@ fn auxiliary_placeholder(spec: &WindowSpec) -> Option<AppLayout> {
 /// 一块脚本窗口的 CloudUI 应用（AppLayout）。
 struct ScriptWindowApp {
     id: WindowId,
+    instance: ScriptInstanceId,
     name: String,
     layout: Option<AppLayout>,
     data: serde_json::Value,
@@ -737,7 +751,7 @@ impl ScriptWindowApp {
         action: WindowAction,
         handler_keys: &[&str],
     ) -> ScriptWindowEvent {
-        let mut event = window_event(self.id, &self.name, action);
+        let mut event = window_event(self.id, &self.name, action, self.instance);
         if let Some((x, y)) = self.pointer {
             event.x = x;
             event.y = y;
@@ -768,7 +782,10 @@ impl Application for ScriptWindowApp {
                     } else {
                         WindowAction::Blur
                     };
-                    emit(&self.events, window_event(self.id, &self.name, action));
+                    emit(
+                        &self.events,
+                        window_event(self.id, &self.name, action, self.instance),
+                    );
                 }
                 AppEvent::Key { vk, pressed: true } => {
                     let Some(layout) = &self.layout else {
@@ -1009,7 +1026,10 @@ impl Drop for ScriptWindowApp {
     fn drop(&mut self) {
         if !self.closed {
             self.closed = true;
-            emit(&self.events, closed_event(self.id, &self.name));
+            emit(
+                &self.events,
+                closed_event(self.id, &self.name, self.instance),
+            );
         }
     }
 }
@@ -1059,12 +1079,18 @@ fn emit(events: &ScriptWindowEvents, event: ScriptWindowEvent) {
     events(event);
 }
 
-fn closed_event(id: WindowId, name: &str) -> ScriptWindowEvent {
-    window_event(id, name, WindowAction::Closed)
+fn closed_event(id: WindowId, name: &str, script_instance: ScriptInstanceId) -> ScriptWindowEvent {
+    window_event(id, name, WindowAction::Closed, script_instance)
 }
 
-fn window_event(id: WindowId, name: &str, action: WindowAction) -> ScriptWindowEvent {
+fn window_event(
+    id: WindowId,
+    name: &str,
+    action: WindowAction,
+    script_instance: ScriptInstanceId,
+) -> ScriptWindowEvent {
     ScriptWindowEvent {
+        script_instance,
         window: id,
         name: name.to_owned(),
         action,
@@ -1200,6 +1226,7 @@ mod tests {
 
     fn spec(name: &str) -> WindowSpec {
         WindowSpec {
+            script_instance: ScriptInstanceId::from_raw(1),
             name: name.to_owned(),
             width: 480.0,
             height: 320.0,
@@ -1284,6 +1311,7 @@ mod tests {
         host.script_window(WindowRequest::CreateAuxiliary(
             2,
             cloudime_script::AuxiliarySpec {
+                script_instance: ScriptInstanceId::from_raw(1),
                 name: "附注".to_owned(),
                 owner: 1,
                 width: Some(200.0),
@@ -1501,6 +1529,7 @@ mod tests {
         let (_updates, receiver) = mpsc::channel();
         let mut app = ScriptWindowApp {
             id: 3,
+            instance: ScriptInstanceId::from_raw(1),
             name: "事件".to_owned(),
             layout: Some(layout),
             data: serde_json::Value::Null,

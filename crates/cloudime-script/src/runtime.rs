@@ -28,8 +28,10 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -439,9 +441,44 @@ fn parse_time_range(range: &Table) -> mlua::Result<TimeRange> {
     Ok(TimeRange { from, to })
 }
 
+/// 进程内不重复的脚本运行实例编号。
+///
+/// 文件夹名 `id` 表示「哪个脚本」，这个编号表示「哪一次运行」；复制 / 后台多开同一
+/// 文件夹时也会得到不同编号。由启动该脚本的线程分配（Server 是工人线程），进程内单调递增不复用。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ScriptInstanceId(u64);
+
+static NEXT_SCRIPT_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
+
+impl ScriptInstanceId {
+    /// 分配一个新的实例编号。
+    pub fn allocate() -> Self {
+        Self(NEXT_SCRIPT_INSTANCE_ID.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// 从原始数值构造（事件 / 测试里还原用）。
+    pub const fn from_raw(raw: u64) -> Self {
+        Self(raw)
+    }
+
+    /// 原始数值（日志 / 载荷用）。
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+}
+
+impl fmt::Display for ScriptInstanceId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 /// 一个已加载脚本的公开信息：i 模式按文件夹顺序列脚本、显示名称与介绍。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScriptInfo {
+    /// 这一次运行的实例编号（与 [`Self::id`] 不同：同一个文件夹可以同时跑多份）。
+    pub instance_id: ScriptInstanceId,
+
     /// 脚本文件夹名（`Scripts\<id>\`），i 模式与启用 / 禁用用它定位。
     pub id: String,
 
@@ -470,6 +507,9 @@ pub struct ScriptInfo {
 
 /// 一个脚本的清单（`cloudime.script{…}`）：每个脚本必须**最先**声明一次。
 struct Manifest {
+    /// 这一次运行的实例编号；处理函数 / 定时器 / 异步请求都跟着它走。
+    instance_id: ScriptInstanceId,
+
     /// 脚本文件夹名：设置页的启用 / 禁用、i 模式定位都用它。
     id: String,
 
@@ -825,6 +865,9 @@ pub struct Runtime {
     /// 派发时按「正在跑的那个脚本」重设 —— 脚本里的 `log` / `http_get` 靠它认脚本）。
     manifest: Rc<RefCell<Option<Rc<Manifest>>>>,
 
+    /// 正在加载脚本时预分配的运行实例编号：`cloudime.script` 建清单时写进 `Manifest`。
+    current_instance: Rc<Cell<Option<ScriptInstanceId>>>,
+
     /// 是不是在**加载期**（`cloudime.on` 只允许这会儿调；运行期再登记就报错）。
     loading: Rc<Cell<bool>>,
 
@@ -949,6 +992,7 @@ impl Runtime {
             current: Rc::new(RefCell::new(String::new())),
             script_dir: Rc::new(RefCell::new(None)),
             manifest: Rc::new(RefCell::new(None)),
+            current_instance: Rc::new(Cell::new(None)),
             loading: Rc::new(Cell::new(false)),
             limits: Rc::new(Cell::new((0, INSTRUCTION_BUDGET, Instant::now()))),
             seq: Rc::new(Cell::new(0)),
@@ -1098,6 +1142,12 @@ impl Runtime {
     ///
     /// 安装目录按「脚本文件夹 → `Scripts` → 安装目录」推；和 [`Self::load`] 的规则一致。
     pub fn load_file(path: &Path) -> Self {
+        let instance_id = ScriptInstanceId::allocate();
+        Self::load_file_instance(path, instance_id)
+    }
+
+    /// 和 [`Self::load_file`] 一样，但使用调用方预先分配的实例编号（后台脚本由工人线程分配）。
+    pub fn load_file_instance(path: &Path, instance_id: ScriptInstanceId) -> Self {
         let mut runtime = Self::none();
         if let Some(folder) = path
             .parent()
@@ -1108,14 +1158,20 @@ impl Runtime {
             {
                 runtime.set_install_dir(root.to_path_buf());
             }
-            runtime.run(path, folder);
+            runtime.run_instance(path, folder, instance_id);
         }
         runtime
     }
 
+    /// 执行一个脚本文件夹里的入口文件，并分配新的运行实例编号。
+    fn run(&mut self, path: &Path, folder: &Path) {
+        let instance_id = ScriptInstanceId::allocate();
+        self.run_instance(path, folder, instance_id);
+    }
+
     /// 执行一个脚本文件夹里的入口文件。**加载期出错（含清单不合法）= 这个脚本无效**：记一条日志、
     /// 继续下一个；它注册过一半的处理函数也一并撤掉（不然「无效」的脚本还会被派发到）。
-    fn run(&mut self, path: &Path, folder: &Path) {
+    fn run_instance(&mut self, path: &Path, folder: &Path, instance_id: ScriptInstanceId) {
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -1133,6 +1189,7 @@ impl Runtime {
         *self.current.borrow_mut() = name.clone();
         *self.script_dir.borrow_mut() = Some(folder.to_path_buf());
         *self.manifest.borrow_mut() = None;
+        self.current_instance.set(Some(instance_id));
         self.loading.set(true);
         // 清单还没读出来，先用全局上限与 `LOAD_TIMEOUT` 兜住加载期
         self.limits
@@ -1143,6 +1200,7 @@ impl Runtime {
             .set_name(path.to_string_lossy().as_ref())
             .exec();
         self.loading.set(false);
+        self.current_instance.set(None);
         self.current.borrow_mut().clear();
         self.script_dir.borrow_mut().take();
         let (executed_ok, manifest) = match executed {
@@ -1167,6 +1225,7 @@ impl Runtime {
         tracing::info!(
             script = %manifest.name,
             folder = %manifest.id,
+            instance = manifest.instance_id.raw(),
             description = manifest.description.as_deref().unwrap_or("-"),
             file = %name,
             "脚本已加载"
@@ -1186,6 +1245,7 @@ impl Runtime {
         };
         self.scripts.push(manifest.name.clone());
         self.script_infos.push(ScriptInfo {
+            instance_id: manifest.instance_id,
             id: manifest.id.clone(),
             name: manifest.name.clone(),
             description: manifest.description.clone(),
@@ -1226,7 +1286,7 @@ impl Runtime {
     /// 返回处理函数们**返回的表**（按 `priority` + 登记顺序）：返回 `nil` 或别的东西的当没说话，跳过。
     /// 某个处理函数报错 / 超限额只中止这一次（先调它清单里的 `on_error`），其余照常。
     pub fn dispatch(&self, event: &str, payload: Table, app: Option<&str>) -> Vec<Table> {
-        self.dispatch_filtered(event, payload, app, None)
+        self.dispatch_filtered(event, payload, app, None, None)
     }
 
     /// 只把事件派给 `id` 这个脚本文件夹（i 模式按数字运行指定脚本）。
@@ -1237,7 +1297,18 @@ impl Runtime {
         payload: Table,
         app: Option<&str>,
     ) -> Vec<Table> {
-        self.dispatch_filtered(event, payload, app, Some(id))
+        self.dispatch_filtered(event, payload, app, Some(id), None)
+    }
+
+    /// 只把事件派给指定运行实例（窗口事件按窗口所属实例回派）。
+    pub fn dispatch_to_instance(
+        &self,
+        instance_id: ScriptInstanceId,
+        event: &str,
+        payload: Table,
+        app: Option<&str>,
+    ) -> Vec<Table> {
+        self.dispatch_filtered(event, payload, app, None, Some(instance_id))
     }
 
     fn dispatch_filtered(
@@ -1246,6 +1317,7 @@ impl Runtime {
         payload: Table,
         app: Option<&str>,
         only_id: Option<&str>,
+        only_instance: Option<ScriptInstanceId>,
     ) -> Vec<Table> {
         // UI 线程的编辑框文本变化先落进脚本侧缓存，`win:get_text` 不用等下一个来回。
         if event == "window" {
@@ -1282,6 +1354,10 @@ impl Runtime {
                 list.iter()
                     .filter(|handler| {
                         only_id.is_none_or(|id| handler.manifest.id.eq_ignore_ascii_case(id))
+                    })
+                    .filter(|handler| {
+                        only_instance
+                            .is_none_or(|instance| handler.manifest.instance_id == instance)
                     })
                     .filter(|handler| app.is_none_or(|app| handler.manifest.runs_in(app)))
                     .filter(|handler| handler.manifest.accepts(event, key, pinyin.as_deref()))
@@ -1349,6 +1425,14 @@ impl Runtime {
     /// 加载成功的脚本信息，顺序与 [`Self::scripts`] 一致（按脚本文件夹名排序）。
     pub fn script_infos(&self) -> &[ScriptInfo] {
         &self.script_infos
+    }
+
+    /// 当前正在执行的脚本实例编号（处理函数 / 定时器 / 回调里）；不在脚本里调用时为 `None`。
+    pub fn current_instance_id(&self) -> Option<ScriptInstanceId> {
+        self.manifest
+            .borrow()
+            .as_ref()
+            .map(|manifest| manifest.instance_id)
     }
 
     /// 有没有脚本关心这类事件。没人登记时派发方连载荷都不用拼。
@@ -1983,6 +2067,7 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
     let script_current = current.clone();
     let script_manifest = manifest.clone();
     let script_folder = script_dir.clone();
+    let script_instance = runtime.current_instance.clone();
     table.set(
         "script",
         lua.create_function(move |_, options: Table| {
@@ -1992,7 +2077,15 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 ));
             }
             let folder = script_folder.borrow().clone();
-            let parsed = parse_manifest(&options, &script_current.borrow(), folder.as_deref())?;
+            let instance_id = script_instance
+                .get()
+                .ok_or_else(|| mlua::Error::RuntimeError("脚本实例编号还没准备好".to_owned()))?;
+            let parsed = parse_manifest(
+                &options,
+                &script_current.borrow(),
+                folder.as_deref(),
+                instance_id,
+            )?;
             *script_manifest.borrow_mut() = Some(Rc::new(parsed));
             Ok(())
         })?,
@@ -2234,10 +2327,16 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
     let create_requests = runtime.window_requests.clone();
     let create_seq = runtime.window_seq.clone();
     let create_texts = runtime.window_texts.clone();
+    let create_manifest = manifest.clone();
     window_table.set(
         "create",
         lua.create_function(move |lua, options: mlua::Table| {
-            let mut spec = window::parse_window(&options)?;
+            let script_instance = create_manifest
+                .borrow()
+                .as_ref()
+                .map(|manifest| manifest.instance_id)
+                .ok_or_else(|| mlua::Error::RuntimeError("脚本实例编号还没准备好".to_owned()))?;
+            let mut spec = window::parse_window(&options, script_instance)?;
             let layout = options
                 .get::<Option<String>>("layout")?
                 .filter(|path| !path.trim().is_empty());
@@ -2283,11 +2382,17 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
     let auxiliary_requests = runtime.window_requests.clone();
     let auxiliary_seq = runtime.window_seq.clone();
     let auxiliary_texts = runtime.window_texts.clone();
+    let auxiliary_manifest = manifest.clone();
     window_table.set(
         "create_auxiliary",
         lua.create_function(move |lua, options: mlua::Table| {
+            let script_instance = auxiliary_manifest
+                .borrow()
+                .as_ref()
+                .map(|manifest| manifest.instance_id)
+                .ok_or_else(|| mlua::Error::RuntimeError("脚本实例编号还没准备好".to_owned()))?;
             let id = next_window_id(&auxiliary_seq);
-            let mut spec = window::parse_auxiliary(&options, id)?;
+            let mut spec = window::parse_auxiliary(&options, id, script_instance)?;
             let layout = options
                 .get::<Option<String>>("layout")?
                 .filter(|path| !path.trim().is_empty());
@@ -3042,6 +3147,7 @@ fn parse_manifest(
     options: &Table,
     default_name: &str,
     folder: Option<&Path>,
+    instance_id: ScriptInstanceId,
 ) -> mlua::Result<Manifest> {
     let folder = folder.ok_or_else(|| {
         mlua::Error::RuntimeError(
@@ -3221,6 +3327,7 @@ fn parse_manifest(
         .get::<Option<String>>("description")?
         .filter(|description| !description.trim().is_empty());
     Ok(Manifest {
+        instance_id,
         id,
         file: default_name.to_owned(),
         dir: folder.to_path_buf(),
@@ -3931,6 +4038,75 @@ error('boom')\n"
         assert_eq!(responses[0].get::<String>("commit").unwrap(), "一");
         assert_eq!(responses[1].get::<String>("commit").unwrap(), "二");
         assert!(responses[1].get::<bool>("passthrough").unwrap());
+    }
+
+    /// 每次运行分配不同实例编号；窗口请求带实例归属，事件可按实例过滤。
+    #[test]
+    fn script_instances_have_unique_ids_and_own_their_windows() {
+        let dir = script_dir("instances");
+        write_script(
+            &dir,
+            "first.lua",
+            "cloudime.on('key', function() return { notice = 'first' } end)\n\
+             cloudime.on('startup', function()\n\
+                 cloudime.window.create{ name = '窗口' }\n\
+             end)\n",
+        );
+        write_script(
+            &dir,
+            "second.lua",
+            "cloudime.on('key', function() return { notice = 'second' } end)\n",
+        );
+        let runtime = Runtime::load(&dir, &[]);
+        let infos = runtime.script_infos();
+        assert_eq!(infos.len(), 2);
+        let first = infos[0].instance_id;
+        let second = infos[1].instance_id;
+        assert_ne!(first, second);
+
+        let first_only = runtime.dispatch_to_instance(first, "key", payload(&runtime, None), None);
+        assert_eq!(first_only.len(), 1);
+        assert_eq!(first_only[0].get::<String>("notice").unwrap(), "first");
+        let second_only =
+            runtime.dispatch_to_instance(second, "key", payload(&runtime, None), None);
+        assert_eq!(second_only.len(), 1);
+        assert_eq!(second_only[0].get::<String>("notice").unwrap(), "second");
+
+        let empty = runtime.lua().create_table().unwrap();
+        runtime.dispatch_to_instance(first, "startup", empty, None);
+        let requests = runtime.take_window_requests();
+        assert_eq!(requests.len(), 1);
+        match &requests[0] {
+            window::Request::Create(_, spec) => {
+                assert_eq!(spec.script_instance, first);
+            }
+            _ => panic!("应该先建窗口"),
+        }
+    }
+
+    /// 后台脚本可以指定工人线程预先分配的实例编号。
+    #[test]
+    fn load_file_uses_the_provided_instance_id() {
+        let dir = script_dir("assigned-instance");
+        write_script(
+            &dir,
+            "worker.lua",
+            "cloudime.on('startup', function()\n\
+                 cloudime.window.create{ name = '后台窗口' }\n\
+             end)\n",
+        );
+        let instance = ScriptInstanceId::from_raw(0x5EED);
+        let runtime = Runtime::load_file_instance(&dir.join("worker").join("worker.lua"), instance);
+        assert_eq!(runtime.script_infos()[0].instance_id, instance);
+        let empty = runtime.lua().create_table().unwrap();
+        runtime.dispatch("startup", empty, None);
+        let requests = runtime.take_window_requests();
+        match requests.first() {
+            Some(window::Request::Create(_, spec)) => {
+                assert_eq!(spec.script_instance, instance);
+            }
+            _ => panic!("后台脚本应该带窗口请求"),
+        }
     }
 
     #[test]

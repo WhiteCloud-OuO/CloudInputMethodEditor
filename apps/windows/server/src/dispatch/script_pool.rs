@@ -1,0 +1,238 @@
+//! 脚本运行实例登记表：只在 Server 工人线程上使用。
+//!
+//! 文件夹名 `id` 表示脚本身份；[`ScriptInstanceId`] 表示某一次运行。主运行时里的每个脚本、
+//! i 模式后台启动的每个实例都会登记在这里，窗口创建 / 关闭时同步维护 `window -> instance` 归属。
+
+use std::collections::{HashMap, HashSet};
+
+use cloudime_script::{ScriptInfo, ScriptInstanceId, WindowId, WindowRequest};
+
+/// 脚本实例的来源。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ScriptSource {
+    /// 启动时加载进主运行时，长期存在。
+    Main,
+    /// i 模式 `Shift+数字` 在独立线程里启动的一次性实例。
+    Background,
+}
+
+/// 一个登记在案的脚本实例（后台实例退场后若窗口还在，会保留到窗口关闭）。
+#[derive(Debug)]
+pub(super) struct ScriptInstance {
+    pub folder: String,
+    pub name: String,
+    pub source: ScriptSource,
+    pub windows: HashSet<WindowId>,
+    running: bool,
+}
+
+/// 工人线程上的脚本实例表。
+#[derive(Debug, Default)]
+pub(super) struct ScriptPool {
+    instances: HashMap<ScriptInstanceId, ScriptInstance>,
+    window_owner: HashMap<WindowId, ScriptInstanceId>,
+}
+
+impl ScriptPool {
+    pub(super) fn new() -> Self {
+        Self::default()
+    }
+
+    /// 登记主运行时加载的脚本实例。
+    pub(super) fn register_main(&mut self, infos: &[ScriptInfo]) {
+        for info in infos {
+            self.instances.insert(
+                info.instance_id,
+                ScriptInstance {
+                    folder: info.id.clone(),
+                    name: info.name.clone(),
+                    source: ScriptSource::Main,
+                    windows: HashSet::new(),
+                    running: true,
+                },
+            );
+        }
+    }
+
+    /// 后台脚本启动前由工人线程分配实例编号并登记。
+    pub(super) fn start_background(&mut self, folder: &str, name: &str) -> ScriptInstanceId {
+        let instance_id = ScriptInstanceId::allocate();
+        self.instances.insert(
+            instance_id,
+            ScriptInstance {
+                folder: folder.to_owned(),
+                name: name.to_owned(),
+                source: ScriptSource::Background,
+                windows: HashSet::new(),
+                running: true,
+            },
+        );
+        instance_id
+    }
+
+    /// 后台脚本这一轮执行结束：没有窗口就回收；还有窗口则保留归属信息，等窗口关闭再回收。
+    pub(super) fn finish_background(&mut self, instance_id: ScriptInstanceId) {
+        let Some(instance) = self.instances.get_mut(&instance_id) else {
+            return;
+        };
+        if instance.source != ScriptSource::Background {
+            return;
+        }
+        instance.running = false;
+        if instance.windows.is_empty() {
+            self.instances.remove(&instance_id);
+        }
+    }
+
+    /// 记下一次窗口请求里的创建归属。
+    pub(super) fn observe_requests(&mut self, requests: &[WindowRequest]) {
+        for request in requests {
+            match request {
+                WindowRequest::Create(id, spec) => {
+                    self.bind_window(*id, spec.script_instance);
+                }
+                WindowRequest::CreateAuxiliary(id, spec) => {
+                    self.bind_window(*id, spec.script_instance);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// 窗口已销毁：释放窗口归属；后台实例已退场且没窗口了就回收。
+    pub(super) fn window_closed(&mut self, window: WindowId) {
+        if let Some(instance_id) = self.window_owner.remove(&window)
+            && let Some(instance) = self.instances.get_mut(&instance_id)
+        {
+            instance.windows.remove(&window);
+            let recycle = !instance.running && instance.windows.is_empty();
+            if recycle {
+                self.window_owner.retain(|_, owner| *owner != instance_id);
+                self.instances.remove(&instance_id);
+            }
+        }
+    }
+
+    /// 某块窗口属于哪个脚本实例。
+    pub(super) fn owner_of_window(&self, window: WindowId) -> Option<ScriptInstanceId> {
+        self.window_owner.get(&window).copied()
+    }
+
+    /// 按实例编号查运行实例。
+    pub(super) fn instance(&self, instance_id: ScriptInstanceId) -> Option<&ScriptInstance> {
+        self.instances.get(&instance_id)
+    }
+
+    /// 当前登记在运行中的实例数。
+    #[cfg(test)]
+    pub(super) fn running_count(&self) -> usize {
+        self.instances.len()
+    }
+
+    fn bind_window(&mut self, window: WindowId, instance_id: ScriptInstanceId) {
+        if let Some(previous) = self.window_owner.insert(window, instance_id)
+            && let Some(instance) = self.instances.get_mut(&previous)
+        {
+            instance.windows.remove(&window);
+        }
+        if let Some(instance) = self.instances.get_mut(&instance_id) {
+            instance.windows.insert(window);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cloudime_script::{AuxiliarySpec, WindowSpec};
+
+    fn info(instance: u64, folder: &str) -> ScriptInfo {
+        ScriptInfo {
+            instance_id: ScriptInstanceId::from_raw(instance),
+            id: folder.to_owned(),
+            name: folder.to_owned(),
+            description: None,
+            file: "main.lua".to_owned(),
+            trigger: cloudime_script::TriggerCondition::Manual,
+            combination_modifiers: 0,
+            wanted_keys: Vec::new(),
+            i_mode: true,
+        }
+    }
+
+    fn spec(instance: ScriptInstanceId, name: &str) -> WindowSpec {
+        WindowSpec {
+            script_instance: instance,
+            name: name.to_owned(),
+            width: 240.0,
+            height: 120.0,
+            interactive: true,
+            shadow: true,
+        }
+    }
+
+    #[test]
+    fn main_and_background_instances_have_distinct_ids() {
+        let mut pool = ScriptPool::new();
+        pool.register_main(&[info(1, "notepad"), info(2, "other")]);
+        let background = pool.start_background("notepad", "云朵记事本");
+        assert_ne!(background, ScriptInstanceId::from_raw(1));
+        assert_ne!(background, ScriptInstanceId::from_raw(2));
+        assert_eq!(pool.running_count(), 3);
+        assert_eq!(
+            pool.instance(background).map(|instance| instance.source),
+            Some(ScriptSource::Background)
+        );
+        pool.finish_background(background);
+        assert_eq!(pool.running_count(), 2);
+    }
+
+    #[test]
+    fn windows_are_owned_and_released() {
+        let mut pool = ScriptPool::new();
+        pool.register_main(&[info(1, "notepad")]);
+        let background = pool.start_background("notepad", "云朵记事本");
+        let main_window = spec(ScriptInstanceId::from_raw(1), "main");
+        let aux = AuxiliarySpec {
+            script_instance: background,
+            name: "aux".to_owned(),
+            owner: 10,
+            width: None,
+            height: None,
+            gap: None,
+            interactive: false,
+            shadow: true,
+        };
+        pool.observe_requests(&[
+            WindowRequest::Create(10, main_window),
+            WindowRequest::CreateAuxiliary(11, aux),
+        ]);
+        assert_eq!(
+            pool.owner_of_window(10),
+            Some(ScriptInstanceId::from_raw(1))
+        );
+        assert_eq!(pool.owner_of_window(11), Some(background));
+        pool.window_closed(10);
+        assert_eq!(pool.owner_of_window(10), None);
+        assert_eq!(pool.owner_of_window(11), Some(background));
+    }
+
+    #[test]
+    fn background_instance_stays_while_its_windows_are_open() {
+        let mut pool = ScriptPool::new();
+        pool.register_main(&[info(1, "notepad")]);
+        let background = pool.start_background("notepad", "云朵记事本");
+        pool.observe_requests(&[WindowRequest::Create(20, spec(background, "后台窗口"))]);
+        pool.finish_background(background);
+        assert_eq!(pool.running_count(), 2, "窗口还在时保留实例信息");
+        assert!(pool.instance(background).is_some());
+        assert_eq!(pool.owner_of_window(20), Some(background));
+
+        pool.window_closed(20);
+        assert_eq!(pool.owner_of_window(20), None);
+        assert!(
+            pool.instance(background).is_none(),
+            "最后一个窗口关掉后回收"
+        );
+    }
+}

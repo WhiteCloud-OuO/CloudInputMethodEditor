@@ -14,6 +14,7 @@ mod message;
 mod reload;
 mod rescore;
 mod script;
+mod script_pool;
 mod session;
 mod status;
 mod translate;
@@ -47,6 +48,7 @@ use self::rescore::{ModelLoader, RescoreState};
 pub use self::rescore::{find_model, find_zhiyi};
 use self::script::BackgroundScript;
 pub use self::script::{NoopScriptWindowSink, ScriptWindowSink};
+use self::script_pool::ScriptPool;
 use self::session::SessionInfo;
 pub use self::status::{NoopStatusSink, StatusEvent, StatusItems, StatusSink, StatusView};
 use self::translate::Translate;
@@ -276,6 +278,9 @@ pub struct Router {
 
     /// 输入框文本快照（脚本的 `cloudime.text.*`）：DLL 每段组句起始送一份，见 [`document`](self)。
     document: Document,
+
+    /// 工人线程上的脚本运行实例登记表（主运行时 / 后台实例 / 窗口归属）。
+    script_pool: ScriptPool,
 }
 
 impl Router {
@@ -346,6 +351,8 @@ impl Router {
                 .unwrap_or_else(|| config.curr_theme.clone()),
         ));
         let (background_sender, background_scripts) = mpsc::channel();
+        let mut script_pool = ScriptPool::new();
+        script_pool.register_main(scripts.script_infos());
         let mut router = Self {
             engine,
             config: RouterConfig {
@@ -419,6 +426,7 @@ impl Router {
             theme_at_startup,
             measure,
             document,
+            script_pool,
             scripts,
             background_sender,
             background_scripts,
