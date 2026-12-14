@@ -3,8 +3,8 @@
 //! 自己是一块弹出的分层窗口：键鼠 / 剪贴板 / IME 由这里处理，文本变化 / 焦点 / 滚动 / 按键通过
 //! `WM_TEXT_*` 消息回给所有者（脚本窗口再派给 Lua）。
 
-// 脚本窗口才用到的几个入口（三击 / 取选区背景 / 从所有者转发点击）在无 `script` 特性时允许未调用。
-#![cfg_attr(not(feature = "script"), allow(dead_code))]
+// 脚本窗口退役后这些入口暂时没有调用方，允许留作旧对话框 / 文本宿主的备用路径。
+#![allow(dead_code)]
 //!
 //! 区别只在编辑核心：文字由 [`cloud_ui_text::Editor`] 管理，排版与绘制走
 //! `view::text_edit::add_self_drawn_content`；控件背景 / 边框 / 内部滚动条仍由脚本窗口的

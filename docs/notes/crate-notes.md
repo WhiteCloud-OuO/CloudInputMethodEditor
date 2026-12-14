@@ -1064,11 +1064,15 @@ content 宽度算列数（`floor((宽度 + 列距) / (最小列宽 + 列距))`�
 > 配套 `crates/cloud-ui-render` / `crates/cloud-ui-text`；旧 `crates/cloudime-render` 已删除，
 > `TextBox` / `TextEdit` 只是文本控件的布局 / 命中 / 滚动条标记，文本编辑已全部自绘。
 > 下面这段历史说明里的 `cloud_ui::` 现在对应 `cloudime_ui::`。
+>
+> **2026-12-14**：`script_window` 模块已删除，`cloudime-ui` 不再带 `script` 特性、也不再依赖
+> `cloudime-script`。脚本独立窗口 / 辅助窗口 / 同步对话框都由 Server 的 CloudUI 宿主线程处理，
+> 候选窗 / 状态条 / 状态提示仍是本 crate 的职责；下面提到 `ScriptWindows` 的段落是历史说明。
 
 Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）：`cloud-ui-render` 只负责把内容画成位图，
-这里管分层窗口、窗口模板、资产 / 焦点、脚本窗口与 文本宿主。依赖方向是
-`cloud-ui-render` / `cloud-ui-types` → `cloudime-ui`；IME 专用的 `cloudime-platform` 只在 `ime` 特性下引入，
-`cloudime-script` 只在 `script` 特性下引入。`cloudime-ui` 不反向依赖 Server。
+这里管分层窗口、窗口模板、资产 / 焦点与文本宿主。依赖方向是
+`cloud-ui-render` / `cloud-ui-types` → `cloudime-ui`；IME 专用的 `cloudime-platform` 只在 `ime` 特性下引入。
+`cloudime-ui` 不反向依赖 Server。
 `cloudime-ui` / `cloud-ui-core` / `cloud-ui-types` 在 `D:\Programming\RUST\CloudUI` 有独立副本；改旧 IME UI 的接口、
 行为或对应文档时，同一个任务里要同步过去（两边分别 fmt / clippy / test）。
 

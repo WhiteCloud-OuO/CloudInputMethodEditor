@@ -28,7 +28,7 @@ cloudime-platform.workspace = true
 cloudime-mcp-client.workspace = true
 cloud-ui.workspace = true
 cloud-ui-render.workspace = true
-cloudime-ui = { workspace = true, features = ["script"] }
+cloudime-ui = { workspace = true, features = ["ime"] }
 cloudime-script.workspace = true
 cloudime-translate.workspace = true
 cloudime-update.workspace = true

@@ -5540,6 +5540,11 @@ impl WindowAction {
     }
 }
 
+/// 脚本窗口事件的出口：宿主线程产出，工人线程按 `window` 事件派发。
+///
+/// `Arc`：多个窗口 / 宿主共享同一个回调，且要跨线程移动。
+pub type ScriptWindowEvents = Arc<dyn Fn(ScriptWindowEvent) + Send + Sync>;
+
 /// 一次窗口鼠标 / 键盘事件：UI 线程 → 工人线程（经 `Work` 通道）。
 #[derive(Debug, Clone)]
 pub struct ScriptWindowEvent {

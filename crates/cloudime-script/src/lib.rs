@@ -28,8 +28,8 @@ pub use runtime::{
 };
 pub use window::{
     AuxiliarySpec, DialogSpec, DialogStyle, LayoutSpec, MessageDialogRequest,
-    Request as WindowRequest, ScriptWindowEvent, TextInputDialogRequest, WindowAction, WindowId,
-    WindowSpec, event_payload as window_event_payload,
+    Request as WindowRequest, ScriptWindowEvent, ScriptWindowEvents, TextInputDialogRequest,
+    WindowAction, WindowId, WindowSpec, event_payload as window_event_payload,
 };
 
 #[cfg(test)]

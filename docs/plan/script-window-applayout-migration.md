@@ -342,6 +342,20 @@ AppLayout 的窗口字段（`title` / `size` / `title_bar` / `show_*` / `allow_r
 
 验证：workspace 测试、clippy、fmt；安装包与真机。
 
+**完成（2026-12-14，第一批）**
+
+- 删除 `crates/cloudime-ui/src/script_window/` 整个模块，`cloudime-ui` 不再带 `script` 特性，
+  也不再依赖 `cloudime-script`；
+- `ScriptWindowEvents` 类型移到 `cloudime-script`，宿主线程只依赖脚本 crate；
+- Server 的 UI 线程删掉 `ScriptWindows` / `ScriptWindow` / 对话框命令，`UiHandle` 只负责候选窗、
+  状态条和状态提示；脚本窗口请求只走 `ScriptHostHandle`，宿主启动失败时用
+  `NoopScriptWindowSink` 丢弃，不再回退旧栈；
+- `main.rs` 的启动顺序改成：候选 UI 线程 + 独立脚本宿主线程，两者互不依赖；
+- `cloudime-ui` 的对话框样式转换删掉脚本 DTO 分支，自绘文本宿主保留给旧对话框 / 备用路径。
+
+剩余：`cloudime-script` 的旧 v2 页面树解析器（`page_layout.rs`）、旧 `text_list` / 路径 API 与
+相关测试仍保留，作为迁移期兼容；下一批删除并更新 `docs/design/cloud-ui-app.md`。
+
 ## 6. TDD Route
 
 - 模式：`auto`；决定：`strict`。

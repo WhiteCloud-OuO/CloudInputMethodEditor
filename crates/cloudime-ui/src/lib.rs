@@ -11,8 +11,7 @@
 //! - [`text_edit`]：自绘文本宿主（脚本窗口与独立应用的文本编辑共用）；
 //! - [`auxiliary`] / [`independent_window_template`] / [`auxiliary_window_template`]：
 //!   独立窗口与资产窗口的所有权 / 焦点 / 桥接模型；
-//! - [`dialog`]：同步模态对话框（消息 / 文本输入），共用布局与阻塞宿主；
-//! - `script_window`：Lua 脚本建的窗口（`script` 特性，缺省关）。
+//! - [`dialog`]：同步模态对话框（消息 / 文本输入），共用布局与阻塞宿主。
 //!
 //! **线程**：窗口相关类型都在 UI 线程上使用（`Rc` / `RefCell` / `thread_local!`），不实现 `Send`；
 //! [`RenderSettings`] 只是数据，可跨线程传递。
@@ -39,8 +38,6 @@ mod mask;
 pub mod monitor;
 #[cfg(windows)]
 pub mod painter;
-#[cfg(all(windows, feature = "script"))]
-pub mod script_window;
 #[cfg(windows)]
 pub(crate) mod text_edit;
 mod text_list;
@@ -75,8 +72,6 @@ pub use cloud_ui_types::{
 pub use dialog::{DialogStyle, MessageDialog, TextInputDialog, TextListDialog};
 pub use mask::WindowMask;
 pub use render_settings::RenderSettings;
-#[cfg(all(windows, feature = "script"))]
-pub use script_window::{ScriptWindowEvents, ScriptWindows};
 #[cfg(windows)]
 pub use view::{
     ButtonStyle, CLOSE_ACTION, CalendarBox, CalendarDate, CalendarStyle, CheckBoxStyle, ComboBox,

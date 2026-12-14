@@ -83,11 +83,10 @@ use self::command::UiCommand;
 use self::status::StatusBar;
 use self::status_tip::StatusTip;
 use crate::dispatch::{
-    CandidateEvent, CandidateSink, RenderSettings, ScriptWindowSink, StatusEvent, StatusItems,
-    StatusSink, StatusView, VModeScheme,
+    CandidateEvent, CandidateSink, RenderSettings, StatusEvent, StatusItems, StatusSink,
+    StatusView, VModeScheme,
 };
 use cloudime_ui::painter::{Painter, SharedPainter};
-use cloudime_ui::script_window::{ScriptWindowEvents, ScriptWindows};
 
 /// 状态条上的操作（点格子 / 拖动结束）回给 Router 的回调，UI 线程上调。
 pub type StatusEvents = Box<dyn Fn(StatusEvent) + Send>;
@@ -122,11 +121,7 @@ pub struct UiHandle {
 
 impl UiHandle {
     /// 起 UI 线程并等它建好候选窗口。失败返回 `Err`，调用方退化为不画。
-    pub fn spawn(
-        on_status: StatusEvents,
-        on_candidates: CandidateEvents,
-        on_script_window: ScriptWindowEvents,
-    ) -> Result<Self> {
+    pub fn spawn(on_status: StatusEvents, on_candidates: CandidateEvents) -> Result<Self> {
         // 用 Option<u32> 而非 Result 回报，免得 windows Error 跨线程。
         let (ready_tx, ready_rx) = mpsc::channel::<Option<u32>>();
         let (command_tx, command_rx) = mpsc::channel::<UiCommand>();
@@ -143,7 +138,6 @@ impl UiHandle {
                     &ready_tx,
                     on_status,
                     on_candidates,
-                    on_script_window,
                     window_viewport,
                     window_reversed,
                 )
@@ -242,33 +236,6 @@ impl CandidateSink for UiHandle {
     }
 }
 
-impl ScriptWindowSink for UiHandle {
-    /// 脚本窗口的操作（建 / 换内容 / 显示 / 收起 / 关）：投给 UI 线程按顺序执行。
-    fn script_window(&self, request: cloudime_script::WindowRequest) {
-        self.post(UiCommand::ScriptWindow(Box::new(request)));
-    }
-
-    /// 同步消息对话框：投给 UI 线程，阻塞等它返回按钮下标。
-    fn message_dialog(&self, request: &cloudime_script::MessageDialogRequest) -> u8 {
-        let (sender, receiver) = std::sync::mpsc::channel();
-        self.post(UiCommand::MessageDialog(Box::new((
-            request.clone(),
-            sender,
-        ))));
-        receiver.recv().unwrap_or(0)
-    }
-
-    /// 同步文本输入对话框：投给 UI 线程，阻塞等它返回文本。
-    fn text_input_dialog(&self, request: &cloudime_script::TextInputDialogRequest) -> String {
-        let (sender, receiver) = std::sync::mpsc::channel();
-        self.post(UiCommand::TextInputDialog(Box::new((
-            request.clone(),
-            sender,
-        ))));
-        receiver.recv().unwrap_or_default()
-    }
-}
-
 impl StatusSink for UiHandle {
     fn show_status(&self, view: StatusView) {
         self.post(UiCommand::StatusShow(Box::new(view)));
@@ -334,7 +301,6 @@ fn run(
     ready: &Sender<Option<u32>>,
     on_status: StatusEvents,
     on_candidates: CandidateEvents,
-    on_script_window: ScriptWindowEvents,
     viewport: Arc<Viewport>,
     reversed: Arc<AtomicBool>,
 ) {
@@ -379,9 +345,6 @@ fn run(
             None
         }
     };
-    // 脚本建的窗口（`cloudime.window.*`）：与其它窗口共用同一个渲染器，鼠标事件经 `on_script_window`
-    // 送回工人线程。
-    let mut script_windows = ScriptWindows::new(painter.clone(), on_script_window);
     if ready.send(Some(thread_id)).is_err() {
         return;
     }
@@ -399,7 +362,6 @@ fn run(
                     status.as_ref(),
                     tip.as_ref(),
                     &painter,
-                    &mut script_windows,
                     &mut ui_state,
                     command,
                 );
@@ -452,7 +414,6 @@ fn apply(
     status: Option<&StatusBar>,
     tip: Option<&StatusTip>,
     painter: &SharedPainter,
-    script_windows: &mut ScriptWindows,
     state: &mut UiState,
     command: UiCommand,
 ) {
@@ -559,17 +520,6 @@ fn apply(
         UiCommand::Configure(settings) => {
             window.configure(&settings);
             Painter::configure(painter, &settings);
-        }
-        UiCommand::ScriptWindow(request) => script_windows.apply(*request),
-        UiCommand::MessageDialog(payload) => {
-            let (request, reply) = *payload;
-            let result = script_windows.message_dialog(&request);
-            let _ = reply.send(result);
-        }
-        UiCommand::TextInputDialog(payload) => {
-            let (request, reply) = *payload;
-            let result = script_windows.text_input_dialog(&request);
-            let _ = reply.send(result);
         }
     }
 }

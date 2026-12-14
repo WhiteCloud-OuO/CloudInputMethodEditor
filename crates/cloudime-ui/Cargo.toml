@@ -1,18 +1,16 @@
 [package]
 name = "cloudime-ui"
-description = "CloudIME 自绘窗口壳：分层窗口、资产窗口、脚本窗口与自绘文本宿主（Server / IDS / SSI 专用）"
+description = "CloudIME 自绘窗口壳：分层窗口、资产窗口与自绘文本宿主（Server / IDS / SSI 专用）"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
 [features]
-# 默认只带通用窗口 / 渲染壳；Lua 脚本窗口按需开 `script`（Server 会显式开启）。
+# 默认只带通用窗口 / 渲染壳。
 default = []
-# IME 专用窗口（辅助窗口 / 资产 / 键位映射 / 脚本窗口会用到平台输入方案类型）。
+# IME 专用窗口（辅助窗口 / 资产 / 键位映射）会用到平台输入方案类型。
 ime = ["dep:cloudime-platform"]
-# 脚本窗口（`ScriptWindows` / 自绘文本 / TSF）；打开它会拖进 LuaJIT。
-script = ["ime", "dep:cloudime-script"]
 
 [dependencies]
 cloud-ui-core.workspace = true
@@ -20,7 +18,6 @@ cloud-ui-types.workspace = true
 cloud-ui-render.workspace = true
 cloud-ui-text.workspace = true
 cloudime-platform = { workspace = true, optional = true }
-cloudime-script = { workspace = true, optional = true }
 tracing.workspace = true
 
 [target."cfg(windows)".dependencies]

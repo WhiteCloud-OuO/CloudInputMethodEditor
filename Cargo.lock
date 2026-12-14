@@ -784,7 +784,6 @@ dependencies = [
  "cloud-ui-text",
  "cloud-ui-types",
  "cloudime-platform",
- "cloudime-script",
  "tracing",
  "windows",
  "windows-core",

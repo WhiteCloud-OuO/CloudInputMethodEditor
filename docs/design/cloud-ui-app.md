@@ -7,6 +7,10 @@
 > 2026-12-08 全量同步后：本文描述的 IME 旧 UI 栈已改名为 `crates/cloudime-ui`（Rust 路径 `cloudime_ui`）；
 > 新 CloudUI（`AppLayout` / 新控件 / 自绘文本编辑）是 `crates/cloud-ui`。本文历史路径里的 `crates/cloud-ui` 指旧 IME UI。
 >
+> **2026-12-14**：`cloudime-ui` 的 `script_window` 已删除；脚本独立窗口 / 辅助窗口 / 同步对话框由
+> Server 的 CloudUI 宿主线程处理（`apps/windows/server/src/ui/script_host/`）。本文提到
+> `script_window` / `ScriptWindows` 的内容均为历史说明。
+>
 > 2026-12-08 文本编辑迁移：`text_edit` 的 windowless RichEdit 宿主已删除，`text_edit` / `text_box`
 > 改由 `text_edit::SelfDrawnTextHost` 承载；本文里 “RichEdit 宿主 / `text_edit/` 目录” 的描述是历史记录，
 > 当前实现见 `docs/notes/crate-notes.md` 的「文本编辑宿主」。

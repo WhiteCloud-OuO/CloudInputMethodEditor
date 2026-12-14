@@ -21,10 +21,9 @@ use cloud_ui::{
 };
 use cloud_ui_render::{Document, Shadow};
 use cloudime_script::{
-    LayoutSpec, MessageDialogRequest, ScriptWindowEvent, TextInputDialogRequest, WindowAction,
-    WindowId, WindowRequest, WindowSpec,
+    LayoutSpec, MessageDialogRequest, ScriptWindowEvent, ScriptWindowEvents,
+    TextInputDialogRequest, WindowAction, WindowId, WindowRequest, WindowSpec,
 };
-use cloudime_ui::script_window::ScriptWindowEvents;
 use serde_json::json;
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_LWIN, VK_MENU, VK_RWIN};

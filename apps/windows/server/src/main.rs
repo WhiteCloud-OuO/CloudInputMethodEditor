@@ -471,20 +471,22 @@ fn serve(mut router: Router) {
             }
         })
     };
-    match UiHandle::spawn(on_status, on_candidates, script_window_events.clone()) {
+    match UiHandle::spawn(on_status, on_candidates) {
         Ok(ui) => {
             router.set_candidate_sink(Box::new(ui.clone()));
-            router.set_status_sink(Box::new(ui.clone()));
-            // 脚本独立窗口走专用 CloudUI 宿主线程；候选窗 / 状态条 / 对话框仍是上面这条 UI 线程。
-            match ScriptHostHandle::spawn(script_window_events) {
-                Some(host) => router.set_script_window_sink(Box::new(host)),
-                None => {
-                    tracing::error!("脚本窗口宿主线程启动失败，退回旧脚本窗口");
-                    router.set_script_window_sink(Box::new(ui));
-                }
-            }
+            router.set_status_sink(Box::new(ui));
         }
         Err(error) => tracing::error!(%error, "UI 线程启动失败，将不显示候选框 / 状态条"),
+    }
+    // 脚本独立窗口 / 辅助窗口 / 同步对话框走专用 CloudUI 宿主线程，与候选窗那条线程互不影响。
+    match ScriptHostHandle::spawn(script_window_events) {
+        Some(host) => router.set_script_window_sink(Box::new(host)),
+        None => {
+            tracing::error!("脚本窗口宿主线程启动失败，脚本窗口请求将被丢弃");
+            router.set_script_window_sink(Box::new(
+                cloudime_windows_server::dispatch::NoopScriptWindowSink,
+            ));
+        }
     }
     if let Err(error) = pipe::serve_pipe(pipe::DEFAULT_PIPE_NAME, &mut router, work_tx, work_rx) {
         tracing::error!(%error, "命名管道服务退出");
