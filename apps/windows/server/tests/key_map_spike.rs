@@ -6,6 +6,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use cloud_ui::RenderSettings as CloudRenderSettings;
 use cloud_ui::painter::{Painter as CloudPainter, SharedPainter as CloudSharedPainter};
@@ -17,13 +18,15 @@ use cloudime_platform::input_schemes::{KeyCap, KeyMapLayout, SAMPLES, load};
 use cloudime_windows_server::ui::key_map::to_render_layout;
 
 fn sample_scheme_layout(id: &str) -> KeyMapLayout {
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
     let (_, text) = SAMPLES
         .iter()
         .find(|(name, _)| *name == id)
         .unwrap_or_else(|| panic!("没有样例方案 {id}"));
     let path: PathBuf = std::env::temp_dir().join(format!(
-        "cloudime-key-map-spike-{id}-{}.toml",
-        std::process::id()
+        "cloudime-key-map-spike-{id}-{}-{}.toml",
+        std::process::id(),
+        NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::write(&path, text).expect("写样例方案");
     let scheme = load(&path).expect("读样例方案");
