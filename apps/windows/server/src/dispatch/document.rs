@@ -9,17 +9,16 @@
 //! 一份新的（Server 只要还有脚本就一直请它读），所以快照跟着文档走；组句结束不清，下一段组句的第一键
 //! 也还有上一份兜底（DLL 的读发生在组句起始的编辑会话里，晚于那一键）。
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use cloudime_platform::protocol::DocumentText;
 use cloudime_script::TextRange;
 
-/// 一份文本快照的句柄（`Rc` 里包着，给脚本那边的接口闭包共用同一个）。
+/// 一份文本快照的句柄（`Arc<Mutex>` 里包着，主运行时和后台脚本 worker 共用同一个）。
 #[derive(Clone, Default)]
 pub(crate) struct Document {
     /// 最近一次 DLL 送来的快照；`None` = 还没拿到（或私密 / 读不到）。
-    text: Rc<RefCell<Option<DocumentText>>>,
+    text: Arc<Mutex<Option<DocumentText>>>,
 }
 
 impl Document {
@@ -28,19 +27,19 @@ impl Document {
     /// 带 `None`，若照单覆盖，快照就会在「读到」与「抹掉」之间来回抖，脚本时灵时不灵。
     pub(crate) fn store(&self, document: Option<DocumentText>) {
         if let Some(document) = document {
-            *self.text.borrow_mut() = Some(document);
+            *self.text.lock().unwrap_or_else(|error| error.into_inner()) = Some(document);
         }
     }
 
     /// 清掉（换会话 / 转私密）：下一段组句重读。
     pub(crate) fn clear(&self) {
-        *self.text.borrow_mut() = None;
+        *self.text.lock().unwrap_or_else(|error| error.into_inner()) = None;
     }
 
     /// 脚本的 `cloudime.text.all` / `before` / `after`：按**显示宽度**上限切（中文 / 全角算 2）。
     /// 还没有快照就返回 `None`（`want_document` 那一拍会请 DLL 下一段组句带上）。
     pub(crate) fn slice(&self, range: TextRange, limit: u64) -> Option<(String, bool)> {
-        let document = self.text.borrow();
+        let document = self.text.lock().unwrap_or_else(|error| error.into_inner());
         let document = document.as_ref()?;
         Some(slice_text(&document.text, document.caret, range, limit))
     }

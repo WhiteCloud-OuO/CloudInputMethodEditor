@@ -15,6 +15,7 @@ mod reload;
 mod rescore;
 mod script;
 mod script_pool;
+mod script_worker;
 mod session;
 mod status;
 mod translate;
@@ -25,6 +26,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use cloudime_core::{ChoiceTier, Engine};
@@ -46,9 +48,9 @@ use self::reload::ConfigReload;
 pub use self::reload::DataDirs;
 use self::rescore::{ModelLoader, RescoreState};
 pub use self::rescore::{find_model, find_zhiyi};
-use self::script::BackgroundScript;
 pub use self::script::{NoopScriptWindowSink, ScriptWindowSink};
 use self::script_pool::ScriptPool;
+use self::script_worker::ScriptWorkerOutput;
 use self::session::SessionInfo;
 pub use self::status::{NoopStatusSink, StatusEvent, StatusItems, StatusSink, StatusView};
 use self::translate::Translate;
@@ -87,8 +89,8 @@ pub struct Router {
     notice: Option<String>,
 
     /// 聚焦会话最近送来的光标前文（应用里已经输入、不在候选窗口里的那段文本）；组句结束就清。
-    /// 给脚本看：`cloudime.context`。
-    surrounding: String,
+    /// 给脚本看：`cloudime.context`；主运行时和后台 worker 共用同一份。
+    surrounding: Arc<Mutex<String>>,
 
     /// 当前聚焦输入框的 TSF 上下文标识（`ClientMessage::Surrounding.context`）：变了就清本输入框历史。
     input_box: Option<u64>,
@@ -123,7 +125,8 @@ pub struct Router {
     status: Box<dyn StatusSink>,
 
     /// 脚本窗口输出端（`cloudime.window.*`）；Windows 上由 [`crate::ui`] 注入，测试里是空实现。
-    script_windows: Rc<RefCell<Box<dyn ScriptWindowSink>>>,
+    /// 后台 worker 的同步对话框也共用这一份（跨线程，所以是 `Arc<Mutex<…>>`）。
+    script_windows: Arc<Mutex<Box<dyn ScriptWindowSink>>>,
 
     /// 脚本窗口输出端装好了没有：`startup` 早于 `set_script_window_sink`，那会儿产出的窗口操作
     /// 先攒在 [`Self::pending_script_windows`] 里，装好再补发。
@@ -248,19 +251,25 @@ pub struct Router {
     /// 之后每次按键派发一次事件（见 [`script`]）。
     scripts: cloudime_script::Runtime,
 
-    /// i 模式 Shift+数字起的后台脚本把结果送回工人线程。
-    background_sender: Sender<BackgroundScript>,
-    background_scripts: Receiver<BackgroundScript>,
+    /// i 模式 Shift+数字起的后台脚本 worker 把结果送回工人线程。
+    background_sender: Sender<ScriptWorkerOutput>,
+    background_scripts: Receiver<ScriptWorkerOutput>,
 
     /// 脚本 `cloudime.get_curr_config()` 读的那份配置快照：建 Router 时与每次热加载后刷新
-    /// （[`Router::set_script_config`]）。存的是 `Config` 的一份拷贝，所以脚本拿到的总是当前那份。
-    script_config: Rc<RefCell<cloudime_platform::Config>>,
+    /// （[`Router::set_script_config`]）。主运行时和后台 worker 共用同一份。
+    script_config: Arc<Mutex<cloudime_platform::Config>>,
 
     /// 当前生效的主题名（`script_theme` 优先，否则 `curr_theme`）：`cloudime.get_theme()` 现读用。
-    script_theme_name: Rc<RefCell<String>>,
+    script_theme_name: Arc<Mutex<String>>,
 
     /// 脚本 `cloudime.foreground_app()` 读的「当前前台应用」快照：焦点一变就 [`Router::sync_focused_app`] 刷新。
-    focused_app_snapshot: Rc<RefCell<Option<String>>>,
+    focused_app_snapshot: Arc<Mutex<Option<String>>>,
+
+    /// 候选窗最近画出来的尺寸快照（点）：后台 worker 的 `cloudime.candidate.width()` 读它。
+    script_viewport_snapshot: Arc<Mutex<Option<(f32, f32)>>>,
+
+    /// 当前渲染设置快照：后台 worker 自己的量尺据此建字体。
+    script_render_settings: Arc<Mutex<RenderSettings>>,
 
     /// 在线翻译（`Ctrl+T`）：候选窗底部单独一行的译文 / 等待 / 失败。
     online: translate::online::Online,
@@ -344,12 +353,13 @@ impl Router {
         engine.set_punctuation_mapping(config.punctuation_mapping.clone());
         // 本进程启动时配置里的主题：脚本 `apply_theme(false)` 回退到它
         let theme_at_startup = config.curr_theme.clone();
-        let script_theme_name = Rc::new(RefCell::new(
+        let script_theme_name = Arc::new(Mutex::new(
             config
                 .script_theme
                 .clone()
                 .unwrap_or_else(|| config.curr_theme.clone()),
         ));
+        let script_render_settings = Arc::new(Mutex::new(config.render_settings()));
         let (background_sender, background_scripts) = mpsc::channel();
         let mut script_pool = ScriptPool::new();
         script_pool.register_main(scripts.script_infos());
@@ -366,7 +376,7 @@ impl Router {
             key_map_suppressed: false,
             i_mode: false,
             notice: None,
-            surrounding: String::new(),
+            surrounding: Arc::new(Mutex::new(String::new())),
             input_box: None,
             candidate_weights: HashMap::new(),
             highlight: 0,
@@ -377,7 +387,7 @@ impl Router {
             reload: None,
             candidates: Box::new(NoopSink),
             status: Box::new(NoopStatusSink),
-            script_windows: Rc::new(RefCell::new(Box::new(NoopScriptWindowSink))),
+            script_windows: Arc::new(Mutex::new(Box::new(NoopScriptWindowSink))),
             script_windows_ready: false,
             pending_script_windows: Vec::new(),
             focused_script_window: None,
@@ -430,27 +440,44 @@ impl Router {
             scripts,
             background_sender,
             background_scripts,
-            script_config: Rc::new(RefCell::new(cloudime_platform::Config::default())),
+            script_config: Arc::new(Mutex::new(cloudime_platform::Config::default())),
             script_theme_name,
-            focused_app_snapshot: Rc::new(RefCell::new(None)),
+            focused_app_snapshot: Arc::new(Mutex::new(None)),
+            script_viewport_snapshot: Arc::new(Mutex::new(None)),
+            script_render_settings,
         };
         // 脚本的 `cloudime.get_curr_config()`：读上面那份快照（`set_script_config` / 热加载时刷新）
         router.scripts.set_config_hook({
             let snapshot = router.script_config.clone();
-            Rc::new(move |lua| script::config_table(lua, &snapshot.borrow()))
+            Rc::new(move |lua| {
+                let config = snapshot
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .clone();
+                script::config_table(lua, &config)
+            })
         });
         // 脚本的 `cloudime.get_theme()`：每次现按当前主题名读一遍主题文件，颜色是 `#AARRGGBB`
         router.scripts.set_theme_hook({
             let name = router.script_theme_name.clone();
             Rc::new(move |lua| {
-                let theme = config::load_theme(&name.borrow());
+                let name = name
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .clone();
+                let theme = config::load_theme(&name);
                 script::theme_table(lua, &theme)
             })
         });
         // 脚本的 `cloudime.foreground_app()`：读「当前前台应用」快照（焦点一变就刷新）
         router.scripts.set_app_hook({
             let snapshot = router.focused_app_snapshot.clone();
-            Rc::new(move || snapshot.borrow().clone())
+            Rc::new(move || {
+                snapshot
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .clone()
+            })
         });
         // 把当前状态先记成基线：之后第一次真的变了才弹提示（否则第一次切换总被当成基线吞掉）。
         router.last_tip = Some(router.tip_state());
@@ -537,13 +564,19 @@ impl Router {
 
     /// 焦点变了：把「当前前台应用」记进脚本那个只读快照（`cloudime.foreground_app()`）。
     fn sync_focused_app(&self) {
-        *self.focused_app_snapshot.borrow_mut() = self.focused_app().map(str::to_owned);
+        *self
+            .focused_app_snapshot
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = self.focused_app().map(str::to_owned);
     }
 
     /// 把当前配置给一份给脚本（`cloudime.get_curr_config`）：`main.rs` 建好 Router 时调一次，
     /// 之后每次配置热加载（`apply_config`）再刷新一次。
     pub fn set_script_config(&mut self, config: &cloudime_platform::Config) {
-        *self.script_config.borrow_mut() = config.clone();
+        *self
+            .script_config
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = config.clone();
     }
 
     pub fn set_candidate_sink(&mut self, sink: Box<dyn CandidateSink>) {
@@ -569,22 +602,30 @@ impl Router {
     /// 装上脚本窗口的输出端（`cloudime.window.*`）：Windows 上由 `ui::UiHandle` 注入，
     /// 测试 / 非 Windows 下不装（请求丢掉，输入照常）。装好时补发 `startup` 那一拍攒下的操作。
     pub fn set_script_window_sink(&mut self, sink: Box<dyn ScriptWindowSink>) {
-        let sink = Rc::new(RefCell::new(sink));
+        let sink = Arc::new(Mutex::new(sink));
         self.script_windows = sink.clone();
         self.script_windows_ready = true;
         // 同步消息对话框：Lua 工人线程调用时，经同一个 sink 等 UI 线程返回按钮下标。
         let dialog_sink = sink.clone();
         self.scripts
             .set_message_dialog_hook(Rc::new(move |request| {
-                dialog_sink.borrow().message_dialog(request)
+                dialog_sink
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .message_dialog(request)
             }));
         // 同步文本输入对话框：同一条通道，UI 线程同步返回字符串。
         self.scripts
             .set_text_input_dialog_hook(Rc::new(move |request| {
-                sink.borrow().text_input_dialog(request)
+                sink.lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .text_input_dialog(request)
             }));
         for request in std::mem::take(&mut self.pending_script_windows) {
-            self.script_windows.borrow().script_window(request);
+            self.script_windows
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .script_window(request);
         }
     }
 

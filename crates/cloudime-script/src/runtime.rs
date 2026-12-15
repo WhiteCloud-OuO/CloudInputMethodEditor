@@ -1580,6 +1580,16 @@ impl Runtime {
         due
     }
 
+    /// 有没有登记过 `cloudime.every` 周期回调。
+    pub fn has_timers(&self) -> bool {
+        !self.timers.borrow().is_empty()
+    }
+
+    /// 下一次周期回调的到点时间；没登记回调时是 `None`。后台脚本 worker 用它决定等待时长。
+    pub fn next_timer_deadline(&self) -> Option<Instant> {
+        self.timers.borrow().iter().map(|timer| timer.next).min()
+    }
+
     /// 有没有 `cloudime.every` 的周期回调到点了。工人循环每个 tick 问一次。
     pub fn timers_due(&self) -> bool {
         let now = Instant::now();

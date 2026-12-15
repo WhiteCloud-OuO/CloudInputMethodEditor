@@ -72,7 +72,10 @@ impl Router {
             self.input_box = None;
             self.focused = Some(session);
             let app = self.focused_app().map(str::to_owned);
-            *self.focused_app_snapshot.borrow_mut() = app.clone();
+            *self
+                .focused_app_snapshot
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()) = app.clone();
             self.engine.set_application(app);
             let private = self.focused_private();
             self.engine.set_private(private);

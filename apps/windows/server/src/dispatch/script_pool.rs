@@ -4,8 +4,11 @@
 //! i 模式后台启动的每个实例都会登记在这里，窗口创建 / 关闭时同步维护 `window -> instance` 归属。
 
 use std::collections::{HashMap, HashSet};
+use std::sync::mpsc::Sender;
 
 use cloudime_script::{ScriptInfo, ScriptInstanceId, WindowId, WindowRequest};
+
+use super::script_worker::ScriptWorkerCommand;
 
 /// 脚本实例的来源。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +27,7 @@ pub(super) struct ScriptInstance {
     pub source: ScriptSource,
     pub windows: HashSet<WindowId>,
     running: bool,
+    command: Option<Sender<ScriptWorkerCommand>>,
 }
 
 /// 工人线程上的脚本实例表。
@@ -49,13 +53,19 @@ impl ScriptPool {
                     source: ScriptSource::Main,
                     windows: HashSet::new(),
                     running: true,
+                    command: None,
                 },
             );
         }
     }
 
-    /// 后台脚本启动前由工人线程分配实例编号并登记。
-    pub(super) fn start_background(&mut self, folder: &str, name: &str) -> ScriptInstanceId {
+    /// 后台脚本启动前由工人线程分配实例编号并登记命令通道。
+    pub(super) fn start_background(
+        &mut self,
+        folder: &str,
+        name: &str,
+        command: Sender<ScriptWorkerCommand>,
+    ) -> ScriptInstanceId {
         let instance_id = ScriptInstanceId::allocate();
         self.instances.insert(
             instance_id,
@@ -65,12 +75,13 @@ impl ScriptPool {
                 source: ScriptSource::Background,
                 windows: HashSet::new(),
                 running: true,
+                command: Some(command),
             },
         );
         instance_id
     }
 
-    /// 后台脚本这一轮执行结束：没有窗口就回收；还有窗口则保留归属信息，等窗口关闭再回收。
+    /// 后台脚本 worker 退出：没有窗口就回收；还有窗口则保留归属信息，等窗口关闭再回收。
     pub(super) fn finish_background(&mut self, instance_id: ScriptInstanceId) {
         let Some(instance) = self.instances.get_mut(&instance_id) else {
             return;
@@ -79,9 +90,43 @@ impl ScriptPool {
             return;
         }
         instance.running = false;
+        instance.command = None;
         if instance.windows.is_empty() {
             self.instances.remove(&instance_id);
         }
+    }
+
+    /// 还有没有正在跑的后台 worker（工人循环据此保持较短的 tick 间隔，及时收 worker 结果）。
+    pub(super) fn has_running_background(&self) -> bool {
+        self.instances
+            .values()
+            .any(|instance| instance.source == ScriptSource::Background && instance.running)
+    }
+
+    /// 这个实例是不是后台 worker 实例。
+    pub(super) fn is_background(&self, instance_id: ScriptInstanceId) -> bool {
+        self.instances
+            .get(&instance_id)
+            .is_some_and(|instance| instance.source == ScriptSource::Background)
+    }
+
+    /// 把窗口事件送进后台实例的 worker；实例已退出 / 通道断开返回 `false`。
+    pub(super) fn send_window_event(
+        &self,
+        instance_id: ScriptInstanceId,
+        event: cloudime_script::ScriptWindowEvent,
+    ) -> bool {
+        let Some(instance) = self.instances.get(&instance_id) else {
+            return false;
+        };
+        if instance.source != ScriptSource::Background {
+            return false;
+        }
+        instance.command.as_ref().is_some_and(|command| {
+            command
+                .send(ScriptWorkerCommand::WindowEvent(Box::new(event)))
+                .is_ok()
+        })
     }
 
     /// 记下一次窗口请求里的创建归属。
@@ -141,6 +186,16 @@ impl ScriptPool {
     }
 }
 
+impl Drop for ScriptPool {
+    fn drop(&mut self) {
+        for instance in self.instances.values() {
+            if let Some(command) = &instance.command {
+                let _ = command.send(ScriptWorkerCommand::Shutdown);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,7 +230,8 @@ mod tests {
     fn main_and_background_instances_have_distinct_ids() {
         let mut pool = ScriptPool::new();
         pool.register_main(&[info(1, "demo"), info(2, "other")]);
-        let background = pool.start_background("demo", "示例脚本");
+        let (command, _receiver) = std::sync::mpsc::channel();
+        let background = pool.start_background("demo", "示例脚本", command);
         assert_ne!(background, ScriptInstanceId::from_raw(1));
         assert_ne!(background, ScriptInstanceId::from_raw(2));
         assert_eq!(pool.running_count(), 3);
@@ -191,7 +247,8 @@ mod tests {
     fn windows_are_owned_and_released() {
         let mut pool = ScriptPool::new();
         pool.register_main(&[info(1, "demo")]);
-        let background = pool.start_background("demo", "示例脚本");
+        let (command, _receiver) = std::sync::mpsc::channel();
+        let background = pool.start_background("demo", "示例脚本", command);
         let main_window = spec(ScriptInstanceId::from_raw(1), "main");
         let aux = AuxiliarySpec {
             script_instance: background,
@@ -221,7 +278,8 @@ mod tests {
     fn background_instance_stays_while_its_windows_are_open() {
         let mut pool = ScriptPool::new();
         pool.register_main(&[info(1, "demo")]);
-        let background = pool.start_background("demo", "示例脚本");
+        let (command, _receiver) = std::sync::mpsc::channel();
+        let background = pool.start_background("demo", "示例脚本", command);
         pool.observe_requests(&[WindowRequest::Create(20, spec(background, "后台窗口"))]);
         pool.finish_background(background);
         assert_eq!(pool.running_count(), 2, "窗口还在时保留实例信息");

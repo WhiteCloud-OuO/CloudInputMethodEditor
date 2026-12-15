@@ -361,7 +361,10 @@ impl Router {
         self.rescore.stop();
         self.engine.set_rescoring_context(None);
         // 组句结束了：脚本也不该再从 `cloudime.context` 里读到上一段的前文
-        self.surrounding.clear();
+        self.surrounding
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clear();
         // 文本快照**不**在这里清：清了的话每段组句的第一次 `cloudime.text.*` 都是 `nil`
         //（DLL 那份快照要到组句起始的编辑会话才读得到，晚于第一键）。留着上一段组句的快照当底，
         // 焦点 / 会话真变了才清（见 `ensure_focus` / `OpenSession` / `CloseSession`）。
@@ -379,7 +382,10 @@ impl Router {
             self.engine.enter_input_box();
         }
         // 脚本的 `cloudime.context`：`key` 触发脚本每个按键前现读的那份前文走这里
-        self.surrounding = text.clone();
+        *self
+            .surrounding
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = text.clone();
         // 智能符号：DLL 前文是光标前最可靠的来源；空串不覆盖本进程刚上屏的文字
         self.note_text_before_caret(&text);
         // 本地整句模型的前文只在组句里有意义：没组句就到这儿（引擎那边保持无前文）
@@ -429,8 +435,9 @@ impl Router {
 
     /// 工人循环下次该多久后来一次 [`Self::tick`]：在等重排就按它的节拍，否则按配置热加载的一秒。
     pub fn next_tick(&self) -> Duration {
-        // 脚本有挂着的 HTTP / MCP 请求时收快一点：结果早到就早回调，空转只多一次 mtime 检查。
-        if self.scripts.has_pending_requests() {
+        // 脚本有挂着的 HTTP / MCP 请求，或有后台 worker 在跑时收快一点：
+        // 结果早到就早回调，空转只多一次 mtime 检查。
+        if self.scripts.has_pending_requests() || self.script_pool.has_running_background() {
             return Duration::from_millis(20);
         }
         let mut next = super::reload::CONFIG_POLL_INTERVAL;
@@ -446,6 +453,7 @@ impl Router {
 
     /// 到点了：接上加载好的模型、推进重排、看一眼配置文件。工人循环超时与 DLL 的 `Poll` 都会调。
     pub fn tick(&mut self) {
+        self.sync_script_snapshot();
         self.ensure_lazy_sentence();
         self.attach_loaded_model();
         self.advance_sentence();

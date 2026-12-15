@@ -1391,8 +1391,15 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 **脚本运行实例**：`ScriptInstanceId(u64)` 由进程内 `AtomicU64` 单调递增分配、不复用；`Runtime::load` 里的每个
 脚本、每次后台运行各有一个，`Manifest` 与 `ScriptInfo` 都带 `instance_id`，`Runtime::current_instance_id()`
 可查当前处理函数 / 定时器 / 回调所属实例，`Runtime::dispatch_to_instance` 只派给指定实例。
-第一版主运行时的多个脚本仍共享同一个 Lua 状态串行执行，不迁移运行时、不并行跑多份 Lua；
-`Runtime::load_file_instance(path, id)` 供后台线程使用工人线程预分配的实例编号加载。
+主运行时的多个脚本仍共享同一个 Lua 状态串行执行；后台 / 手动实例则各自占一个 worker 线程和独立 Lua 状态，
+`Runtime::load_file_instance(path, id)` 供 worker 使用工人线程预分配的实例编号加载。`Runtime::has_timers` /
+`next_timer_deadline` 给 worker 自己计算等待时长。
+`ScriptWorker`（`apps/windows/server/src/dispatch/script_worker.rs`）负责后台实例循环：消费窗口事件命令、
+每轮刷新 `context` / 候选窗尺寸快照、轮询 `timers_due` / `has_pending_requests` / `poll_requests`，把动作和窗口请求
+经 `ScriptWorkerOutput::{Actions, Finished}` 回工人线程；动作里的 `ScriptActions` 装箱以压小结果枚举。
+worker 的通用能力通过 `ScriptRuntimeShared`（`Arc<Mutex<…>>` 快照 + `Document` 文本快照 + 窗口 sink + worker 自己的
+量尺）注入；`Document` 改为 `Arc<Mutex<…>>`，同步对话框 / 文本输入框共用 `Arc<Mutex<Box<dyn ScriptWindowSink>>>`。
+有后台 worker 运行时 `Router::next_tick` 保持 20ms，`tick` 里 `sync_script_snapshot` 刷新量尺设置和候选窗尺寸快照。
 `dispatch` 把处理函数**返回的表**按登记顺序递回调用方
 （返回 `nil` / 别的类型的跳过）—— 返回值是什么意思本 crate 不管，由派发方（Server）定；`has_handlers(事件名)`
 让派发方在没人关心时连载荷都不拼。`wanted_keys()` 汇总清单里 `keys` 声明的那几个虚拟键码、
@@ -2342,15 +2349,16 @@ u 模式复用同一件资产，但走 `CandidateSink::set_symbol_aux(Option<Key
 `take_raw()` 上屏 `i`、Esc 清组句，数字按页内下标直接运行；`Ctrl+数字` 把 `description` 写进候选窗的 `online`
 那一行，`Alt+数字` 用记事本打开 Lua 和源码里引用的 JSON，`Shift+数字` 起独立线程。运行走
 `Runtime::dispatch_to_script(file, "manual", …)`（`ScriptInfo` / `Manifest.file` 记住文件名）；无论有没有
-`commit`，`finish_i_mode` 都清组句并收起候选窗口（只清输入法组句，脚本自己的独立窗口不动）。后台线程用
-`Runtime::load_file` 建新 Lua 状态，窗口编号从 `0x4000_0000` 起，结果经 mpsc 回工人线程，由
-`poll_background_scripts` 在 `tick` 里落地。
-工人线程的 `dispatch/script_pool.rs::ScriptPool` 登记主运行时脚本与后台实例的 `ScriptInstanceId -> 实例信息`，
-并维护 `window -> ScriptInstanceId` 归属（`flush_script_windows` / 后台结果落地时 `observe_requests`，窗口
-`Closed` 事件 `window_closed` 释放）。后台脚本启动前在工人线程 `start_background` 分配并登记实例，后台线程用
-`Runtime::load_file_instance(path, instance)` 加载，结果 `BackgroundScript` 带回实例编号；结束或提前失败都由
-`finish_background` 回收（窗口还开着时保留归属到期，最后一个窗口关闭后回收）。`window` 事件按归属只回派给
-对应实例（`dispatch_to_instance`）。
+`commit`，`finish_i_mode` 都清组句并收起候选窗口（只清输入法组句，脚本自己的独立窗口不动）。
+`Shift+数字` 起持久 worker：`spawn_manual_script` 先在工人线程分配实例、登记命令通道，再把 `WorkerStart`
+交给 `script_worker::spawn`；worker 线程用 `Runtime::load_file_instance` 建独立 Lua 状态，窗口编号从
+`0x4000_0000` 起。worker 跑完初始事件后持续循环到最后一个窗口关闭且无定时器 / 挂起请求（或在加载失败、
+panic、`Shutdown` 时结束），每拍结果经 mpsc 回工人线程、由 `poll_background_scripts` 在 `tick` 里落地。
+`dispatch/script_pool.rs::ScriptPool` 登记主运行时脚本与后台实例的 `ScriptInstanceId -> 实例信息`（含命令
+通道）并维护 `window -> ScriptInstanceId` 归属；`ScriptPool::drop` 给后台 worker 发 `Shutdown`。
+`window` 事件按归属回派：后台实例发 `ScriptWorkerCommand::WindowEvent` 给对应 worker（由 worker 在自己的 Lua
+状态里拼载荷、派发并回传窗口请求），主运行时仍走原同步路径。后台实例的 `Finished` 才让登记表回收
+（`finish_background`；窗口还开着时只标记停止并保留归属，最后一个窗口关闭后回收）。
 
 「更多候选项」（`Router::show_more`，组句里 `Tab` 切、只活在一次组句里，`recompose` 收组句时清）：展开后一页从
 `candidate_count`（5–9）变成**一整屏** `5 × candidate_count`（`Router::page_size`），`CandidateLayout::set_page_size`

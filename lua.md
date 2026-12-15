@@ -530,6 +530,8 @@ local box = cloudime.ui.truncate(文本, 行宽 [, 选项])   -- → { text, lin
 两类窗口都由输入法在专用 CloudUI 宿主线程上建，和候选窗互不阻塞。
 每个窗口与 `window` 事件都带 `script_instance`（这一次运行的实例编号；同一脚本多开时不同，进程内不复用），
 窗口事件只派给拥有该窗口的脚本实例。
+通过 i 模式 `Shift+数字` 启动的后台实例会一直保持自己的运行时：窗口事件、`cloudime.every` 定时器和
+HTTP / MCP 异步回调都继续交给同一个实例；最后一个窗口关闭且没有定时器、挂起请求后实例自动退出。
 
 > **布局格式（2026-12-14 起）**：窗口内容只支持 **Cloud UI AppLayout**（顶层 `version: 2` + `window` + `page`，
 > `{{...}}` 数据绑定）。旧 v2 页面树、旧 v1 元素表、内联 `set_content` 与 `cloudime.image.load`

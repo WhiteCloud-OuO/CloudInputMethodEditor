@@ -3159,6 +3159,281 @@ fn i_mode_shift_digit_runs_in_background_and_forwards_windows() {
     );
 }
 
+fn write_worker_layout(path: &std::path::Path, title: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let layout = format!(
+        r##"{{
+            "version": 2,
+            "window": {{
+                "title": "{title}",
+                "size": [120, 60],
+                "show_close": true,
+                "show_maximize": true,
+                "show_minimize": true,
+                "allow_resize": true
+            }},
+            "page": {{
+                "layout": {{ "direction": "column" }},
+                "children": [
+                    {{ "type": "text_edit", "name": "input", "text": "{{{{text}}}}" }}
+                ]
+            }}
+        }}"##
+    );
+    std::fs::write(path, layout).unwrap();
+}
+
+fn script_window_event(
+    script_instance: cloudime_script::ScriptInstanceId,
+    window: u32,
+    action: cloudime_script::WindowAction,
+) -> cloudime_script::ScriptWindowEvent {
+    cloudime_script::ScriptWindowEvent {
+        script_instance,
+        window,
+        name: "后台窗口".to_owned(),
+        action,
+        x: 0.0,
+        y: 0.0,
+        element: None,
+        region: None,
+        control: None,
+        instance: None,
+        index: None,
+        item_key: None,
+        child_action: None,
+        handler: None,
+        text: None,
+        key: None,
+        modifier: None,
+        value: None,
+        date: None,
+        color: None,
+        font: None,
+        delta: None,
+        ctrl: false,
+        alt: false,
+        shift: false,
+    }
+}
+
+/// 后台脚本的窗口事件回到它自己的持久 worker；worker 退出后登记表回收实例。
+#[test]
+fn background_worker_handles_window_events_and_recycles_after_close() {
+    struct RequestSink(std::sync::mpsc::Sender<cloudime_script::WindowRequest>);
+    impl crate::dispatch::ScriptWindowSink for RequestSink {
+        fn script_window(&self, request: cloudime_script::WindowRequest) {
+            let _ = self.0.send(request);
+        }
+    }
+
+    let root = std::env::temp_dir().join("cloudime-key-tests-i-mode-worker");
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("Scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_script(
+        &dir,
+        "worker.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'manual', name = '后台窗口', budget = 1000000, \
+         timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+         local win\n\
+         cloudime.on('manual', function(event)\n\
+             win = cloudime.window.create{ name = '后台窗口', width = 120, height = 60, interactive = true, \
+                 layout = cloudime.layout_path('worker.json') }\n\
+             win:show{}\n\
+             return {}\n\
+         end)\n\
+         cloudime.on('window', function(event)\n\
+             if not win or event.id ~= win.id then return {} end\n\
+             if event.action == 'text_changed' and event.control == 'input' then\n\
+                 win:set_data{\n\
+                     text = event.text or '',\n\
+                     app = cloudime.foreground_app() or '',\n\
+                     theme_ok = type(cloudime.get_theme()) == 'table',\n\
+                     config_ok = type(cloudime.get_curr_config()) == 'table',\n\
+                     instance_ok = event.script_instance ~= nil,\n\
+                 }\n\
+             elseif event.handler == 'close' then\n\
+                 win:close()\n\
+             end\n\
+             return {}\n\
+         end)\n",
+    )
+    .unwrap();
+    write_worker_layout(&dir.join("worker/layouts/worker.json"), "后台窗口");
+
+    let mut r = router(9);
+    r.config.scripts_dir = Some(dir);
+    r.scripts = cloudime_script::Runtime::load(&r.config.scripts_dir.clone().unwrap(), &[]);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    r.set_script_window_sink(Box::new(RequestSink(sender)));
+
+    let normal = KeyModifiers::default();
+    let shift = KeyModifiers {
+        shift: true,
+        ..KeyModifiers::default()
+    };
+    key(&mut r, 0x49, Some('i'), normal);
+    key(&mut r, 0x31, Some('!'), shift);
+    *r.focused_app_snapshot.lock().unwrap() = Some("demo.exe".to_owned());
+    let mut created = None;
+    for _ in 0..100 {
+        r.tick();
+        for request in receiver.try_iter() {
+            if let cloudime_script::WindowRequest::Create(id, spec) = request {
+                created = Some((id, spec.script_instance));
+            }
+        }
+        if created.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (window, instance) = created.expect("后台脚本应建窗口");
+    assert!(
+        r.script_pool.instance(instance).is_some(),
+        "窗口还在时后台实例保持运行"
+    );
+
+    let mut edit =
+        script_window_event(instance, window, cloudime_script::WindowAction::TextChanged);
+    edit.control = Some("input".to_owned());
+    edit.text = Some("你好".to_owned());
+    r.handle_script_window_event(edit);
+
+    let mut updated = false;
+    for _ in 0..100 {
+        r.tick();
+        for request in receiver.try_iter() {
+            if let cloudime_script::WindowRequest::SetData(id, data) = request
+                && id == window
+                && data["text"] == "你好"
+                && data["app"] == "demo.exe"
+                && data["theme_ok"] == true
+                && data["config_ok"] == true
+                && data["instance_ok"] == true
+            {
+                updated = true;
+            }
+        }
+        if updated {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(updated, "后台 worker 应处理窗口事件并拿到通用能力快照");
+
+    let mut close = script_window_event(instance, window, cloudime_script::WindowAction::Clicked);
+    close.handler = Some("close".to_owned());
+    r.handle_script_window_event(close);
+    let mut close_requested = false;
+    for _ in 0..100 {
+        r.tick();
+        for request in receiver.try_iter() {
+            if let cloudime_script::WindowRequest::Close(id) = request
+                && id == window
+            {
+                close_requested = true;
+            }
+        }
+        if close_requested {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(close_requested, "后台脚本关闭窗口的请求应回到 UI");
+
+    r.handle_script_window_event(script_window_event(
+        instance,
+        window,
+        cloudime_script::WindowAction::Closed,
+    ));
+    for _ in 0..100 {
+        r.tick();
+        if r.script_pool.instance(instance).is_none() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        r.script_pool.instance(instance).is_none(),
+        "最后窗口关闭且没有定时器 / 异步请求后 worker 应退出并回收"
+    );
+}
+
+/// 后台 worker 在自己的循环里持续跑 `cloudime.every`，不依赖主运行时 tick。
+#[test]
+fn background_worker_runs_timers_after_initial_dispatch() {
+    struct RequestSink(std::sync::mpsc::Sender<cloudime_script::WindowRequest>);
+    impl crate::dispatch::ScriptWindowSink for RequestSink {
+        fn script_window(&self, request: cloudime_script::WindowRequest) {
+            let _ = self.0.send(request);
+        }
+    }
+
+    let root = std::env::temp_dir().join("cloudime-key-tests-i-mode-worker-timer");
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("Scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_script(
+        &dir,
+        "timer.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'manual', name = '定时后台', budget = 1000000, \
+         timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+         local win\n\
+         local count = 0\n\
+         cloudime.every(30, function()\n\
+             count = count + 1\n\
+             if win then win:set_data{ count = count } end\n\
+             return {}\n\
+         end)\n\
+         cloudime.on('manual', function(event)\n\
+             win = cloudime.window.create{ name = '定时后台', width = 120, height = 60, interactive = true, \
+                 layout = cloudime.layout_path('timer.json') }\n\
+             win:show{}\n\
+             return {}\n\
+         end)\n",
+    )
+    .unwrap();
+    write_worker_layout(&dir.join("timer/layouts/timer.json"), "定时后台");
+
+    let mut r = router(9);
+    r.config.scripts_dir = Some(dir);
+    r.scripts = cloudime_script::Runtime::load(&r.config.scripts_dir.clone().unwrap(), &[]);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    r.set_script_window_sink(Box::new(RequestSink(sender)));
+
+    let normal = KeyModifiers::default();
+    let shift = KeyModifiers {
+        shift: true,
+        ..KeyModifiers::default()
+    };
+    key(&mut r, 0x49, Some('i'), normal);
+    key(&mut r, 0x31, Some('!'), shift);
+    let mut window = None;
+    let mut timed = false;
+    for _ in 0..150 {
+        r.tick();
+        for request in receiver.try_iter() {
+            match request {
+                cloudime_script::WindowRequest::Create(id, _) => window = Some(id),
+                cloudime_script::WindowRequest::SetData(id, data)
+                    if Some(id) == window
+                        && data["count"].as_f64().is_some_and(|count| count >= 1.0) =>
+                {
+                    timed = true;
+                }
+                _ => {}
+            }
+        }
+        if timed {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(timed, "后台 worker 的周期回调应持续产生窗口更新");
+}
+
 #[test]
 fn ui_element_select_and_finalize_drive_the_composition() {
     let mut router = special_router();
