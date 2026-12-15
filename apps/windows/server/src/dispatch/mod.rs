@@ -144,6 +144,9 @@ pub struct Router {
     /// 等这次 `caret` 回信的后台实例（只派给请求过位置的实例）。
     background_caret_waiters: std::collections::HashSet<cloudime_script::ScriptInstanceId>,
 
+    /// 后台副本窗口聚焦时同步等按键回信的超时；超时也回退主运行时（测试里会缩短）。
+    background_key_timeout: Duration,
+
     /// 上一次给 `focus_app` 脚本派发时的前台程序：只有应用真的变了才派 `focus`（同一程序里换输入框不算）。
     last_script_focus_app: Option<String>,
 
@@ -413,6 +416,7 @@ impl Router {
             focused_script_window: None,
             background_caret_wanted: false,
             background_caret_waiters: std::collections::HashSet::new(),
+            background_key_timeout: Duration::from_secs(2),
             last_script_focus_app: None,
             mode: InputMode::default(),
             ime_active: false,

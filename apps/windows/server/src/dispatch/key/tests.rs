@@ -3640,6 +3640,91 @@ fn background_window_focused_key_routes_to_that_instance() {
     assert_eq!(main_count, 1, "后台 worker 退出后按键应回退主运行时");
 }
 
+/// 后台 worker 处理按键超时 / 断开时，这一键也回退主运行时。
+#[test]
+fn background_key_timeout_falls_back_to_main_runtime() {
+    struct RequestSink(std::sync::mpsc::Sender<cloudime_script::WindowRequest>);
+    impl crate::dispatch::ScriptWindowSink for RequestSink {
+        fn script_window(&self, request: cloudime_script::WindowRequest) {
+            let _ = self.0.send(request);
+        }
+    }
+
+    let root = std::env::temp_dir().join("cloudime-key-tests-background-key-timeout");
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("Scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_script(
+        &dir,
+        "bgtimeout.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'ctrl+alt', \
+         keys = { 'n' }, show_in_i_mode = true, name = '按键超时', budget = 100000000, timeout = 300, \
+         sync = true, handover = 'return', on_error = false }\n\
+         count = 0\n\
+         local win\n\
+         cloudime.on('key', function(event)\n\
+             count = count + 1\n\
+             if not win then\n\
+                 win = cloudime.window.create{ name = '按键超时', width = 120, height = 60, interactive = true }\n\
+                 win:show()\n\
+                 return {}\n\
+             end\n\
+             while true do cloudime.get_time() end\n\
+         end)\n",
+    )
+    .unwrap();
+
+    let mut r = router(9);
+    r.config.scripts_dir = Some(dir);
+    r.scripts = cloudime_script::Runtime::load(&r.config.scripts_dir.clone().unwrap(), &[]);
+    r.background_key_timeout = Duration::from_millis(50);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    r.set_script_window_sink(Box::new(RequestSink(sender)));
+
+    let normal = KeyModifiers::default();
+    let shift = KeyModifiers {
+        shift: true,
+        ..KeyModifiers::default()
+    };
+    key(&mut r, 0x49, Some('i'), normal);
+    key(&mut r, 0x31, Some('!'), shift);
+    let mut created = None;
+    for _ in 0..100 {
+        r.tick();
+        for request in receiver.try_iter() {
+            if let cloudime_script::WindowRequest::Create(id, spec) = request {
+                created = Some((id, spec.script_instance));
+            }
+        }
+        if created.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (window, instance) = created.expect("后台副本应建窗口");
+    let mut focus = script_window_event(instance, window, cloudime_script::WindowAction::Focus);
+    focus.name = "按键超时".to_owned();
+    r.handle_script_window_event(focus);
+
+    let ctrl_alt = KeyModifiers {
+        ctrl: true,
+        alt: true,
+        ..KeyModifiers::default()
+    };
+    key(&mut r, 0x4E, Some('n'), ctrl_alt);
+    let main_count = r
+        .scripts
+        .lua()
+        .globals()
+        .get::<Option<i64>>("count")
+        .unwrap()
+        .unwrap_or(0);
+    assert_eq!(
+        main_count, 1,
+        "后台 worker 回信超时后应由主运行时接手这一键"
+    );
+}
+
 /// 后台实例调用 `cloudime.caret()` 后，下一次按键带 `want_caret`，
 /// DLL 回来的光标位置只派给请求过它的后台实例。
 #[test]

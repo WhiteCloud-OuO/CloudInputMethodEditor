@@ -56,7 +56,6 @@ use windows::Win32::Foundation::POINT;
 
 use std::collections::HashMap;
 use std::sync::mpsc;
-use std::time::Duration;
 
 use super::Router;
 use super::composed::Composed;
@@ -537,20 +536,20 @@ impl Router {
             .then_some(response)
     }
 
-    /// 等后台 worker 回信；超时就丢弃这一拍（worker 那边会把结果按普通结果回传，
-    /// 避免窗口请求丢失）。
+    /// 等后台 worker 回信；超时 / 断开返回 `None`，由调用方回退主运行时
+    /// （worker 那边会把超时后的结果按普通结果回传，避免窗口请求丢失）。
     fn wait_background_key(
         &self,
         instance: ScriptInstanceId,
         response: mpsc::Receiver<WorkerKeyReply>,
     ) -> Option<WorkerKeyReply> {
-        match response.recv_timeout(Duration::from_secs(2)) {
+        match response.recv_timeout(self.background_key_timeout) {
             Ok(reply) => Some(reply),
             Err(error) => {
                 tracing::warn!(
                     %error,
                     instance = instance.raw(),
-                    "后台脚本按键处理超时 / 断开，本次忽略它的结果"
+                    "后台脚本按键处理超时 / 断开，回退主运行时"
                 );
                 None
             }
@@ -569,8 +568,7 @@ impl Router {
             self.start_background_key(instance, event)
                 .map(|response| (instance, folder, response))
         });
-        let mut actions = ScriptActions::default();
-        if self.scripts.has_handlers("key") {
+        let main_payload = if self.scripts.has_handlers("key") {
             match key_payload(
                 self.scripts.lua(),
                 self.focused_app(),
@@ -580,28 +578,40 @@ impl Router {
                 event,
                 self.focused_script_window.as_ref(),
             ) {
-                Ok(payload) => {
-                    let excluded = background.as_ref().map(|(_, folder, _)| folder.as_str());
-                    let main_actions = self.with_script_actions_excluding(
-                        "key",
-                        payload,
-                        self.focused_app(),
-                        excluded,
-                    );
-                    actions.merge_actions(main_actions);
+                Ok(payload) => Some(payload),
+                Err(error) => {
+                    tracing::warn!(%error, "拼脚本能看懂的按键载荷失败");
+                    None
                 }
-                Err(error) => tracing::warn!(%error, "拼脚本能看懂的按键载荷失败"),
             }
+        } else {
+            None
+        };
+        let mut actions = ScriptActions::default();
+        if let Some(payload) = &main_payload {
+            let excluded = background.as_ref().map(|(_, folder, _)| folder.as_str());
+            let main_actions = self.with_script_actions_excluding(
+                "key",
+                payload.clone(),
+                self.focused_app(),
+                excluded,
+            );
+            actions.merge_actions(main_actions);
         }
         let mut background_windows = Vec::new();
-        if let Some((instance, _, response)) = background
-            && let Some(reply) = self.wait_background_key(instance, response)
-        {
-            if reply.actions.caret {
-                self.background_caret_waiters.insert(instance);
+        if let Some((instance, folder, response)) = background {
+            if let Some(reply) = self.wait_background_key(instance, response) {
+                if reply.actions.caret {
+                    self.background_caret_waiters.insert(instance);
+                }
+                actions.merge_actions(reply.actions);
+                background_windows = reply.windows;
+            } else if let Some(payload) = main_payload {
+                // 超时 / worker 在按键处理中途退出：主运行时里同文件夹的副本接手这一键。
+                let fallback =
+                    self.with_script_actions_for("key", payload, self.focused_app(), Some(&folder));
+                actions.merge_actions(fallback);
             }
-            actions.merge_actions(reply.actions);
-            background_windows = reply.windows;
         }
         // 脚本在 `key` 处理函数里建 / 改 / 收窗口：这一拍结束前转给 UI 线程
         self.flush_script_windows();
