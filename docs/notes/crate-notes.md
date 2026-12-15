@@ -1391,7 +1391,8 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 **脚本运行实例**：`ScriptInstanceId(u64)` 由进程内 `AtomicU64` 单调递增分配、不复用；`Runtime::load` 里的每个
 脚本、每次后台运行各有一个，`Manifest` 与 `ScriptInfo` 都带 `instance_id`，`Runtime::current_instance_id()`
 可查当前处理函数 / 定时器 / 回调所属实例，`Runtime::dispatch_to_instance` 只派给指定实例。
-主运行时的多个脚本仍共享同一个 Lua 状态串行执行；后台 / 手动实例跑在固定 worker 线程池（`[script] worker_threads`，1–16、缺省 4）上、
+主运行时的多个脚本仍共享同一个 Lua 状态串行执行；后台 / 手动实例跑在可伸缩 worker 线程池（`[script] worker_threads`，1–16、缺省 4，
+配置热加载会调 `ScriptWorkerPool::reconfigure` 增 / 缩线程）上、
 各自有独立 Lua 状态，`Runtime::load_file_instance(path, id)` 供 worker 使用工人线程预分配的实例编号加载。`Runtime::has_timers` /
 `next_timer_deadline` 给 worker 自己计算等待时长。
 `ScriptWorker`（`apps/windows/server/src/dispatch/script_worker.rs`）负责后台实例循环：每次加载独立 Lua 状态后先

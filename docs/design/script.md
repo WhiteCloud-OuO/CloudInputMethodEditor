@@ -197,8 +197,8 @@ Server 是一个进程、一条工人线程服务所有应用，所以脚本卡�
 
 | 时机 | 位置 | 脚本能做什么 |
 |---|---|---|
-| `startup` | 全部脚本加载完 | 只做自己的准备（开文件、发首个请求）；返回值按「没有按键的那一拍」处理 |
-| `key` | 一次按键、**引擎处理之前** | 只有**组合键对得上清单**（`combination_modifiers` + `keys`）的脚本才收 —— 组句与否都一样；看这一键与当时状态（载荷里有 `vk` / `ctrl` / `window` 与高亮候选文本 `highlight`）；`passthrough`（不吃、交给应用）、`commit`（吃掉并上屏）、`notice`、`adjust`、`order` / `display`（下一屏生效）、`online`（候选窗底部那一行；`Ctrl + 反引号` 会把它当一条译文上屏，见 `docs/design/online-translate.md`）、`theme`（换主题：写进配置 `[theme] curr_theme` 并重启输入法服务，`false` 回本进程启动时那份） |
+| `startup` | 全部脚本加载完 | 只做自己的准备（开文件、发首个请求）；**返回值会被丢掉**（窗口请求照常回传） |
+| `key` | 一次按键、**引擎处理之前** | 只有**组合键对得上清单**（`combination_modifiers` + `keys`）的脚本才收 —— 组句与否都一样；看这一键与当时状态（载荷里有 `vk` / `ctrl` / `window` 与高亮候选文本 `highlight`）；`passthrough`（不吃、交给应用）、`commit`（吃掉并上屏）、`notice`、`adjust`、`order` / `display`（这一键重算后立刻生效）、`online`（候选窗底部那一行；`Ctrl + 反引号` 会把它当一条译文上屏，见 `docs/design/online-translate.md`）、`theme`（换主题：写进配置 `[theme] curr_theme` 并重启输入法服务，`false` 回本进程启动时那份） |
 | `candidates` | **引擎排完之后**（`recompose`） | 只有**拼音串等于清单 `candidate_pinyin`** 的脚本才收；看这一屏候选（含 `pinyin` 与 Core 的 `weight`）；`order`（临时接管顺序）、`display`（改显示）、`notice`、`adjust`、`online`、`theme`；`passthrough` / `commit` 不认 |
 | `focus` | 焦点**切进**清单 `apps` 里的某个程序（前台 DLL 的 `SyncMode` 与首次按键都会更新焦点） | 同「没有按键的那一拍」：`order` / `display` / `notice` / `adjust` / `online` / `theme`；载荷 `{ app }`。同一程序里换输入框不重复派 |
 | `caret` | 脚本调过 `cloudime.caret()`，DLL 量到插入点之后（`ClientMessage::Caret`） | 同「没有按键的那一拍」：`order` / `display` / `notice` / `adjust` / `online` / `theme`；载荷是插入点矩形 + 所在显示器工作区（屏幕坐标 / **点**）。不受 `trigger_condition` 限制 |
@@ -519,14 +519,14 @@ DLL（应用进程）                     Server 工人线程（独占 Router + 
 
 **启动**（在 `Router::new` 里，工人线程上）：建 Lua 状态 → 装 `cloudime` 表与几处补丁 → 装预算钩子 →
 读 `Scripts\` 下的脚本文件夹（按文件夹名排序），每个文件夹执行根部的入口 `.lua`（每个脚本在加载时跑一遍、用 `cloudime.on` 登记）→ 全部加载完
-派一次 `startup`。目录不存在或一个 `.lua` 都没有 → 不读盘，之后所有钩子点直接返回（见规则一）。
+派一次 `startup`。目录不存在或没有有效脚本时不会注册处理函数，之后所有钩子点直接返回（空的 Lua 状态仍会创建，见文末「还没做」的惰性 Lua 状态）。
 
 **每次按键**：`key` 是「引擎处理之前」那一拍，所以载荷里的 `composing` 反映的是**上一拍**的状态。返回的动作
 按固定顺序落地 —— `adjust` 先递给引擎（因此这一键的排序就用上），`passthrough` / `commit` 直接接管这一键
 （引擎完全看不到它），`notice` 随本帧下发，`online` 落在候选窗底部那一行
 （脚本给的文本，Server 只负责画），`theme` 写配置 + 重启输入法服务（`cloudime.apply_theme` 那条路）；
 **候选窗开着时先挂起、等它关掉那一拍才换/重启**，
-`order` / `display` 留到 `recompose` 之后再用。没被接管就走引擎
+`order` / `display` 在 `apply_key`（含需要时的 `recompose`）之后立刻用。没被接管就走引擎
 （能改什么见规则二那张表）。
 
 **候选排完**：`recompose()` 末尾、引擎排好序且高亮已定之后调 `candidates`。载荷里的 `weight` 就是 Core 这一拍
