@@ -481,7 +481,7 @@ mod tests {
              timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
              cloudime.on('manual', function(event)\n\
                  local win = cloudime.window.create{ name = '池窗口', width = 120, height = 60, interactive = true }\n\
-                 win:show{}\n\
+                 win:show()\n\
                  return {}\n\
              end)\n",
         )
@@ -529,6 +529,104 @@ mod tests {
             }
         }
         false
+    }
+
+    fn one_shot_server(body: &'static str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buffer = [0u8; 2048];
+                let _ = stream.read(&mut buffer);
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        format!("http://{address}/")
+    }
+
+    #[test]
+    fn background_worker_polls_http_results_in_its_own_loop() {
+        let url = one_shot_server("ok");
+        let root = std::env::temp_dir().join(format!(
+            "cloudime-script-worker-http-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let folder = root.join("Scripts/http");
+        std::fs::create_dir_all(&folder).unwrap();
+        let source = [
+            "cloudime.script{ api = 2, trigger_condition = 'manual', name = 'HTTP 池', budget = 1000000, ",
+            "timeout = 10000, sync = true, handover = 'return', on_error = false }\n",
+            "cloudime.on('manual', function(event)\n",
+            "    local win = cloudime.window.create{ name = 'HTTP 池', width = 120, height = 60, interactive = true }\n",
+            "    win:show()\n",
+            "    cloudime.http_get('",
+            &url,
+            "', 2000, function(result)\n",
+            "        if result.status == 200 then return { notice = result.body } end\n",
+            "        return { notice = tostring(result.error or result.status) }\n",
+            "    end)\n",
+            "    return {}\n",
+            "end)\n",
+        ]
+        .concat();
+        std::fs::write(folder.join("http.lua"), source).unwrap();
+
+        let pool = ScriptWorkerPool::with_workers(1);
+        let (output, receiver) = mpsc::channel();
+        let (command, commands) = mpsc::channel();
+        let mut entry = start(&folder.join("http.lua"), 201);
+        entry.folder = "http".to_owned();
+        entry.trigger = WorkerTrigger::Manual {
+            entry: "http.lua".to_owned(),
+        };
+        assert!(pool.submit(entry, commands, output, shared()));
+        let instance = ScriptInstanceId::from_raw(201);
+        assert!(wait_for_created(
+            &receiver,
+            instance,
+            Duration::from_secs(2)
+        ));
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut noticed = false;
+        let mut seen = Vec::new();
+        while Instant::now() < deadline {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let Ok(message) = receiver.recv_timeout(left) else {
+                break;
+            };
+            if let ScriptWorkerOutput::Actions {
+                instance: got,
+                actions,
+                ..
+            } = message
+                && got == instance
+            {
+                if let Some(notice) = &actions.notice {
+                    seen.push(notice.clone());
+                }
+                if actions.notice.as_deref() == Some("ok") {
+                    noticed = true;
+                    break;
+                }
+            }
+        }
+        assert!(
+            noticed,
+            "worker 循环应轮询 HTTP 结果并派发回调；收到通知 {seen:?}"
+        );
+
+        command.send(ScriptWorkerCommand::Shutdown).unwrap();
+        drop(pool);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

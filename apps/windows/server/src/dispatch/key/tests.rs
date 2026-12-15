@@ -3122,7 +3122,7 @@ fn i_mode_shift_digit_runs_in_background_and_forwards_windows() {
          timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
          cloudime.on('manual', function(event)\n\
              local win = cloudime.window.create{ name = '后台窗口', width = 120, height = 60, interactive = true }\n\
-             win:show{}\n\
+             win:show()\n\
          end)\n",
     )
     .unwrap();
@@ -3225,6 +3225,10 @@ fn background_worker_handles_window_events_and_recycles_after_close() {
         fn script_window(&self, request: cloudime_script::WindowRequest) {
             let _ = self.0.send(request);
         }
+
+        fn text_input_dialog(&self, _request: &cloudime_script::TextInputDialogRequest) -> String {
+            "对话框结果".to_owned()
+        }
     }
 
     let root = std::env::temp_dir().join("cloudime-key-tests-i-mode-worker");
@@ -3241,18 +3245,26 @@ fn background_worker_handles_window_events_and_recycles_after_close() {
          cloudime.on('manual', function(event)\n\
              win = cloudime.window.create{ name = '后台窗口', width = 120, height = 60, interactive = true, \
                  layout = cloudime.layout_path('worker.json') }\n\
-             win:show{}\n\
+             win:show()\n\
              return {}\n\
          end)\n\
          cloudime.on('window', function(event)\n\
              if not win or event.id ~= win.id then return {} end\n\
              if event.action == 'text_changed' and event.control == 'input' then\n\
+                 local box = cloudime.ui.measure('abc')\n\
+                 local doc = cloudime.text.all()\n\
+                 local text = doc and doc.text or ''\n\
+                 local dialog = cloudime.window.text_input_dialog{ owner = win, title = '输入', text = '提示', default_text = '默认' }\n\
                  win:set_data{\n\
                      text = event.text or '',\n\
                      app = cloudime.foreground_app() or '',\n\
                      theme_ok = type(cloudime.get_theme()) == 'table',\n\
                      config_ok = type(cloudime.get_curr_config()) == 'table',\n\
                      instance_ok = event.script_instance ~= nil,\n\
+                     measure_ok = box ~= nil and box.width > 0 and box.height > 0,\n\
+                     text_ok = text ~= nil and string.find(text, 'hello', 1, true) ~= nil,\n\
+                     context_ok = cloudime.context == 'abc',\n\
+                     dialog_ok = dialog:show() == '对话框结果',\n\
                  }\n\
              elseif event.handler == 'close' then\n\
                  win:close()\n\
@@ -3277,6 +3289,15 @@ fn background_worker_handles_window_events_and_recycles_after_close() {
     key(&mut r, 0x49, Some('i'), normal);
     key(&mut r, 0x31, Some('!'), shift);
     *r.focused_app_snapshot.lock().unwrap() = Some("demo.exe".to_owned());
+    r.handle(ClientMessage::Surrounding {
+        session: SessionId(1),
+        text: "abc".to_owned(),
+        document: Some(cloudime_platform::protocol::DocumentText {
+            text: "hello 世界".to_owned(),
+            caret: 5,
+        }),
+        context: 0,
+    });
     let mut created = None;
     for _ in 0..100 {
         r.tick();
@@ -3313,6 +3334,10 @@ fn background_worker_handles_window_events_and_recycles_after_close() {
                 && data["theme_ok"] == true
                 && data["config_ok"] == true
                 && data["instance_ok"] == true
+                && data["measure_ok"] == true
+                && data["text_ok"] == true
+                && data["context_ok"] == true
+                && data["dialog_ok"] == true
             {
                 updated = true;
             }
@@ -3391,7 +3416,7 @@ fn background_worker_runs_timers_after_initial_dispatch() {
          cloudime.on('manual', function(event)\n\
              win = cloudime.window.create{ name = '定时后台', width = 120, height = 60, interactive = true, \
                  layout = cloudime.layout_path('timer.json') }\n\
-             win:show{}\n\
+             win:show()\n\
              return {}\n\
          end)\n",
     )
