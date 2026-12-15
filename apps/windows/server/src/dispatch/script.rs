@@ -55,7 +55,6 @@ use cloudime_script::mlua;
 use windows::Win32::Foundation::POINT;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -148,9 +147,6 @@ pub(super) enum OnlineCommand {
     /// 写这一行（`online = "文本"` / `online = { text = …, state = … }`）。
     Set(OnlineLine),
 }
-
-/// 后台脚本窗口编号的下一个起点。
-static NEXT_BACKGROUND_WINDOW: AtomicU32 = AtomicU32::new(0x4000_0000);
 
 impl ScriptActions {
     /// 把另一份已经合并好的动作并进来（后台副本按键结果用）；语义与表合并一致。
@@ -672,7 +668,6 @@ impl Router {
         let instance = self
             .script_pool
             .start_background(&id, &name, command_sender);
-        let window_base = NEXT_BACKGROUND_WINDOW.fetch_add(1000, Ordering::Relaxed);
         tracing::info!(
             script = %name,
             folder = %id,
@@ -683,7 +678,6 @@ impl Router {
             instance,
             folder: id.clone(),
             path,
-            window_base,
             app,
             mode,
             trigger,

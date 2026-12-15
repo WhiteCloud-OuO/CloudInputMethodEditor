@@ -2363,8 +2363,9 @@ u 模式复用同一件资产，但走 `CandidateSink::set_symbol_aux(Option<Key
 `Runtime::dispatch_to_script(file, "manual", …)`（`ScriptInfo` / `Manifest.file` 记住文件名）；无论有没有
 `commit`，`finish_i_mode` 都清组句并收起候选窗口（只清输入法组句，脚本自己的独立窗口不动）。
 `Shift+数字` 起持久 worker：`spawn_manual_script` 先在工人线程分配实例、登记命令通道，再提交到
-`ScriptWorkerPool`（固定 4 条线程、忙时排队、空闲复用）；worker 线程用 `Runtime::load_file_instance` 建独立 Lua 状态，窗口编号从
-`0x4000_0000` 起。worker 跑完初始事件后持续循环：建过窗口的实例在最后一个窗口关闭时结束（即使登记了
+`ScriptWorkerPool`（线程数按 `[script] worker_threads`、忙时排队、空闲复用）；worker 线程用 `Runtime::load_file_instance` 建独立 Lua 状态，
+窗口编号通过 `Runtime::set_window_id_allocator` 接进程级高号段计数器（从 `0x4000_0000` 起逐个递增，所有后台实例共用，不和主运行时从 1 起的
+编号相撞，也不按实例分固定块）。worker 跑完初始事件后持续循环：建过窗口的实例在最后一个窗口关闭时结束（即使登记了
 `cloudime.every`，记事本这类关窗后不能继续占 worker）；从不建窗口的纯后台实例由定时器 / 挂起请求维持，
 二者都没有时结束；另外加载失败、panic、`Shutdown` 也会结束。每拍结果经 mpsc 回工人线程、由
 `poll_background_scripts` 在 `tick` 里落地。

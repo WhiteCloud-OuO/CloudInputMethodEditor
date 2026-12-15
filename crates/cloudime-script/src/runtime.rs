@@ -975,8 +975,9 @@ pub struct Runtime {
     /// 脚本要建的窗口 / 对窗口的操作（`cloudime.window.*`）：派发 / 回调结束后 Server 取一次。
     window_requests: Rc<RefCell<Vec<window::Request>>>,
 
-    /// 窗口编号（脚本句柄上的 `id`；UI 线程按它认窗口）。
-    window_seq: Rc<Cell<u32>>,
+    /// 窗口编号分配器（脚本句柄上的 `id`；UI 线程按它认窗口）。
+    /// 默认从 1 递增；后台 worker 可换成共享的进程级高号段计数器，避免多实例撞号。
+    window_ids: Rc<RefCell<Box<dyn Fn() -> window::WindowId>>>,
 
     /// 脚本侧看到的编辑框文本缓存（UI 线程的 `text_changed` 事件刷新）。
     window_texts: window::TextCache,
@@ -1028,7 +1029,10 @@ impl Runtime {
             wanted_keys: Vec::new(),
             needs_context: false,
             window_requests: Rc::new(RefCell::new(Vec::new())),
-            window_seq: Rc::new(Cell::new(0)),
+            window_ids: Rc::new(RefCell::new(Box::new({
+                let seq = Rc::new(Cell::new(0u32));
+                move || next_window_id(&seq)
+            }))),
             window_texts: Rc::new(RefCell::new(HashMap::new())),
         };
         if let Err(error) = install_host_api(&runtime) {
@@ -1487,9 +1491,12 @@ impl Runtime {
         self.install.set(dir);
     }
 
-    /// 新运行时的窗口编号起点（后台脚本避免和主运行时撞号）。
-    pub fn set_window_id_base(&self, base: u32) {
-        self.window_seq.set(base);
+    /// 换本运行时的窗口编号分配器（后台 worker 共用进程级高号段计数器，避免多实例撞号）。
+    pub fn set_window_id_allocator<F>(&self, allocator: F)
+    where
+        F: Fn() -> window::WindowId + 'static,
+    {
+        *self.window_ids.borrow_mut() = Box::new(allocator);
     }
 
     /// 取一次脚本对窗口的操作（`cloudime.window.*`），取了就清。
@@ -2350,7 +2357,7 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
     let message_dialog_state = runtime.message_dialog_hook.clone();
     let text_input_dialog_state = runtime.text_input_dialog_hook.clone();
     let create_requests = runtime.window_requests.clone();
-    let create_seq = runtime.window_seq.clone();
+    let create_ids = runtime.window_ids.clone();
     let create_texts = runtime.window_texts.clone();
     let create_manifest = manifest.clone();
     window_table.set(
@@ -2382,7 +2389,7 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
             } else {
                 None
             };
-            let id = next_window_id(&create_seq);
+            let id = (create_ids.borrow())();
             create_requests
                 .borrow_mut()
                 .push(window::Request::Create(id, spec.clone()));
@@ -2405,7 +2412,7 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
         })?,
     )?;
     let auxiliary_requests = runtime.window_requests.clone();
-    let auxiliary_seq = runtime.window_seq.clone();
+    let auxiliary_ids = runtime.window_ids.clone();
     let auxiliary_texts = runtime.window_texts.clone();
     let auxiliary_manifest = manifest.clone();
     window_table.set(
@@ -2416,7 +2423,7 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 .as_ref()
                 .map(|manifest| manifest.instance_id)
                 .ok_or_else(|| mlua::Error::RuntimeError("脚本实例编号还没准备好".to_owned()))?;
-            let id = next_window_id(&auxiliary_seq);
+            let id = (auxiliary_ids.borrow())();
             let mut spec = window::parse_auxiliary(&options, id, script_instance)?;
             let layout = options
                 .get::<Option<String>>("layout")?
@@ -5468,6 +5475,41 @@ error('boom')\n"
         assert!(matches!(&requests[6], window::Request::Focus(2)));
         assert!(matches!(&requests[7], window::Request::Hide(1)));
         assert!(matches!(&requests[8], window::Request::Close(1)));
+    }
+
+    /// 装好宿主 API 之后再换窗口编号分配器也生效（worker 加载脚本后才装共享分配器）。
+    #[test]
+    fn window_ids_use_the_replaced_allocator() {
+        let dir = script_dir("window-ids-allocator");
+        write_script(
+            &dir,
+            "win.lua",
+            "cloudime.on('key', function()\n\
+                 local win = cloudime.window.create{ name = '面板', width = 120, height = 60 }\n\
+                 cloudime.window.create_auxiliary{ owner = win, width = 80, height = 40 }\n\
+                 return {}\n\
+             end)\n",
+        );
+        let runtime = Runtime::load(&dir, &[]);
+        let next = Rc::new(Cell::new(0x4000_0000u32));
+        runtime.set_window_id_allocator({
+            let next = next.clone();
+            move || {
+                let id = next.get();
+                next.set(id + 1);
+                id
+            }
+        });
+        runtime.dispatch("key", payload(&runtime, None), None);
+        let requests = runtime.take_window_requests();
+        assert!(matches!(
+            &requests[0],
+            window::Request::Create(0x4000_0000, _)
+        ));
+        assert!(matches!(
+            &requests[1],
+            window::Request::CreateAuxiliary(0x4000_0001, _)
+        ));
     }
 
     /// 辅助窗口也能直接挂 AppLayout 文件。

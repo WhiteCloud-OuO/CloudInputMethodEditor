@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -109,7 +110,6 @@ pub(super) struct WorkerStart {
     pub instance: ScriptInstanceId,
     pub folder: String,
     pub path: PathBuf,
-    pub window_base: u32,
     pub app: Option<String>,
     pub mode: InputMode,
     pub trigger: WorkerTrigger,
@@ -253,7 +253,7 @@ fn run_worker(
     }
     runtime.set_context(&job.surrounding);
     runtime.set_viewport(job.viewport);
-    runtime.set_window_id_base(job.window_base);
+    runtime.set_window_id_allocator(next_background_window_id);
 
     let mut open_windows = HashSet::new();
     let mut had_windows = false;
@@ -452,6 +452,27 @@ fn run_worker(
     );
 }
 
+/// 后台脚本窗口编号起点：和主运行时从 1 起的窗口编号分开。
+const BACKGROUND_WINDOW_BASE: u32 = 0x4000_0000;
+
+/// 下一个后台脚本窗口编号：进程级递增，主运行时和所有后台实例共用一个号段。
+fn next_background_window_id() -> WindowId {
+    static NEXT: AtomicU32 = AtomicU32::new(BACKGROUND_WINDOW_BASE);
+    match NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+        current
+            .checked_add(1)
+            .filter(|next| *next >= BACKGROUND_WINDOW_BASE)
+    }) {
+        Ok(id) => id,
+        Err(_) => {
+            // 高号段整个 u32 都用尽（正常不可能）：重置回起点，至少不落进主运行时的低号段。
+            NEXT.store(BACKGROUND_WINDOW_BASE, Ordering::Relaxed);
+            tracing::error!("后台脚本窗口编号已用尽，重新从高号段起点分配");
+            BACKGROUND_WINDOW_BASE
+        }
+    }
+}
+
 fn wait_time(runtime: &Runtime) -> Duration {
     let mut wait = Duration::from_secs(1);
     if runtime.has_pending_requests() {
@@ -599,7 +620,6 @@ mod tests {
             instance: ScriptInstanceId::from_raw(instance),
             folder: "pool".to_owned(),
             path: entry.to_path_buf(),
-            window_base: 0x4000_0000 + (instance as u32) * 1000,
             app: None,
             mode: InputMode::default(),
             trigger: WorkerTrigger::Manual {
