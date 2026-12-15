@@ -1401,8 +1401,11 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 一个持久实例后继续领下一个，超出并发上限的 `WorkerStart` 在通道里排队；`Router` 析构按字段顺序先由
 `ScriptPool::drop` 发 `Shutdown`，再让 `ScriptWorkerPool::drop` 丢掉 job 发送端并 join 线程。排队期间已收到
 `Shutdown` 的实例在 `run_worker` 开头直接退出，不执行初始事件。
-worker 的通用能力通过 `ScriptRuntimeShared`（`Arc<Mutex<…>>` 快照 + `Document` 文本快照 + 窗口 sink + worker 自己的
-量尺）注入；`Document` 改为 `Arc<Mutex<…>>`，同步对话框 / 文本输入框共用 `Arc<Mutex<Box<dyn ScriptWindowSink>>>`。
+worker 的通用能力通过 `ScriptRuntimeShared`（`Arc<Mutex<…>>` 快照 + `Document` 文本快照 + 窗口 sink）注入；
+`Document` 改为 `Arc<Mutex<…>>`，同步对话框 / 文本输入框共用 `Arc<Mutex<Box<dyn ScriptWindowSink>>>`。
+量尺 `cloudime.ui.measure` 由 `ui/measure.rs::MeasureService` 提供：唯一的 `SharedMeasurer`（内含不能跨线程搬的
+`Renderer`）住在线程名为 `cloudime-script-measure` 的服务线程里，主运行时和所有后台 worker 通过请求 / 回信量字，
+字体设置从 `script_render_settings` 快照传入，避免每个 worker 实例各自加载一套系统字体。
 `mcp::McpService` 是所有运行时共享的 MCP 代理：只起一份 `cloudime-mcp-proxy` 线程和一份 sidecar `Link`/子进程，
 每个 `Runtime` 排一条轻量 `cloudime-mcp-bridge` 线程把请求和结果通道接进来；代理线程按请求携带的结果发送端
 把 `(id, ResponseBody)` 送回各自运行时，避免后台 worker 每实例重复连 sidecar / 重复拉起子进程。

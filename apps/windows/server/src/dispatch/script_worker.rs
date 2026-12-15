@@ -1,7 +1,6 @@
 //! 后台 / 手动脚本实例的持久 worker：每个实例独占一条线程和一个 Lua `Runtime`，
 //! 生命周期内持续接收窗口事件，并自己轮询周期回调与异步请求结果。
 
-use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -17,7 +16,7 @@ use cloudime_script::{
     Runtime, ScriptInstanceId, ScriptWindowEvent, WindowAction, WindowId, WindowRequest,
 };
 
-use crate::ui::SharedMeasurer;
+use crate::ui::MeasureService;
 
 use super::document::Document;
 use super::script::{ScriptActions, ScriptWindowSink, config_table, key_payload, theme_table};
@@ -27,6 +26,7 @@ use super::script::{ScriptActions, ScriptWindowSink, config_table, key_payload, 
 pub(super) struct ScriptRuntimeShared {
     pub config: Arc<Mutex<Config>>,
     pub render_settings: Arc<Mutex<super::RenderSettings>>,
+    pub measure: MeasureService,
     pub theme_name: Arc<Mutex<String>>,
     pub focused_app: Arc<Mutex<Option<String>>>,
     pub surrounding: Arc<Mutex<String>>,
@@ -413,10 +413,10 @@ fn emit_responses(
 /// 快照 / 通道，Lua `Runtime` 本身始终留在 worker 线程上创建和使用。
 fn install_hooks(runtime: &Runtime, shared: &ScriptRuntimeShared) {
     let render_settings = shared.render_settings.clone();
-    let measurer = RefCell::new(SharedMeasurer::default());
+    let measure = shared.measure.clone();
     runtime.set_measure(Rc::new(move |text, font| {
         let settings = lock(&render_settings).clone();
-        measurer.borrow_mut().measure(&settings, text, font)
+        measure.measure(&settings, text, font)
     }));
 
     let config = shared.config.clone();
@@ -465,6 +465,7 @@ mod tests {
             render_settings: Arc::new(Mutex::new(
                 super::super::RouterConfig::default().render_settings(),
             )),
+            measure: MeasureService::default(),
             theme_name: Arc::new(Mutex::new("Default".to_owned())),
             focused_app: Arc::new(Mutex::new(None)),
             surrounding: Arc::new(Mutex::new(String::new())),

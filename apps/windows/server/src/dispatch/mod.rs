@@ -21,7 +21,6 @@ mod status;
 mod translate;
 mod u_mode;
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -37,7 +36,7 @@ use cloudime_platform::protocol::{
 };
 use cloudime_platform::{LocalModelMode, SwitchKeys};
 
-use crate::ui::SharedMeasurer;
+use crate::ui::MeasureService;
 use document::Document;
 use key::smart_symbol::Pending as SmartSpacePending;
 
@@ -281,9 +280,9 @@ pub struct Router {
     /// 本进程启动时配置里的主题（`[theme] curr_theme`）：脚本 `apply_theme(false)` 回退到它。
     theme_at_startup: String,
 
-    /// 脚本的量尺（`cloudime.ui.measure`）：`(当前字体设置, 懒加载的量尺)`。
-    /// 字体设置由 `apply_config` 刷新，量尺自己看到变了就重建。
-    measure: Rc<RefCell<(RenderSettings, SharedMeasurer)>>,
+    /// 主运行时与后台 worker 共享的量尺服务（`cloudime.ui.measure`）：唯一的字体 / 渲染器
+    /// 放在服务线程上懒加载，字体设置变了自动重建。
+    measure: MeasureService,
 
     /// 输入框文本快照（脚本的 `cloudime.text.*`）：DLL 每段组句起始送一份，见 [`document`](self)。
     document: Document,
@@ -337,17 +336,18 @@ impl Router {
                 .collect(),
         );
         // 脚本的量尺（`cloudime.ui.measure`）：懒加载的渲染器 + 当前字体设置（`apply_config` 会刷新），
-        // 装进脚本运行时 —— 量出来的点宽与候选窗画出来的一致。
-        let measure = Rc::new(RefCell::new((
-            config.render_settings(),
-            SharedMeasurer::default(),
-        )));
+        // 主运行时和后台 worker 共用同一个量尺服务线程 —— 量出来的点宽与候选窗画出来的一致。
+        let measure = MeasureService::default();
+        let script_render_settings = Arc::new(Mutex::new(config.render_settings()));
         scripts.set_measure({
             let measure = measure.clone();
+            let settings = script_render_settings.clone();
             Rc::new(move |text: &str, font: cloudime_script::MeasureFont| {
-                let mut slot = measure.borrow_mut();
-                let (settings, measurer) = &mut *slot;
-                measurer.measure(settings, text, font)
+                let settings = settings
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .clone();
+                measure.measure(&settings, text, font)
             })
         });
         // 输入框文本（`cloudime.text.*`）：快照由 DLL 送（`Surrounding.document`）、按显示宽度切片
@@ -370,7 +370,6 @@ impl Router {
                 .clone()
                 .unwrap_or_else(|| config.curr_theme.clone()),
         ));
-        let script_render_settings = Arc::new(Mutex::new(config.render_settings()));
         let script_worker_threads = config.script_worker_threads;
         let (background_sender, background_scripts) = mpsc::channel();
         let mut script_pool = ScriptPool::new();

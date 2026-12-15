@@ -47,7 +47,7 @@ mod status_tip;
 pub(crate) mod v_mode;
 mod viewport;
 
-pub(crate) use measure::SharedMeasurer;
+pub(crate) use measure::MeasureService;
 pub use script_host::ScriptHostHandle;
 pub(crate) use viewport::Viewport;
 

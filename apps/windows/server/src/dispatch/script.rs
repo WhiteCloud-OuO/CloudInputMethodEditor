@@ -856,6 +856,7 @@ impl Router {
         ScriptRuntimeShared {
             config: self.script_config.clone(),
             render_settings: self.script_render_settings.clone(),
+            measure: self.measure.clone(),
             theme_name: self.script_theme_name.clone(),
             focused_app: self.focused_app_snapshot.clone(),
             surrounding: self.surrounding.clone(),

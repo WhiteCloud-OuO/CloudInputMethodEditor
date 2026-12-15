@@ -291,7 +291,10 @@ impl Router {
         // 真正「当前生效的设置」只有 painter 知道，交给 `Painter::configure` 比对（没变它自己会跳过）。
         self.candidates.configure(settings.clone());
         // 脚本的量尺也跟上：字体设置变了它自己会重建渲染器
-        self.measure.borrow_mut().0 = settings;
+        *self
+            .script_render_settings
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = settings;
         self.reconcile_status();
         self.apply_model_config(
             config.candidate.resolved_local_model(),

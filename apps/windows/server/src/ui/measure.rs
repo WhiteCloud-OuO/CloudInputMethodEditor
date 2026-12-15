@@ -9,6 +9,9 @@
 //! - **不参与缩放**：返回的是**点**（100% 缩放下 1 点 = 1 像素）。窗口渲染时会整体乘 DPI × 缩放，
 //!   所以量出来的这个数直接喂 `cloudime.candidate.set_min_width` 就装得下。
 
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, OnceLock};
+
 use cloud_ui_render::{FontLibrary, FontSpec, Renderer, Theme, UiFont, system_fonts};
 use cloudime_script::MeasureFont;
 
@@ -140,6 +143,60 @@ impl SharedMeasurer {
     }
 }
 
+struct MeasureRequest {
+    settings: RenderSettings,
+    text: String,
+    font: MeasureFont,
+    reply: Sender<Option<(f32, f32)>>,
+}
+
+/// 主运行时与后台 worker 共享的量尺服务：`Renderer` 不能跨线程搬动，所以由一条独立线程
+/// 持有唯一的 `SharedMeasurer`，各脚本线程通过请求 / 回信同步量字。
+#[derive(Clone, Default)]
+pub(crate) struct MeasureService {
+    sender: Arc<OnceLock<Sender<MeasureRequest>>>,
+}
+
+impl MeasureService {
+    pub(crate) fn measure(
+        &self,
+        settings: &RenderSettings,
+        text: &str,
+        font: MeasureFont,
+    ) -> Option<(f32, f32)> {
+        let sender = self.sender.get_or_init(|| {
+            let (sender, receiver) = mpsc::channel::<MeasureRequest>();
+            let spawned = std::thread::Builder::new()
+                .name("cloudime-script-measure".to_owned())
+                .spawn(move || measure_loop(receiver));
+            if let Err(error) = spawned {
+                tracing::warn!(%error, "启动脚本量尺线程失败");
+            }
+            sender
+        });
+        let (reply, response) = mpsc::channel();
+        sender
+            .send(MeasureRequest {
+                settings: settings.clone(),
+                text: text.to_owned(),
+                font,
+                reply,
+            })
+            .ok()?;
+        response.recv().ok().flatten()
+    }
+}
+
+fn measure_loop(requests: Receiver<MeasureRequest>) {
+    let mut measurer = SharedMeasurer::default();
+    while let Ok(request) = requests.recv() {
+        let _ =
+            request
+                .reply
+                .send(measurer.measure(&request.settings, &request.text, request.font));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,5 +224,19 @@ mod tests {
             .measure(&bigger, "abc", MeasureFont::Translate)
             .unwrap();
         assert!(scaled > short, "字号翻倍后 {scaled} 该比 {short} 宽");
+    }
+
+    #[test]
+    fn the_measure_service_measures_across_callers() {
+        let service = MeasureService::default();
+        let settings = RouterConfig::default().render_settings();
+        let (short, height) = service
+            .measure(&settings, "abc", MeasureFont::Translate)
+            .expect("共享量尺该量得出来");
+        assert!(short > 0.0 && height > 0.0);
+        let (long, _) = service
+            .measure(&settings, "abcdef", MeasureFont::Translate)
+            .unwrap();
+        assert!(long > short);
     }
 }
