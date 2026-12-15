@@ -1394,9 +1394,12 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 可查当前处理函数 / 定时器 / 回调所属实例，`Runtime::dispatch_to_instance` 只派给指定实例。
 主运行时的 Lua `Runtime` 跑在独立线程 `cloudime-script-main`（`apps/windows/server/src/dispatch/script_host.rs`）上：
 Router 只持 `MainScriptHost`（命令发送端 + 异步结果接收端 + 脚本静态元数据 + `pending_requests` / `queued` /
-`pending_outputs` 计数），不再直接持有 `Runtime` 或操作 `mlua::Table`。`MainScriptHost::spawn` 先用
-`cloudime_script::has_scripts_excluding`（与 `Runtime::load` 同一套扫描规则但不建 Lua 状态）检查脚本目录（排除已分给
-后台脚本池的自动触发脚本）；没有可加载脚本时 `active` 为 `None`，不启线程也不建空 Lua 状态。事件在脚本线程里拼载荷、
+`pending_outputs` 计数），不再直接持有 `Runtime` 或操作 `mlua::Table`。`MainScriptHost::spawn(scripts_dir, disabled,
+install_dir, shared) -> (Self, Vec<ScriptEntry>)` 先在调用线程用 `cloudime_script::has_scripts` 做纯文件系统扫描（不建 Lua
+状态），有可加载脚本才起 `cloudime-script-main` 线程；线程里再执行 `probe_scripts` 清单探针（只到 `cloudime.script{…}`），
+把自动触发清单 `Vec<ScriptEntry>` 随 ready 回信交回 Router，随后用 `has_scripts_excluding` 检查是否还剩手动触发脚本：
+只有自动触发脚本时 `active` 为 `None`、探完即退出线程（不保留主运行时线程或空 Lua 状态）；有手动触发脚本时才在同一线程用
+`Runtime::load_excluding` 加载它们。Router / 输入线程只收静态元数据与纯 Rust 动作，不执行任何 Lua。事件在脚本线程里拼载荷、
 派发并解析成可跨线程的 `ScriptActions` / `WindowRequest` / `MainScriptReply` / `MainScriptOutput`：
 `key`、`candidates`、i 模式 `manual`、`startup` 走同步请求-回信（`Router::script_sync_timeout`，缺省 2 秒；超时丢弃这一拍，
 迟到回信直接丢弃）；`focus`、`caret`、`window`、`time`、`cloudime.every`、HTTP / MCP 回调走异步队列，结果由
@@ -1406,7 +1409,8 @@ Router 只持 `MainScriptHost`（命令发送端 + 异步结果接收端 + 脚�
 **自动触发脚本进池**：`cloudime-script` 新增 `probe_scripts(dir, disabled) -> Vec<ScriptEntry>`：在一次性 Lua 状态里
 只执行到 `cloudime.script{…}`（解析清单后立刻报错中止），不跑清单之后的脚本体；`ScriptInfo` 新增 `priority` 与
 `is_auto_trigger()`（`time_range` / `candidate_context` / `focus_app` / `modifiers == 0` 的单键组合）。Router 启动 /
-测试替换脚本时按探针把自动触发脚本挑出来：主运行时用 `Runtime::load_excluding` 跳过它们，自动触发脚本交给
+测试替换脚本时由 `MainScriptHost::spawn` 在脚本线程里探针把自动触发脚本挑出来（返回 `auto_entries`）：主运行时用
+`Runtime::load_excluding` 跳过它们，自动触发脚本交给
 `dispatch/script_auto.rs::AutoScriptManager`，各自在后台脚本池起一个 `WorkerTrigger::Resident` 常驻 worker（独立 Lua 状态，
 `Runtime::load_file_instance`）；`ScriptPool` 新增 `ScriptSource::Auto` 与 `start_auto`，窗口归属 / `window` / `caret` /
 `send_command` 都把 Auto 当后台实例。常驻 worker 加载后先跑 `startup`，经 `WorkerStart.ready` 专用通道回
@@ -1890,8 +1894,9 @@ Chromium 把「物理键还按着时注入的同名键」当自动重复，宿�
 （`script_files_snapshot`：一级脚本文件夹根部的 `.lua` 与 `shared\*.lua` 的路径 / mtime / 长度，`saved\` 不算）。
 任一变化（包括 `[script] disabled` 改变）都走 `Router::reload_scripts_from_disk` → `Router::install_scripts(dir, disabled)`：
 停掉旧 `AutoScriptManager` 与 `MainScriptHost`（等主线程收尾）、用 `ScriptPool::take_script_windows` 取走主运行时 / 自动
-实例名下的旧窗口并发 `WindowRequest::Close`（i 模式 Background 实例保持），重新 `probe_scripts` / `spawn` / `register_main` /
-`AutoScriptManager::start`，刷新 `engine.set_script_v_mode`、`main_caret_wanted` / `background_caret_waiters`（只留仍在跑的
+实例名下的旧窗口并发 `WindowRequest::Close`（i 模式 Background 实例保持），重新走 `MainScriptHost::spawn`（在脚本线程里
+探针 / 加载并交回 `auto_entries`）/ `register_main` / `AutoScriptManager::start`，刷新 `engine.set_script_v_mode`、
+`main_caret_wanted` / `background_caret_waiters`（只留仍在跑的
 后台实例）、`last_script_focus_app` 并重新 `dispatch_focus_scripts`、`apply_auto_startup`、`dispatch_startup_to_scripts`；
 `poll_background_scripts` 跳过已不在 `ScriptPool` 登记表里的旧 worker 迟到结果。`RouterConfig::from` 不解析
 `scripts_dir`，`apply_config` 显式保留启动时的 `RouterConfig::scripts_dir`；配置热加载更新 `worker_threads` 后若禁用名单

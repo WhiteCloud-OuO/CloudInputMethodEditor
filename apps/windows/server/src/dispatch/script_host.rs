@@ -15,8 +15,8 @@ use std::time::Duration;
 use cloudime_core::Candidate;
 use cloudime_platform::protocol::{InputMode, KeyEvent, ScreenRect};
 use cloudime_script::{
-    Runtime, ScriptInfo, ScriptInstanceId, ScriptWindowEvent, WindowId, WindowRequest,
-    has_scripts_excluding, mlua,
+    Runtime, ScriptEntry, ScriptInfo, ScriptInstanceId, ScriptWindowEvent, WindowId, WindowRequest,
+    has_scripts, has_scripts_excluding, mlua,
 };
 
 use super::script::{ScriptActions, ThemeCommand, candidates_payload, caret_payload, key_payload};
@@ -177,6 +177,12 @@ impl ActiveMainScript {
     }
 }
 
+struct MainScriptReady {
+    metadata: RuntimeMetadata,
+    auto_entries: Vec<ScriptEntry>,
+    active: bool,
+}
+
 /// Router 侧的主脚本线程句柄。
 pub(super) struct MainScriptHost {
     metadata: RuntimeMetadata,
@@ -192,22 +198,20 @@ impl MainScriptHost {
         }
     }
 
+    /// 在独立的 `cloudime-script-main` 线程上探测清单、加载手动触发脚本，并把自动触发脚本的
+    /// 清单信息交回 Router（Router / 输入线程上不执行 Lua）。
     pub(super) fn spawn(
         scripts_dir: Option<PathBuf>,
         disabled: Vec<String>,
         install_dir: Option<PathBuf>,
         shared: ScriptRuntimeShared,
-        excluded: Vec<String>,
-    ) -> Self {
+    ) -> (Self, Vec<ScriptEntry>) {
         let has_scripts = scripts_dir
             .as_deref()
-            .is_some_and(|dir| has_scripts_excluding(dir, &disabled, &excluded));
+            .is_some_and(|dir| has_scripts(dir, &disabled));
         if !has_scripts {
             tracing::debug!(dir = ?scripts_dir, "没有可加载脚本，不启动主脚本线程");
-            return Self {
-                metadata: RuntimeMetadata::default(),
-                active: None,
-            };
+            return (Self::empty(), Vec::new());
         }
         let (command_sender, command_receiver) = mpsc::channel();
         let (output_sender, output_receiver) = mpsc::channel();
@@ -223,7 +227,26 @@ impl MainScriptHost {
             .name("cloudime-script-main".to_owned())
             .spawn(move || {
                 let dir = scripts_dir.expect("主脚本线程只在扫描到脚本文件夹后才启动");
-                let runtime = Runtime::load_excluding(&dir, &disabled, &excluded);
+                // 探针只执行到 `cloudime.script{…}` 为止；和真正的加载一样留在脚本线程上，
+                // 输入 / Router 线程不碰 Lua 状态。
+                let probed = cloudime_script::probe_scripts(&dir, &disabled);
+                let auto_entries: Vec<ScriptEntry> = probed
+                    .into_iter()
+                    .filter(|entry| entry.info.is_auto_trigger())
+                    .collect();
+                let auto_ids: Vec<String> = auto_entries
+                    .iter()
+                    .map(|entry| entry.info.id.clone())
+                    .collect();
+                if !has_scripts_excluding(&dir, &disabled, &auto_ids) {
+                    let _ = ready_sender.send(MainScriptReady {
+                        metadata: RuntimeMetadata::default(),
+                        auto_entries,
+                        active: false,
+                    });
+                    return;
+                }
+                let runtime = Runtime::load_excluding(&dir, &disabled, &auto_ids);
                 if let Some(root) = install_dir {
                     runtime.set_install_dir(root);
                 }
@@ -232,7 +255,11 @@ impl MainScriptHost {
                     mcp.attach(&runtime);
                 }
                 let metadata = RuntimeMetadata::from_runtime(&runtime);
-                let _ = ready_sender.send(metadata);
+                let _ = ready_sender.send(MainScriptReady {
+                    metadata: metadata.clone(),
+                    auto_entries,
+                    active: true,
+                });
                 main_script_loop(
                     runtime,
                     command_receiver,
@@ -246,34 +273,46 @@ impl MainScriptHost {
             Ok(thread) => thread,
             Err(error) => {
                 tracing::error!(%error, "启动主脚本线程失败");
-                return Self {
-                    metadata: RuntimeMetadata::default(),
-                    active: None,
-                };
+                return (Self::empty(), Vec::new());
             }
         };
-        let metadata = match ready_receiver.recv() {
-            Ok(metadata) => metadata,
+        let MainScriptReady {
+            metadata,
+            auto_entries,
+            active,
+        } = match ready_receiver.recv() {
+            Ok(ready) => ready,
             Err(_) => {
                 let _ = thread.join();
                 tracing::error!("主脚本线程加载失败，按无脚本处理");
-                return Self {
-                    metadata: RuntimeMetadata::default(),
-                    active: None,
-                };
+                return (Self::empty(), Vec::new());
             }
         };
-        Self {
-            metadata,
-            active: Some(ActiveMainScript {
-                sender: command_sender,
-                outputs: output_receiver,
-                pending_requests,
-                queued,
-                pending_outputs,
-                thread: Some(thread),
-            }),
+        if !active {
+            // 只有自动触发脚本：探针跑完就退出，不保留主运行时线程 / 空 Lua 状态。
+            let _ = thread.join();
+            return (
+                Self {
+                    metadata,
+                    active: None,
+                },
+                auto_entries,
+            );
         }
+        (
+            Self {
+                metadata,
+                active: Some(ActiveMainScript {
+                    sender: command_sender,
+                    outputs: output_receiver,
+                    pending_requests,
+                    queued,
+                    pending_outputs,
+                    thread: Some(thread),
+                }),
+            },
+            auto_entries,
+        )
     }
 
     /// 主脚本线程是否活着（扫描到可加载脚本才会启动；没脚本时整条线程 + Lua 状态都不建）。

@@ -317,7 +317,7 @@ Server 是一个进程、一条工人线程服务所有应用，所以脚本卡�
 - 脚本能看到的 `cloudime.mcp.*` 也是异步（`servers()` 除外），经独立 sidecar 调外部 MCP Server。
 - **脚本热加载**：Server 的配置热加载每秒检查 `[script] disabled` 与脚本目录快照（各脚本根部的入口 `.lua` + `shared\*.lua`
   的路径 / mtime / 长度，`saved\` 不算）；变化后走同一条 `Router::install_scripts` 重装路径：停掉旧主脚本线程与自动触发
-  实例、关掉它们名下的旧脚本窗口（发 `WindowRequest::Close`），重新探针 / 加载并刷新 V 模式、热键与前文需求，重置
+  实例、关掉它们名下的旧脚本窗口（发 `WindowRequest::Close`），在新主脚本线程里重新探针 / 加载并刷新 V 模式、热键与前文需求，重置
   `focus` 分发并重新派 `startup`；i 模式起的后台实例与窗口保持不动。`RouterConfig::from` 不解析 `scripts_dir`，
   配置热加载会保留启动时那份目录。
 
@@ -529,10 +529,12 @@ DLL（应用进程）                     Server 工人线程（独占 Router + 
 
 两个钩子**夹住引擎**：`key` 在引擎处理之前、`candidates` 在引擎排序之后。
 
-**启动**（`Router::new` 等主脚本线程与自动触发后台实例都加载完才返回）：先按清单探针（`cloudime_script::probe_scripts`，
-只执行到 `cloudime.script{…}` 为止）把脚本分成自动触发 / 手动触发两组；没有可加载脚本时直接按无脚本返回（主脚本线程、
-后台实例与 Lua 状态都不建）。自动触发脚本各自在后台脚本池起常驻 worker（加载后同步跑一次 `startup`，把元数据 / 窗口 /
-光标请求握手回来）；主运行时只加载剩下的手动触发脚本（`Runtime::load_excluding`），在 `cloudime-script-main` 线程里建
+**启动**（`Router::new` 等主脚本线程与自动触发后台实例都加载完才返回）：`MainScriptHost::spawn` 在独立
+`cloudime-script-main` 线程上完成清单探针（`cloudime_script::probe_scripts`，只执行到 `cloudime.script{…}` 为止）与
+实际加载，Router / 输入线程只等回信、不执行 Lua。探针把脚本分成自动触发 / 手动触发两组：只有自动触发脚本时脚本线程
+探完即退出，不保留主运行时线程或空 Lua 状态；有手动触发脚本时在同一线程里用 `Runtime::load_excluding` 只加载它们。
+没有可加载脚本时直接按无脚本返回（主脚本线程、后台实例与 Lua 状态都不建）。自动触发脚本各自在后台脚本池起常驻
+worker（加载后同步跑一次 `startup`，把元数据 / 窗口 / 光标请求握手回来）；主运行时在 `cloudime-script-main` 线程里建
 Lua 状态 → 装 `cloudime` 表与几处补丁 / 共享能力钩子 → 装预算钩子 → 按文件夹名排序执行入口 `.lua` → 返回静态元数据
 （脚本清单、热键、V 模式）→ Router 派一次 `startup`（同步等窗口请求）。两边的清单元数据在 Router 合并（V 模式 / 热键 /
 `wants_context` 等），全局变量按 Lua 状态各自独立。目录不存在或没有有效脚本时不会注册处理函数，之后所有钩子点直接返回；
@@ -559,7 +561,8 @@ Lua 状态 → 装 `cloudime` 表与几处补丁 / 共享能力钩子 → 装预
 候选快照带脏标记（重算候选、重排 / 改显示、校正重排、清组句时置脏），只在脏时由 `sync_script_snapshot` 复制重新发布。
 
 **线程与共用**：输入消息、引擎与候选状态在 **Server 工人线程（Router）** 上（DLL 每条连接只把消息投进通道，UI 线程的
-鼠标 / 点击也投回同一条通道）；主运行时 Lua 在独立的 `cloudime-script-main` 脚本线程，自动触发脚本与 i 模式后台实例
+鼠标 / 点击也投回同一条通道）；主运行时 Lua 在独立的 `cloudime-script-main` 脚本线程（启动 / 热重载时的清单探针与
+`Runtime::load` 也都在该线程上，Router / 输入线程不执行 Lua），自动触发脚本与 i 模式后台实例
 各有后台脚本池 worker 线程上的独立 Lua 状态 —— 每个 Lua 状态仍只在创建它的那条线程上执行，没有并发竞态。HTTP 请求在
 一次性线程里跑，只把结果字节经通道递回，**回调仍在各自的脚本线程**上执行。`adjust`、`notice` 等动作落在 Router 的
 当前状态里、跨应用共用；`cloudime.context` 是当前聚焦应用的前文；`key` / `candidates` 载荷都带 `app`，脚本据此分支。

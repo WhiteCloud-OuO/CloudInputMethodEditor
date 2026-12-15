@@ -362,26 +362,11 @@ impl Router {
             script_windows: script_windows.clone(),
             mcp: mcp.clone(),
         };
-        let probe_dir = config.scripts_dir.clone();
-        let script_disabled = config.script_disabled.clone();
-        let script_entries = probe_dir
-            .as_deref()
-            .map(|dir| cloudime_script::probe_scripts(dir, &script_disabled))
-            .unwrap_or_default();
-        let auto_entries: Vec<cloudime_script::ScriptEntry> = script_entries
-            .into_iter()
-            .filter(|entry| entry.info.is_auto_trigger())
-            .collect();
-        let auto_ids: Vec<String> = auto_entries
-            .iter()
-            .map(|entry| entry.info.id.clone())
-            .collect();
-        let scripts = MainScriptHost::spawn(
+        let (scripts, auto_entries) = MainScriptHost::spawn(
             config.scripts_dir.clone(),
             config.script_disabled.clone(),
             cloudime_platform::resources::bundled_root(),
             shared.clone(),
-            auto_ids,
         );
         let script_workers = ScriptWorkerPool::new(script_worker_threads);
         let (background_sender, background_scripts) = mpsc::channel();

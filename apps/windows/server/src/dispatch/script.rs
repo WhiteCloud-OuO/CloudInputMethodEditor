@@ -1375,18 +1375,6 @@ impl Router {
     /// 装载（或热重载）脚本目录：重探清单，停掉旧的主脚本线程与自动触发实例、启动新的，
     /// 刷新登记表 / V 模式，并关掉旧脚本窗口（i 模式起的后台实例与窗口保持不动）。
     pub(super) fn install_scripts(&mut self, dir: Option<PathBuf>, disabled: &[String]) {
-        let entries = dir
-            .as_deref()
-            .map(|dir| cloudime_script::probe_scripts(dir, disabled))
-            .unwrap_or_default();
-        let auto_entries: Vec<cloudime_script::ScriptEntry> = entries
-            .into_iter()
-            .filter(|entry| entry.info.is_auto_trigger())
-            .collect();
-        let auto_ids: Vec<String> = auto_entries
-            .iter()
-            .map(|entry| entry.info.id.clone())
-            .collect();
         let shared = self.script_runtime_shared();
 
         let mut old_auto = std::mem::take(&mut self.auto_scripts);
@@ -1396,12 +1384,11 @@ impl Router {
         drop(old_main);
         let close_windows = self.script_pool.take_script_windows();
 
-        let host = MainScriptHost::spawn(
+        let (host, auto_entries) = MainScriptHost::spawn(
             dir,
             disabled.to_vec(),
             cloudime_platform::resources::bundled_root(),
             shared.clone(),
-            auto_ids,
         );
         let main_infos = host.script_infos().to_vec();
         self.scripts = host;
