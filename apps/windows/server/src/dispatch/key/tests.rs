@@ -3266,7 +3266,7 @@ fn background_worker_handles_window_events_and_recycles_after_close() {
                      startup_ok = startup_seen == true,\n\
                      measure_ok = box ~= nil and box.width > 0 and box.height > 0,\n\
                      text_ok = text ~= nil and string.find(text, 'hello', 1, true) ~= nil,\n\
-                     context_ok = cloudime.context == 'abc',\n\
+                     context_ok = cloudime.context == 'later',\n\
                      dialog_ok = dialog:show() == '对话框结果',\n\
                  }\n\
              elseif event.handler == 'close' then\n\
@@ -3319,6 +3319,18 @@ fn background_worker_handles_window_events_and_recycles_after_close() {
         r.script_pool.instance(instance).is_some(),
         "窗口还在时后台实例保持运行"
     );
+
+    // worker 先进入等命令状态，再更新前文：处理窗口事件前必须刷新快照，不能读到旧的 `abc`。
+    std::thread::sleep(Duration::from_millis(50));
+    r.handle(ClientMessage::Surrounding {
+        session: SessionId(1),
+        text: "later".to_owned(),
+        document: Some(cloudime_platform::protocol::DocumentText {
+            text: "hello 世界".to_owned(),
+            caret: 5,
+        }),
+        context: 0,
+    });
 
     let mut edit =
         script_window_event(instance, window, cloudime_script::WindowAction::TextChanged);

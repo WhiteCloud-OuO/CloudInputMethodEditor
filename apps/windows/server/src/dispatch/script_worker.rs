@@ -485,6 +485,8 @@ fn run_worker(
         let wait = wait_time(&runtime);
         match commands.recv_timeout(wait) {
             Ok(ScriptWorkerCommand::WindowEvent(event)) => {
+                runtime.set_context(&shared.surrounding());
+                runtime.set_viewport(shared.viewport());
                 if matches!(event.action, WindowAction::Closed) {
                     open_windows.remove(&event.window);
                     runtime.forget_window(event.window);
