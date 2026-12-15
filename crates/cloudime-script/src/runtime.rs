@@ -1286,7 +1286,7 @@ impl Runtime {
     /// 返回处理函数们**返回的表**（按 `priority` + 登记顺序）：返回 `nil` 或别的东西的当没说话，跳过。
     /// 某个处理函数报错 / 超限额只中止这一次（先调它清单里的 `on_error`），其余照常。
     pub fn dispatch(&self, event: &str, payload: Table, app: Option<&str>) -> Vec<Table> {
-        self.dispatch_filtered(event, payload, app, None, None)
+        self.dispatch_filtered(event, payload, app, None, None, None)
     }
 
     /// 只把事件派给 `id` 这个脚本文件夹（i 模式按数字运行指定脚本）。
@@ -1297,7 +1297,18 @@ impl Runtime {
         payload: Table,
         app: Option<&str>,
     ) -> Vec<Table> {
-        self.dispatch_filtered(event, payload, app, Some(id), None)
+        self.dispatch_filtered(event, payload, app, Some(id), None, None)
+    }
+
+    /// 把事件派给除 `exclude_id` 文件夹之外的主运行时脚本（后台副本接管自己窗口的按键时用）。
+    pub fn dispatch_except_script(
+        &self,
+        exclude_id: &str,
+        event: &str,
+        payload: Table,
+        app: Option<&str>,
+    ) -> Vec<Table> {
+        self.dispatch_filtered(event, payload, app, None, None, Some(exclude_id))
     }
 
     /// 只把事件派给指定运行实例（窗口事件按窗口所属实例回派）。
@@ -1308,7 +1319,7 @@ impl Runtime {
         payload: Table,
         app: Option<&str>,
     ) -> Vec<Table> {
-        self.dispatch_filtered(event, payload, app, None, Some(instance_id))
+        self.dispatch_filtered(event, payload, app, None, Some(instance_id), None)
     }
 
     fn dispatch_filtered(
@@ -1318,6 +1329,7 @@ impl Runtime {
         app: Option<&str>,
         only_id: Option<&str>,
         only_instance: Option<ScriptInstanceId>,
+        exclude_id: Option<&str>,
     ) -> Vec<Table> {
         // UI 线程的编辑框文本变化先落进脚本侧缓存，`win:get_text` 不用等下一个来回。
         if event == "window" {
@@ -1354,6 +1366,9 @@ impl Runtime {
                 list.iter()
                     .filter(|handler| {
                         only_id.is_none_or(|id| handler.manifest.id.eq_ignore_ascii_case(id))
+                    })
+                    .filter(|handler| {
+                        exclude_id.is_none_or(|id| !handler.manifest.id.eq_ignore_ascii_case(id))
                     })
                     .filter(|handler| {
                         only_instance

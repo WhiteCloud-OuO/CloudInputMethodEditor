@@ -110,11 +110,11 @@ impl ScriptPool {
             .is_some_and(|instance| instance.source == ScriptSource::Background)
     }
 
-    /// 把窗口事件送进后台实例的 worker；实例已退出 / 通道断开返回 `false`。
-    pub(super) fn send_window_event(
+    /// 把一条命令送进后台实例的 worker；实例已退出 / 通道断开返回 `false`。
+    pub(super) fn send_command(
         &self,
         instance_id: ScriptInstanceId,
-        event: cloudime_script::ScriptWindowEvent,
+        command: ScriptWorkerCommand,
     ) -> bool {
         let Some(instance) = self.instances.get(&instance_id) else {
             return false;
@@ -122,11 +122,22 @@ impl ScriptPool {
         if instance.source != ScriptSource::Background {
             return false;
         }
-        instance.command.as_ref().is_some_and(|command| {
-            command
-                .send(ScriptWorkerCommand::WindowEvent(Box::new(event)))
-                .is_ok()
-        })
+        instance
+            .command
+            .as_ref()
+            .is_some_and(|sender| sender.send(command).is_ok())
+    }
+
+    /// 把窗口事件送进后台实例的 worker；实例已退出 / 通道断开返回 `false`。
+    pub(super) fn send_window_event(
+        &self,
+        instance_id: ScriptInstanceId,
+        event: cloudime_script::ScriptWindowEvent,
+    ) -> bool {
+        self.send_command(
+            instance_id,
+            ScriptWorkerCommand::WindowEvent(Box::new(event)),
+        )
     }
 
     /// 记下一次窗口请求里的创建归属。

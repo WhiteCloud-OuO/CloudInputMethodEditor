@@ -2369,7 +2369,11 @@ u 模式复用同一件资产，但走 `CandidateSink::set_symbol_aux(Option<Key
 `dispatch/script_pool.rs::ScriptPool` 登记主运行时脚本与后台实例的 `ScriptInstanceId -> 实例信息`（含命令
 通道）并维护 `window -> ScriptInstanceId` 归属；`ScriptPool::drop` 给后台 worker 发 `Shutdown`。
 `window` 事件按归属回派：后台实例发 `ScriptWorkerCommand::WindowEvent` 给对应 worker（由 worker 在自己的 Lua
-状态里拼载荷、派发并回传窗口请求），主运行时仍走原同步路径。后台实例的 `Finished` 才让登记表回收
+状态里拼载荷、派发并回传窗口请求），主运行时仍走原同步路径。
+后台副本自己的脚本窗口拿到焦点时，`script_actions` 按 `window_owner` 找到后台实例，
+`ScriptWorkerCommand::KeyEvent` 带载荷字段与回信通道同步等 worker 的 `WorkerKeyReply`（2 秒超时；超时后 worker
+把结果按普通 `ScriptWorkerOutput::Actions` 回传避免丢窗口请求）；主运行时用 `dispatch_except_script` 跳过同文件夹副本，
+其余脚本照常合并动作，后台回复里的窗口请求再走同一份 `forward_script_windows` 转 UI。后台实例的 `Finished` 才让登记表回收
 （`finish_background`；窗口还开着时只标记停止并保留归属，最后一个窗口关闭后回收）。
 
 「更多候选项」（`Router::show_more`，组句里 `Tab` 切、只活在一次组句里，`recompose` 收组句时清）：展开后一页从

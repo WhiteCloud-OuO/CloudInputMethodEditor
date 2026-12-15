@@ -57,10 +57,14 @@ use windows::Win32::Foundation::POINT;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
+use std::time::Duration;
 
 use super::Router;
 use super::composed::Composed;
-use super::script_worker::{ScriptRuntimeShared, ScriptWorkerOutput, WorkerStart, WorkerTrigger};
+use super::script_worker::{
+    ScriptRuntimeShared, ScriptWorkerCommand, ScriptWorkerOutput, WorkerKeyReply, WorkerStart,
+    WorkerTrigger,
+};
 
 /// 脚本窗口的输出端（UI 线程）：Router 把 `cloudime.window.*` 产出的请求交出去，窗口在那边建。
 ///
@@ -149,6 +153,34 @@ pub(super) enum OnlineCommand {
 static NEXT_BACKGROUND_WINDOW: AtomicU32 = AtomicU32::new(0x4000_0000);
 
 impl ScriptActions {
+    /// 把另一份已经合并好的动作并进来（后台副本按键结果用）；语义与表合并一致。
+    fn merge_actions(&mut self, other: Self) {
+        if other.passthrough {
+            self.passthrough = true;
+        }
+        if other.commit.is_some() {
+            self.commit = other.commit;
+        }
+        if other.notice.is_some() {
+            self.notice = other.notice;
+        }
+        if !other.order.is_empty() {
+            self.order = other.order;
+        }
+        if !other.display.is_empty() {
+            self.display = other.display;
+        }
+        if other.adjust.is_some() {
+            self.adjust = other.adjust;
+        }
+        if other.online.is_some() {
+            self.online = other.online;
+        }
+        if other.theme.is_some() {
+            self.theme = other.theme;
+        }
+    }
+
     /// 有没有要改的东西。
     pub(super) fn is_empty(&self) -> bool {
         !self.passthrough
@@ -434,32 +466,93 @@ impl Router {
         self.flush_script_windows();
     }
 
+    /// 后台副本自己的窗口拿到焦点时，找它的实例和脚本身份。
+    fn focused_background_key_owner(&self) -> Option<(ScriptInstanceId, String)> {
+        let (window, _) = self.focused_script_window.as_ref()?;
+        let instance = self.script_pool.owner_of_window(*window)?;
+        if !self.script_pool.is_background(instance) {
+            return None;
+        }
+        let folder = self.script_pool.instance(instance)?.folder.clone();
+        let listens = self.scripts.script_infos().iter().any(|info| {
+            info.id.eq_ignore_ascii_case(&folder)
+                && info.trigger == TriggerCondition::CombinationKey
+        });
+        listens.then_some((instance, folder))
+    }
+
+    /// 把按键同步交给后台副本自己的 worker；超时就丢弃这一拍（worker 那边会把结果按普通结果
+    /// 回传，避免窗口请求丢失）。
+    fn dispatch_background_key(
+        &self,
+        instance: ScriptInstanceId,
+        event: &KeyEvent,
+    ) -> Option<WorkerKeyReply> {
+        let (reply, response) = mpsc::channel();
+        let app = self.focused_app().map(str::to_owned);
+        let command = ScriptWorkerCommand::KeyEvent {
+            event: *event,
+            app,
+            mode: self.mode,
+            composing: self.composed.is_some(),
+            highlight: self.highlighted_text(),
+            script_window: self.focused_script_window.clone(),
+            reply,
+        };
+        if !self.script_pool.send_command(instance, command) {
+            return None;
+        }
+        match response.recv_timeout(Duration::from_secs(2)) {
+            Ok(reply) => Some(reply),
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    instance = instance.raw(),
+                    "后台脚本按键处理超时 / 断开，本次忽略它的结果"
+                );
+                None
+            }
+        }
+    }
+
     /// 把一次按键派给脚本，合并出这一拍要改的东西。
     ///
     /// **没有任何脚本关心 `key` 时直接空手而归**（一次查表就返回）：没脚本就走老路，
     /// 按键路径上不该多花一点（连载荷都不拼）。
     pub(super) fn script_actions(&mut self, event: &KeyEvent) -> ScriptActions {
-        if !self.scripts.has_handlers("key") {
-            return ScriptActions::default();
+        let background_owner = self.focused_background_key_owner();
+        let mut actions = ScriptActions::default();
+        if self.scripts.has_handlers("key") {
+            let payload = match key_payload(
+                self.scripts.lua(),
+                self.focused_app(),
+                self.mode,
+                self.composed.is_some(),
+                &self.highlighted_text(),
+                event,
+                self.focused_script_window.as_ref(),
+            ) {
+                Ok(payload) => payload,
+                Err(error) => {
+                    tracing::warn!(%error, "拼脚本能看懂的按键载荷失败");
+                    return ScriptActions::default();
+                }
+            };
+            let excluded = background_owner.as_ref().map(|(_, folder)| folder.as_str());
+            let main_actions =
+                self.with_script_actions_excluding("key", payload, self.focused_app(), excluded);
+            actions.merge_actions(main_actions);
         }
-        let payload = match key_payload(
-            self.scripts.lua(),
-            self.focused_app(),
-            self.mode,
-            self.composed.is_some(),
-            &self.highlighted_text(),
-            event,
-            self.focused_script_window.as_ref(),
-        ) {
-            Ok(payload) => payload,
-            Err(error) => {
-                tracing::warn!(%error, "拼脚本能看懂的按键载荷失败");
-                return ScriptActions::default();
-            }
-        };
-        let actions = self.with_script_actions("key", payload, self.focused_app());
-        // 脚本在 key 处理函数里建 / 改 / 收窗口：这一拍结束前转给 UI 线程
+        let mut background_windows = Vec::new();
+        if let Some((instance, _)) = background_owner
+            && let Some(reply) = self.dispatch_background_key(instance, event)
+        {
+            actions.merge_actions(reply.actions);
+            background_windows = reply.windows;
+        }
+        // 脚本在 `key` 处理函数里建 / 改 / 收窗口：这一拍结束前转给 UI 线程
         self.flush_script_windows();
+        self.forward_script_windows(background_windows);
         actions
     }
 
@@ -898,6 +991,29 @@ impl Router {
         self.with_script_actions_for(event, payload, app, None)
     }
 
+    /// 与 [`Self::with_script_actions`] 相同，但跳过 `exclude` 文件夹（后台副本接管自己窗口的按键）。
+    fn with_script_actions_excluding(
+        &self,
+        event: &str,
+        payload: mlua::Table,
+        app: Option<&str>,
+        exclude: Option<&str>,
+    ) -> ScriptActions {
+        self.scripts.set_context(&self.surrounding_text());
+        self.scripts.set_viewport(self.candidates.viewport());
+        let mut actions = ScriptActions::default();
+        let responses = match exclude {
+            Some(exclude) => self
+                .scripts
+                .dispatch_except_script(exclude, event, payload, app),
+            None => self.scripts.dispatch(event, payload, app),
+        };
+        for response in responses {
+            actions.merge(&response);
+        }
+        actions
+    }
+
     /// 与 [`Self::with_script_actions`] 相同，但只派给 `only_file` 这个脚本（i 模式按数字运行）。
     fn with_script_actions_for(
         &self,
@@ -1261,6 +1377,11 @@ impl Router {
     /// 输出端还没装（`Router::new` 里的 `startup` 早于 `set_script_window_sink`）就先攒着。
     fn flush_script_windows(&mut self) {
         let requests = self.scripts.take_window_requests();
+        self.forward_script_windows(requests);
+    }
+
+    /// 把一批已经归属好的窗口请求转给 UI 线程（主运行时或后台副本按键结果共用）。
+    fn forward_script_windows(&mut self, requests: Vec<cloudime_script::WindowRequest>) {
         self.script_pool.observe_requests(&requests);
         for request in requests {
             if self.script_windows_ready {

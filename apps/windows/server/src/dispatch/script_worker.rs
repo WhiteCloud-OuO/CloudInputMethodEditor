@@ -19,7 +19,9 @@ use cloudime_script::{
 use crate::ui::MeasureService;
 
 use super::document::Document;
-use super::script::{ScriptActions, ScriptWindowSink, config_table, key_payload, theme_table};
+use super::script::{
+    ScriptActions, ScriptWindowSink, ThemeCommand, config_table, key_payload, theme_table,
+};
 
 /// 后台 worker 与工人线程共用的只读能力快照。
 #[derive(Clone)]
@@ -54,10 +56,28 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|error| error.into_inner())
 }
 
+/// 同步按键派发的回信（后台副本的窗口拿到焦点时由工人线程等它）。
+pub(super) struct WorkerKeyReply {
+    pub actions: ScriptActions,
+    pub windows: Vec<WindowRequest>,
+}
+
 /// 工人线程发给后台 worker 的命令。
 pub(super) enum ScriptWorkerCommand {
     /// UI 线程发来的脚本窗口事件（按窗口归属回派）。
     WindowEvent(Box<ScriptWindowEvent>),
+
+    /// 后台副本自己的窗口拿到焦点时，工人线程同步转来的按键事件。
+    KeyEvent {
+        event: KeyEvent,
+        app: Option<String>,
+        mode: InputMode,
+        composing: bool,
+        highlight: String,
+        script_window: Option<(WindowId, String)>,
+        reply: Sender<WorkerKeyReply>,
+    },
+
     /// Server 关闭 / 测试收尾时通知 worker 退出。
     Shutdown,
 }
@@ -354,6 +374,52 @@ fn run_worker(
                     false,
                 );
             }
+            Ok(ScriptWorkerCommand::KeyEvent {
+                event,
+                app,
+                mode,
+                composing,
+                highlight,
+                script_window,
+                reply,
+            }) => {
+                runtime.set_context(&shared.surrounding());
+                runtime.set_viewport(shared.viewport());
+                let responses = match key_payload(
+                    runtime.lua(),
+                    app.as_deref(),
+                    mode,
+                    composing,
+                    &highlight,
+                    &event,
+                    script_window.as_ref(),
+                ) {
+                    Ok(payload) => {
+                        runtime.dispatch_to_instance(job.instance, "key", payload, app.as_deref())
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            %error,
+                            instance = job.instance.raw(),
+                            "后台脚本按键载荷创建失败"
+                        );
+                        Vec::new()
+                    }
+                };
+                let (actions, windows) =
+                    collect_responses(&runtime, responses, &mut open_windows, &mut had_windows);
+                if let Err(reply) = reply.send(WorkerKeyReply { actions, windows }) {
+                    // 等回信的工人线程已经超时：这一拍的动作 / 窗口请求仍按普通结果回传。
+                    let WorkerKeyReply { actions, windows } = reply.0;
+                    if !actions.is_empty() || !windows.is_empty() {
+                        let _ = output.send(ScriptWorkerOutput::Actions {
+                            instance: job.instance,
+                            actions: Box::new(actions),
+                            windows,
+                        });
+                    }
+                }
+            }
             Ok(ScriptWorkerCommand::Shutdown) => break,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
@@ -377,19 +443,22 @@ fn wait_time(runtime: &Runtime) -> Duration {
     wait
 }
 
-fn emit_responses(
+fn collect_responses(
     runtime: &Runtime,
-    instance: ScriptInstanceId,
     responses: Vec<mlua::Table>,
     open_windows: &mut HashSet<WindowId>,
     had_windows: &mut bool,
-    output: &Sender<ScriptWorkerOutput>,
-    always: bool,
-) {
+) -> (ScriptActions, Vec<WindowRequest>) {
     let mut actions = ScriptActions::default();
     for response in &responses {
         actions.merge(response);
     }
+    if actions.theme.is_none() {
+        actions.theme = ThemeCommand::from_request(runtime.take_theme_request());
+    }
+    runtime.take_redraw_request();
+    runtime.take_size_request();
+    runtime.take_caret_request();
     let windows = runtime.take_window_requests();
     for request in &windows {
         match request {
@@ -400,6 +469,19 @@ fn emit_responses(
             _ => {}
         }
     }
+    (actions, windows)
+}
+
+fn emit_responses(
+    runtime: &Runtime,
+    instance: ScriptInstanceId,
+    responses: Vec<mlua::Table>,
+    open_windows: &mut HashSet<WindowId>,
+    had_windows: &mut bool,
+    output: &Sender<ScriptWorkerOutput>,
+    always: bool,
+) {
+    let (actions, windows) = collect_responses(runtime, responses, open_windows, had_windows);
     if always || !actions.is_empty() || !windows.is_empty() {
         let _ = output.send(ScriptWorkerOutput::Actions {
             instance,

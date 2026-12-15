@@ -3460,6 +3460,88 @@ fn background_worker_runs_timers_after_initial_dispatch() {
     assert!(timed, "后台 worker 的周期回调应持续产生窗口更新");
 }
 
+/// 后台副本自己的窗口拿到焦点时，按键回到它的实例；主运行时里同文件夹的副本不再重复处理。
+#[test]
+fn background_window_focused_key_routes_to_that_instance() {
+    struct RequestSink(std::sync::mpsc::Sender<cloudime_script::WindowRequest>);
+    impl crate::dispatch::ScriptWindowSink for RequestSink {
+        fn script_window(&self, request: cloudime_script::WindowRequest) {
+            let _ = self.0.send(request);
+        }
+    }
+
+    let root = std::env::temp_dir().join("cloudime-key-tests-background-key");
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("Scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_script(
+        &dir,
+        "bgkey.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'ctrl+alt', \
+         keys = { 'n' }, show_in_i_mode = true, name = '按键后台', budget = 1000000, timeout = 10000, \
+         sync = true, handover = 'return', on_error = false }\n\
+         count = 0\n\
+         local win\n\
+         cloudime.on('key', function(event)\n\
+             count = count + 1\n\
+             if not win then\n\
+                 win = cloudime.window.create{ name = '按键后台', width = 120, height = 60, interactive = true }\n\
+                 win:show()\n\
+                 return {}\n\
+             end\n\
+             return { notice = 'count:' .. count .. ':' .. (event.window or 'none') }\n\
+         end)\n",
+    )
+    .unwrap();
+
+    let mut r = router(9);
+    r.config.scripts_dir = Some(dir);
+    r.scripts = cloudime_script::Runtime::load(&r.config.scripts_dir.clone().unwrap(), &[]);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    r.set_script_window_sink(Box::new(RequestSink(sender)));
+
+    let normal = KeyModifiers::default();
+    let shift = KeyModifiers {
+        shift: true,
+        ..KeyModifiers::default()
+    };
+    key(&mut r, 0x49, Some('i'), normal);
+    key(&mut r, 0x31, Some('!'), shift);
+    let mut created = None;
+    for _ in 0..100 {
+        r.tick();
+        for request in receiver.try_iter() {
+            if let cloudime_script::WindowRequest::Create(id, spec) = request {
+                created = Some((id, spec.script_instance));
+            }
+        }
+        if created.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (window, instance) = created.expect("后台副本应建窗口");
+    let mut focus = script_window_event(instance, window, cloudime_script::WindowAction::Focus);
+    focus.name = "按键后台".to_owned();
+    r.handle_script_window_event(focus);
+
+    let ctrl_alt = KeyModifiers {
+        ctrl: true,
+        alt: true,
+        ..KeyModifiers::default()
+    };
+    key(&mut r, 0x4E, Some('n'), ctrl_alt);
+    assert_eq!(r.notice.as_deref(), Some("count:2:按键后台"));
+    let main_count = r
+        .scripts
+        .lua()
+        .globals()
+        .get::<Option<i64>>("count")
+        .unwrap()
+        .unwrap_or(0);
+    assert_eq!(main_count, 0, "主运行时里的同文件夹副本不应再处理这一键");
+}
+
 #[test]
 fn ui_element_select_and_finalize_drive_the_composition() {
     let mut router = special_router();
