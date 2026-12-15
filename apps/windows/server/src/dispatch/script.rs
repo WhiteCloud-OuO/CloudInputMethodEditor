@@ -455,9 +455,10 @@ impl Router {
             match caret_payload(self.scripts.lua(), rect) {
                 Ok(payload) => {
                     let actions = self.with_script_actions("caret", payload, self.focused_app());
-                    self.apply_common_actions(&actions);
-                    self.apply_candidate_layout_actions(&actions);
-                    self.reconcile_candidates(&self.self_drawn_frame());
+                    let redraw = self.scripts.take_redraw_request();
+                    let size = self.scripts.take_size_request();
+                    let theme = ThemeCommand::from_request(self.scripts.take_theme_request());
+                    self.apply_no_key_script_actions(&actions, redraw, size, theme);
                     self.flush_script_windows();
                 }
                 Err(error) => tracing::warn!(%error, "拼光标位置载荷给脚本失败"),
@@ -1152,6 +1153,29 @@ impl Router {
         }
     }
 
+    /// 把一次「没有按键的那一拍」的脚本请求统一落地：
+    /// 运行时请求（`redraw` / `size` / `theme`）+ 动作表 + 候选顺序 / 显示，最后重画。
+    ///
+    /// 主运行时的 `candidates` / `focus` / `caret` / `window` / HTTP 回调 / 定时回调，
+    /// 以及后台 worker 结果都走这里，保证事件之间的行为一致。
+    fn apply_no_key_script_actions(
+        &mut self,
+        actions: &ScriptActions,
+        redraw: bool,
+        size: SizeRequest,
+        theme: Option<ThemeCommand>,
+    ) {
+        if redraw {
+            self.recompose();
+        }
+        self.apply_size_request(size);
+        self.apply_script_theme(theme);
+        // passthrough / commit 在无按键的这一拍没有意义，由 apply_common_actions 记日志忽略。
+        self.apply_common_actions(actions);
+        self.apply_candidate_layout_actions(actions);
+        self.reconcile_candidates(&self.self_drawn_frame());
+    }
+
     /// 把脚本要的重排 / 改显示落到 `composed` 的布局上。
     pub(super) fn apply_candidate_actions(
         &mut self,
@@ -1250,17 +1274,7 @@ impl Router {
         for response in responses {
             actions.merge(&response);
         }
-        // 脚本在 `time` 里调过 `cloudime.candidate.redraw()`：先按它最新的状态重算这一屏
-        if redraw {
-            self.recompose();
-        }
-        // 没有按键的那一拍：`passthrough` / `commit` 给了由 `apply_common_actions` 记日志忽略
-        self.apply_size_request(size);
-        self.apply_common_actions(&actions);
-        self.apply_candidate_layout_actions(&actions);
-        self.apply_script_theme(theme);
-        // 换主题 / 改提示 / 在线那一行要立刻看得见
-        self.reconcile_candidates(&self.self_drawn_frame());
+        self.apply_no_key_script_actions(&actions, redraw, size, theme);
         self.flush_script_windows();
     }
 
@@ -1282,21 +1296,12 @@ impl Router {
                         windows = windows.len(),
                         "收到后台脚本 worker 结果"
                     );
-                    if actions.commit.is_some() {
-                        tracing::warn!("后台脚本返回了 commit：没有对应会话，忽略");
-                    }
                     if actions.caret {
                         self.background_caret_wanted = true;
                         self.background_caret_waiters.insert(instance);
                     }
-                    self.apply_manual_actions(&actions);
                     // 后台定时器 / 异步回调里的候选窗请求与主运行时回调走同一套落地规则。
-                    if actions.redraw {
-                        self.recompose();
-                    }
-                    self.apply_size_request(actions.size);
-                    self.apply_candidate_layout_actions(&actions);
-                    self.reconcile_candidates(&self.self_drawn_frame());
+                    self.apply_no_key_script_actions(&actions, actions.redraw, actions.size, None);
                     self.script_pool.observe_requests(&windows);
                     for request in windows {
                         if self.script_windows_ready {
@@ -1356,19 +1361,7 @@ impl Router {
         for response in responses {
             actions.merge(&response);
         }
-        // 脚本在回调里调过 `cloudime.candidate.redraw()`：先按它最新的状态把这一屏重算一遍，
-        // 再把回调要的改动（顺序 / 显示 / 提示 / 在线那一行）叠上去。
-        if redraw {
-            self.recompose();
-        }
-        // 脚本在回调里设过候选窗尺寸（本组句内有效）
-        self.apply_size_request(size);
-        // 回调里换的主题（`cloudime.apply_theme`）
-        self.apply_script_theme(theme);
-        self.apply_common_actions(&actions);
-        self.apply_candidate_layout_actions(&actions);
-        // 重画：回调改的顺序 / 显示 / 提示要立刻看得见
-        self.reconcile_candidates(&self.self_drawn_frame());
+        self.apply_no_key_script_actions(&actions, redraw, size, theme);
         self.flush_script_windows();
     }
 
@@ -1447,10 +1440,10 @@ impl Router {
         };
         let actions =
             self.with_script_actions_for_instance(instance, "window", payload, self.focused_app());
-        // 没有按键的那一拍：`passthrough` / `commit` 由 `apply_common_actions` 记日志忽略
-        self.apply_common_actions(&actions);
-        self.apply_candidate_layout_actions(&actions);
-        self.reconcile_candidates(&self.self_drawn_frame());
+        let redraw = self.scripts.take_redraw_request();
+        let size = self.scripts.take_size_request();
+        let theme = ThemeCommand::from_request(self.scripts.take_theme_request());
+        self.apply_no_key_script_actions(&actions, redraw, size, theme);
         self.flush_script_windows();
     }
 
@@ -1481,12 +1474,11 @@ impl Router {
             return;
         }
         let actions = self.with_script_actions("focus", payload, Some(&app));
-        // 没有按键的那一拍：`passthrough` / `commit` 由 `apply_common_actions` 记日志忽略
-        self.apply_common_actions(&actions);
-        self.apply_candidate_layout_actions(&actions);
-        self.reconcile_candidates(&self.self_drawn_frame());
         // 焦点这一拍没有「重算」的事：脚本在 focus 里要的 redraw 清掉（下一次按键自然会重排）
         self.scripts.take_redraw_request();
+        let size = self.scripts.take_size_request();
+        let theme = ThemeCommand::from_request(self.scripts.take_theme_request());
+        self.apply_no_key_script_actions(&actions, false, size, theme);
         self.flush_script_windows();
     }
 
