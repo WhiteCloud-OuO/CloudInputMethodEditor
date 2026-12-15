@@ -330,6 +330,8 @@ Lua（cloudime.mcp.*）
 
 - 配置是 `%APPDATA%\CloudIME\mcp.toml`：`name` / `command` / `args` / `env` / `timeout_ms` /
   `allowed_tools`；没有这个文件时 `cloudime.mcp` 存在但不可用。
+- 代理是进程级共享的：主运行时与后台 worker 运行时共用一份 sidecar 连接和 `cloudime-mcp-proxy` 线程，
+  每个运行时只多一条轻量桥接线程把请求与结果通道接进共享服务。
 - 脚本只能调用配置里的 Server 和白名单里的工具，不能动态新增 Server。
 - **不随输入法启动**：sidecar 和外部 MCP Server 都只能由用户手动启动，或由脚本
   `cloudime.mcp.start(server, …)` 显式启动；`tools` / `call` 不会隐式拉起。

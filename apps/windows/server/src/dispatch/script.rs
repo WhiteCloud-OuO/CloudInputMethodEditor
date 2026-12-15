@@ -862,6 +862,7 @@ impl Router {
             viewport: self.script_viewport_snapshot.clone(),
             document: self.document.clone(),
             script_windows: self.script_windows.clone(),
+            mcp: self.mcp.clone(),
         }
     }
 

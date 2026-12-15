@@ -288,6 +288,9 @@ pub struct Router {
     /// 输入框文本快照（脚本的 `cloudime.text.*`）：DLL 每段组句起始送一份，见 [`document`](self)。
     document: Document,
 
+    /// 主运行时与后台 worker 共享的 MCP 代理服务；没配置 `mcp.toml` 时是 `None`。
+    mcp: Option<crate::mcp::McpService>,
+
     /// 工人线程上的脚本运行实例登记表（主运行时 / 后台实例 / 窗口归属）。
     script_pool: ScriptPool,
 
@@ -309,7 +312,11 @@ impl Router {
             scripts.set_install_dir(root);
         }
         // `cloudime.mcp.*`：有 mcp.toml 才接 sidecar 代理；没有就保持不可用。
-        crate::mcp::attach(&scripts);
+        // 主运行时与后台 worker 共用同一个代理服务（只有一份 sidecar 连接 / 子进程）。
+        let mcp = crate::mcp::service();
+        if let Some(service) = &mcp {
+            service.attach(&scripts);
+        }
         // 脚本加载期登记的 V 模式候选：脚本层只给纯数据，这里映射成 Core 的注册表。
         engine.set_script_v_mode(
             scripts
@@ -441,6 +448,7 @@ impl Router {
             theme_at_startup,
             measure,
             document,
+            mcp,
             script_pool,
             script_workers: ScriptWorkerPool::new(script_worker_threads),
             scripts,

@@ -28,30 +28,70 @@ const PIPE_TIMEOUT: Duration = Duration::from_secs(5);
 /// 单条代理请求在 Server 侧的最高等待时间（真正时限由 Lua 与 sidecar 管）。
 const REQUEST_BACKSTOP: Duration = Duration::from_secs(60);
 
-/// 有 `mcp.toml` 就把 sidecar 代理接上；没有则脚本的 `cloudime.mcp` 保持不可用。
-pub fn attach(scripts: &Runtime) {
-    let Some(path) = config_path() else {
-        return;
-    };
+/// 一个运行时的请求：带着该运行时自己的结果通道，代理线程按它回信。
+struct ServiceRequest {
+    request: McpRequest,
+    results: Sender<(u64, ResponseBody)>,
+}
+
+/// 所有运行时（主运行时 + 后台 worker）共享的 MCP 代理服务：只保留一份
+/// sidecar 连接和子进程所有权，每个 `Runtime` 通过自己的桥接线程接进来。
+#[derive(Clone)]
+pub struct McpService {
+    summaries: Arc<Vec<ServerSummary>>,
+    requests: Sender<ServiceRequest>,
+}
+
+impl McpService {
+    /// 把一个运行时接到共享代理上；每个请求的来源用结果发送端区分。
+    pub fn attach(&self, scripts: &Runtime) {
+        let (local_requests, incoming) = mpsc::channel::<McpRequest>();
+        let results = scripts.attach_mcp((*self.summaries).clone(), local_requests);
+        let service_requests = self.requests.clone();
+        let spawned = std::thread::Builder::new()
+            .name("cloudime-mcp-bridge".to_owned())
+            .spawn(move || {
+                while let Ok(request) = incoming.recv() {
+                    if service_requests
+                        .send(ServiceRequest {
+                            request,
+                            results: results.clone(),
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "启动 MCP Client 桥接线程失败");
+        }
+    }
+}
+
+/// 若配置了 `mcp.toml` 且找得到 sidecar，建一个共享的 MCP 代理服务；没有就返回 `None`，
+/// 脚本的 `cloudime.mcp` 保持不可用。
+pub fn service() -> Option<McpService> {
+    let path = config_path()?;
     if !path.is_file() {
-        return;
+        return None;
     }
     let config = match load_config(&path) {
         Ok(config) => config,
         Err(error) => {
             tracing::warn!(%error, path = %path.display(), "读取 mcp.toml 失败，MCP Client 不启用");
-            return;
+            return None;
         }
     };
     if config.servers.is_empty() {
-        return;
+        return None;
     }
     let Some(exe) = sidecar_path() else {
         tracing::warn!(
             exe = SIDECAR_EXE,
             "找不到 MCP Client sidecar，MCP Client 不启用"
         );
-        return;
+        return None;
     };
     let summaries: Vec<ServerSummary> = config
         .servers
@@ -61,14 +101,18 @@ pub fn attach(scripts: &Runtime) {
             allowed_tools: server.allowed_tools.clone(),
         })
         .collect();
-    let (requests, incoming) = mpsc::channel::<McpRequest>();
-    let results = scripts.attach_mcp(summaries, requests);
+    let (requests, incoming) = mpsc::channel::<ServiceRequest>();
     let spawned = std::thread::Builder::new()
         .name("cloudime-mcp-proxy".to_owned())
-        .spawn(move || proxy_loop(path, exe, incoming, results));
+        .spawn(move || proxy_loop(path, exe, incoming));
     if let Err(error) = spawned {
         tracing::warn!(%error, "启动 MCP Client 代理线程失败");
+        return None;
     }
+    Some(McpService {
+        summaries: Arc::new(summaries),
+        requests,
+    })
 }
 
 fn config_path() -> Option<PathBuf> {
@@ -89,27 +133,21 @@ fn sidecar_path() -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-fn proxy_loop(
-    config: PathBuf,
-    exe: PathBuf,
-    requests: Receiver<McpRequest>,
-    results: Sender<(u64, ResponseBody)>,
-) {
+fn proxy_loop(config: PathBuf, exe: PathBuf, requests: Receiver<ServiceRequest>) {
     let shared = Arc::new(Mutex::new(None::<Arc<Link>>));
     let config = Arc::new(config);
     let exe = Arc::new(exe);
-    while let Ok(request) = requests.recv() {
+    while let Ok(ServiceRequest { request, results }) = requests.recv() {
         let shared = shared.clone();
         let config = config.clone();
         let exe = exe.clone();
-        let results = results.clone();
-        let id = request.id;
         let worker_results = results.clone();
+        let id = request.id;
         let spawned = std::thread::Builder::new()
             .name(format!("cloudime-mcp-request-{id}"))
             .spawn(move || {
                 let body = handle_request(&shared, &config, &exe, &request);
-                let _ = worker_results.send((request.id, body));
+                let _ = worker_results.send((id, body));
             });
         if let Err(error) = spawned {
             tracing::warn!(%error, "启动 MCP 请求转发线程失败");
@@ -452,6 +490,70 @@ mod tests {
             body => panic!("应为 Error：{body:?}"),
         }
         assert!(shared.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn shared_service_routes_results_to_each_runtime() {
+        let root = std::env::temp_dir().join(format!(
+            "cloudime-mcp-shared-service-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let folder = root.join("Scripts/mcp-test");
+        std::fs::create_dir_all(&folder).unwrap();
+        let entry = folder.join("mcp-test.lua");
+        std::fs::write(
+            &entry,
+            "cloudime.script{ api = 2, trigger_condition = 'manual', budget = 1000000, timeout = 10000, \
+             sync = true, handover = 'return', on_error = false }\n\
+             cloudime.on('startup', function()\n\
+                 cloudime.mcp.tools('search', 1000, function(result)\n\
+                     return { notice = result.error or 'ok' }\n\
+                 end)\n\
+             end)\n",
+        )
+        .unwrap();
+        let (requests, incoming) = mpsc::channel();
+        let service = McpService {
+            summaries: Arc::new(vec![ServerSummary {
+                name: "search".to_owned(),
+                allowed_tools: vec!["find".to_owned()],
+            }]),
+            requests,
+        };
+        let first = Runtime::load_file(&entry);
+        let second = Runtime::load_file(&entry);
+        service.attach(&first);
+        service.attach(&second);
+        for runtime in [&first, &second] {
+            let payload = runtime.lua().create_table().unwrap();
+            runtime.dispatch("startup", payload, None);
+        }
+
+        let first_request = incoming.recv_timeout(Duration::from_secs(2)).unwrap();
+        let second_request = incoming.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(first_request.request.id, second_request.request.id);
+        for request in [first_request, second_request] {
+            let id = request.request.id;
+            request
+                .results
+                .send((
+                    id,
+                    ResponseBody::Error {
+                        error: "boom".to_owned(),
+                        client_owned: false,
+                    },
+                ))
+                .unwrap();
+        }
+        for runtime in [&first, &second] {
+            let candidates = runtime.lua().create_table().unwrap();
+            let responses = runtime.poll_requests(candidates);
+            assert_eq!(responses.len(), 1);
+            assert_eq!(responses[0].get::<String>("notice").unwrap(), "boom");
+            assert!(!runtime.has_pending_requests());
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

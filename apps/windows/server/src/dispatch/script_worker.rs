@@ -33,6 +33,7 @@ pub(super) struct ScriptRuntimeShared {
     pub viewport: Arc<Mutex<Option<(f32, f32)>>>,
     pub document: Document,
     pub script_windows: Arc<Mutex<Box<dyn ScriptWindowSink>>>,
+    pub mcp: Option<crate::mcp::McpService>,
 }
 
 impl ScriptRuntimeShared {
@@ -227,7 +228,9 @@ fn run_worker(
     }
     let runtime = Runtime::load_file_instance(&job.path, job.instance);
     install_hooks(&runtime, &shared);
-    crate::mcp::attach(&runtime);
+    if let Some(mcp) = &shared.mcp {
+        mcp.attach(&runtime);
+    }
     runtime.set_context(&job.surrounding);
     runtime.set_viewport(job.viewport);
     runtime.set_window_id_base(job.window_base);
@@ -468,6 +471,7 @@ mod tests {
             viewport: Arc::new(Mutex::new(None)),
             document: Document::default(),
             script_windows: Arc::new(Mutex::new(Box::new(super::super::NoopScriptWindowSink))),
+            mcp: None,
         }
     }
 
