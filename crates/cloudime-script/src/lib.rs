@@ -22,7 +22,7 @@ pub use mlua;
 pub use runtime::{
     AppHook, ClipboardGetHook, ClipboardSetHook, ConfigHook, DIRECTORY, KeyboardHook, MeasureFont,
     MessageDialogHook, Runtime, ScriptInfo, ScriptInstanceId, SizeRequest, TEMPLATE_FILE, TextHook,
-    TextInputDialogHook, TextRange, ThemeHook, TriggerCondition, combination_name,
+    TextInputDialogHook, TextRange, ThemeHook, TriggerCondition, combination_name, has_scripts,
     is_reserved_combination,
 };
 pub use window::{

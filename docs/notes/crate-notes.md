@@ -1393,7 +1393,9 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 可查当前处理函数 / 定时器 / 回调所属实例，`Runtime::dispatch_to_instance` 只派给指定实例。
 主运行时的 Lua `Runtime` 跑在独立线程 `cloudime-script-main`（`apps/windows/server/src/dispatch/script_host.rs`）上：
 Router 只持 `MainScriptHost`（命令发送端 + 异步结果接收端 + 脚本静态元数据 + `pending_requests` / `queued` /
-`pending_outputs` 计数），不再直接持有 `Runtime` 或操作 `mlua::Table`。事件在脚本线程里拼载荷、派发并解析成可跨线程的
+`pending_outputs` 计数），不再直接持有 `Runtime` 或操作 `mlua::Table`。`MainScriptHost::spawn` 先用
+`cloudime_script::has_scripts`（与 `Runtime::load` 同一套扫描规则但不建 Lua 状态）检查脚本目录；没有可加载脚本时
+`active` 为 `None`，不启线程也不建空 Lua 状态。事件在脚本线程里拼载荷、派发并解析成可跨线程的
 `ScriptActions` / `WindowRequest` / `MainScriptReply` / `MainScriptOutput`：
 `key`、`candidates`、i 模式 `manual`、`startup` 走同步请求-回信（`Router::script_sync_timeout`，缺省 2 秒；超时丢弃这一拍，
 迟到回信直接丢弃）；`focus`、`caret`、`window`、`time`、`cloudime.every`、HTTP / MCP 回调走异步队列，结果由
@@ -1419,16 +1421,19 @@ Router 只持 `MainScriptHost`（命令发送端 + 异步结果接收端 + 脚�
 worker 的通用能力通过 `ScriptRuntimeShared`（`Arc<Mutex<…>>` 快照 + `Document` 文本快照 + 窗口 sink）注入；
 `Document` 改为 `Arc<Mutex<…>>`，同步对话框 / 文本输入框共用 `Arc<Mutex<Box<dyn ScriptWindowSink>>>`。
 当前一屏候选也进 `script_candidates_snapshot`（`ScriptCandidatesSnapshot { pinyin, candidates, weights }`）：
-`sync_script_snapshot` 在组句有候选时复制 `layout.local()` 与权重，worker 的 `callback_candidates_payload`
-在 HTTP / MCP 回调里用同一份 `candidates_payload` 拼 Lua 表（没候选时只带 `app`）；有后台 worker 跑时
-`recompose` 的 `wants_weights` 也为真，保证回调里的 `weight` 字段不丢。
+`Router::script_candidates_dirty` 在重算候选（含 i 模式 / u 模式符号）、校正重排、脚本 `order` / `display` 落地、
+清组句时置脏；`sync_script_snapshot` 只在脏时复制 `layout.local()` 与权重，并清脏，避免每次 tick / 事件都克隆一屏候选
+（没有主脚本线程也没有后台 worker 时连视图 / 量尺 / 候选快照都不碰）。主脚本线程和 worker 的
+`callback_candidates_payload` 在 HTTP / MCP 回调里用同一份 `candidates_payload` 拼 Lua 表（没候选时只带 `app`）；
+有 `candidates` 处理函数、主运行时挂起请求或后台 worker 跑时 `recompose` 的 `wants_weights` 也为真，保证回调里的
+`weight` 字段不丢。
 量尺 `cloudime.ui.measure` 由 `ui/measure.rs::MeasureService` 提供：唯一的 `SharedMeasurer`（内含不能跨线程搬的
 `Renderer`）住在线程名为 `cloudime-script-measure` 的服务线程里，主运行时和所有后台 worker 通过请求 / 回信量字，
 字体设置从 `script_render_settings` 快照传入，避免每个 worker 实例各自加载一套系统字体。
 `mcp::McpService` 是所有运行时共享的 MCP 代理：只起一份 `cloudime-mcp-proxy` 线程和一份 sidecar `Link`/子进程，
 每个 `Runtime` 排一条轻量 `cloudime-mcp-bridge` 线程把请求和结果通道接进来；代理线程按请求携带的结果发送端
 把 `(id, ResponseBody)` 送回各自运行时，避免后台 worker 每实例重复连 sidecar / 重复拉起子进程。
-有后台 worker 或主脚本线程有未完成的活时 `Router::next_tick` 保持 20ms，`tick` 里 `sync_script_snapshot` 刷新量尺设置、候选窗尺寸快照和当前候选快照，`poll_main_script_outputs` 收主脚本线程的异步结果。
+有后台 worker 或主脚本线程有未完成的活时 `Router::next_tick` 保持 20ms，`tick` 里 `sync_script_snapshot` 刷新量尺设置、候选窗尺寸快照（候选快照只在脏时重建），`poll_main_script_outputs` 收主脚本线程的异步结果。
 `dispatch` 把处理函数**返回的表**按登记顺序递回调用方
 （返回 `nil` / 别的类型的跳过）—— 返回值是什么意思本 crate 不管，由派发方（Server）定；`has_handlers(事件名)`
 让派发方在没人关心时连载荷都不拼。`wanted_keys()` 汇总清单里 `keys` 声明的那几个虚拟键码、

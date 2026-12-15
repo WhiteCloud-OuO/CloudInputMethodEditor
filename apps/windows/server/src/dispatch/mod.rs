@@ -281,8 +281,12 @@ pub struct Router {
     /// 候选窗最近画出来的尺寸快照（点）：后台 worker 的 `cloudime.candidate.width()` 读它。
     script_viewport_snapshot: Arc<Mutex<Option<(f32, f32)>>>,
 
-    /// 当前这一屏候选的快照：后台 worker 的异步回调第二参数读它。
+    /// 当前这一屏候选的快照：主脚本线程 / 后台 worker 的异步回调第二参数读它。
     script_candidates_snapshot: Arc<Mutex<ScriptCandidatesSnapshot>>,
+
+    /// 当前候选快照是否脏了（`composed` 布局 / 权重 / 组句状态变过）：只有脏了才重新复制一屏，
+    /// 避免每次 tick 与事件派发都克隆一遍候选。
+    script_candidates_dirty: bool,
 
     /// 当前渲染设置快照：后台 worker 自己的量尺据此建字体。
     script_render_settings: Arc<Mutex<RenderSettings>>,
@@ -455,6 +459,7 @@ impl Router {
             focused_app_snapshot,
             script_viewport_snapshot,
             script_candidates_snapshot,
+            script_candidates_dirty: true,
             script_render_settings,
         };
         // 把当前状态先记成基线：之后第一次真的变了才弹提示（否则第一次切换总被当成基线吞掉）。

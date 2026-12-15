@@ -1099,23 +1099,13 @@ impl Runtime {
                 tracing::debug!(folder = id, "跳过（已禁用）");
                 continue;
             }
-            let mut entries: Vec<PathBuf> = match std::fs::read_dir(&folder) {
-                Ok(entries) => entries
-                    .flatten()
-                    .map(|entry| entry.path())
-                    .filter(|path| {
-                        path.is_file()
-                            && path
-                                .extension()
-                                .is_some_and(|extension| extension.eq_ignore_ascii_case("lua"))
-                    })
-                    .collect(),
+            let entries = match script_entries_in(&folder) {
+                Ok(entries) => entries,
                 Err(error) => {
                     tracing::warn!(%error, folder = %folder.display(), "脚本文件夹读不了，跳过");
                     continue;
                 }
             };
-            entries.sort();
             match entries.as_slice() {
                 [entry] => runtime.run(entry, &folder),
                 [] => tracing::debug!(folder = id, "脚本文件夹里没有 .lua，跳过"),
@@ -3381,6 +3371,44 @@ fn parse_manifest(
     })
 }
 
+/// 只扫描 `dir` 是否有可加载脚本（规则与 [`Runtime::load`] 完全一致，但不建 Lua 状态、不执行脚本）。
+///
+/// Server 用它做惰性创建：没有可加载脚本时连脚本线程 / 空 Lua 状态都不建。
+pub fn has_scripts(dir: &Path, disabled: &[String]) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    let mut folders: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    folders.sort();
+    folders.into_iter().any(|folder| {
+        let Some(id) = folder.file_name().and_then(|name| name.to_str()) else {
+            return false;
+        };
+        !is_disabled(id, disabled)
+            && script_entries_in(&folder).is_ok_and(|entries| entries.len() == 1)
+    })
+}
+
+/// 脚本文件夹根部的 `.lua` 入口（按文件名排序）；加载与惰性扫描共用同一套筛选。
+fn script_entries_in(folder: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(folder)?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("lua"))
+        })
+        .collect();
+    entries.sort();
+    Ok(entries)
+}
+
 /// 这个文件夹在禁用名单里没有：名单写的是文件夹名，旧配置里可能还带着 `.lua`。
 fn is_disabled(id: &str, disabled: &[String]) -> bool {
     disabled.iter().any(|entry| {
@@ -5338,6 +5366,41 @@ error('boom')\n"
             let error = runtime.lua().load(snippet).exec().unwrap_err().to_string();
             assert!(error.contains("不许改 cloudime"), "{snippet} → {error}");
         }
+    }
+
+    /// 惰性扫描规则与加载一致：空目录 / 根部模板与平铺 `.lua` / 空文件夹 / 多个入口 / 已禁用都不算脚本。
+    #[test]
+    fn has_scripts_matches_load_rules_without_creating_lua() {
+        let dir = script_dir("has-scripts");
+        assert!(!has_scripts(&dir, &[]), "空目录没有脚本");
+
+        std::fs::write(
+            dir.join(crate::TEMPLATE_FILE),
+            format!("{MANIFEST}cloudime.on('key', function() return {{}} end)\n"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("old.lua"), "x = 1\n").unwrap();
+        assert!(!has_scripts(&dir, &[]), "根部模板与旧平铺脚本不加载");
+
+        std::fs::create_dir_all(dir.join("empty")).unwrap();
+        assert!(!has_scripts(&dir, &[]), "文件夹里没有入口");
+
+        let multiple = dir.join("multiple");
+        std::fs::create_dir_all(&multiple).unwrap();
+        std::fs::write(multiple.join("a.lua"), "x = 1\n").unwrap();
+        std::fs::write(multiple.join("b.lua"), "x = 2\n").unwrap();
+        assert!(!has_scripts(&dir, &[]), "根部多个 .lua 不加载");
+
+        write_script(
+            &dir,
+            "off.lua",
+            "cloudime.on('key', function() return {} end)\n",
+        );
+        assert!(
+            !has_scripts(&dir, &["OFF.LUA".to_owned()]),
+            "禁用的文件夹跳过"
+        );
+        assert!(has_scripts(&dir, &[]), "有合法入口文件夹才算有脚本");
     }
 
     /// 一个脚本判无效时，撤掉的只是**它自己**登记的函数 —— 前一个脚本的不能跟着被撤。

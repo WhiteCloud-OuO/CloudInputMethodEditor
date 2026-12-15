@@ -562,14 +562,19 @@ impl Router {
             self.start_background_key(instance, event)
                 .map(|response| (instance, folder, response))
         });
+        let app = self.focused_app().map(str::to_owned);
+        let mode = self.mode;
+        let composing = self.composed.is_some();
+        let highlight = self.highlighted_text();
+        let script_window = self.focused_script_window.clone();
         let main_event =
             |exclude_file: Option<String>, only_file: Option<String>| MainScriptEvent::Key {
                 event: *event,
-                app: self.focused_app().map(str::to_owned),
-                mode: self.mode,
-                composing: self.composed.is_some(),
-                highlight: self.highlighted_text(),
-                script_window: self.focused_script_window.clone(),
+                app: app.clone(),
+                mode,
+                composing,
+                highlight: highlight.clone(),
+                script_window: script_window.clone(),
                 only_file,
                 exclude_file,
             };
@@ -997,8 +1002,18 @@ impl Router {
         }
     }
 
-    /// 把当前位置的前文、候选窗尺寸和当前候选同步到共享快照，后台 worker 的定时器 / 回调也能读到。
-    pub(super) fn sync_script_snapshot(&self) {
+    /// 标记当前候选快照需要在下一次同步时重建（重算、重排、改显示、清组句后都要调）。
+    pub(super) fn mark_script_candidates_dirty(&mut self) {
+        self.script_candidates_dirty = true;
+    }
+
+    /// 把当前位置的前文、候选窗尺寸和当前候选同步到共享快照，主脚本线程 / 后台 worker 的定时器 / 回调也能读到。
+    ///
+    /// 没有主脚本线程也没有后台 worker 时快照没人读，连锁都不碰；候选列表只在脏标记置上时复制。
+    pub(super) fn sync_script_snapshot(&mut self) {
+        if !self.scripts.is_active() && !self.script_pool.has_running_background() {
+            return;
+        }
         *self
             .script_viewport_snapshot
             .lock()
@@ -1007,6 +1022,9 @@ impl Router {
             .script_render_settings
             .lock()
             .unwrap_or_else(|error| error.into_inner()) = self.config.render_settings();
+        if !self.script_candidates_dirty {
+            return;
+        }
         let candidates = match &self.composed {
             Some(Composed::Candidates { layout, .. }) if !layout.is_empty() => {
                 ScriptCandidatesSnapshot {
@@ -1021,6 +1039,7 @@ impl Router {
             .script_candidates_snapshot
             .lock()
             .unwrap_or_else(|error| error.into_inner()) = candidates;
+        self.script_candidates_dirty = false;
     }
 
     /// 把动作表里的 `order` / `display` 落到当前这一屏候选布局上（没有候选时什么也不做）。
@@ -1107,6 +1126,7 @@ impl Router {
         self.highlight = moved.get(highlight).copied().unwrap_or(0);
         if let Some(Composed::Candidates { layout, .. }) = self.composed.as_mut() {
             *layout = CandidateLayout::new(items, page_size);
+            self.mark_script_candidates_dirty();
         }
     }
 

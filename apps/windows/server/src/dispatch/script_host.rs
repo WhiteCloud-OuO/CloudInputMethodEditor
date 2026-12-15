@@ -15,7 +15,8 @@ use std::time::Duration;
 use cloudime_core::Candidate;
 use cloudime_platform::protocol::{InputMode, KeyEvent, ScreenRect};
 use cloudime_script::{
-    Runtime, ScriptInfo, ScriptInstanceId, ScriptWindowEvent, WindowId, WindowRequest, mlua,
+    Runtime, ScriptInfo, ScriptInstanceId, ScriptWindowEvent, WindowId, WindowRequest, has_scripts,
+    mlua,
 };
 
 use super::script::{ScriptActions, ThemeCommand, candidates_payload, caret_payload, key_payload};
@@ -156,15 +157,88 @@ enum MainScriptCommand {
     Shutdown,
 }
 
-/// Router 侧的主脚本线程句柄。
-pub(super) struct MainScriptHost {
+/// 主脚本线程活着时的通道与计数；没有可加载脚本时整条线程和 Lua 状态都不建。
+struct ActiveMainScript {
     sender: Sender<MainScriptCommand>,
     outputs: Receiver<MainScriptOutput>,
     pending_requests: Arc<AtomicBool>,
     queued: Arc<AtomicUsize>,
     pending_outputs: Arc<AtomicUsize>,
-    metadata: MainScriptMetadata,
     thread: Option<JoinHandle<()>>,
+}
+
+impl ActiveMainScript {
+    fn post(&self, event: MainScriptEvent) {
+        self.queued.fetch_add(1, Ordering::Relaxed);
+        if self.sender.send(MainScriptCommand::Async(event)).is_err() {
+            self.queued.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    fn request(&self, event: MainScriptEvent, timeout: Duration) -> Option<MainScriptReply> {
+        let (reply, response) = mpsc::channel();
+        self.queued.fetch_add(1, Ordering::Relaxed);
+        if self
+            .sender
+            .send(MainScriptCommand::Dispatch { event, reply })
+            .is_err()
+        {
+            self.queued.fetch_sub(1, Ordering::Relaxed);
+            return None;
+        }
+        match response.recv_timeout(timeout) {
+            Ok(reply) => Some(reply),
+            Err(error) => {
+                tracing::warn!(%error, "主脚本线程处理超时 / 断开，忽略这一拍");
+                None
+            }
+        }
+    }
+
+    fn forget_window(&self, window: WindowId) {
+        self.queued.fetch_add(1, Ordering::Relaxed);
+        if self
+            .sender
+            .send(MainScriptCommand::ForgetWindow(window))
+            .is_err()
+        {
+            self.queued.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    fn try_recv_output(&self) -> Option<MainScriptOutput> {
+        match self.outputs.try_recv() {
+            Ok(output) => {
+                self.pending_outputs.fetch_sub(1, Ordering::Relaxed);
+                Some(output)
+            }
+            Err(_) => None,
+        }
+    }
+
+    #[cfg(test)]
+    fn read_global_i64(&self, name: &str) -> i64 {
+        let (reply, response) = mpsc::channel();
+        self.queued.fetch_add(1, Ordering::Relaxed);
+        if self
+            .sender
+            .send(MainScriptCommand::ReadGlobal {
+                name: name.to_owned(),
+                reply,
+            })
+            .is_err()
+        {
+            self.queued.fetch_sub(1, Ordering::Relaxed);
+            return 0;
+        }
+        response.recv_timeout(Duration::from_secs(2)).unwrap_or(0)
+    }
+}
+
+/// Router 侧的主脚本线程句柄。
+pub(super) struct MainScriptHost {
+    metadata: MainScriptMetadata,
+    active: Option<ActiveMainScript>,
 }
 
 impl MainScriptHost {
@@ -174,6 +248,16 @@ impl MainScriptHost {
         install_dir: Option<PathBuf>,
         shared: ScriptRuntimeShared,
     ) -> Self {
+        let has_scripts = scripts_dir
+            .as_deref()
+            .is_some_and(|dir| has_scripts(dir, &disabled));
+        if !has_scripts {
+            tracing::debug!(dir = ?scripts_dir, "没有可加载脚本，不启动主脚本线程");
+            return Self {
+                metadata: MainScriptMetadata::default(),
+                active: None,
+            };
+        }
         let (command_sender, command_receiver) = mpsc::channel();
         let (output_sender, output_receiver) = mpsc::channel();
         let (ready_sender, ready_receiver) = mpsc::channel();
@@ -184,13 +268,11 @@ impl MainScriptHost {
         let thread_pending = pending_requests.clone();
         let thread_queued = queued.clone();
         let thread_outputs = pending_outputs.clone();
-        let thread = std::thread::Builder::new()
+        let thread = match std::thread::Builder::new()
             .name("cloudime-script-main".to_owned())
             .spawn(move || {
-                let runtime = match scripts_dir.as_deref() {
-                    Some(dir) => Runtime::load(dir, &disabled),
-                    None => Runtime::none(),
-                };
+                let dir = scripts_dir.expect("主脚本线程只在扫描到脚本文件夹后才启动");
+                let runtime = Runtime::load(&dir, &disabled);
                 if let Some(root) = install_dir {
                     runtime.set_install_dir(root);
                 }
@@ -209,19 +291,43 @@ impl MainScriptHost {
                     thread_queued,
                     thread_outputs,
                 );
-            })
-            .map_err(|error| tracing::error!(%error, "启动主脚本线程失败"))
-            .ok();
-        let metadata = ready_receiver.recv().unwrap_or_default();
+            }) {
+            Ok(thread) => thread,
+            Err(error) => {
+                tracing::error!(%error, "启动主脚本线程失败");
+                return Self {
+                    metadata: MainScriptMetadata::default(),
+                    active: None,
+                };
+            }
+        };
+        let metadata = match ready_receiver.recv() {
+            Ok(metadata) => metadata,
+            Err(_) => {
+                let _ = thread.join();
+                tracing::error!("主脚本线程加载失败，按无脚本处理");
+                return Self {
+                    metadata: MainScriptMetadata::default(),
+                    active: None,
+                };
+            }
+        };
         Self {
-            sender: command_sender,
-            outputs: output_receiver,
-            pending_requests,
-            queued,
-            pending_outputs,
             metadata,
-            thread,
+            active: Some(ActiveMainScript {
+                sender: command_sender,
+                outputs: output_receiver,
+                pending_requests,
+                queued,
+                pending_outputs,
+                thread: Some(thread),
+            }),
         }
+    }
+
+    /// 主脚本线程是否活着（扫描到可加载脚本才会启动；没脚本时整条线程 + Lua 状态都不建）。
+    pub(super) fn is_active(&self) -> bool {
+        self.active.is_some()
     }
 
     pub(super) fn script_infos(&self) -> &[ScriptInfo] {
@@ -258,21 +364,24 @@ impl MainScriptHost {
 
     /// 主运行时是否还有挂着的 HTTP / MCP 请求（`next_tick` 保持 20ms）。
     pub(super) fn has_pending_requests(&self) -> bool {
-        self.pending_requests.load(Ordering::Relaxed)
+        self.active
+            .as_ref()
+            .is_some_and(|active| active.pending_requests.load(Ordering::Relaxed))
     }
 
     /// 主脚本线程是否还有未收的活（排队中的事件 / 挂起请求 / 未取走的结果）。
     pub(super) fn has_work(&self) -> bool {
-        self.pending_requests.load(Ordering::Relaxed)
-            || self.queued.load(Ordering::Relaxed) > 0
-            || self.pending_outputs.load(Ordering::Relaxed) > 0
+        self.active.as_ref().is_some_and(|active| {
+            active.pending_requests.load(Ordering::Relaxed)
+                || active.queued.load(Ordering::Relaxed) > 0
+                || active.pending_outputs.load(Ordering::Relaxed) > 0
+        })
     }
 
     /// 把一个不要求立刻回结果的事件投给主脚本线程。
     pub(super) fn post(&self, event: MainScriptEvent) {
-        self.queued.fetch_add(1, Ordering::Relaxed);
-        if self.sender.send(MainScriptCommand::Async(event)).is_err() {
-            self.queued.fetch_sub(1, Ordering::Relaxed);
+        if let Some(active) = &self.active {
+            active.post(event);
         }
     }
 
@@ -282,70 +391,34 @@ impl MainScriptHost {
         event: MainScriptEvent,
         timeout: Duration,
     ) -> Option<MainScriptReply> {
-        let (reply, response) = mpsc::channel();
-        self.queued.fetch_add(1, Ordering::Relaxed);
-        if self
-            .sender
-            .send(MainScriptCommand::Dispatch { event, reply })
-            .is_err()
-        {
-            self.queued.fetch_sub(1, Ordering::Relaxed);
-            return None;
-        }
-        match response.recv_timeout(timeout) {
-            Ok(reply) => Some(reply),
-            Err(error) => {
-                tracing::warn!(%error, "主脚本线程处理超时 / 断开，忽略这一拍");
-                None
-            }
-        }
+        self.active.as_ref()?.request(event, timeout)
     }
 
     pub(super) fn forget_window(&self, window: WindowId) {
-        self.queued.fetch_add(1, Ordering::Relaxed);
-        if self
-            .sender
-            .send(MainScriptCommand::ForgetWindow(window))
-            .is_err()
-        {
-            self.queued.fetch_sub(1, Ordering::Relaxed);
+        if let Some(active) = &self.active {
+            active.forget_window(window);
         }
     }
 
     pub(super) fn try_recv_output(&self) -> Option<MainScriptOutput> {
-        match self.outputs.try_recv() {
-            Ok(output) => {
-                self.pending_outputs.fetch_sub(1, Ordering::Relaxed);
-                Some(output)
-            }
-            Err(_) => None,
-        }
+        self.active.as_ref()?.try_recv_output()
     }
 
     #[cfg(test)]
     pub(super) fn read_global_i64(&self, name: &str) -> i64 {
-        let (reply, response) = mpsc::channel();
-        self.queued.fetch_add(1, Ordering::Relaxed);
-        if self
-            .sender
-            .send(MainScriptCommand::ReadGlobal {
-                name: name.to_owned(),
-                reply,
-            })
-            .is_err()
-        {
-            self.queued.fetch_sub(1, Ordering::Relaxed);
-            return 0;
-        }
-        response.recv_timeout(Duration::from_secs(2)).unwrap_or(0)
+        self.active
+            .as_ref()
+            .map_or(0, |active| active.read_global_i64(name))
     }
 }
 
 impl Drop for MainScriptHost {
     fn drop(&mut self) {
-        let _ = self.sender.send(MainScriptCommand::Shutdown);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+        if let Some(mut active) = self.active.take() {
+            let _ = active.sender.send(MainScriptCommand::Shutdown);
+            if let Some(thread) = active.thread.take() {
+                let _ = thread.join();
+            }
         }
     }
 }

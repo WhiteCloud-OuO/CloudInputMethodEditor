@@ -130,6 +130,7 @@ impl Router {
         }
         self.set_i_mode(false);
         self.composed = None;
+        self.mark_script_candidates_dirty();
         self.notice = None;
         self.highlight = 0;
         self.navigated = false;

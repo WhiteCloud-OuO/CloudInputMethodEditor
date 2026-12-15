@@ -65,6 +65,7 @@ impl Router {
             self.engine.set_special_input(false);
             self.composed = None;
             self.candidate_weights.clear();
+            self.mark_script_candidates_dirty();
             self.stop_rescoring();
             // 这次组句完了：下一段拼音的候选窗从收起来的样子出现（展开只活在一次组句里）
             self.show_more = false;
@@ -85,6 +86,7 @@ impl Router {
                 cursor: 1,
                 layout: CandidateLayout::new(u_mode.candidates(), page_size),
             });
+            self.mark_script_candidates_dirty();
             return;
         }
         self.attach_loaded_model();
@@ -148,6 +150,7 @@ impl Router {
                 }
             }
         });
+        self.mark_script_candidates_dirty();
         if pinned {
             // 新候选可能比刚才少，钉住的下标夹回去
             let count = self.candidate_count();
@@ -206,6 +209,7 @@ impl Router {
                 cursor: 1,
                 layout: CandidateLayout::new(items, page_size),
             });
+            self.mark_script_candidates_dirty();
             return true;
         }
         if !self.mixture_enabled() {
@@ -222,6 +226,7 @@ impl Router {
             cursor,
             layout: CandidateLayout::new(query.candidates.items, page_size),
         });
+        self.mark_script_candidates_dirty();
         true
     }
 

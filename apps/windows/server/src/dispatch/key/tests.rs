@@ -3926,6 +3926,107 @@ fn caret_actions_reorder_and_display_candidates() {
     assert_eq!(frame.candidates.items[1].display.as_deref(), Some("光标①"));
 }
 
+/// 没有任何可加载脚本时不启动主脚本线程，也不建空 Lua 状态。
+#[test]
+fn no_scripts_skips_main_script_thread_and_lua_state() {
+    let root = std::env::temp_dir().join("cloudime-key-tests-lazy-script-host");
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("Scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(cloudime_script::TEMPLATE_FILE),
+        "cloudime.script{ api = 2, trigger_condition = 'manual', name = '模板', budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("empty")).unwrap();
+    write_script(
+        &dir,
+        "off.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'manual', name = '禁用', budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\ncloudime.on('manual', function() return {} end)\n",
+    )
+    .unwrap();
+
+    let mut r = router(9);
+    assert!(!r.scripts.is_active(), "默认没有脚本目录时不建脚本线程");
+    let disabled = vec!["off".to_owned()];
+    r.set_scripts_for_tests(&dir, &disabled);
+    assert!(
+        !r.scripts.is_active(),
+        "只有模板 / 空文件夹 / 禁用脚本时不应启动主脚本线程"
+    );
+    assert!(r.scripts.script_infos().is_empty());
+    assert!(!r.scripts.has_any_handlers());
+    assert!(!r.scripts.has_work());
+
+    write_script(
+        &dir,
+        "keep.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'manual', name = '保留', budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\ncloudime.on('manual', function() return {} end)\n",
+    )
+    .unwrap();
+    r.set_scripts_for_tests(&dir, &disabled);
+    assert!(r.scripts.is_active(), "扫描到可加载脚本才启动主脚本线程");
+    assert_eq!(r.scripts.script_infos().len(), 1);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 候选快照带脏标记：重算 / 重排 / 改显示 / 清组句后下一次同步才重建，平时 tick 不克隆候选。
+#[test]
+fn candidate_snapshot_is_rebuilt_only_when_dirty() {
+    let root = std::env::temp_dir().join("cloudime-key-tests-candidates-snapshot-dirty");
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("Scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_script(
+        &dir,
+        "snap.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'manual', name = '快照', budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\ncloudime.on('manual', function() return {} end)\n",
+    )
+    .unwrap();
+
+    let mut r = router(9);
+    r.set_scripts_for_tests(&dir, &[]);
+    let normal = KeyModifiers::default();
+    compose(&mut r, "qq", normal);
+    assert!(r.script_candidates_dirty, "重算候选后应标记快照脏");
+    r.sync_script_snapshot();
+    assert!(!r.script_candidates_dirty);
+    let snapshot = r.script_candidates_snapshot.lock().unwrap().clone();
+    let frame = r.self_drawn_frame();
+    assert_eq!(snapshot.candidates.len(), 9);
+    assert_eq!(snapshot.candidates[0].text, frame.candidates.items[0].text);
+
+    r.tick();
+    assert!(!r.script_candidates_dirty, "候选没变时下一拍不重建快照");
+
+    let page_size = r.page_size();
+    let original = snapshot.candidates.clone();
+    let actions = crate::dispatch::script::ScriptActions {
+        order: vec![2, 1],
+        display: vec![(1, "快照①".to_owned())],
+        ..Default::default()
+    };
+    r.apply_candidate_actions(&actions, original, page_size);
+    assert!(r.script_candidates_dirty, "重排 / 改显示后应标记快照脏");
+    r.sync_script_snapshot();
+    let snapshot = r.script_candidates_snapshot.lock().unwrap().clone();
+    assert_eq!(snapshot.candidates[0].text, "第2项");
+    assert_eq!(snapshot.candidates[1].text, "第1项");
+    assert_eq!(snapshot.candidates[1].display.as_deref(), Some("快照①"));
+
+    r.reset_composition();
+    assert!(r.script_candidates_dirty, "清组句后应标记快照脏");
+    r.sync_script_snapshot();
+    assert!(
+        r.script_candidates_snapshot
+            .lock()
+            .unwrap()
+            .candidates
+            .is_empty()
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn ui_element_select_and_finalize_drive_the_composition() {
     let mut router = special_router();
