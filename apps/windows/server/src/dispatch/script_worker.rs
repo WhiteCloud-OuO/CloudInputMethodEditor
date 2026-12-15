@@ -526,8 +526,8 @@ fn collect_responses(
     if actions.theme.is_none() {
         actions.theme = ThemeCommand::from_request(runtime.take_theme_request());
     }
-    runtime.take_redraw_request();
-    runtime.take_size_request();
+    actions.redraw = runtime.take_redraw_request();
+    actions.size = runtime.take_size_request();
     actions.caret = runtime.take_caret_request();
     let windows = runtime.take_window_requests();
     for request in &windows {

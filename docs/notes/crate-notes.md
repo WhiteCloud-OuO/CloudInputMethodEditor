@@ -2384,6 +2384,10 @@ worker 已退出 / 通道断开时 `start_background_key` 返回 `None`，主运
 带上 `want_caret`，同时把发请求的实例记入 `background_caret_waiters`。`ClientMessage::Caret` 回来后，
 `dispatch_caret_to_scripts` 照常派主运行时，并给每个 waiters 实例发 `ScriptWorkerCommand::Caret { rect }`，由 worker 自己拼
 `caret_payload` 后 `dispatch_to_instance("caret", …)`；worker 退出时清理它的 waiter。
+worker 的 `ScriptActions` 还带 `redraw` / `size`（`runtime.take_redraw_request` / `take_size_request`），
+`poll_background_scripts` 落地时与主运行时的无按键回调走同一套：`apply_manual_actions` + 重画 / 尺寸 /
+`order` / `display` + `reconcile_candidates`（主运行时 `poll_script_time` 也补上了 `order` / `display`）。
+`handle_script_window_event` 收到 `Closed` 时如果关的正是聚焦中的脚本窗口，会清掉 `focused_script_window`。
 
 「更多候选项」（`Router::show_more`，组句里 `Tab` 切、只活在一次组句里，`recompose` 收组句时清）：展开后一页从
 `candidate_count`（5–9）变成**一整屏** `5 × candidate_count`（`Router::page_size`），`CandidateLayout::set_page_size`

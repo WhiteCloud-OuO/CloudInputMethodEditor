@@ -327,7 +327,8 @@ cloudime.v_mode.register(前缀, 候选表)      -- 登记 V 模式静态候选�
 - 工人循环每个 tick 检查一次（通常约 1 秒），所以实际触发时间可能比间隔晚不到 1 秒；
   回调执行太久时按“现在 + 间隔”排下一次，不会补跑、也不会连着触发。
 - 回调不需要参数；要改窗口 / 候选 / 提示就照常调用对应 API。返回动作表时按「没有按键的那一拍」
-  处理：认 `notice` / `adjust` / `online` / `theme`，`passthrough` / `commit` 给了只记日志。
+  处理：认 `notice` / `adjust` / `online` / `theme` / `order` / `display`，需要立即重算或改候选窗尺寸时
+  调 `cloudime.candidate.redraw()` / `set_*`；`passthrough` / `commit` 给了只记日志。
 - 适合自动保存、定时刷新这类轻量工作；不要在回调里做同步等待。
 
 `cloudime.clipboard.*` 两条要知道的：
@@ -539,7 +540,8 @@ HTTP / MCP 异步回调都继续交给同一个实例。建过窗口的实例在
 避免同一个脚本的两份实例同时响应；worker 已退出时这一键回退主运行时。每个后台实例加载后也会先收到一次
 `startup`，再收到触发它的 `manual` / `key` 事件。
 后台实例里调用 `cloudime.caret()` 也会生效：下一次按键会带 `want_caret` 请 DLL 量位置，DLL 回来的 `caret`
-事件只派给请求过它的后台实例。
+事件只派给请求过它的后台实例。后台定时器 / 异步回调返回的候选动作（`notice` / `adjust` / `online` / `theme` /
+`order` / `display`）以及 `cloudime.candidate.redraw()` / `set_*` 也和主运行时一样落到当前候选状态。
 
 > **布局格式（2026-12-14 起）**：窗口内容只支持 **Cloud UI AppLayout**（顶层 `version: 2` + `window` + `page`，
 > `{{...}}` 数据绑定）。旧 v2 页面树、旧 v1 元素表、内联 `set_content` 与 `cloudime.image.load`

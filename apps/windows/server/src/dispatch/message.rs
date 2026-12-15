@@ -437,11 +437,20 @@ impl Router {
         }
         // 脚本要了「重画」（`cloudime.candidate.redraw()`）：按它最新的状态把这一屏重算一遍，
         // 这样异步回调里改的状态能立刻反映到候选窗上（重算会重新派发 `candidates` 事件）。
-        if self.scripts.take_redraw_request() {
+        if self.scripts.take_redraw_request() || actions.redraw {
             self.recompose();
         }
         // 脚本设的候选窗尺寸（`cloudime.candidate.set_*`）：本组句内有效
-        let size = self.scripts.take_size_request();
+        let mut size = self.scripts.take_size_request();
+        if actions.size.min_width.is_some() {
+            size.min_width = actions.size.min_width;
+        }
+        if actions.size.page_size.is_some() {
+            size.page_size = actions.size.page_size;
+        }
+        if actions.size.scale.is_some() {
+            size.scale = actions.size.scale;
+        }
         self.apply_size_request(size);
         // 旧协议 DLL（应用升级后还没重启）第一次出候选时提示重启；每个会话只提示一次。
         if self.notice.is_none()

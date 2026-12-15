@@ -3353,6 +3353,16 @@ fn background_worker_handles_window_events_and_recycles_after_close() {
     }
     assert!(updated, "后台 worker 应处理窗口事件并拿到通用能力快照");
 
+    r.handle_script_window_event(script_window_event(
+        instance,
+        window,
+        cloudime_script::WindowAction::Focus,
+    ));
+    assert_eq!(
+        r.focused_script_window.as_ref().map(|(id, _)| *id),
+        Some(window)
+    );
+
     let mut close = script_window_event(instance, window, cloudime_script::WindowAction::Clicked);
     close.handler = Some("close".to_owned());
     r.handle_script_window_event(close);
@@ -3388,6 +3398,10 @@ fn background_worker_handles_window_events_and_recycles_after_close() {
     assert!(
         r.script_pool.instance(instance).is_none(),
         "建过窗口的后台实例在最后窗口关闭后即使还有定时器也应退出并回收"
+    );
+    assert!(
+        r.focused_script_window.is_none(),
+        "关掉聚焦中的脚本窗口后应清掉焦点记录"
     );
 }
 
@@ -3462,6 +3476,74 @@ fn background_worker_runs_timers_after_initial_dispatch() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(timed, "后台 worker 的周期回调应持续产生窗口更新");
+}
+
+/// 后台定时器 / 异步回调里的候选窗动作（重画、尺寸、排序、显示、提示）在主运行时落地。
+#[test]
+fn background_worker_actions_apply_to_the_candidate_window() {
+    let root = std::env::temp_dir().join("cloudime-key-tests-background-actions");
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("Scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_script(
+        &dir,
+        "bgactions.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'manual', name = '后台动作', budget = 1000000, \
+         timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+         local win\n\
+         local fired = false\n\
+         cloudime.every(200, function()\n\
+             if not win or fired then return {} end\n\
+             fired = true\n\
+             cloudime.candidate.redraw()\n\
+             cloudime.candidate.set_page_size(6)\n\
+             return { notice = '后台回调', order = { 2, 1 }, display = { [1] = '后台①' } }\n\
+         end)\n\
+         cloudime.on('manual', function(event)\n\
+             win = cloudime.window.create{ name = '后台动作', width = 120, height = 60, interactive = true }\n\
+             win:show()\n\
+             return {}\n\
+         end)\n",
+    )
+    .unwrap();
+
+    let mut r = router(9);
+    r.config.scripts_dir = Some(dir);
+    r.scripts = cloudime_script::Runtime::load(&r.config.scripts_dir.clone().unwrap(), &[]);
+
+    let normal = KeyModifiers::default();
+    let shift = KeyModifiers {
+        shift: true,
+        ..KeyModifiers::default()
+    };
+    key(&mut r, 0x49, Some('i'), normal);
+    key(&mut r, 0x31, Some('!'), shift);
+    // 主运行时先起一组候选（9 项），等后台 worker 的定时回调改这一屏。
+    key(&mut r, 0x51, Some('q'), normal);
+    let (_, _, frame) = key(&mut r, 0x51, Some('q'), normal);
+    assert_eq!(frame.candidates.items.len(), 9);
+
+    let mut applied = false;
+    for _ in 0..250 {
+        r.tick();
+        if r.notice.as_deref() == Some("后台回调") {
+            applied = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(applied, "后台 worker 的定时回调结果应落到主运行时的状态");
+
+    let frame = r.self_drawn_frame();
+    assert_eq!(frame.notice.as_deref(), Some("后台回调"));
+    assert_eq!(frame.candidates.items.len(), 6, "set_page_size(6) 应生效");
+    assert_eq!(frame.candidates.items[0].text, "第2项", "order 应重排");
+    assert_eq!(frame.candidates.items[1].text, "第1项");
+    assert_eq!(
+        frame.candidates.items[1].display.as_deref(),
+        Some("后台①"),
+        "display 按原下标改，再跟着 order 一起移动"
+    );
 }
 
 /// 后台副本自己的窗口拿到焦点时，按键回到它的实例；主运行时里同文件夹的副本不再重复处理。

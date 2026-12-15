@@ -266,7 +266,8 @@ Server 是一个进程、一条工人线程服务所有应用，所以脚本卡�
 - **周期回调**：`cloudime.every(间隔毫秒, 回调)` 在加载期登记（与 `cloudime.on` 同一时机，运行期再调报错）。
   工人循环每个 tick 问一次 `Runtime::timers_due()`，到点由 `Runtime::run_due_timers()` 按登记它的清单
   上紧 `budget` / `timeout` 并调用；回调返回的动作表按「没有按键的那一拍」处理（`notice` / `adjust` /
-  `online` / `theme`）。间隔 1–60000 ms，tick 通常约 1 秒，实际触发可能晚不到 1 秒。用于自动保存、定时刷新这类轻量工作。
+  `online` / `theme` / `order` / `display`，需要重算 / 改尺寸时调 `cloudime.candidate.redraw()` / `set_*`）。
+  间隔 1–60000 ms，tick 通常约 1 秒，实际触发可能晚不到 1 秒。用于自动保存、定时刷新这类轻量工作。
 - **光标位置**：`cloudime.caret()` 是**请求**（没有返回值）：Server 在下一拍的 `KeyResult.want_caret`
   里请 DLL 量一次插入点（异步只读编辑会话，`com/edit/caret.rs`；拿不到退到鼠标位置），DLL 用
   `ClientMessage::Caret` 送回来，Server 派 `caret` 事件。载荷是插入点矩形与所在显示器工作区

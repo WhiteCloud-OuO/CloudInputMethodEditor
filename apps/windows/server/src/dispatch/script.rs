@@ -119,6 +119,12 @@ pub(super) struct ScriptActions {
 
     /// 脚本调过 `cloudime.caret()`：下一拍请 DLL 量一次光标位置。
     pub caret: bool,
+
+    /// 脚本调过 `cloudime.candidate.redraw()`：按最新状态重算这一屏。
+    pub redraw: bool,
+
+    /// 脚本调过 `cloudime.candidate.set_*`：本组句内改候选窗尺寸。
+    pub size: SizeRequest,
 }
 
 /// 脚本要换的主题。
@@ -179,6 +185,16 @@ impl ScriptActions {
             self.theme = other.theme;
         }
         self.caret |= other.caret;
+        self.redraw |= other.redraw;
+        if other.size.min_width.is_some() {
+            self.size.min_width = other.size.min_width;
+        }
+        if other.size.page_size.is_some() {
+            self.size.page_size = other.size.page_size;
+        }
+        if other.size.scale.is_some() {
+            self.size.scale = other.size.scale;
+        }
     }
 
     /// 有没有要改的东西。
@@ -192,6 +208,8 @@ impl ScriptActions {
             && self.online.is_none()
             && self.theme.is_none()
             && !self.caret
+            && !self.redraw
+            && self.size.is_empty()
     }
 
     /// 把一张返回的表并进来：认得的键逐个读，读不动的（类型不对）记一条日志当没写。
@@ -1202,6 +1220,13 @@ impl Router {
         self.apply_size_request(size);
         self.apply_common_actions(&actions);
         self.apply_script_theme(theme);
+        if (!actions.order.is_empty() || !actions.display.is_empty())
+            && let Some(Composed::Candidates { layout, .. }) = self.composed.as_ref()
+        {
+            let page_size = layout.page_size();
+            let current = layout.local().to_vec();
+            self.apply_candidate_actions(&actions, current, page_size);
+        }
         // 换主题 / 改提示 / 在线那一行要立刻看得见
         self.reconcile_candidates(&self.self_drawn_frame());
         self.flush_script_windows();
@@ -1233,6 +1258,19 @@ impl Router {
                         self.background_caret_waiters.insert(instance);
                     }
                     self.apply_manual_actions(&actions);
+                    // 后台定时器 / 异步回调里的候选窗请求与主运行时回调走同一套落地规则。
+                    if actions.redraw {
+                        self.recompose();
+                    }
+                    self.apply_size_request(actions.size);
+                    if (!actions.order.is_empty() || !actions.display.is_empty())
+                        && let Some(Composed::Candidates { layout, .. }) = self.composed.as_ref()
+                    {
+                        let page_size = layout.page_size();
+                        let current = layout.local().to_vec();
+                        self.apply_candidate_actions(&actions, current, page_size);
+                    }
+                    self.reconcile_candidates(&self.self_drawn_frame());
                     self.script_pool.observe_requests(&windows);
                     for request in windows {
                         if self.script_windows_ready {
@@ -1326,6 +1364,14 @@ impl Router {
                 self.focused_script_window = Some((event.window, event.name.clone()));
             }
             cloudime_script::WindowAction::Blur
+                if self
+                    .focused_script_window
+                    .as_ref()
+                    .is_some_and(|(id, _)| *id == event.window) =>
+            {
+                self.focused_script_window = None;
+            }
+            cloudime_script::WindowAction::Closed
                 if self
                     .focused_script_window
                     .as_ref()
