@@ -3877,6 +3877,47 @@ fn key_actions_reorder_and_display_candidates() {
     );
 }
 
+/// `caret` 事件返回的 `order` / `display` 同样落到当前候选布局。
+#[test]
+fn caret_actions_reorder_and_display_candidates() {
+    let dir = std::env::temp_dir().join("cloudime-key-tests-caret-actions-order");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_script(
+        &dir,
+        "caret_order.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'none', \
+         keys = { 'down' }, budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+         local asked = false\n\
+         cloudime.on('key', function(event)\n\
+             if not asked then asked = true; cloudime.caret() end\n\
+             return {}\n\
+         end)\n\
+         cloudime.on('caret', function(pos)\n\
+             return { order = { 2, 1 }, display = { [1] = '光标①' } }\n\
+         end)\n",
+    )
+    .unwrap();
+    let mut r = router(9);
+    r.scripts = cloudime_script::Runtime::load(&dir, &[]);
+    let normal = KeyModifiers::default();
+    compose(&mut r, "qq", normal);
+    key(&mut r, 0x28, None, normal);
+    r.handle(ClientMessage::Caret {
+        session: SessionId(1),
+        rect: ScreenRect {
+            left: 100,
+            top: 200,
+            right: 110,
+            bottom: 220,
+        },
+    });
+    let frame = r.self_drawn_frame();
+    assert_eq!(frame.candidates.items[0].text, "第2项", "order 应重排");
+    assert_eq!(frame.candidates.items[1].text, "第1项");
+    assert_eq!(frame.candidates.items[1].display.as_deref(), Some("光标①"));
+}
+
 #[test]
 fn ui_element_select_and_finalize_drive_the_composition() {
     let mut router = special_router();

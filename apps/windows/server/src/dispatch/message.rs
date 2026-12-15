@@ -418,14 +418,7 @@ impl Router {
         };
         let apply_us = apply_started.elapsed().as_micros();
         // 脚本在 key 里返回的 order / display：这一键重算完之后立刻落到当前候选布局上。
-        if (!actions.order.is_empty() || !actions.display.is_empty())
-            && let Some(super::composed::Composed::Candidates { layout, .. }) =
-                self.composed.as_ref()
-        {
-            let page_size = layout.page_size();
-            let current = layout.local().to_vec();
-            self.apply_candidate_actions(&actions, current, page_size);
-        }
+        self.apply_candidate_layout_actions(&actions);
         // 智能符号：把「光标前一个字符」推进到这一键之后（本进程刚上屏的文本比 DLL 前文更新）。
         self.note_key_result(&event, commit.as_deref());
         // 脚本在这一键里（例如 i 模式运行的 manual 脚本）才调 `cloudime.caret()`：也要带上。

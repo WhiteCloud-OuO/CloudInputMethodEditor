@@ -456,6 +456,8 @@ impl Router {
                 Ok(payload) => {
                     let actions = self.with_script_actions("caret", payload, self.focused_app());
                     self.apply_common_actions(&actions);
+                    self.apply_candidate_layout_actions(&actions);
+                    self.reconcile_candidates(&self.self_drawn_frame());
                     self.flush_script_windows();
                 }
                 Err(error) => tracing::warn!(%error, "拼光标位置载荷给脚本失败"),
@@ -1139,6 +1141,17 @@ impl Router {
         actions
     }
 
+    /// 把动作表里的 `order` / `display` 落到当前这一屏候选布局上（没有候选时什么也不做）。
+    pub(super) fn apply_candidate_layout_actions(&mut self, actions: &ScriptActions) {
+        if (!actions.order.is_empty() || !actions.display.is_empty())
+            && let Some(Composed::Candidates { layout, .. }) = self.composed.as_ref()
+        {
+            let page_size = layout.page_size();
+            let current = layout.local().to_vec();
+            self.apply_candidate_actions(actions, current, page_size);
+        }
+    }
+
     /// 把脚本要的重排 / 改显示落到 `composed` 的布局上。
     pub(super) fn apply_candidate_actions(
         &mut self,
@@ -1244,14 +1257,8 @@ impl Router {
         // 没有按键的那一拍：`passthrough` / `commit` 给了由 `apply_common_actions` 记日志忽略
         self.apply_size_request(size);
         self.apply_common_actions(&actions);
+        self.apply_candidate_layout_actions(&actions);
         self.apply_script_theme(theme);
-        if (!actions.order.is_empty() || !actions.display.is_empty())
-            && let Some(Composed::Candidates { layout, .. }) = self.composed.as_ref()
-        {
-            let page_size = layout.page_size();
-            let current = layout.local().to_vec();
-            self.apply_candidate_actions(&actions, current, page_size);
-        }
         // 换主题 / 改提示 / 在线那一行要立刻看得见
         self.reconcile_candidates(&self.self_drawn_frame());
         self.flush_script_windows();
@@ -1288,13 +1295,7 @@ impl Router {
                         self.recompose();
                     }
                     self.apply_size_request(actions.size);
-                    if (!actions.order.is_empty() || !actions.display.is_empty())
-                        && let Some(Composed::Candidates { layout, .. }) = self.composed.as_ref()
-                    {
-                        let page_size = layout.page_size();
-                        let current = layout.local().to_vec();
-                        self.apply_candidate_actions(&actions, current, page_size);
-                    }
+                    self.apply_candidate_layout_actions(&actions);
                     self.reconcile_candidates(&self.self_drawn_frame());
                     self.script_pool.observe_requests(&windows);
                     for request in windows {
@@ -1365,13 +1366,7 @@ impl Router {
         // 回调里换的主题（`cloudime.apply_theme`）
         self.apply_script_theme(theme);
         self.apply_common_actions(&actions);
-        if (!actions.order.is_empty() || !actions.display.is_empty())
-            && let Some(Composed::Candidates { layout, .. }) = self.composed.as_ref()
-        {
-            let page_size = layout.page_size();
-            let current = layout.local().to_vec();
-            self.apply_candidate_actions(&actions, current, page_size);
-        }
+        self.apply_candidate_layout_actions(&actions);
         // 重画：回调改的顺序 / 显示 / 提示要立刻看得见
         self.reconcile_candidates(&self.self_drawn_frame());
         self.flush_script_windows();
@@ -1454,6 +1449,8 @@ impl Router {
             self.with_script_actions_for_instance(instance, "window", payload, self.focused_app());
         // 没有按键的那一拍：`passthrough` / `commit` 由 `apply_common_actions` 记日志忽略
         self.apply_common_actions(&actions);
+        self.apply_candidate_layout_actions(&actions);
+        self.reconcile_candidates(&self.self_drawn_frame());
         self.flush_script_windows();
     }
 
@@ -1486,6 +1483,8 @@ impl Router {
         let actions = self.with_script_actions("focus", payload, Some(&app));
         // 没有按键的那一拍：`passthrough` / `commit` 由 `apply_common_actions` 记日志忽略
         self.apply_common_actions(&actions);
+        self.apply_candidate_layout_actions(&actions);
+        self.reconcile_candidates(&self.self_drawn_frame());
         // 焦点这一拍没有「重算」的事：脚本在 focus 里要的 redraw 清掉（下一次按键自然会重排）
         self.scripts.take_redraw_request();
         self.flush_script_windows();
