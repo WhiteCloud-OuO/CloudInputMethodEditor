@@ -1405,13 +1405,17 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 `Shutdown` 的实例在 `run_worker` 开头直接退出，不执行初始事件。
 worker 的通用能力通过 `ScriptRuntimeShared`（`Arc<Mutex<…>>` 快照 + `Document` 文本快照 + 窗口 sink）注入；
 `Document` 改为 `Arc<Mutex<…>>`，同步对话框 / 文本输入框共用 `Arc<Mutex<Box<dyn ScriptWindowSink>>>`。
+当前一屏候选也进 `script_candidates_snapshot`（`ScriptCandidatesSnapshot { pinyin, candidates, weights }`）：
+`sync_script_snapshot` 在组句有候选时复制 `layout.local()` 与权重，worker 的 `callback_candidates_payload`
+在 HTTP / MCP 回调里用同一份 `candidates_payload` 拼 Lua 表（没候选时只带 `app`）；有后台 worker 跑时
+`recompose` 的 `wants_weights` 也为真，保证回调里的 `weight` 字段不丢。
 量尺 `cloudime.ui.measure` 由 `ui/measure.rs::MeasureService` 提供：唯一的 `SharedMeasurer`（内含不能跨线程搬的
 `Renderer`）住在线程名为 `cloudime-script-measure` 的服务线程里，主运行时和所有后台 worker 通过请求 / 回信量字，
 字体设置从 `script_render_settings` 快照传入，避免每个 worker 实例各自加载一套系统字体。
 `mcp::McpService` 是所有运行时共享的 MCP 代理：只起一份 `cloudime-mcp-proxy` 线程和一份 sidecar `Link`/子进程，
 每个 `Runtime` 排一条轻量 `cloudime-mcp-bridge` 线程把请求和结果通道接进来；代理线程按请求携带的结果发送端
 把 `(id, ResponseBody)` 送回各自运行时，避免后台 worker 每实例重复连 sidecar / 重复拉起子进程。
-有后台 worker 运行时 `Router::next_tick` 保持 20ms，`tick` 里 `sync_script_snapshot` 刷新量尺设置和候选窗尺寸快照。
+有后台 worker 运行时 `Router::next_tick` 保持 20ms，`tick` 里 `sync_script_snapshot` 刷新量尺设置、候选窗尺寸快照和当前候选快照。
 `dispatch` 把处理函数**返回的表**按登记顺序递回调用方
 （返回 `nil` / 别的类型的跳过）—— 返回值是什么意思本 crate 不管，由派发方（Server）定；`has_handlers(事件名)`
 让派发方在没人关心时连载荷都不拼。`wanted_keys()` 汇总清单里 `keys` 声明的那几个虚拟键码、
@@ -1423,7 +1427,8 @@ worker 的通用能力通过 `ScriptRuntimeShared`（`Arc<Mutex<…>>` 快照 + 
 `Request::LoadLayout(LayoutSpec { path, data })`，后续 `load_layout` / `set_data` / `set_scroll` /
 `set_text` / `set_list_items` / `set_selected_index` / `show` / `hide` / `close` / `focus` 等排进
 `Runtime::window_requests`，Server 每次派发后 `take_window_requests` 取走；窗口句柄是普通表 + 闭包，
-`id` 由 `window_seq` 单调递增；`window` 事件载荷在 `event_payload` 里拼。`WindowSpec` / `AuxiliarySpec` 与
+`id` 由可替换的窗口编号分配器（`window_ids`；主运行时从 1 递增，后台 worker 共用 `0x4000_0000` 起的高号段计数器）
+分配；`window` 事件载荷在 `event_payload` 里拼。`WindowSpec` / `AuxiliarySpec` 与
 `ScriptWindowEvent` 都带 `script_instance`（建窗脚本实例），`window` 事件载荷带 `script_instance` 字段。
 `layout_file::app_size` 只读 AppLayout
 顶层 `window.size`，非 AppLayout 布局（旧 v1 / v2）明确报错。2026-12-14 兼容残留清理后，旧 v1 元素表 /

@@ -61,8 +61,8 @@ use std::time::Duration;
 use super::Router;
 use super::composed::Composed;
 use super::script_worker::{
-    ScriptRuntimeShared, ScriptWorkerCommand, ScriptWorkerOutput, WorkerKeyReply, WorkerStart,
-    WorkerTrigger,
+    ScriptCandidatesSnapshot, ScriptRuntimeShared, ScriptWorkerCommand, ScriptWorkerOutput,
+    WorkerKeyReply, WorkerStart, WorkerTrigger,
 };
 
 /// 脚本窗口的输出端（UI 线程）：Router 把 `cloudime.window.*` 产出的请求交出去，窗口在那边建。
@@ -1012,13 +1012,14 @@ impl Router {
             focused_app: self.focused_app_snapshot.clone(),
             surrounding: self.surrounding.clone(),
             viewport: self.script_viewport_snapshot.clone(),
+            candidates: self.script_candidates_snapshot.clone(),
             document: self.document.clone(),
             script_windows: self.script_windows.clone(),
             mcp: self.mcp.clone(),
         }
     }
 
-    /// 把当前位置的前文和候选窗尺寸同步到共享快照，后台 worker 的定时器 / 回调也能读到。
+    /// 把当前位置的前文、候选窗尺寸和当前候选同步到共享快照，后台 worker 的定时器 / 回调也能读到。
     pub(super) fn sync_script_snapshot(&self) {
         *self
             .script_viewport_snapshot
@@ -1028,6 +1029,20 @@ impl Router {
             .script_render_settings
             .lock()
             .unwrap_or_else(|error| error.into_inner()) = self.config.render_settings();
+        let candidates = match &self.composed {
+            Some(Composed::Candidates { layout, .. }) if !layout.is_empty() => {
+                ScriptCandidatesSnapshot {
+                    pinyin: self.engine.raw_preedit().text,
+                    candidates: layout.local().to_vec(),
+                    weights: self.candidate_weights.clone(),
+                }
+            }
+            _ => ScriptCandidatesSnapshot::default(),
+        };
+        *self
+            .script_candidates_snapshot
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = candidates;
     }
 
     fn surrounding_text(&self) -> String {
@@ -1670,7 +1685,7 @@ fn json_value(lua: &mlua::Lua, value: &serde_json::Value) -> mlua::Result<mlua::
 /// 一屏候选在脚本那边的样子：1 起的数组，另有 `app`（哪个应用）与 `pinyin`（这一次组句的拼音串，
 /// 候选窗触发按它比对）两个字段；每项 `{ text, display, pinyin, weight, kind }`
 ///（`weight` 是 Core 的排名权重，快捷候选没有这一项）。
-fn candidates_payload(
+pub(super) fn candidates_payload(
     lua: &mlua::Lua,
     app: Option<&str>,
     pinyin: &str,

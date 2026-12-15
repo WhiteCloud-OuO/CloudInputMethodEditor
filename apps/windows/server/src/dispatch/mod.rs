@@ -49,7 +49,7 @@ use self::rescore::{ModelLoader, RescoreState};
 pub use self::rescore::{find_model, find_zhiyi};
 pub use self::script::{NoopScriptWindowSink, ScriptWindowSink};
 use self::script_pool::ScriptPool;
-use self::script_worker::{ScriptWorkerOutput, ScriptWorkerPool};
+use self::script_worker::{ScriptCandidatesSnapshot, ScriptWorkerOutput, ScriptWorkerPool};
 use self::session::SessionInfo;
 pub use self::status::{NoopStatusSink, StatusEvent, StatusItems, StatusSink, StatusView};
 use self::translate::Translate;
@@ -273,6 +273,9 @@ pub struct Router {
     /// 候选窗最近画出来的尺寸快照（点）：后台 worker 的 `cloudime.candidate.width()` 读它。
     script_viewport_snapshot: Arc<Mutex<Option<(f32, f32)>>>,
 
+    /// 当前这一屏候选的快照：后台 worker 的异步回调第二参数读它。
+    script_candidates_snapshot: Arc<Mutex<ScriptCandidatesSnapshot>>,
+
     /// 当前渲染设置快照：后台 worker 自己的量尺据此建字体。
     script_render_settings: Arc<Mutex<RenderSettings>>,
 
@@ -465,6 +468,7 @@ impl Router {
             script_theme_name,
             focused_app_snapshot: Arc::new(Mutex::new(None)),
             script_viewport_snapshot: Arc::new(Mutex::new(None)),
+            script_candidates_snapshot: Arc::new(Mutex::new(ScriptCandidatesSnapshot::default())),
             script_render_settings,
         };
         // 脚本的 `cloudime.get_curr_config()`：读上面那份快照（`set_script_config` / 热加载时刷新）

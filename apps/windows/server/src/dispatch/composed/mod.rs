@@ -89,8 +89,9 @@ impl Router {
         }
         self.attach_loaded_model();
         // 只有脚本可能要看 Core 的排序数字时才把权重留一份（没脚本就完全不多花这一步）
-        let wants_weights =
-            self.scripts.has_handlers("candidates") || self.scripts.has_pending_requests();
+        let wants_weights = self.scripts.has_handlers("candidates")
+            || self.scripts.has_pending_requests()
+            || self.script_pool.has_running_background();
         let query_started = Instant::now();
         let query = self.engine.query().ok();
         if crate::timing::enabled() {

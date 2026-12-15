@@ -541,7 +541,8 @@ HTTP / MCP 异步回调都继续交给同一个实例。建过窗口的实例在
 `startup`，再收到触发它的 `manual` / `key` 事件。
 后台实例里调用 `cloudime.caret()` 也会生效：下一次按键会带 `want_caret` 请 DLL 量位置，DLL 回来的 `caret`
 事件只派给请求过它的后台实例。后台定时器 / 异步回调返回的候选动作（`notice` / `adjust` / `online` / `theme` /
-`order` / `display`）以及 `cloudime.candidate.redraw()` / `set_*` 也和主运行时一样落到当前候选状态。
+`order` / `display`）以及 `cloudime.candidate.redraw()` / `set_*` 也和主运行时一样落到当前候选状态；
+后台 HTTP / MCP 回调的第二个参数同样拿到主运行时当前这一屏候选（候选表 + `app` / `pinyin`）。
 
 > **布局格式（2026-12-14 起）**：窗口内容只支持 **Cloud UI AppLayout**（顶层 `version: 2` + `window` + `page`，
 > `{{...}}` 数据绑定）。旧 v2 页面树、旧 v1 元素表、内联 `set_content` 与 `cloudime.image.load`

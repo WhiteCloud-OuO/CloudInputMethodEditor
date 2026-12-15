@@ -1,7 +1,7 @@
 //! 后台 / 手动脚本实例的持久 worker：每个实例独占一条线程和一个 Lua `Runtime`，
 //! 生命周期内持续接收窗口事件，并自己轮询周期回调与异步请求结果。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use cloudime_core::Candidate;
 use cloudime_platform::Config;
 use cloudime_platform::protocol::{InputMode, KeyEvent, ScreenRect};
 use cloudime_script::mlua;
@@ -21,9 +22,17 @@ use crate::ui::MeasureService;
 
 use super::document::Document;
 use super::script::{
-    ScriptActions, ScriptWindowSink, ThemeCommand, caret_payload, config_table, key_payload,
-    theme_table,
+    ScriptActions, ScriptWindowSink, ThemeCommand, candidates_payload, caret_payload, config_table,
+    key_payload, theme_table,
 };
+
+/// 主运行时最近一屏候选的快照：后台 worker 的异步回调第二参数也拿到当前候选。
+#[derive(Clone, Default)]
+pub(super) struct ScriptCandidatesSnapshot {
+    pub pinyin: String,
+    pub candidates: Vec<Candidate>,
+    pub weights: HashMap<String, f64>,
+}
 
 /// 后台 worker 与工人线程共用的只读能力快照。
 #[derive(Clone)]
@@ -35,6 +44,7 @@ pub(super) struct ScriptRuntimeShared {
     pub focused_app: Arc<Mutex<Option<String>>>,
     pub surrounding: Arc<Mutex<String>>,
     pub viewport: Arc<Mutex<Option<(f32, f32)>>>,
+    pub candidates: Arc<Mutex<ScriptCandidatesSnapshot>>,
     pub document: Document,
     pub script_windows: Arc<Mutex<Box<dyn ScriptWindowSink>>>,
     pub mcp: Option<crate::mcp::McpService>,
@@ -343,11 +353,8 @@ fn run_worker(
             );
         }
         if runtime.has_pending_requests() {
-            let candidates = match runtime.lua().create_table() {
-                Ok(table) => {
-                    let _ = table.set("app", shared.focused_app());
-                    table
-                }
+            let candidates = match callback_candidates_payload(&runtime, &shared) {
+                Ok(table) => table,
                 Err(error) => {
                     tracing::warn!(%error, instance = job.instance.raw(), "后台脚本回调载荷创建失败");
                     continue;
@@ -502,6 +509,27 @@ fn next_background_window_id() -> WindowId {
     }
 }
 
+/// 后台异步回调的第二参数：有当前候选时拼和主运行时一样的候选表，否则只带 `app`。
+fn callback_candidates_payload(
+    runtime: &Runtime,
+    shared: &ScriptRuntimeShared,
+) -> mlua::Result<mlua::Table> {
+    let snapshot = lock(&shared.candidates).clone();
+    let app = shared.focused_app();
+    if snapshot.candidates.is_empty() {
+        let table = runtime.lua().create_table()?;
+        table.set("app", app)?;
+        return Ok(table);
+    }
+    candidates_payload(
+        runtime.lua(),
+        app.as_deref(),
+        &snapshot.pinyin,
+        &snapshot.candidates,
+        &snapshot.weights,
+    )
+}
+
 fn wait_time(runtime: &Runtime) -> Duration {
     let mut wait = Duration::from_secs(1);
     if runtime.has_pending_requests() {
@@ -622,6 +650,7 @@ mod tests {
             focused_app: Arc::new(Mutex::new(None)),
             surrounding: Arc::new(Mutex::new(String::new())),
             viewport: Arc::new(Mutex::new(None)),
+            candidates: Arc::new(Mutex::new(ScriptCandidatesSnapshot::default())),
             document: Document::default(),
             script_windows: Arc::new(Mutex::new(Box::new(super::super::NoopScriptWindowSink))),
             mcp: None,
@@ -724,8 +753,14 @@ mod tests {
             "    win:show()\n",
             "    cloudime.http_get('",
             &url,
-            "', 2000, function(result)\n",
-            "        if result.status == 200 then return { notice = result.body } end\n",
+            "', 2000, function(result, candidates)\n",
+            "        if result.status == 200 then\n",
+            "            local first = candidates[1]\n",
+            "            local text = first and first.text or 'none'\n",
+            "            local pinyin = candidates.pinyin or ''\n",
+            "            local weight = first and first.weight or 0\n",
+            "            return { notice = result.body .. ':' .. text .. ':' .. pinyin .. ':' .. tostring(weight) }\n",
+            "        end\n",
             "        return { notice = tostring(result.error or result.status) }\n",
             "    end)\n",
             "    return {}\n",
@@ -742,7 +777,23 @@ mod tests {
         entry.trigger = WorkerTrigger::Manual {
             entry: "http.lua".to_owned(),
         };
-        assert!(pool.submit(entry, commands, output, shared()));
+        let shared = shared();
+        {
+            let mut snapshot = shared.candidates.lock().unwrap();
+            snapshot.pinyin = "yun duo".to_owned();
+            snapshot.candidates.push(Candidate {
+                text: "云朵".to_owned(),
+                display: None,
+                kind: cloudime_core::CandidateKind::Chinese,
+                syllables: vec!["yun".to_owned(), "duo".to_owned()],
+                reading: None,
+                syllable_correction: None,
+                auxiliary: None,
+                auxiliary_typed: None,
+            });
+            snapshot.weights.insert("云朵".to_owned(), 12.5);
+        }
+        assert!(pool.submit(entry, commands, output, shared));
         let instance = ScriptInstanceId::from_raw(201);
         assert!(wait_for_created(
             &receiver,
@@ -768,7 +819,7 @@ mod tests {
                 if let Some(notice) = &actions.notice {
                     seen.push(notice.clone());
                 }
-                if actions.notice.as_deref() == Some("ok") {
+                if actions.notice.as_deref() == Some("ok:云朵:yun duo:12.5") {
                     noticed = true;
                     break;
                 }
