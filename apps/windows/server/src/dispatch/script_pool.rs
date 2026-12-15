@@ -110,6 +110,15 @@ impl ScriptPool {
             .is_some_and(|instance| instance.source == ScriptSource::Background)
     }
 
+    /// 这个后台实例的 worker 还在跑（命令通道还在）；退出后窗口仍登记着时返回 `false`。
+    pub(super) fn is_background_running(&self, instance_id: ScriptInstanceId) -> bool {
+        self.instances.get(&instance_id).is_some_and(|instance| {
+            instance.source == ScriptSource::Background
+                && instance.running
+                && instance.command.is_some()
+        })
+    }
+
     /// 把一条命令送进后台实例的 worker；实例已退出 / 通道断开返回 `false`。
     pub(super) fn send_command(
         &self,
@@ -240,11 +249,13 @@ mod tests {
     #[test]
     fn main_and_background_instances_have_distinct_ids() {
         let mut pool = ScriptPool::new();
-        pool.register_main(&[info(1, "demo"), info(2, "other")]);
+        let first = ScriptInstanceId::allocate();
+        let second = ScriptInstanceId::allocate();
+        pool.register_main(&[info(first.raw(), "demo"), info(second.raw(), "other")]);
         let (command, _receiver) = std::sync::mpsc::channel();
         let background = pool.start_background("demo", "示例脚本", command);
-        assert_ne!(background, ScriptInstanceId::from_raw(1));
-        assert_ne!(background, ScriptInstanceId::from_raw(2));
+        assert_ne!(background, first);
+        assert_ne!(background, second);
         assert_eq!(pool.running_count(), 3);
         assert_eq!(
             pool.instance(background).map(|instance| instance.source),
@@ -257,10 +268,11 @@ mod tests {
     #[test]
     fn windows_are_owned_and_released() {
         let mut pool = ScriptPool::new();
-        pool.register_main(&[info(1, "demo")]);
+        let main = ScriptInstanceId::allocate();
+        pool.register_main(&[info(main.raw(), "demo")]);
         let (command, _receiver) = std::sync::mpsc::channel();
         let background = pool.start_background("demo", "示例脚本", command);
-        let main_window = spec(ScriptInstanceId::from_raw(1), "main");
+        let main_window = spec(main, "main");
         let aux = AuxiliarySpec {
             script_instance: background,
             name: "aux".to_owned(),
@@ -275,10 +287,7 @@ mod tests {
             WindowRequest::Create(10, main_window),
             WindowRequest::CreateAuxiliary(11, aux),
         ]);
-        assert_eq!(
-            pool.owner_of_window(10),
-            Some(ScriptInstanceId::from_raw(1))
-        );
+        assert_eq!(pool.owner_of_window(10), Some(main));
         assert_eq!(pool.owner_of_window(11), Some(background));
         pool.window_closed(10);
         assert_eq!(pool.owner_of_window(10), None);
@@ -288,11 +297,17 @@ mod tests {
     #[test]
     fn background_instance_stays_while_its_windows_are_open() {
         let mut pool = ScriptPool::new();
-        pool.register_main(&[info(1, "demo")]);
+        let main = ScriptInstanceId::allocate();
+        pool.register_main(&[info(main.raw(), "demo")]);
         let (command, _receiver) = std::sync::mpsc::channel();
         let background = pool.start_background("demo", "示例脚本", command);
         pool.observe_requests(&[WindowRequest::Create(20, spec(background, "后台窗口"))]);
+        assert!(pool.is_background_running(background));
         pool.finish_background(background);
+        assert!(
+            !pool.is_background_running(background),
+            "退出后不再能收命令"
+        );
         assert_eq!(pool.running_count(), 2, "窗口还在时保留实例信息");
         assert!(pool.instance(background).is_some());
         assert_eq!(pool.owner_of_window(20), Some(background));

@@ -11,7 +11,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use cloudime_platform::Config;
-use cloudime_platform::protocol::{InputMode, KeyEvent};
+use cloudime_platform::protocol::{InputMode, KeyEvent, ScreenRect};
 use cloudime_script::mlua;
 use cloudime_script::{
     Runtime, ScriptInstanceId, ScriptWindowEvent, WindowAction, WindowId, WindowRequest,
@@ -21,7 +21,8 @@ use crate::ui::MeasureService;
 
 use super::document::Document;
 use super::script::{
-    ScriptActions, ScriptWindowSink, ThemeCommand, config_table, key_payload, theme_table,
+    ScriptActions, ScriptWindowSink, ThemeCommand, caret_payload, config_table, key_payload,
+    theme_table,
 };
 
 /// 后台 worker 与工人线程共用的只读能力快照。
@@ -67,6 +68,9 @@ pub(super) struct WorkerKeyReply {
 pub(super) enum ScriptWorkerCommand {
     /// UI 线程发来的脚本窗口事件（按窗口归属回派）。
     WindowEvent(Box<ScriptWindowEvent>),
+
+    /// 这个后台实例调过 `cloudime.caret()`，DLL 量到的光标位置回派给它。
+    Caret { rect: ScreenRect },
 
     /// 后台副本自己的窗口拿到焦点时，工人线程同步转来的按键事件。
     KeyEvent {
@@ -258,22 +262,24 @@ fn run_worker(
     let mut open_windows = HashSet::new();
     let mut had_windows = false;
     // 每个后台实例也是独立 Lua 状态：加载完先像主运行时一样派一次 `startup`，再跑触发它的事件。
-    let startup_windows = match runtime.lua().create_table() {
+    let (startup_actions, startup_windows) = match runtime.lua().create_table() {
         Ok(payload) => {
             let responses = runtime.dispatch_to_instance(job.instance, "startup", payload, None);
-            let (_actions, windows) =
-                collect_responses(&runtime, responses, &mut open_windows, &mut had_windows);
-            windows
+            collect_responses(&runtime, responses, &mut open_windows, &mut had_windows)
         }
         Err(error) => {
             tracing::warn!(%error, instance = job.instance.raw(), "后台脚本 startup 载荷创建失败");
-            Vec::new()
+            (ScriptActions::default(), Vec::new())
         }
     };
-    if !startup_windows.is_empty() {
+    if startup_actions.caret || !startup_windows.is_empty() {
+        let actions = ScriptActions {
+            caret: startup_actions.caret,
+            ..ScriptActions::default()
+        };
         let _ = output.send(ScriptWorkerOutput::Actions {
             instance: job.instance,
-            actions: Box::new(ScriptActions::default()),
+            actions: Box::new(actions),
             windows: startup_windows,
         });
     }
@@ -394,6 +400,29 @@ fn run_worker(
                     false,
                 );
             }
+            Ok(ScriptWorkerCommand::Caret { rect }) => {
+                runtime.set_context(&shared.surrounding());
+                runtime.set_viewport(shared.viewport());
+                let responses = match caret_payload(runtime.lua(), rect) {
+                    Ok(payload) => {
+                        let app = shared.focused_app();
+                        runtime.dispatch_to_instance(job.instance, "caret", payload, app.as_deref())
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, instance = job.instance.raw(), "后台脚本光标载荷创建失败");
+                        Vec::new()
+                    }
+                };
+                emit_responses(
+                    &runtime,
+                    job.instance,
+                    responses,
+                    &mut open_windows,
+                    &mut had_windows,
+                    &output,
+                    false,
+                );
+            }
             Ok(ScriptWorkerCommand::KeyEvent {
                 event,
                 app,
@@ -499,7 +528,7 @@ fn collect_responses(
     }
     runtime.take_redraw_request();
     runtime.take_size_request();
-    runtime.take_caret_request();
+    actions.caret = runtime.take_caret_request();
     let windows = runtime.take_window_requests();
     for request in &windows {
         match request {

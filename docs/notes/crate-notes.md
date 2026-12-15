@@ -2373,11 +2373,17 @@ u 模式复用同一件资产，但走 `CandidateSink::set_symbol_aux(Option<Key
 通道）并维护 `window -> ScriptInstanceId` 归属；`ScriptPool::drop` 给后台 worker 发 `Shutdown`。
 `window` 事件按归属回派：后台实例发 `ScriptWorkerCommand::WindowEvent` 给对应 worker（由 worker 在自己的 Lua
 状态里拼载荷、派发并回传窗口请求），主运行时仍走原同步路径。
-后台副本自己的脚本窗口拿到焦点时，`script_actions` 按 `window_owner` 找到后台实例，
+后台副本自己的脚本窗口拿到焦点时，`script_actions` 按 `window_owner` 找到**仍在跑的后台实例**，
 `ScriptWorkerCommand::KeyEvent` 带载荷字段与回信通道同步等 worker 的 `WorkerKeyReply`（2 秒超时；超时后 worker
 把结果按普通 `ScriptWorkerOutput::Actions` 回传避免丢窗口请求）；主运行时用 `dispatch_except_script` 跳过同文件夹副本，
-其余脚本照常合并动作，后台回复里的窗口请求再走同一份 `forward_script_windows` 转 UI。后台实例的 `Finished` 才让登记表回收
+其余脚本照常合并动作，后台回复里的窗口请求再走同一份 `forward_script_windows` 转 UI。先把命令真正送进 worker 才跳过主副本：
+worker 已退出 / 通道断开时 `start_background_key` 返回 `None`，主运行时同文件夹副本照常处理这一键。后台实例的 `Finished` 才让登记表回收
 （`finish_background`；窗口还开着时只标记停止并保留归属，最后一个窗口关闭后回收）。
+`caret` 请求：worker 的 `collect_responses` 把 `runtime.take_caret_request()` 放进 `ScriptActions.caret`（`is_empty` 认它），
+随 `ScriptWorkerOutput::Actions` / `WorkerKeyReply` 回工人线程；工人线程记 `background_caret_wanted` 并在下一次 `KeyResult`
+带上 `want_caret`，同时把发请求的实例记入 `background_caret_waiters`。`ClientMessage::Caret` 回来后，
+`dispatch_caret_to_scripts` 照常派主运行时，并给每个 waiters 实例发 `ScriptWorkerCommand::Caret { rect }`，由 worker 自己拼
+`caret_payload` 后 `dispatch_to_instance("caret", …)`；worker 退出时清理它的 waiter。
 
 「更多候选项」（`Router::show_more`，组句里 `Tab` 切、只活在一次组句里，`recompose` 收组句时清）：展开后一页从
 `candidate_count`（5–9）变成**一整屏** `5 × candidate_count`（`Router::page_size`），`CandidateLayout::set_page_size`

@@ -138,6 +138,12 @@ pub struct Router {
     /// 由 UI 线程的 `focus` / `blur` 事件维护（点窗口、`win:focus()`、收起 / 关掉）。
     focused_script_window: Option<(cloudime_script::WindowId, String)>,
 
+    /// 后台 worker 调过 `cloudime.caret()`：等下一次按键的 `KeyResult` 请 DLL 量一次光标位置。
+    background_caret_wanted: bool,
+
+    /// 等这次 `caret` 回信的后台实例（只派给请求过位置的实例）。
+    background_caret_waiters: std::collections::HashSet<cloudime_script::ScriptInstanceId>,
+
     /// 上一次给 `focus_app` 脚本派发时的前台程序：只有应用真的变了才派 `focus`（同一程序里换输入框不算）。
     last_script_focus_app: Option<String>,
 
@@ -402,6 +408,8 @@ impl Router {
             script_windows_ready: false,
             pending_script_windows: Vec::new(),
             focused_script_window: None,
+            background_caret_wanted: false,
+            background_caret_waiters: std::collections::HashSet::new(),
             last_script_focus_app: None,
             mode: InputMode::default(),
             ime_active: false,

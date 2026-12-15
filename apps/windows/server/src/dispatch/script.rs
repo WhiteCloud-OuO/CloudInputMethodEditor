@@ -116,6 +116,9 @@ pub(super) struct ScriptActions {
 
     /// 换主题（`theme = "Panic"`；`theme = false` 回本进程启动时配置里那份）。
     pub theme: Option<ThemeCommand>,
+
+    /// 脚本调过 `cloudime.caret()`：下一拍请 DLL 量一次光标位置。
+    pub caret: bool,
 }
 
 /// 脚本要换的主题。
@@ -175,6 +178,7 @@ impl ScriptActions {
         if other.theme.is_some() {
             self.theme = other.theme;
         }
+        self.caret |= other.caret;
     }
 
     /// 有没有要改的东西。
@@ -187,6 +191,7 @@ impl ScriptActions {
             && self.adjust.is_none()
             && self.online.is_none()
             && self.theme.is_none()
+            && !self.caret
     }
 
     /// 把一张返回的表并进来：认得的键逐个读，读不动的（类型不对）记一条日志当没写。
@@ -400,7 +405,7 @@ fn wrong_type(key: &str, value: &mlua::Value) {
 }
 
 /// `caret` 事件的载荷：屏幕坐标一律换算成**点**（与 `win:show{ x, y }` / 内容坐标同一单位）。
-fn caret_payload(lua: &mlua::Lua, rect: ScreenRect) -> mlua::Result<mlua::Table> {
+pub(super) fn caret_payload(lua: &mlua::Lua, rect: ScreenRect) -> mlua::Result<mlua::Table> {
     let point = POINT {
         x: rect.left,
         y: rect.top,
@@ -429,19 +434,33 @@ impl Router {
     /// 脚本要的光标位置到了（DLL 量到的插入点，`ClientMessage::Caret`）：派给 `caret` 处理函数，
     /// 再把它们建 / 改 / 收窗口的请求转给 UI 线程。
     pub(super) fn dispatch_caret_to_scripts(&mut self, rect: ScreenRect) {
-        if !self.scripts.has_handlers("caret") {
+        if self.scripts.has_handlers("caret") {
+            match caret_payload(self.scripts.lua(), rect) {
+                Ok(payload) => {
+                    let actions = self.with_script_actions("caret", payload, self.focused_app());
+                    self.apply_common_actions(&actions);
+                    self.flush_script_windows();
+                }
+                Err(error) => tracing::warn!(%error, "拼光标位置载荷给脚本失败"),
+            }
+        }
+        // 后台实例调过 `cloudime.caret()`：DLL 量回来的光标位置只派给请求过它的实例。
+        let waiters = std::mem::take(&mut self.background_caret_waiters);
+        if waiters.is_empty() {
             return;
         }
-        let payload = match caret_payload(self.scripts.lua(), rect) {
-            Ok(payload) => payload,
-            Err(error) => {
-                tracing::warn!(%error, "拼光标位置载荷给脚本失败");
-                return;
+        self.sync_script_snapshot();
+        for instance in waiters {
+            if !self
+                .script_pool
+                .send_command(instance, ScriptWorkerCommand::Caret { rect })
+            {
+                tracing::trace!(
+                    instance = instance.raw(),
+                    "后台脚本 worker 已退出，caret 事件忽略"
+                );
             }
-        };
-        let actions = self.with_script_actions("caret", payload, self.focused_app());
-        self.apply_common_actions(&actions);
-        self.flush_script_windows();
+        }
     }
 
     /// 全部脚本加载完，可以开始派发事件了。没人关心 `startup` 就什么都不做。
@@ -466,7 +485,7 @@ impl Router {
     fn focused_background_key_owner(&self) -> Option<(ScriptInstanceId, String)> {
         let (window, _) = self.focused_script_window.as_ref()?;
         let instance = self.script_pool.owner_of_window(*window)?;
-        if !self.script_pool.is_background(instance) {
+        if !self.script_pool.is_background_running(instance) {
             return None;
         }
         let folder = self.script_pool.instance(instance)?.folder.clone();
@@ -477,13 +496,13 @@ impl Router {
         listens.then_some((instance, folder))
     }
 
-    /// 把按键同步交给后台副本自己的 worker；超时就丢弃这一拍（worker 那边会把结果按普通结果
-    /// 回传，避免窗口请求丢失）。
-    fn dispatch_background_key(
+    /// 先把按键交给后台副本自己的 worker；通道断开（worker 已退出）返回 `None`，
+    /// 调用方据此回退主运行时。
+    fn start_background_key(
         &self,
         instance: ScriptInstanceId,
         event: &KeyEvent,
-    ) -> Option<WorkerKeyReply> {
+    ) -> Option<mpsc::Receiver<WorkerKeyReply>> {
         let (reply, response) = mpsc::channel();
         let app = self.focused_app().map(str::to_owned);
         let command = ScriptWorkerCommand::KeyEvent {
@@ -495,9 +514,18 @@ impl Router {
             script_window: self.focused_script_window.clone(),
             reply,
         };
-        if !self.script_pool.send_command(instance, command) {
-            return None;
-        }
+        self.script_pool
+            .send_command(instance, command)
+            .then_some(response)
+    }
+
+    /// 等后台 worker 回信；超时就丢弃这一拍（worker 那边会把结果按普通结果回传，
+    /// 避免窗口请求丢失）。
+    fn wait_background_key(
+        &self,
+        instance: ScriptInstanceId,
+        response: mpsc::Receiver<WorkerKeyReply>,
+    ) -> Option<WorkerKeyReply> {
         match response.recv_timeout(Duration::from_secs(2)) {
             Ok(reply) => Some(reply),
             Err(error) => {
@@ -517,9 +545,15 @@ impl Router {
     /// 按键路径上不该多花一点（连载荷都不拼）。
     pub(super) fn script_actions(&mut self, event: &KeyEvent) -> ScriptActions {
         let background_owner = self.focused_background_key_owner();
+        // 先真正把按键交给后台 worker：只有它接住了，才跳过主运行时里同文件夹的副本；
+        // worker 已退出 / 通道断开时回退主运行时。
+        let background = background_owner.and_then(|(instance, folder)| {
+            self.start_background_key(instance, event)
+                .map(|response| (instance, folder, response))
+        });
         let mut actions = ScriptActions::default();
         if self.scripts.has_handlers("key") {
-            let payload = match key_payload(
+            match key_payload(
                 self.scripts.lua(),
                 self.focused_app(),
                 self.mode,
@@ -528,21 +562,26 @@ impl Router {
                 event,
                 self.focused_script_window.as_ref(),
             ) {
-                Ok(payload) => payload,
-                Err(error) => {
-                    tracing::warn!(%error, "拼脚本能看懂的按键载荷失败");
-                    return ScriptActions::default();
+                Ok(payload) => {
+                    let excluded = background.as_ref().map(|(_, folder, _)| folder.as_str());
+                    let main_actions = self.with_script_actions_excluding(
+                        "key",
+                        payload,
+                        self.focused_app(),
+                        excluded,
+                    );
+                    actions.merge_actions(main_actions);
                 }
-            };
-            let excluded = background_owner.as_ref().map(|(_, folder)| folder.as_str());
-            let main_actions =
-                self.with_script_actions_excluding("key", payload, self.focused_app(), excluded);
-            actions.merge_actions(main_actions);
+                Err(error) => tracing::warn!(%error, "拼脚本能看懂的按键载荷失败"),
+            }
         }
         let mut background_windows = Vec::new();
-        if let Some((instance, _)) = background_owner
-            && let Some(reply) = self.dispatch_background_key(instance, event)
+        if let Some((instance, _, response)) = background
+            && let Some(reply) = self.wait_background_key(instance, response)
         {
+            if reply.actions.caret {
+                self.background_caret_waiters.insert(instance);
+            }
             actions.merge_actions(reply.actions);
             background_windows = reply.windows;
         }
@@ -550,6 +589,13 @@ impl Router {
         self.flush_script_windows();
         self.forward_script_windows(background_windows);
         actions
+    }
+
+    /// 取走脚本（主运行时或后台 worker）要的光标位置请求：下一次按键顺路请 DLL 量。
+    pub(super) fn take_script_caret_request(&mut self) -> bool {
+        let main = self.scripts.take_caret_request();
+        let background = std::mem::take(&mut self.background_caret_wanted);
+        main || background
     }
 
     /// i 模式运行一个脚本；返回值里的 `commit` 交给调用方上屏。
@@ -1182,6 +1228,10 @@ impl Router {
                     if actions.commit.is_some() {
                         tracing::warn!("后台脚本返回了 commit：没有对应会话，忽略");
                     }
+                    if actions.caret {
+                        self.background_caret_wanted = true;
+                        self.background_caret_waiters.insert(instance);
+                    }
                     self.apply_manual_actions(&actions);
                     self.script_pool.observe_requests(&windows);
                     for request in windows {
@@ -1196,6 +1246,11 @@ impl Router {
                     }
                 }
                 ScriptWorkerOutput::Finished { instance } => {
+                    if self.background_caret_waiters.remove(&instance)
+                        && self.background_caret_waiters.is_empty()
+                    {
+                        self.background_caret_wanted = false;
+                    }
                     self.script_pool.finish_background(instance);
                 }
             }

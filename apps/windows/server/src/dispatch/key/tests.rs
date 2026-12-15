@@ -3544,6 +3544,128 @@ fn background_window_focused_key_routes_to_that_instance() {
         .unwrap()
         .unwrap_or(0);
     assert_eq!(main_count, 0, "主运行时里的同文件夹副本不应再处理这一键");
+
+    // worker 退出后窗口仍登记着：按键不能继续排除主副本，应回退主运行时。
+    r.script_pool.finish_background(instance);
+    key(&mut r, 0x4E, Some('n'), ctrl_alt);
+    let main_count = r
+        .scripts
+        .lua()
+        .globals()
+        .get::<Option<i64>>("count")
+        .unwrap()
+        .unwrap_or(0);
+    assert_eq!(main_count, 1, "后台 worker 退出后按键应回退主运行时");
+}
+
+/// 后台实例调用 `cloudime.caret()` 后，下一次按键带 `want_caret`，
+/// DLL 回来的光标位置只派给请求过它的后台实例。
+#[test]
+fn background_caret_request_round_trips_to_the_instance() {
+    struct RequestSink(std::sync::mpsc::Sender<cloudime_script::WindowRequest>);
+    impl crate::dispatch::ScriptWindowSink for RequestSink {
+        fn script_window(&self, request: cloudime_script::WindowRequest) {
+            let _ = self.0.send(request);
+        }
+    }
+
+    let root = std::env::temp_dir().join("cloudime-key-tests-background-caret");
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("Scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_script(
+        &dir,
+        "bgcaret.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'manual', name = '光标后台', budget = 1000000, \
+         timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+         local win\n\
+         cloudime.on('manual', function(event)\n\
+             win = cloudime.window.create{ name = '光标后台', width = 120, height = 60, interactive = true, \
+                 layout = cloudime.layout_path('bgcaret.json') }\n\
+             win:show()\n\
+             cloudime.caret()\n\
+             return {}\n\
+         end)\n\
+         cloudime.on('caret', function(pos)\n\
+             if win then\n\
+                 win:set_data{ caret_ok = pos.left ~= nil and pos.scale ~= nil }\n\
+             end\n\
+             return {}\n\
+         end)\n",
+    )
+    .unwrap();
+    write_worker_layout(&dir.join("bgcaret/layouts/bgcaret.json"), "光标后台");
+
+    let mut r = router(9);
+    r.config.scripts_dir = Some(dir);
+    r.scripts = cloudime_script::Runtime::load(&r.config.scripts_dir.clone().unwrap(), &[]);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    r.set_script_window_sink(Box::new(RequestSink(sender)));
+
+    let normal = KeyModifiers::default();
+    let shift = KeyModifiers {
+        shift: true,
+        ..KeyModifiers::default()
+    };
+    key(&mut r, 0x49, Some('i'), normal);
+    key(&mut r, 0x31, Some('!'), shift);
+
+    let mut created = None;
+    for _ in 0..100 {
+        r.tick();
+        for request in receiver.try_iter() {
+            if let cloudime_script::WindowRequest::Create(id, _) = request {
+                created = Some(id);
+            }
+        }
+        if created.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let window = created.expect("后台脚本应建窗口");
+
+    let message = r
+        .handle(ClientMessage::Key {
+            session: SessionId(1),
+            event: KeyEvent::new(0x41, Some('a'), normal),
+        })
+        .unwrap();
+    let want_caret = match message {
+        ServerMessage::KeyResult { want_caret, .. } => want_caret,
+        other => panic!("应回 KeyResult：{other:?}"),
+    };
+    assert!(
+        want_caret,
+        "后台实例请求过光标位置，下一次按键应带 want_caret"
+    );
+
+    r.handle(ClientMessage::Caret {
+        session: SessionId(1),
+        rect: ScreenRect {
+            left: 100,
+            top: 200,
+            right: 110,
+            bottom: 220,
+        },
+    });
+    let mut caret_ok = false;
+    for _ in 0..100 {
+        r.tick();
+        for request in receiver.try_iter() {
+            if let cloudime_script::WindowRequest::SetData(id, data) = request
+                && id == window
+                && data["caret_ok"] == true
+            {
+                caret_ok = true;
+            }
+        }
+        if caret_ok {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(caret_ok, "caret 事件应回派给请求过它的后台实例");
 }
 
 #[test]
