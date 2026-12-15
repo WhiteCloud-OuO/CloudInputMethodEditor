@@ -1391,8 +1391,8 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 **脚本运行实例**：`ScriptInstanceId(u64)` 由进程内 `AtomicU64` 单调递增分配、不复用；`Runtime::load` 里的每个
 脚本、每次后台运行各有一个，`Manifest` 与 `ScriptInfo` 都带 `instance_id`，`Runtime::current_instance_id()`
 可查当前处理函数 / 定时器 / 回调所属实例，`Runtime::dispatch_to_instance` 只派给指定实例。
-主运行时的多个脚本仍共享同一个 Lua 状态串行执行；后台 / 手动实例则各自占一个 worker 线程和独立 Lua 状态，
-`Runtime::load_file_instance(path, id)` 供 worker 使用工人线程预分配的实例编号加载。`Runtime::has_timers` /
+主运行时的多个脚本仍共享同一个 Lua 状态串行执行；后台 / 手动实例跑在固定 worker 线程池（默认 4 条）上、
+各自有独立 Lua 状态，`Runtime::load_file_instance(path, id)` 供 worker 使用工人线程预分配的实例编号加载。`Runtime::has_timers` /
 `next_timer_deadline` 给 worker 自己计算等待时长。
 `ScriptWorker`（`apps/windows/server/src/dispatch/script_worker.rs`）负责后台实例循环：消费窗口事件命令、
 每轮刷新 `context` / 候选窗尺寸快照、轮询 `timers_due` / `has_pending_requests` / `poll_requests`，把动作和窗口请求
@@ -2356,8 +2356,10 @@ u 模式复用同一件资产，但走 `CandidateSink::set_symbol_aux(Option<Key
 `commit`，`finish_i_mode` 都清组句并收起候选窗口（只清输入法组句，脚本自己的独立窗口不动）。
 `Shift+数字` 起持久 worker：`spawn_manual_script` 先在工人线程分配实例、登记命令通道，再提交到
 `ScriptWorkerPool`（固定 4 条线程、忙时排队、空闲复用）；worker 线程用 `Runtime::load_file_instance` 建独立 Lua 状态，窗口编号从
-`0x4000_0000` 起。worker 跑完初始事件后持续循环到最后一个窗口关闭且无定时器 / 挂起请求（或在加载失败、
-panic、`Shutdown` 时结束），每拍结果经 mpsc 回工人线程、由 `poll_background_scripts` 在 `tick` 里落地。
+`0x4000_0000` 起。worker 跑完初始事件后持续循环：建过窗口的实例在最后一个窗口关闭时结束（即使登记了
+`cloudime.every`，记事本这类关窗后不能继续占 worker）；从不建窗口的纯后台实例由定时器 / 挂起请求维持，
+二者都没有时结束；另外加载失败、panic、`Shutdown` 也会结束。每拍结果经 mpsc 回工人线程、由
+`poll_background_scripts` 在 `tick` 里落地。
 `dispatch/script_pool.rs::ScriptPool` 登记主运行时脚本与后台实例的 `ScriptInstanceId -> 实例信息`（含命令
 通道）并维护 `window -> ScriptInstanceId` 归属；`ScriptPool::drop` 给后台 worker 发 `Shutdown`。
 `window` 事件按归属回派：后台实例发 `ScriptWorkerCommand::WindowEvent` 给对应 worker（由 worker 在自己的 Lua

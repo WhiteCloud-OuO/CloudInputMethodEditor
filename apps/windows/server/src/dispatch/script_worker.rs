@@ -234,6 +234,7 @@ fn run_worker(
     runtime.set_window_id_base(job.window_base);
 
     let mut open_windows = HashSet::new();
+    let mut had_windows = false;
     let responses = match &job.trigger {
         WorkerTrigger::Key(event) => {
             match key_payload(
@@ -273,6 +274,7 @@ fn run_worker(
         job.instance,
         responses,
         &mut open_windows,
+        &mut had_windows,
         &output,
         true,
     );
@@ -287,6 +289,7 @@ fn run_worker(
                 job.instance,
                 responses,
                 &mut open_windows,
+                &mut had_windows,
                 &output,
                 false,
             );
@@ -308,11 +311,17 @@ fn run_worker(
                 job.instance,
                 responses,
                 &mut open_windows,
+                &mut had_windows,
                 &output,
                 false,
             );
         }
-        if open_windows.is_empty() && !runtime.has_timers() && !runtime.has_pending_requests() {
+        // 建过窗口的实例（记事本这类）以最后一个窗口关闭为结束点，即使它还登记了周期回调 —
+        // 否则关窗后后台副本会一直占着 worker。从不建窗口的纯后台实例由定时器 / 挂起请求维持。
+        let finished_windows = had_windows && open_windows.is_empty();
+        let finished_work =
+            !had_windows && !runtime.has_timers() && !runtime.has_pending_requests();
+        if finished_windows || finished_work {
             break;
         }
 
@@ -338,6 +347,7 @@ fn run_worker(
                     job.instance,
                     responses,
                     &mut open_windows,
+                    &mut had_windows,
                     &output,
                     false,
                 );
@@ -370,6 +380,7 @@ fn emit_responses(
     instance: ScriptInstanceId,
     responses: Vec<mlua::Table>,
     open_windows: &mut HashSet<WindowId>,
+    had_windows: &mut bool,
     output: &Sender<ScriptWorkerOutput>,
     always: bool,
 ) {
@@ -382,6 +393,7 @@ fn emit_responses(
         match request {
             WindowRequest::Create(id, _) | WindowRequest::CreateAuxiliary(id, _) => {
                 open_windows.insert(*id);
+                *had_windows = true;
             }
             _ => {}
         }

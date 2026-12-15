@@ -3237,6 +3237,7 @@ fn background_worker_handles_window_events_and_recycles_after_close() {
         "cloudime.script{ api = 2, trigger_condition = 'manual', name = '后台窗口', budget = 1000000, \
          timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
          local win\n\
+         cloudime.every(30, function() return {} end)\n\
          cloudime.on('manual', function(event)\n\
              win = cloudime.window.create{ name = '后台窗口', width = 120, height = 60, interactive = true, \
                  layout = cloudime.layout_path('worker.json') }\n\
@@ -3357,7 +3358,7 @@ fn background_worker_handles_window_events_and_recycles_after_close() {
     }
     assert!(
         r.script_pool.instance(instance).is_none(),
-        "最后窗口关闭且没有定时器 / 异步请求后 worker 应退出并回收"
+        "建过窗口的后台实例在最后窗口关闭后即使还有定时器也应退出并回收"
     );
 }
 
