@@ -588,7 +588,7 @@ impl Router {
         );
         let job = WorkerStart {
             instance,
-            folder: id,
+            folder: id.clone(),
             path,
             window_base,
             app,
@@ -597,12 +597,20 @@ impl Router {
             surrounding: shared.surrounding(),
             viewport: shared.viewport(),
         };
-        super::script_worker::spawn(
+        if !self.script_workers.submit(
             job,
             command_receiver,
             self.background_sender.clone(),
             shared,
-        );
+        ) {
+            tracing::error!(
+                script = %name,
+                folder = %id,
+                instance = instance.raw(),
+                "后台脚本池已关闭，无法启动 worker"
+            );
+            self.script_pool.finish_background(instance);
+        }
     }
 
     /// i 模式 `manual` 事件的载荷：应用名 / 脚本文件夹 id / 入口文件 / 来源。

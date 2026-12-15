@@ -1397,6 +1397,10 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 `ScriptWorker`（`apps/windows/server/src/dispatch/script_worker.rs`）负责后台实例循环：消费窗口事件命令、
 每轮刷新 `context` / 候选窗尺寸快照、轮询 `timers_due` / `has_pending_requests` / `poll_requests`，把动作和窗口请求
 经 `ScriptWorkerOutput::{Actions, Finished}` 回工人线程；动作里的 `ScriptActions` 装箱以压小结果枚举。
+`ScriptWorkerPool` 是懒启动的固定线程池（默认 4 条 `cloudime-script-pool-*` 线程，共享 job 通道）：一条线程结束
+一个持久实例后继续领下一个，超出并发上限的 `WorkerStart` 在通道里排队；`Router` 析构按字段顺序先由
+`ScriptPool::drop` 发 `Shutdown`，再让 `ScriptWorkerPool::drop` 丢掉 job 发送端并 join 线程。排队期间已收到
+`Shutdown` 的实例在 `run_worker` 开头直接退出，不执行初始事件。
 worker 的通用能力通过 `ScriptRuntimeShared`（`Arc<Mutex<…>>` 快照 + `Document` 文本快照 + 窗口 sink + worker 自己的
 量尺）注入；`Document` 改为 `Arc<Mutex<…>>`，同步对话框 / 文本输入框共用 `Arc<Mutex<Box<dyn ScriptWindowSink>>>`。
 有后台 worker 运行时 `Router::next_tick` 保持 20ms，`tick` 里 `sync_script_snapshot` 刷新量尺设置和候选窗尺寸快照。
@@ -2350,8 +2354,8 @@ u 模式复用同一件资产，但走 `CandidateSink::set_symbol_aux(Option<Key
 那一行，`Alt+数字` 用记事本打开 Lua 和源码里引用的 JSON，`Shift+数字` 起独立线程。运行走
 `Runtime::dispatch_to_script(file, "manual", …)`（`ScriptInfo` / `Manifest.file` 记住文件名）；无论有没有
 `commit`，`finish_i_mode` 都清组句并收起候选窗口（只清输入法组句，脚本自己的独立窗口不动）。
-`Shift+数字` 起持久 worker：`spawn_manual_script` 先在工人线程分配实例、登记命令通道，再把 `WorkerStart`
-交给 `script_worker::spawn`；worker 线程用 `Runtime::load_file_instance` 建独立 Lua 状态，窗口编号从
+`Shift+数字` 起持久 worker：`spawn_manual_script` 先在工人线程分配实例、登记命令通道，再提交到
+`ScriptWorkerPool`（固定 4 条线程、忙时排队、空闲复用）；worker 线程用 `Runtime::load_file_instance` 建独立 Lua 状态，窗口编号从
 `0x4000_0000` 起。worker 跑完初始事件后持续循环到最后一个窗口关闭且无定时器 / 挂起请求（或在加载失败、
 panic、`Shutdown` 时结束），每拍结果经 mpsc 回工人线程、由 `poll_background_scripts` 在 `tick` 里落地。
 `dispatch/script_pool.rs::ScriptPool` 登记主运行时脚本与后台实例的 `ScriptInstanceId -> 实例信息`（含命令

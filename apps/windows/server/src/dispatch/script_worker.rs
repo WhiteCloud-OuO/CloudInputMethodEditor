@@ -5,8 +5,9 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use cloudime_platform::Config;
@@ -95,40 +96,122 @@ pub(super) struct WorkerStart {
     pub viewport: Option<(f32, f32)>,
 }
 
-/// 启动后台脚本线程；线程创建失败也会发 `Finished` 让登记表回收。
-pub(super) fn spawn(
-    job: WorkerStart,
+/// 后台 / 手动实例的固定线程池大小：同时最多跑这么多持久 worker，其余实例排队。
+const DEFAULT_WORKERS: usize = 4;
+
+/// 一个交给池线程执行的后台实例（线程只执行、不拥有——Lua `Runtime` 仍在执行它的线程上创建）。
+struct WorkerJob {
+    start: WorkerStart,
     commands: Receiver<ScriptWorkerCommand>,
     output: Sender<ScriptWorkerOutput>,
     shared: ScriptRuntimeShared,
-) {
-    let instance = job.instance;
-    let folder = job.folder.clone();
-    let worker_folder = folder.clone();
-    let worker_output = output.clone();
-    let spawned = std::thread::Builder::new()
-        .name(format!("cloudime-script-{}", instance.raw()))
-        .spawn(move || {
-            let loop_output = worker_output.clone();
-            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run_worker(job, commands, loop_output, shared);
-            }));
-            if outcome.is_err() {
-                tracing::error!(
-                    instance = instance.raw(),
-                    folder = %worker_folder,
-                    "后台脚本 worker 异常退出"
-                );
+}
+
+struct PoolInner {
+    sender: Sender<WorkerJob>,
+    threads: Vec<JoinHandle<()>>,
+}
+
+/// 后台 / 手动实例的固定 worker 线程池：线程复用，忙时排队。
+pub(super) struct ScriptWorkerPool {
+    inner: Mutex<Option<PoolInner>>,
+}
+
+impl ScriptWorkerPool {
+    pub(super) fn new() -> Self {
+        Self {
+            inner: Mutex::new(None),
+        }
+    }
+
+    #[cfg(test)]
+    fn with_workers(workers: usize) -> Self {
+        Self {
+            inner: Mutex::new(Some(PoolInner::spawn(workers))),
+        }
+    }
+
+    /// 把一个实例交给线程池；首次提交时懒启动固定数量的 worker 线程。
+    pub(super) fn submit(
+        &self,
+        start: WorkerStart,
+        commands: Receiver<ScriptWorkerCommand>,
+        output: Sender<ScriptWorkerOutput>,
+        shared: ScriptRuntimeShared,
+    ) -> bool {
+        let mut inner = lock(&self.inner);
+        if inner.is_none() {
+            *inner = Some(PoolInner::spawn(DEFAULT_WORKERS));
+        }
+        let job = WorkerJob {
+            start,
+            commands,
+            output,
+            shared,
+        };
+        inner
+            .as_ref()
+            .is_some_and(|pool| pool.sender.send(job).is_ok())
+    }
+}
+
+impl PoolInner {
+    fn spawn(workers: usize) -> Self {
+        let (sender, receiver) = mpsc::channel::<WorkerJob>();
+        let receiver = Arc::new(Mutex::new(receiver));
+        let mut threads = Vec::with_capacity(workers);
+        for index in 0..workers.max(1) {
+            let receiver = receiver.clone();
+            match std::thread::Builder::new()
+                .name(format!("cloudime-script-pool-{index}"))
+                .spawn(move || worker_loop(receiver))
+            {
+                Ok(handle) => threads.push(handle),
+                Err(error) => tracing::error!(%error, index, "启动脚本池线程失败"),
             }
-            let _ = worker_output.send(ScriptWorkerOutput::Finished { instance });
-        });
-    if let Err(error) = spawned {
-        tracing::error!(
-            %error,
-            instance = instance.raw(),
-            folder = %folder,
-            "启动后台脚本 worker 失败"
-        );
+        }
+        Self { sender, threads }
+    }
+}
+
+impl Drop for ScriptWorkerPool {
+    fn drop(&mut self) {
+        let pool = lock(&self.inner).take();
+        let Some(pool) = pool else {
+            return;
+        };
+        drop(pool.sender);
+        for handle in pool.threads {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn worker_loop(receiver: Arc<Mutex<Receiver<WorkerJob>>>) {
+    loop {
+        let job = lock(&receiver).recv();
+        let Ok(job) = job else {
+            break;
+        };
+        let WorkerJob {
+            start,
+            commands,
+            output,
+            shared,
+        } = job;
+        let instance = start.instance;
+        let folder = start.folder.clone();
+        let loop_output = output.clone();
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run_worker(start, commands, loop_output, shared);
+        }));
+        if outcome.is_err() {
+            tracing::error!(
+                instance = instance.raw(),
+                folder = %folder,
+                "后台脚本 worker 异常退出"
+            );
+        }
         let _ = output.send(ScriptWorkerOutput::Finished { instance });
     }
 }
@@ -139,6 +222,10 @@ fn run_worker(
     output: Sender<ScriptWorkerOutput>,
     shared: ScriptRuntimeShared,
 ) {
+    // 排队期间 Server 已经退出：不要再跑初始事件。
+    if matches!(commands.try_recv(), Ok(ScriptWorkerCommand::Shutdown)) {
+        return;
+    }
     let runtime = Runtime::load_file_instance(&job.path, job.instance);
     install_hooks(&runtime, &shared);
     crate::mcp::attach(&runtime);
@@ -351,4 +438,136 @@ fn install_hooks(runtime: &Runtime, shared: &ScriptRuntimeShared) {
     runtime.set_text_input_dialog_hook(Rc::new(move |request| {
         lock(&input_sink).text_input_dialog(request)
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn shared() -> ScriptRuntimeShared {
+        ScriptRuntimeShared {
+            config: Arc::new(Mutex::new(Config::default())),
+            render_settings: Arc::new(Mutex::new(
+                super::super::RouterConfig::default().render_settings(),
+            )),
+            theme_name: Arc::new(Mutex::new("Default".to_owned())),
+            focused_app: Arc::new(Mutex::new(None)),
+            surrounding: Arc::new(Mutex::new(String::new())),
+            viewport: Arc::new(Mutex::new(None)),
+            document: Document::default(),
+            script_windows: Arc::new(Mutex::new(Box::new(super::super::NoopScriptWindowSink))),
+        }
+    }
+
+    fn write_pool_script(root: &Path) {
+        let folder = root.join("Scripts/pool");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("pool.lua"),
+            "cloudime.script{ api = 2, trigger_condition = 'manual', name = '池测试', budget = 1000000, \
+             timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+             cloudime.on('manual', function(event)\n\
+                 local win = cloudime.window.create{ name = '池窗口', width = 120, height = 60, interactive = true }\n\
+                 win:show{}\n\
+                 return {}\n\
+             end)\n",
+        )
+        .unwrap();
+    }
+
+    fn start(entry: &Path, instance: u64) -> WorkerStart {
+        WorkerStart {
+            instance: ScriptInstanceId::from_raw(instance),
+            folder: "pool".to_owned(),
+            path: entry.to_path_buf(),
+            window_base: 0x4000_0000 + (instance as u32) * 1000,
+            app: None,
+            mode: InputMode::default(),
+            trigger: WorkerTrigger::Manual {
+                entry: "pool.lua".to_owned(),
+            },
+            surrounding: String::new(),
+            viewport: None,
+        }
+    }
+
+    fn wait_for_created(
+        output: &Receiver<ScriptWorkerOutput>,
+        instance: ScriptInstanceId,
+        timeout: Duration,
+    ) -> bool {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let Ok(message) = output.recv_timeout(left) else {
+                break;
+            };
+            if let ScriptWorkerOutput::Actions {
+                instance: got,
+                windows,
+                ..
+            } = message
+                && got == instance
+                && windows
+                    .iter()
+                    .any(|request| matches!(request, WindowRequest::Create(_, _)))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn pool_queues_busy_instances_and_reuses_worker_after_shutdown() {
+        let root = std::env::temp_dir().join(format!(
+            "cloudime-script-worker-pool-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        write_pool_script(&root);
+        let entry = root.join("Scripts/pool/pool.lua");
+
+        let pool = ScriptWorkerPool::with_workers(1);
+        let (output, receiver) = mpsc::channel();
+        let shared = shared();
+
+        let (command1, commands1) = mpsc::channel();
+        assert!(pool.submit(
+            start(&entry, 101),
+            commands1,
+            output.clone(),
+            shared.clone()
+        ));
+        assert!(wait_for_created(
+            &receiver,
+            ScriptInstanceId::from_raw(101),
+            Duration::from_secs(2)
+        ));
+
+        let (command2, commands2) = mpsc::channel();
+        assert!(pool.submit(start(&entry, 102), commands2, output.clone(), shared));
+        // 唯一的 worker 还在跑第一个实例，第二个只能排队。
+        assert!(
+            receiver.recv_timeout(Duration::from_millis(80)).is_err(),
+            "第一个实例未退出前第二个不应启动"
+        );
+
+        command1.send(ScriptWorkerCommand::Shutdown).unwrap();
+        assert!(
+            wait_for_created(
+                &receiver,
+                ScriptInstanceId::from_raw(102),
+                Duration::from_secs(2)
+            ),
+            "第一个实例退出后同一个 worker 应接着跑排队的实例"
+        );
+
+        // 让第二个实例退出后再析构线程池，验证干净收线程。
+        command2.send(ScriptWorkerCommand::Shutdown).unwrap();
+        drop(output);
+        drop(pool);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

@@ -50,7 +50,7 @@ use self::rescore::{ModelLoader, RescoreState};
 pub use self::rescore::{find_model, find_zhiyi};
 pub use self::script::{NoopScriptWindowSink, ScriptWindowSink};
 use self::script_pool::ScriptPool;
-use self::script_worker::ScriptWorkerOutput;
+use self::script_worker::{ScriptWorkerOutput, ScriptWorkerPool};
 use self::session::SessionInfo;
 pub use self::status::{NoopStatusSink, StatusEvent, StatusItems, StatusSink, StatusView};
 use self::translate::Translate;
@@ -290,6 +290,10 @@ pub struct Router {
 
     /// 工人线程上的脚本运行实例登记表（主运行时 / 后台实例 / 窗口归属）。
     script_pool: ScriptPool,
+
+    /// 后台 / 手动实例的固定 worker 线程池（懒启动，忙时排队）。
+    /// 声明在 `script_pool` 之后：Router 析构时先由登记表给实例发 `Shutdown`，再等线程池收线程。
+    script_workers: ScriptWorkerPool,
 }
 
 impl Router {
@@ -437,6 +441,7 @@ impl Router {
             measure,
             document,
             script_pool,
+            script_workers: ScriptWorkerPool::new(),
             scripts,
             background_sender,
             background_scripts,
