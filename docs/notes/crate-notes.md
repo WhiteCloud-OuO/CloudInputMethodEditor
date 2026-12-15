@@ -1394,7 +1394,9 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 主运行时的多个脚本仍共享同一个 Lua 状态串行执行；后台 / 手动实例跑在固定 worker 线程池（`[script] worker_threads`，1–16、缺省 4）上、
 各自有独立 Lua 状态，`Runtime::load_file_instance(path, id)` 供 worker 使用工人线程预分配的实例编号加载。`Runtime::has_timers` /
 `next_timer_deadline` 给 worker 自己计算等待时长。
-`ScriptWorker`（`apps/windows/server/src/dispatch/script_worker.rs`）负责后台实例循环：消费窗口事件命令、
+`ScriptWorker`（`apps/windows/server/src/dispatch/script_worker.rs`）负责后台实例循环：每次加载独立 Lua 状态后先
+`dispatch_to_instance(instance, "startup", …)`（主运行时的 startup 规则一致：窗口请求照常回传，返回表忽略），
+再跑初始 `manual` / `key`；随后消费窗口事件命令、
 每轮刷新 `context` / 候选窗尺寸快照、轮询 `timers_due` / `has_pending_requests` / `poll_requests`，把动作和窗口请求
 经 `ScriptWorkerOutput::{Actions, Finished}` 回工人线程；动作里的 `ScriptActions` 装箱以压小结果枚举。
 `ScriptWorkerPool` 是懒启动的固定线程池（线程数来自 `[script] worker_threads`，`ScriptConfig::worker_count` 夹到 1–16，缺省 4；线程名 `cloudime-script-pool-*`，共享 job 通道）：一条线程结束

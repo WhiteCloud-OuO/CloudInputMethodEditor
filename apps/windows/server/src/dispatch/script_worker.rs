@@ -257,6 +257,26 @@ fn run_worker(
 
     let mut open_windows = HashSet::new();
     let mut had_windows = false;
+    // 每个后台实例也是独立 Lua 状态：加载完先像主运行时一样派一次 `startup`，再跑触发它的事件。
+    let startup_windows = match runtime.lua().create_table() {
+        Ok(payload) => {
+            let responses = runtime.dispatch_to_instance(job.instance, "startup", payload, None);
+            let (_actions, windows) =
+                collect_responses(&runtime, responses, &mut open_windows, &mut had_windows);
+            windows
+        }
+        Err(error) => {
+            tracing::warn!(%error, instance = job.instance.raw(), "后台脚本 startup 载荷创建失败");
+            Vec::new()
+        }
+    };
+    if !startup_windows.is_empty() {
+        let _ = output.send(ScriptWorkerOutput::Actions {
+            instance: job.instance,
+            actions: Box::new(ScriptActions::default()),
+            windows: startup_windows,
+        });
+    }
     let responses = match &job.trigger {
         WorkerTrigger::Key(event) => {
             match key_payload(

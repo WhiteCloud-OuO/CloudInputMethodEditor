@@ -3241,6 +3241,8 @@ fn background_worker_handles_window_events_and_recycles_after_close() {
         "cloudime.script{ api = 2, trigger_condition = 'manual', name = '后台窗口', budget = 1000000, \
          timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
          local win\n\
+         local startup_seen = false\n\
+         cloudime.on('startup', function() startup_seen = true; return {} end)\n\
          cloudime.every(30, function() return {} end)\n\
          cloudime.on('manual', function(event)\n\
              win = cloudime.window.create{ name = '后台窗口', width = 120, height = 60, interactive = true, \
@@ -3261,6 +3263,7 @@ fn background_worker_handles_window_events_and_recycles_after_close() {
                      theme_ok = type(cloudime.get_theme()) == 'table',\n\
                      config_ok = type(cloudime.get_curr_config()) == 'table',\n\
                      instance_ok = event.script_instance ~= nil,\n\
+                     startup_ok = startup_seen == true,\n\
                      measure_ok = box ~= nil and box.width > 0 and box.height > 0,\n\
                      text_ok = text ~= nil and string.find(text, 'hello', 1, true) ~= nil,\n\
                      context_ok = cloudime.context == 'abc',\n\
@@ -3334,6 +3337,7 @@ fn background_worker_handles_window_events_and_recycles_after_close() {
                 && data["theme_ok"] == true
                 && data["config_ok"] == true
                 && data["instance_ok"] == true
+                && data["startup_ok"] == true
                 && data["measure_ok"] == true
                 && data["text_ok"] == true
                 && data["context_ok"] == true
