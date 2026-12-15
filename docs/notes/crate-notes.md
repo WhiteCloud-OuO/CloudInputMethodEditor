@@ -2182,7 +2182,9 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
   `value_changed` 并带 `event.date` / `event.color` / `event.font`；`TextPreedit` /
   `ActivePanelChanged` / `ActivePanelLayerChanged` / `ControlActivated` 不转发。同步消息 / 文本输入对话框
   也由宿主转成窗口级 `WindowUpdate`，在所有者 `Application::update` 的当前窗口上下文里调 CloudUI dialog
-  并回信。仅 AppLayout 窗口请求保留，旧 `script_window` 代码已于 2026-12-14 删除，启动失败时由
+  并回信。脚本窗口的 `WindowOptions::icon` 统一设为 `WindowIcon::Resource(1)`（Server exe 的 `cloudime.ico`，
+  与设置窗口一致），任务栏缩略图左上角据此显示约 16px 的小图标。
+  仅 AppLayout 窗口请求保留，旧 `script_window` 代码已于 2026-12-14 删除，启动失败时由
   `NoopScriptWindowSink` 丢弃请求。窗口请求 / 事件自带 `script_instance` 归属，`script_pool` 在工人线程维护
   窗口归属并把 `window` 事件派回对应脚本实例（后台实例退场后窗口归属保留到关窗）。
   **层级**：独立脚本窗口用 CloudUI 普通顶层窗口（`top_most = false`），只有辅助窗口置顶；文本编辑直接由

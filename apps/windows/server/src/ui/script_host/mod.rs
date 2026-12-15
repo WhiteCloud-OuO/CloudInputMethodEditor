@@ -15,7 +15,7 @@ use std::thread;
 
 use cloud_ui::{
     AppEvent, AppHost, AppLayout, Application, Context, DialogStyle as CloudDialogStyle, HostWake,
-    LayoutEvent, MessageDialog, TextInputDialog, Theme, View, WindowId as HostWindowId,
+    LayoutEvent, MessageDialog, TextInputDialog, Theme, View, WindowIcon, WindowId as HostWindowId,
     WindowOptions, format_date_iso, run_host,
 };
 use cloud_ui_render::{Document, Shadow};
@@ -551,6 +551,8 @@ fn app_layout_options(
     options.shadow = spec.shadow;
     options.no_activate = !spec.interactive;
     options.position = position;
+    // 脚本窗口和设置窗口共用 Server exe 内嵌图标（资源 ID 1），任务栏缩略图左上角才会显示 16px 小图标。
+    options.icon = Some(WindowIcon::Resource(1));
     // 独立脚本窗口保持普通顶层窗口，不置顶：候选窗在 topmost 层，编辑文字时才不会被
     // 脚本窗口（或旧栈那种单独抬升的文本宿主）压住。只有辅助窗口在下面显式置顶。
     options.top_most = false;
@@ -1243,6 +1245,13 @@ mod tests {
         assert_eq!(options.size, (480.0, 320.0));
         assert_eq!(options.caption_height, Some(36.0));
         assert!(options.allow_resize);
+    }
+
+    #[test]
+    fn script_windows_use_the_application_icon() {
+        let layout = placeholder_layout(&spec("示例窗口")).expect("占位布局");
+        let options = app_layout_options(&layout, &spec("示例窗口"), None);
+        assert!(matches!(options.icon, Some(WindowIcon::Resource(1))));
     }
 
     #[test]
