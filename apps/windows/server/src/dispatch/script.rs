@@ -1301,7 +1301,14 @@ impl Router {
                         self.background_caret_waiters.insert(instance);
                     }
                     // 后台定时器 / 异步回调里的候选窗请求与主运行时回调走同一套落地规则。
-                    self.apply_no_key_script_actions(&actions, actions.redraw, actions.size, None);
+                    if !actions.is_empty() {
+                        self.apply_no_key_script_actions(
+                            &actions,
+                            actions.redraw,
+                            actions.size,
+                            None,
+                        );
+                    }
                     self.script_pool.observe_requests(&windows);
                     for request in windows {
                         if self.script_windows_ready {

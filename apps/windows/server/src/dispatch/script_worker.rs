@@ -436,7 +436,6 @@ fn run_worker(
         &mut open_windows,
         &mut had_windows,
         &output,
-        true,
     );
     loop {
         runtime.set_context(&shared.surrounding());
@@ -451,7 +450,6 @@ fn run_worker(
                 &mut open_windows,
                 &mut had_windows,
                 &output,
-                false,
             );
         }
         if runtime.has_pending_requests() {
@@ -470,7 +468,6 @@ fn run_worker(
                 &mut open_windows,
                 &mut had_windows,
                 &output,
-                false,
             );
         }
         // 建过窗口的实例（记事本这类）以最后一个窗口关闭为结束点，即使它还登记了周期回调 —
@@ -508,7 +505,6 @@ fn run_worker(
                     &mut open_windows,
                     &mut had_windows,
                     &output,
-                    false,
                 );
             }
             Ok(ScriptWorkerCommand::Caret { rect }) => {
@@ -531,7 +527,6 @@ fn run_worker(
                     &mut open_windows,
                     &mut had_windows,
                     &output,
-                    false,
                 );
             }
             Ok(ScriptWorkerCommand::KeyEvent {
@@ -681,10 +676,9 @@ fn emit_responses(
     open_windows: &mut HashSet<WindowId>,
     had_windows: &mut bool,
     output: &Sender<ScriptWorkerOutput>,
-    always: bool,
 ) {
     let (actions, windows) = collect_responses(runtime, responses, open_windows, had_windows);
-    if always || !actions.is_empty() || !windows.is_empty() {
+    if !actions.is_empty() || !windows.is_empty() {
         let _ = output.send(ScriptWorkerOutput::Actions {
             instance,
             actions: Box::new(actions),
