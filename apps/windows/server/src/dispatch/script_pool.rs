@@ -59,6 +59,16 @@ impl ScriptPool {
         }
     }
 
+    /// 替换主运行时登记的脚本实例（测试里重新加载脚本用）；后台实例和窗口归属保持不动。
+    #[cfg(test)]
+    pub(super) fn replace_main(&mut self, infos: &[ScriptInfo]) {
+        self.instances
+            .retain(|_, instance| instance.source != ScriptSource::Main);
+        self.window_owner
+            .retain(|_, owner| self.instances.contains_key(owner));
+        self.register_main(infos);
+    }
+
     /// 后台脚本启动前由工人线程分配实例编号并登记命令通道。
     pub(super) fn start_background(
         &mut self,

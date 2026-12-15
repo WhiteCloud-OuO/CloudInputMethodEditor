@@ -437,7 +437,7 @@ impl Router {
     pub fn next_tick(&self) -> Duration {
         // 脚本有挂着的 HTTP / MCP 请求，或有后台 worker 在跑时收快一点：
         // 结果早到就早回调，空转只多一次 mtime 检查。
-        if self.scripts.has_pending_requests() || self.script_pool.has_running_background() {
+        if self.scripts.has_work() || self.script_pool.has_running_background() {
             return Duration::from_millis(20);
         }
         let mut next = super::reload::CONFIG_POLL_INTERVAL;
@@ -459,14 +459,10 @@ impl Router {
         self.advance_sentence();
         self.advance_rescoring();
         self.poll_config_reload();
-        // 脚本的 HTTP 结果也借这一拍收：到了就调回调、按回调要的改候选显示再重画
-        self.poll_scripts_requests();
-        // 链尾清理：脚本这一轮 MCP 任务结束后，关掉它启动的 Server / sidecar
-        self.scripts.finish_mcp_scopes();
+        // 主脚本线程的异步结果（focus / caret / window / 定时器 / HTTP / MCP 回调）
+        self.poll_main_script_outputs();
         // i 模式 Shift+数字 起的后台脚本结果
         self.poll_background_scripts();
-        // `time_range` 脚本到点了（本地时间落在它声明的时间段里）也借这一拍派一次 `time`
-        self.poll_script_time();
     }
 
     /// 防抖到点就发请求；在等结果就收一次，收到了重查并重画当前页。

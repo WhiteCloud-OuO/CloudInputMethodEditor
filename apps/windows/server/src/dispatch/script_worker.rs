@@ -363,7 +363,7 @@ fn run_worker(
         return;
     }
     let runtime = Runtime::load_file_instance(&job.path, job.instance);
-    install_hooks(&runtime, &shared);
+    install_shared_hooks(&runtime, &shared);
     if let Some(mcp) = &shared.mcp {
         mcp.attach(&runtime);
     }
@@ -561,18 +561,20 @@ fn run_worker(
                         Vec::new()
                     }
                 };
+                let open_before = open_windows.clone();
+                let had_before = had_windows;
                 let (actions, windows) =
                     collect_responses(&runtime, responses, &mut open_windows, &mut had_windows);
                 if let Err(reply) = reply.send(WorkerKeyReply { actions, windows }) {
-                    // 等回信的工人线程已经超时：这一拍的动作 / 窗口请求仍按普通结果回传。
-                    let WorkerKeyReply { actions, windows } = reply.0;
-                    if !actions.is_empty() || !windows.is_empty() {
-                        let _ = output.send(ScriptWorkerOutput::Actions {
-                            instance: job.instance,
-                            actions: Box::new(actions),
-                            windows,
-                        });
-                    }
+                    // 等回信的工人线程已经超时并回退了主运行时：丢弃这一拍结果并回滚新建窗口记录，
+                    // 避免和主运行时副本重复落地 / 建窗，也避免 worker 永远等不到丢失窗口的 Closed。
+                    let _ = reply;
+                    open_windows = open_before;
+                    had_windows = had_before;
+                    tracing::trace!(
+                        instance = job.instance.raw(),
+                        "后台按键回信超时，丢弃这一拍结果"
+                    );
                 }
             }
             Ok(ScriptWorkerCommand::Shutdown) => break,
@@ -609,7 +611,7 @@ fn next_background_window_id() -> WindowId {
 }
 
 /// 后台异步回调的第二参数：有当前候选时拼和主运行时一样的候选表，否则只带 `app`。
-fn callback_candidates_payload(
+pub(super) fn callback_candidates_payload(
     runtime: &Runtime,
     shared: &ScriptRuntimeShared,
 ) -> mlua::Result<mlua::Table> {
@@ -629,7 +631,7 @@ fn callback_candidates_payload(
     )
 }
 
-fn wait_time(runtime: &Runtime) -> Duration {
+pub(super) fn wait_time(runtime: &Runtime) -> Duration {
     let mut wait = Duration::from_secs(1);
     if runtime.has_pending_requests() {
         wait = wait.min(Duration::from_millis(20));
@@ -689,7 +691,7 @@ fn emit_responses(
 
 /// 把 Server 的运行时能力桥接给 worker 线程里的 Lua。所有闭包都只捕获线程安全的
 /// 快照 / 通道，Lua `Runtime` 本身始终留在 worker 线程上创建和使用。
-fn install_hooks(runtime: &Runtime, shared: &ScriptRuntimeShared) {
+pub(super) fn install_shared_hooks(runtime: &Runtime, shared: &ScriptRuntimeShared) {
     let render_settings = shared.render_settings.clone();
     let measure = shared.measure.clone();
     runtime.set_measure(Rc::new(move |text, font| {
@@ -926,6 +928,73 @@ mod tests {
         assert!(
             noticed,
             "worker 循环应轮询 HTTP 结果并派发回调；收到通知 {seen:?}"
+        );
+
+        command.send(ScriptWorkerCommand::Shutdown).unwrap();
+        drop(pool);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn timed_out_key_reply_is_dropped_without_window_leak() {
+        use cloudime_platform::protocol::KeyModifiers;
+
+        let root = std::env::temp_dir().join(format!(
+            "cloudime-script-worker-key-rollback-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let folder = root.join("Scripts/keyroll");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("keyroll.lua"),
+            "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'none', \
+             keys = { 'a' }, show_in_i_mode = true, name = '回滚', budget = 1000000, timeout = 10000, \
+             sync = true, handover = 'return', on_error = false }\n\
+             cloudime.on('manual', function()\n\
+                 local win = cloudime.window.create{ name = '主窗', width = 120, height = 60, interactive = true }\n\
+                 win:show()\n\
+                 return {}\n\
+             end)\n\
+             cloudime.on('key', function()\n\
+                 local win = cloudime.window.create{ name = '超时窗', width = 120, height = 60, interactive = true }\n\
+                 win:show()\n\
+                 return { notice = '迟到' }\n\
+             end)\n",
+        )
+        .unwrap();
+
+        let pool = ScriptWorkerPool::with_workers(1);
+        let (output, receiver) = mpsc::channel();
+        let (command, commands) = mpsc::channel();
+        let mut entry = start(&folder.join("keyroll.lua"), 301);
+        entry.folder = "keyroll".to_owned();
+        entry.trigger = WorkerTrigger::Manual {
+            entry: "keyroll.lua".to_owned(),
+        };
+        assert!(pool.submit(entry, commands, output, shared()));
+        assert!(wait_for_created(
+            &receiver,
+            ScriptInstanceId::from_raw(301),
+            Duration::from_secs(2)
+        ));
+
+        let (reply, response) = mpsc::channel();
+        drop(response);
+        command
+            .send(ScriptWorkerCommand::KeyEvent {
+                event: KeyEvent::new(0x41, Some('a'), KeyModifiers::default()),
+                app: None,
+                mode: InputMode::default(),
+                composing: false,
+                highlight: String::new(),
+                script_window: None,
+                reply,
+            })
+            .unwrap();
+        assert!(
+            receiver.recv_timeout(Duration::from_millis(200)).is_err(),
+            "按键回信已超时：这一拍的动作 / 新窗口不应再落地"
         );
 
         command.send(ScriptWorkerCommand::Shutdown).unwrap();

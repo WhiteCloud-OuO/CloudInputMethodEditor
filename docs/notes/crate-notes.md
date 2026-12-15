@@ -1379,8 +1379,8 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 `cloudime` 表锁成**只读代理**（`__index` 指向本体、`__newindex` 报错），本体留在 `Runtime::host` 里
 给运行时自己写 `context`；`rawset` 能绕过这道锁，但只改到脚本自己看到的那份（运行时的函数本体不受影响）。
 `cloudime.on` 只在加载期允许（`loading` 标记）；`http_get` 的响应时间限制不能超过清单里的 `timeout`。
-`cloudime.every(毫秒, 回调)` 也在加载期登记到 `Runtime::timers`，Server 的 `poll_script_time` 每个 tick
-先问 `timers_due()`，再调 `run_due_timers()`；回调按登记它的清单 `arm` 限额，返回值走「没有按键的那一拍」那套合并。
+`cloudime.every(毫秒, 回调)` 也在加载期登记到 `Runtime::timers`，主脚本线程 / 后台 worker 循环先问 `timers_due()`，
+再调 `run_due_timers()`；回调按登记它的清单 `arm` 限额，返回值走「没有按键的那一拍」那套合并。
 `Runtime::load(dir, disabled)` 读**安装目录**的 `Scripts\`（Server 里 `RouterConfig::from(&config).with_bundled_scripts()`
 指过去）：只扫**一级脚本文件夹**，按文件夹名排序，每个文件夹根部必须**正好一个** `.lua`（入口）才执行；
 **跳过 `template.lua`**（随包的清单骨架）与 `[script] disabled` 里列到的**文件夹名**（大小写不敏感）；
@@ -1391,7 +1391,16 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 **脚本运行实例**：`ScriptInstanceId(u64)` 由进程内 `AtomicU64` 单调递增分配、不复用；`Runtime::load` 里的每个
 脚本、每次后台运行各有一个，`Manifest` 与 `ScriptInfo` 都带 `instance_id`，`Runtime::current_instance_id()`
 可查当前处理函数 / 定时器 / 回调所属实例，`Runtime::dispatch_to_instance` 只派给指定实例。
-主运行时的多个脚本仍共享同一个 Lua 状态串行执行；后台 / 手动实例跑在可伸缩 worker 线程池（`[script] worker_threads`，1–16、缺省 4，
+主运行时的 Lua `Runtime` 跑在独立线程 `cloudime-script-main`（`apps/windows/server/src/dispatch/script_host.rs`）上：
+Router 只持 `MainScriptHost`（命令发送端 + 异步结果接收端 + 脚本静态元数据 + `pending_requests` / `queued` /
+`pending_outputs` 计数），不再直接持有 `Runtime` 或操作 `mlua::Table`。事件在脚本线程里拼载荷、派发并解析成可跨线程的
+`ScriptActions` / `WindowRequest` / `MainScriptReply` / `MainScriptOutput`：
+`key`、`candidates`、i 模式 `manual`、`startup` 走同步请求-回信（`Router::script_sync_timeout`，缺省 2 秒；超时丢弃这一拍，
+迟到回信直接丢弃）；`focus`、`caret`、`window`、`time`、`cloudime.every`、HTTP / MCP 回调走异步队列，结果由
+`Router::tick` 的 `poll_main_script_outputs` 落地。`has_work()`（排队命令 / 挂起请求 / 未取结果）让 `next_tick` 在忙时保持 20ms。
+主脚本线程和后台 worker 共用 `ScriptRuntimeShared` 快照与服务（配置 / 主题 / 前台应用 / 文本 / 候选 / 量尺 / MCP / 剪贴板 /
+键盘 / 同步对话框 / 窗口 sink）；`set_script_window_sink` 原地替换同一份 `Arc<Mutex<…>>` 里的 sink。
+后台 / 手动实例跑在可伸缩 worker 线程池（`[script] worker_threads`，1–16、缺省 4，
 配置热加载会调 `ScriptWorkerPool::reconfigure` 增 / 缩线程）上、
 各自有独立 Lua 状态，`Runtime::load_file_instance(path, id)` 供 worker 使用工人线程预分配的实例编号加载。`Runtime::has_timers` /
 `next_timer_deadline` 给 worker 自己计算等待时长。
@@ -1419,7 +1428,7 @@ worker 的通用能力通过 `ScriptRuntimeShared`（`Arc<Mutex<…>>` 快照 + 
 `mcp::McpService` 是所有运行时共享的 MCP 代理：只起一份 `cloudime-mcp-proxy` 线程和一份 sidecar `Link`/子进程，
 每个 `Runtime` 排一条轻量 `cloudime-mcp-bridge` 线程把请求和结果通道接进来；代理线程按请求携带的结果发送端
 把 `(id, ResponseBody)` 送回各自运行时，避免后台 worker 每实例重复连 sidecar / 重复拉起子进程。
-有后台 worker 运行时 `Router::next_tick` 保持 20ms，`tick` 里 `sync_script_snapshot` 刷新量尺设置、候选窗尺寸快照和当前候选快照。
+有后台 worker 或主脚本线程有未完成的活时 `Router::next_tick` 保持 20ms，`tick` 里 `sync_script_snapshot` 刷新量尺设置、候选窗尺寸快照和当前候选快照，`poll_main_script_outputs` 收主脚本线程的异步结果。
 `dispatch` 把处理函数**返回的表**按登记顺序递回调用方
 （返回 `nil` / 别的类型的跳过）—— 返回值是什么意思本 crate 不管，由派发方（Server）定；`has_handlers(事件名)`
 让派发方在没人关心时连载荷都不拼。`wanted_keys()` 汇总清单里 `keys` 声明的那几个虚拟键码、
@@ -1678,7 +1687,7 @@ Server 装配直接退出，表现成「装完打不出候选、按键没反应�
 
 **`cloudime.candidate.redraw()`**：脚本请 Server 把当前这一屏重算一遍再重画。Runtime 里就是一个
 `Cell<bool>` 脏标记（`take_redraw_request`），Server 在两处兑现：按键那一拍（`handle_key` 末尾）与
-收异步回调那一拍（`poll_scripts_requests`，**即使回调没返回动作表**也照样重画 —— 这正是它存在的理由）；
+收异步回调那一拍（主脚本线程回传后 `poll_main_script_outputs`，**即使回调没返回动作表**也照样重画 —— 这正是它存在的理由）；
 `candidates` 那一拍里调会被忽略（那一拍本来就在重算，免得自己套自己）。
 
 **量文字**（`cloudime.ui.measure` / `measure_tip`）：`ui/measure.rs` 里的 `SharedMeasurer` 自己建一个
@@ -1789,7 +1798,7 @@ Server 只按自己的语义处理 —— 谁先定义谁优先，脚本抢不�
 
 **异步请求**：`cloudime.http_get(url, timeout_ms, callback)` 与
 `cloudime.http_post(url, body, options, callback)`（见 `crates/cloudime-script`）的结果在**以后某一拍**由
-`tick()` 里的 `poll_scripts_requests` 收：调
+脚本线程自己的循环里轮询，结果由 `tick()` 里的 `poll_main_script_outputs` 收：调
 `Runtime::poll_requests`（第二个参数是**那一刻**的候选，回调不必依赖请求发出时的旧下标），回调返回的表按同一套
 动作语义合并后落到当前这一屏，再 `reconcile_candidates` 重画。这一拍**没有按键**，所以 `passthrough` / `commit`
 从语义上无从谈起：给了就记一条日志忽略；`order` / `display` / `notice` / `adjust` / `online` 照常生效。
@@ -1810,7 +1819,7 @@ Server 只按自己的语义处理 —— 谁先定义谁优先，脚本抢不�
 `Runtime::wanted_keys()` 汇总所有组合键（`InputSettings.script_keys` 位图），
 `combination_key_masks()` 折出带修饰键的那几套（`InputSettings.script_key_modifiers`；`none` 不占位），
 `wants_surrounding_text()` 改看清单的 `needs_context`（不再由触发条件推）。
-`Router::tick` 的 `poll_script_time()` 用 `Runtime::time_due()`：遍历 `time` 处理函数、按
+主脚本线程循环用 `Runtime::time_due()`（结果异步回 Router）：遍历 `time` 处理函数、按
 `Manifest::mark_time_due`（本地时间 → 窗口开始那天，`Cell` 记住触发过没有）―― 一个窗口只派一次。
 `focus` 事件由 `ensure_focus` 里 `dispatch_focus_scripts` 派：前台程序**变了**才派（同一程序里换输入框不算），
 载荷 `{ app }`，落地同「没有按键的那一拍」。`ensure_focus` 现在也在 `SyncMode` 里调，但**只在应用真的变了时**
@@ -2101,8 +2110,8 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
   管理器（`windows` / `auxiliaries` 两张表 + 共用 `SharedPainter` + 一个 `Arc<dyn Fn(ScriptWindowEvent)>` 出口）；
   `ScriptWindow` 用独立窗口模板 + `Document`（`Painter::render_document` 出图）、`ScriptAuxiliary` 用辅助窗口
   模板并作为宿主资产（`AssetHandle` 包一层 `Rc`，管理器和资产表各持一份）。脚本的请求由 Server 在每次派发后
-  经 `UiCommand::ScriptWindow` 送上来（`Router::flush_script_windows`，`startup` 早于输出端就存在
-  `pending_script_windows` 里补发）；鼠标事件反向走 `ScriptWindowEvents` → `Work::ScriptWindow` →
+  经 `UiCommand::ScriptWindow` 送上来（历史实现是 `Router::flush_script_windows`；当前主脚本线程 / 后台 worker 结果
+  都由 `forward_script_windows` 转发，`startup` 早于输出端就存在 `pending_script_windows` 里补发）；鼠标事件反向走 `ScriptWindowEvents` → `Work::ScriptWindow` →
   `Router::handle_script_window_event` 派 `window` 事件（不受 `trigger_condition` 限制）。窗口过程用
   `thread_local` 的 `REGISTRY`（HWND → `Weak<ScriptWindow>`）找回状态；坐标从客户区减掉阴影留白再除 `scale`
   换成点；悬停只在换元素时派。**命中按形状**（2026-10-17）：`RenderedDocument.hits` 是 `Vec<Option<HitShape>>`
@@ -2386,8 +2395,8 @@ u 模式复用同一件资产，但走 `CandidateSink::set_symbol_aux(Option<Key
 `window` 事件按归属回派：后台实例发 `ScriptWorkerCommand::WindowEvent` 给对应 worker（由 worker 在自己的 Lua
 状态里拼载荷、派发并回传窗口请求），主运行时仍走原同步路径。
 后台副本自己的脚本窗口拿到焦点时，`script_actions` 按 `window_owner` 找到**仍在跑的后台实例**，
-`ScriptWorkerCommand::KeyEvent` 带载荷字段与回信通道同步等 worker 的 `WorkerKeyReply`（`Router::background_key_timeout`，缺省 2 秒；
-超时后 worker 把结果按普通 `ScriptWorkerOutput::Actions` 回传避免丢窗口请求）；主运行时用 `dispatch_except_script` 跳过同文件夹副本，
+`ScriptWorkerCommand::KeyEvent` 带载荷字段与回信通道同步等 worker 的 `WorkerKeyReply`（`Router::script_sync_timeout`，缺省 2 秒；
+超时后 worker 丢弃这一拍结果并回滚新建窗口记录，避免和主运行时副本重复落地 / 建窗）；主运行时用 `dispatch_except_script` 跳过同文件夹副本，
 其余脚本照常合并动作，后台回复里的窗口请求再走同一份 `forward_script_windows` 转 UI。先把命令真正送进 worker 才跳过主副本：
 worker 已退出 / 通道断开时 `start_background_key` 返回 `None`，或等待 `WorkerKeyReply` 超时 / 断开时，主运行时里同文件夹的副本
 会再派发一次这一键（`with_script_actions_for`）接手。后台实例的 `Finished` 才让登记表回收

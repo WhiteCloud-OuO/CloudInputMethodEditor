@@ -189,6 +189,8 @@ end)
 | `caret` | 脚本调过 `cloudime.caret()`，DLL 量到插入点之后（见下面「光标位置与安装目录」） | 同 `candidates`；载荷是插入点的屏幕矩形 + 所在显示器工作区（屏幕坐标 / 点） |
 | 异步回调 | HTTP 结果回来那一拍（**所有脚本**） | 同 `candidates`；`passthrough` / `commit` 给了只记日志 |
 
+主运行时与后台实例的 Lua 都跑在各自的脚本线程上：`key` / `candidates` / i 模式 `manual` 当拍同步等脚本结果，
+`focus` / `caret` / `window` / `time` / `cloudime.every` / HTTP / MCP 回调异步执行，结果由下一次 tick 落地。
 多个脚本按 `(priority, 加载顺序)` 合并，**后面返回的盖前面的**（表里没写的项不动）。
 返回值类型严格匹配，写错记一条日志当没写。
 

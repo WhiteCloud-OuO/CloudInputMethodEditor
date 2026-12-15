@@ -59,6 +59,7 @@ use std::sync::mpsc;
 
 use super::Router;
 use super::composed::Composed;
+use super::script_host::MainScriptEvent;
 use super::script_worker::{
     ScriptCandidatesSnapshot, ScriptRuntimeShared, ScriptWorkerCommand, ScriptWorkerOutput,
     WorkerKeyReply, WorkerStart, WorkerTrigger,
@@ -452,17 +453,9 @@ impl Router {
     /// 再把它们建 / 改 / 收窗口的请求转给 UI 线程。
     pub(super) fn dispatch_caret_to_scripts(&mut self, rect: ScreenRect) {
         if self.scripts.has_handlers("caret") {
-            match caret_payload(self.scripts.lua(), rect) {
-                Ok(payload) => {
-                    let actions = self.with_script_actions("caret", payload, self.focused_app());
-                    let redraw = self.scripts.take_redraw_request();
-                    let size = self.scripts.take_size_request();
-                    let theme = ThemeCommand::from_request(self.scripts.take_theme_request());
-                    self.apply_no_key_script_actions(&actions, redraw, size, theme);
-                    self.flush_script_windows();
-                }
-                Err(error) => tracing::warn!(%error, "拼光标位置载荷给脚本失败"),
-            }
+            self.sync_script_snapshot();
+            let app = self.focused_app().map(str::to_owned);
+            self.scripts.post(MainScriptEvent::Caret { rect, app });
         }
         // 后台实例调过 `cloudime.caret()`：DLL 量回来的光标位置只派给请求过它的实例。
         let waiters = std::mem::take(&mut self.background_caret_waiters);
@@ -488,17 +481,15 @@ impl Router {
         if !self.scripts.has_handlers("startup") {
             return;
         }
-        let payload = match self.scripts.lua().create_table() {
-            Ok(payload) => payload,
-            Err(error) => {
-                tracing::warn!(%error, "建脚本事件载荷失败");
-                return;
+        self.sync_script_snapshot();
+        let timeout = self.script_sync_timeout;
+        // `startup` 的返回值还没有约定，读了也没处用，丢掉；窗口请求照常转给 UI。
+        if let Some(reply) = self.scripts.request(MainScriptEvent::Startup, timeout) {
+            if reply.actions.caret {
+                self.main_caret_wanted = true;
             }
-        };
-        // `startup` 的返回值还没有约定，读了也没处用，丢掉；它早于任何应用，不按应用过滤。
-        self.scripts.set_viewport(self.candidates.viewport());
-        self.scripts.dispatch("startup", payload, None);
-        self.flush_script_windows();
+            self.forward_script_windows(reply.windows);
+        }
     }
 
     /// 后台副本自己的窗口拿到焦点时，找它的实例和脚本身份。
@@ -546,7 +537,7 @@ impl Router {
         instance: ScriptInstanceId,
         response: mpsc::Receiver<WorkerKeyReply>,
     ) -> Option<WorkerKeyReply> {
-        match response.recv_timeout(self.background_key_timeout) {
+        match response.recv_timeout(self.script_sync_timeout) {
             Ok(reply) => Some(reply),
             Err(error) => {
                 tracing::warn!(
@@ -571,60 +562,56 @@ impl Router {
             self.start_background_key(instance, event)
                 .map(|response| (instance, folder, response))
         });
-        let main_payload = if self.scripts.has_handlers("key") {
-            match key_payload(
-                self.scripts.lua(),
-                self.focused_app(),
-                self.mode,
-                self.composed.is_some(),
-                &self.highlighted_text(),
-                event,
-                self.focused_script_window.as_ref(),
-            ) {
-                Ok(payload) => Some(payload),
-                Err(error) => {
-                    tracing::warn!(%error, "拼脚本能看懂的按键载荷失败");
-                    None
-                }
-            }
-        } else {
-            None
-        };
+        let main_event =
+            |exclude_file: Option<String>, only_file: Option<String>| MainScriptEvent::Key {
+                event: *event,
+                app: self.focused_app().map(str::to_owned),
+                mode: self.mode,
+                composing: self.composed.is_some(),
+                highlight: self.highlighted_text(),
+                script_window: self.focused_script_window.clone(),
+                only_file,
+                exclude_file,
+            };
         let mut actions = ScriptActions::default();
-        if let Some(payload) = &main_payload {
-            let excluded = background.as_ref().map(|(_, folder, _)| folder.as_str());
-            let main_actions = self.with_script_actions_excluding(
-                "key",
-                payload.clone(),
-                self.focused_app(),
-                excluded,
-            );
-            actions.merge_actions(main_actions);
+        let mut windows = Vec::new();
+        if self.scripts.has_handlers("key") {
+            self.sync_script_snapshot();
+            let excluded = background.as_ref().map(|(_, folder, _)| folder.clone());
+            let timeout = self.script_sync_timeout;
+            if let Some(reply) = self.scripts.request(main_event(excluded, None), timeout) {
+                actions.merge_actions(reply.actions);
+                windows.extend(reply.windows);
+            }
         }
-        let mut background_windows = Vec::new();
         if let Some((instance, folder, response)) = background {
             if let Some(reply) = self.wait_background_key(instance, response) {
                 if reply.actions.caret {
                     self.background_caret_waiters.insert(instance);
                 }
                 actions.merge_actions(reply.actions);
-                background_windows = reply.windows;
-            } else if let Some(payload) = main_payload {
+                windows.extend(reply.windows);
+            } else if self.scripts.has_handlers("key") {
                 // 超时 / worker 在按键处理中途退出：主运行时里同文件夹的副本接手这一键。
-                let fallback =
-                    self.with_script_actions_for("key", payload, self.focused_app(), Some(&folder));
-                actions.merge_actions(fallback);
+                self.sync_script_snapshot();
+                let timeout = self.script_sync_timeout;
+                if let Some(reply) = self
+                    .scripts
+                    .request(main_event(None, Some(folder)), timeout)
+                {
+                    actions.merge_actions(reply.actions);
+                    windows.extend(reply.windows);
+                }
             }
         }
         // 脚本在 `key` 处理函数里建 / 改 / 收窗口：这一拍结束前转给 UI 线程
-        self.flush_script_windows();
-        self.forward_script_windows(background_windows);
+        self.forward_script_windows(windows);
         actions
     }
 
     /// 取走脚本（主运行时或后台 worker）要的光标位置请求：下一次按键顺路请 DLL 量。
     pub(super) fn take_script_caret_request(&mut self) -> bool {
-        let main = self.scripts.take_caret_request();
+        let main = std::mem::take(&mut self.main_caret_wanted);
         let background = std::mem::take(&mut self.background_caret_wanted);
         main || background
     }
@@ -646,17 +633,14 @@ impl Router {
             tracing::warn!(id, "找不到这个脚本");
             return None;
         };
-        let (event, payload) = match info.trigger {
-            TriggerCondition::Manual => {
-                let payload = match self.manual_payload(id) {
-                    Ok(payload) => payload,
-                    Err(error) => {
-                        tracing::warn!(%error, id, "拼 i 模式脚本载荷失败");
-                        return None;
-                    }
-                };
-                ("manual", payload)
-            }
+        let app = self.focused_app().map(str::to_owned);
+        let event = match info.trigger {
+            TriggerCondition::Manual => MainScriptEvent::Manual {
+                app,
+                file: info.id.clone(),
+                entry: info.file.clone(),
+                only_file: Some(id.to_owned()),
+            },
             TriggerCondition::CombinationKey => {
                 let Some(vk) = info.wanted_keys.first().copied() else {
                     tracing::warn!(id, "组合键脚本没有声明 keys，i 模式无法运行");
@@ -664,34 +648,35 @@ impl Router {
                 };
                 let mask = info.combination_modifiers;
                 let modifiers = modifiers_from_mask(mask);
-                let event = KeyEvent::new(vk, None, modifiers);
-                let payload = match key_payload(
-                    self.scripts.lua(),
-                    self.focused_app(),
-                    self.mode,
-                    false,
-                    "",
-                    &event,
-                    self.focused_script_window.as_ref(),
-                ) {
-                    Ok(payload) => payload,
-                    Err(error) => {
-                        tracing::warn!(%error, id, "拼 i 模式组合键载荷失败");
-                        return None;
-                    }
-                };
-                ("key", payload)
+                MainScriptEvent::Key {
+                    event: KeyEvent::new(vk, None, modifiers),
+                    app,
+                    mode: self.mode,
+                    composing: false,
+                    highlight: String::new(),
+                    script_window: self.focused_script_window.clone(),
+                    only_file: Some(id.to_owned()),
+                    exclude_file: None,
+                }
             }
             _ => {
                 tracing::warn!(id, "自动触发脚本不会在 i 模式里运行");
                 return None;
             }
         };
-        let app = self.focused_app().map(str::to_owned);
-        let actions = self.with_script_actions_for(event, payload, app.as_deref(), Some(id));
-        self.apply_manual_actions(&actions);
-        self.flush_script_windows();
-        actions.commit
+        self.sync_script_snapshot();
+        let timeout = self.script_sync_timeout;
+        let reply = self.scripts.request(event, timeout)?;
+        if reply.actions.caret {
+            self.main_caret_wanted = true;
+        }
+        self.apply_manual_actions(&reply.actions);
+        if reply.actions.redraw {
+            self.recompose();
+        }
+        self.apply_size_request(reply.actions.size);
+        self.forward_script_windows(reply.windows);
+        reply.actions.commit
     }
 
     /// Shift+数字：在新的线程里用新的脚本运行时跑这个脚本，允许多开。
@@ -777,23 +762,6 @@ impl Router {
         }
     }
 
-    /// i 模式 `manual` 事件的载荷：应用名 / 脚本文件夹 id / 入口文件 / 来源。
-    fn manual_payload(&self, id: &str) -> mlua::Result<mlua::Table> {
-        let payload = self.scripts.lua().create_table()?;
-        payload.set("app", self.focused_app())?;
-        payload.set("file", id)?;
-        if let Some(info) = self
-            .scripts
-            .script_infos()
-            .iter()
-            .find(|info| info.id.eq_ignore_ascii_case(id))
-        {
-            payload.set("entry", info.file.as_str())?;
-        }
-        payload.set("source", "i_mode")?;
-        Ok(payload)
-    }
-
     /// 运行手动脚本后的动作：没有按键语义，`passthrough` / `commit` 由调用方处理。
     fn apply_manual_actions(&mut self, actions: &ScriptActions) {
         if let Some(adjustments) = &actions.adjust {
@@ -814,42 +782,39 @@ impl Router {
     /// 改的是 `composed` 里那份布局本身（**不绕开引擎**）：之后的方向键、数字键、鼠标点选都按新顺序走，
     /// 选中第几个仍然由 Engine 去上屏 / 并进组句。高亮跟着原来那个候选走。
     pub(super) fn let_scripts_reorder_candidates(&mut self) {
-        let Some(Composed::Candidates { layout, .. }) = self.composed.as_ref() else {
+        let (page_size, candidates, pinyin, weights) = {
+            let Some(Composed::Candidates { layout, .. }) = self.composed.as_ref() else {
+                return;
+            };
+            (
+                layout.page_size(),
+                layout.local().to_vec(),
+                self.engine.raw_preedit().text,
+                self.candidate_weights.clone(),
+            )
+        };
+        self.sync_script_snapshot();
+        let app = self.focused_app().map(str::to_owned);
+        let event = MainScriptEvent::Candidates {
+            app,
+            pinyin,
+            candidates: candidates.clone(),
+            weights,
+        };
+        let timeout = self.script_sync_timeout;
+        let Some(reply) = self.scripts.request(event, timeout) else {
             return;
         };
-        let page_size = layout.page_size();
-        let candidates = layout.local().to_vec();
-        let pinyin = self.engine.raw_preedit().text;
-        let payload = match candidates_payload(
-            self.scripts.lua(),
-            self.focused_app(),
-            &pinyin,
-            &candidates,
-            &self.candidate_weights,
-        ) {
-            Ok(payload) => payload,
-            Err(error) => {
-                tracing::warn!(%error, "拼候选载荷给脚本失败");
-                return;
-            }
-        };
-        let actions = self.with_script_actions("candidates", payload, self.focused_app());
-        if actions.is_empty() && !self.scripts.has_window_requests() {
+        if reply.actions.is_empty() && reply.windows.is_empty() {
             return;
         }
         // 这一拍也认 `notice` / `adjust`（HTTP 回调那一拍同理）：`adjust` 影响下一次查询，
         // `passthrough` / `commit` 得有按键才行，这里没有，记一条日志当没写。
-        self.apply_common_actions(&actions);
-        self.apply_candidate_actions(&actions, candidates, page_size);
-        // 这一拍本来就是「重算」来的：`candidates` 里再要 `redraw()` / 改尺寸都没意义
-        // （已经在算了），清掉标记，免得下一拍白白再算一遍。
-        self.scripts.take_redraw_request();
-        self.scripts.take_size_request();
-        // 换主题不是「重算」的事：脚本在这一拍里要换就换（`cloudime.apply_theme`）
-        self.apply_script_theme(ThemeCommand::from_request(
-            self.scripts.take_theme_request(),
-        ));
-        self.flush_script_windows();
+        self.apply_common_actions(&reply.actions);
+        self.apply_candidate_actions(&reply.actions, candidates, page_size);
+        // 这一拍本来就是「重算」来的：`redraw()` / 改尺寸 / 主题请求已随回信带回来，
+        // 这里不再重复重算；窗口请求照常转给 UI。
+        self.forward_script_windows(reply.windows);
     }
 
     /// 两个「非按键」时机（`candidates` 事件、HTTP 回调）共用的那几项：提示与加权 / 降权。
@@ -1016,7 +981,7 @@ impl Router {
     }
 
     /// 共享给后台 worker 的只读能力快照（配置 / 主题 / 前台应用 / 前文 / 量尺 / 文本 / 窗口输出端）。
-    fn script_runtime_shared(&self) -> ScriptRuntimeShared {
+    pub(super) fn script_runtime_shared(&self) -> ScriptRuntimeShared {
         ScriptRuntimeShared {
             config: self.script_config.clone(),
             render_settings: self.script_render_settings.clone(),
@@ -1056,90 +1021,6 @@ impl Router {
             .script_candidates_snapshot
             .lock()
             .unwrap_or_else(|error| error.into_inner()) = candidates;
-    }
-
-    fn surrounding_text(&self) -> String {
-        self.surrounding
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .clone()
-    }
-
-    /// 派发一类事件并合并返回值；顺路把光标前文刷给脚本。
-    ///
-    /// `app` 是这一刻的宿主应用名：`Some` 时跳过清单里 `apps` 对不上的脚本，`None` 就不过滤。
-    fn with_script_actions(
-        &self,
-        event: &str,
-        payload: mlua::Table,
-        app: Option<&str>,
-    ) -> ScriptActions {
-        self.with_script_actions_for(event, payload, app, None)
-    }
-
-    /// 与 [`Self::with_script_actions`] 相同，但跳过 `exclude` 文件夹（后台副本接管自己窗口的按键）。
-    fn with_script_actions_excluding(
-        &self,
-        event: &str,
-        payload: mlua::Table,
-        app: Option<&str>,
-        exclude: Option<&str>,
-    ) -> ScriptActions {
-        self.scripts.set_context(&self.surrounding_text());
-        self.scripts.set_viewport(self.candidates.viewport());
-        let mut actions = ScriptActions::default();
-        let responses = match exclude {
-            Some(exclude) => self
-                .scripts
-                .dispatch_except_script(exclude, event, payload, app),
-            None => self.scripts.dispatch(event, payload, app),
-        };
-        for response in responses {
-            actions.merge(&response);
-        }
-        actions
-    }
-
-    /// 与 [`Self::with_script_actions`] 相同，但只派给 `only_file` 这个脚本（i 模式按数字运行）。
-    fn with_script_actions_for(
-        &self,
-        event: &str,
-        payload: mlua::Table,
-        app: Option<&str>,
-        only_file: Option<&str>,
-    ) -> ScriptActions {
-        self.scripts.set_context(&self.surrounding_text());
-        // 候选窗现在多大（点）：脚本 `cloudime.candidate.width()` 折行时用
-        self.scripts.set_viewport(self.candidates.viewport());
-        let mut actions = ScriptActions::default();
-        let responses = match only_file {
-            Some(file) => self.scripts.dispatch_to_script(file, event, payload, app),
-            None => self.scripts.dispatch(event, payload, app),
-        };
-        for response in responses {
-            actions.merge(&response);
-        }
-        actions
-    }
-
-    /// 只把事件派给指定运行实例（脚本窗口事件按窗口归属回派）。
-    fn with_script_actions_for_instance(
-        &self,
-        instance: ScriptInstanceId,
-        event: &str,
-        payload: mlua::Table,
-        app: Option<&str>,
-    ) -> ScriptActions {
-        self.scripts.set_context(&self.surrounding_text());
-        self.scripts.set_viewport(self.candidates.viewport());
-        let mut actions = ScriptActions::default();
-        for response in self
-            .scripts
-            .dispatch_to_instance(instance, event, payload, app)
-        {
-            actions.merge(&response);
-        }
-        actions
     }
 
     /// 把动作表里的 `order` / `display` 落到当前这一屏候选布局上（没有候选时什么也不做）。
@@ -1229,58 +1110,22 @@ impl Router {
         }
     }
 
-    /// 工人循环的定时拍：`time_range` 脚本到点了派 `time`，`cloudime.every` 的周期回调到点了也在这里跑。
-    ///
-    /// 「到点」由 `Runtime::time_due` 按**时间段窗口**去重（每个窗口每个脚本只跑一次；
-    /// `Manifest::accepts` 再逐脚本核对当前时间在不在它的时间段里）；周期回调由 `Runtime::timers_due`
-    /// 判断。两样都没有时一次都不花。
-    pub(super) fn poll_script_time(&mut self) {
-        let time_due = self.scripts.time_due();
-        let timers_due = self.scripts.timers_due();
-        if !time_due && !timers_due {
-            return;
-        }
-        let payload = if time_due {
-            match self.scripts.time_payload(self.focused_app()) {
-                Ok(payload) => Some(payload),
-                Err(error) => {
-                    tracing::warn!(%error, "建 `time` 事件载荷失败");
-                    return;
-                }
+    /// 收主脚本线程异步回传的结果（focus / caret / window / 定时器 / HTTP / MCP 回调），
+    /// 与后台 worker 结果走同一套无按键动作落地路径。
+    pub(super) fn poll_main_script_outputs(&mut self) {
+        while let Some(output) = self.scripts.try_recv_output() {
+            if output.actions.caret {
+                self.main_caret_wanted = true;
             }
-        } else {
-            None
-        };
-        let mut responses = if timers_due {
-            self.scripts.run_due_timers()
-        } else {
-            Vec::new()
-        };
-        if let Some(payload) = payload {
-            responses.extend(self.scripts.dispatch("time", payload, self.focused_app()));
+            if !output.actions.is_empty() {
+                let redraw = output.actions.redraw;
+                let size = output.actions.size;
+                self.apply_no_key_script_actions(&output.actions, redraw, size, None);
+            }
+            self.forward_script_windows(output.windows);
         }
-        let redraw = self.scripts.take_redraw_request();
-        let size = self.scripts.take_size_request();
-        let theme = ThemeCommand::from_request(self.scripts.take_theme_request());
-        if responses.is_empty()
-            && !redraw
-            && size.is_empty()
-            && theme.is_none()
-            && !self.scripts.has_window_requests()
-        {
-            return;
-        }
-        let mut actions = ScriptActions::default();
-        for response in responses {
-            actions.merge(&response);
-        }
-        self.apply_no_key_script_actions(&actions, redraw, size, theme);
-        self.flush_script_windows();
     }
 
-    /// 收脚本的 HTTP 结果：调回调，把回调要改的（候选 / 提示 / 加权）落到当前这一屏上再重画。
-    ///
-    /// 这是「没有按键的那一拍」：`passthrough` / `commit` 无从谈起，给了也忽略（记一条日志）。
     /// 收后台脚本 worker 的结果：动作落到当前状态，窗口请求转给 UI 线程，
     /// worker 结束通知让登记表回收实例。
     pub(super) fn poll_background_scripts(&mut self) {
@@ -1333,50 +1178,11 @@ impl Router {
         }
     }
 
-    pub(super) fn poll_scripts_requests(&mut self) {
-        if !self.scripts.has_pending_requests() {
-            return;
-        }
-        let candidates = match self.current_candidates_payload() {
-            Some(payload) => payload,
-            None => match self.scripts.lua().create_table() {
-                Ok(table) => {
-                    // 没在组句也要能看出这是哪个应用
-                    let _ = table.set("app", self.focused_app());
-                    table
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "建脚本事件载荷失败");
-                    return;
-                }
-            },
-        };
-        self.scripts.set_viewport(self.candidates.viewport());
-        let responses = self.scripts.poll_requests(candidates);
-        let redraw = self.scripts.take_redraw_request();
-        let size = self.scripts.take_size_request();
-        let theme = ThemeCommand::from_request(self.scripts.take_theme_request());
-        if responses.is_empty()
-            && !redraw
-            && size.is_empty()
-            && theme.is_none()
-            && !self.scripts.has_window_requests()
-        {
-            return;
-        }
-        let mut actions = ScriptActions::default();
-        for response in responses {
-            actions.merge(&response);
-        }
-        self.apply_no_key_script_actions(&actions, redraw, size, theme);
-        self.flush_script_windows();
-    }
-
     /// UI 线程发来的一次脚本窗口鼠标事件：派给 `window` 处理函数。
     ///
     /// 与 `startup` / HTTP 回调一样，**不受清单 `trigger_condition` 的限制**（窗口是脚本自己建的，
-    /// 事件当然归它）。处理函数里通常调 `win:set_content{…}`，攒下的操作由 [`Self::flush_script_windows`]
-    /// 在同一拍转回 UI 线程。
+    /// 事件当然归它）。事件投给主脚本线程或后台 worker，产生的窗口请求随回信 / 异步结果由
+    /// [`Self::forward_script_windows`] 转回 UI 线程。
     pub fn handle_script_window_event(&mut self, event: cloudime_script::ScriptWindowEvent) {
         // 焦点先记下来：`key` 载荷要用（`window` / `window_id`）
         match event.action {
@@ -1433,25 +1239,18 @@ impl Router {
             return;
         }
         // `scroll_changed` 还要驱动 list_box 的虚拟窗口；即使脚本没注册 `window` 处理器，
-        // 也得让 Runtime 的自动窗口回调跑一次。
+        // 也得让脚本线程处理一次（Runtime 的自动窗口回调会刷新列表状态缓存）。
         let list_scroll = matches!(event.action, cloudime_script::WindowAction::ScrollChanged);
         if !self.scripts.has_handlers("window") && !list_scroll {
             return;
         }
-        let payload = match cloudime_script::window_event_payload(self.scripts.lua(), &event) {
-            Ok(payload) => payload,
-            Err(error) => {
-                tracing::warn!(%error, "建 `window` 事件载荷失败");
-                return;
-            }
-        };
-        let actions =
-            self.with_script_actions_for_instance(instance, "window", payload, self.focused_app());
-        let redraw = self.scripts.take_redraw_request();
-        let size = self.scripts.take_size_request();
-        let theme = ThemeCommand::from_request(self.scripts.take_theme_request());
-        self.apply_no_key_script_actions(&actions, redraw, size, theme);
-        self.flush_script_windows();
+        self.sync_script_snapshot();
+        let app = self.focused_app().map(str::to_owned);
+        self.scripts.post(MainScriptEvent::Window {
+            event: Box::new(event),
+            app,
+            only_instance: Some(instance),
+        });
     }
 
     /// 焦点切进某个程序了：给 `focus_app` 脚本派一次 `focus`（载荷 `{ app }`）。
@@ -1469,33 +1268,8 @@ impl Router {
         if !self.scripts.has_handlers("focus") {
             return;
         }
-        let payload = match self.scripts.lua().create_table() {
-            Ok(payload) => payload,
-            Err(error) => {
-                tracing::warn!(%error, "建 `focus` 事件载荷失败");
-                return;
-            }
-        };
-        if let Err(error) = payload.set("app", app.as_str()) {
-            tracing::warn!(%error, "写 `focus` 事件载荷失败");
-            return;
-        }
-        let actions = self.with_script_actions("focus", payload, Some(&app));
-        // 焦点这一拍没有「重算」的事：脚本在 focus 里要的 redraw 清掉（下一次按键自然会重排）
-        self.scripts.take_redraw_request();
-        let size = self.scripts.take_size_request();
-        let theme = ThemeCommand::from_request(self.scripts.take_theme_request());
-        self.apply_no_key_script_actions(&actions, false, size, theme);
-        self.flush_script_windows();
-    }
-
-    /// 把脚本这一拍攒下的窗口操作按顺序转给 UI 线程（`cloudime.window.*`）。
-    ///
-    /// 脚本在工人线程产出请求、窗口在 UI 线程上建：这条队伍是单向的，不会等回话。
-    /// 输出端还没装（`Router::new` 里的 `startup` 早于 `set_script_window_sink`）就先攒着。
-    fn flush_script_windows(&mut self) {
-        let requests = self.scripts.take_window_requests();
-        self.forward_script_windows(requests);
+        self.sync_script_snapshot();
+        self.scripts.post(MainScriptEvent::Focus { app: Some(app) });
     }
 
     /// 把一批已经归属好的窗口请求转给 UI 线程（主运行时或后台副本按键结果共用）。
@@ -1510,24 +1284,6 @@ impl Router {
             } else {
                 self.pending_script_windows.push(request);
             }
-        }
-    }
-
-    /// 现在这一屏候选在脚本那边的样子（没在组句 / 一个候选都没有时 `None`）。
-    fn current_candidates_payload(&self) -> Option<mlua::Table> {
-        match &self.composed {
-            Some(Composed::Candidates { layout, .. }) if !layout.is_empty() => {
-                let pinyin = self.engine.raw_preedit().text;
-                candidates_payload(
-                    self.scripts.lua(),
-                    self.focused_app(),
-                    &pinyin,
-                    layout.local(),
-                    &self.candidate_weights,
-                )
-                .ok()
-            }
-            _ => None,
         }
     }
 }

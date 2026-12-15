@@ -1274,7 +1274,7 @@ fn a_script_can_resize_the_candidate_window() {
     .unwrap();
 
     let mut r = router(9);
-    r.scripts = cloudime_script::Runtime::load(&dir, &[]);
+    r.set_scripts_for_tests(&dir, &[]);
     let normal = KeyModifiers::default();
     compose(&mut r, "qq", normal);
     assert_eq!(r.self_drawn_frame().candidates.items.len(), 9);
@@ -1359,7 +1359,7 @@ fn a_script_can_switch_the_theme() {
     .unwrap();
 
     let mut r = router(5);
-    r.scripts = cloudime_script::Runtime::load(&dir, &[]);
+    r.set_scripts_for_tests(&dir, &[]);
     let ctrl = KeyModifiers {
         ctrl: true,
         ..KeyModifiers::default()
@@ -1395,7 +1395,7 @@ fn a_script_theme_waits_until_the_candidate_window_closes() {
     .unwrap();
 
     let mut r = router(5);
-    r.scripts = cloudime_script::Runtime::load(&dir, &[]);
+    r.set_scripts_for_tests(&dir, &[]);
     let normal = KeyModifiers::default();
     let ctrl = KeyModifiers {
         ctrl: true,
@@ -2813,7 +2813,7 @@ fn i_mode_lists_scripts_by_file_and_enter_commits_i() {
     i_mode_scripts(&dir);
     write_non_manual_script(&dir);
     let mut r = router(9);
-    r.scripts = cloudime_script::Runtime::load(&dir, &[]);
+    r.set_scripts_for_tests(&dir, &[]);
     let normal = KeyModifiers::default();
 
     let (outcome, commit, frame) = key(&mut r, 0x49, Some('i'), normal);
@@ -2859,7 +2859,7 @@ fn double_pinyin_i_stays_an_initial_and_i_mode_hides_key_map_reference() {
         app: None,
         protocol: PROTOCOL_VERSION,
     });
-    r.scripts = cloudime_script::Runtime::load(&dir, &[]);
+    r.set_scripts_for_tests(&dir, &[]);
     let recorded = Arc::new(Recorded::default());
     r.set_candidate_sink(Box::new(RecordingSink(recorded.clone())));
     let normal = KeyModifiers::default();
@@ -2899,7 +2899,7 @@ fn full_pinyin_i_mode_leaves_key_map_reference_untouched() {
     std::fs::create_dir_all(&dir).unwrap();
     write_i_script(&dir, "a.lua", "全拼脚本", "", "");
     let mut r = router(9);
-    r.scripts = cloudime_script::Runtime::load(&dir, &[]);
+    r.set_scripts_for_tests(&dir, &[]);
     let recorded = Arc::new(Recorded::default());
     r.set_candidate_sink(Box::new(RecordingSink(recorded.clone())));
     recorded.auxiliary_modes.lock().unwrap().clear();
@@ -2927,7 +2927,7 @@ fn i_mode_space_runs_the_highlighted_script() {
     let dir = std::env::temp_dir().join("cloudime-key-tests-i-mode-space");
     i_mode_scripts(&dir);
     let mut r = router(9);
-    r.scripts = cloudime_script::Runtime::load(&dir, &[]);
+    r.set_scripts_for_tests(&dir, &[]);
     let normal = KeyModifiers::default();
 
     key(&mut r, 0x49, Some('i'), normal);
@@ -2946,7 +2946,7 @@ fn i_mode_run_without_commit_closes_the_candidate_window() {
     std::fs::create_dir_all(&dir).unwrap();
     write_i_script(&dir, "a.lua", "无返回脚本", "", "");
     let mut r = router(9);
-    r.scripts = cloudime_script::Runtime::load(&dir, &[]);
+    r.set_scripts_for_tests(&dir, &[]);
     let normal = KeyModifiers::default();
 
     key(&mut r, 0x49, Some('i'), normal);
@@ -2977,7 +2977,7 @@ fn i_mode_runs_a_combo_script_that_opts_in() {
     )
     .unwrap();
     let mut r = router(9);
-    r.scripts = cloudime_script::Runtime::load(&dir, &[]);
+    r.set_scripts_for_tests(&dir, &[]);
     let normal = KeyModifiers::default();
 
     key(&mut r, 0x49, Some('i'), normal);
@@ -3003,7 +3003,7 @@ fn i_mode_ignores_auto_trigger_scripts() {
     )
     .unwrap();
     let mut r = router(9);
-    r.scripts = cloudime_script::Runtime::load(&dir, &[]);
+    r.set_scripts_for_tests(&dir, &[]);
     let normal = KeyModifiers::default();
 
     key(&mut r, 0x49, Some('i'), normal);
@@ -3020,7 +3020,7 @@ fn i_mode_digits_run_the_selected_script_and_ctrl_shows_description() {
     let dir = std::env::temp_dir().join("cloudime-key-tests-i-mode-digit");
     i_mode_scripts(&dir);
     let mut r = router(9);
-    r.scripts = cloudime_script::Runtime::load(&dir, &[]);
+    r.set_scripts_for_tests(&dir, &[]);
     let normal = KeyModifiers::default();
     let ctrl = KeyModifiers {
         ctrl: true,
@@ -3047,7 +3047,7 @@ fn i_mode_without_mixture_swallows_letters_and_backspace() {
     i_mode_scripts(&dir);
     let mut r = router(9);
     r.engine.set_mixture_input(false);
-    r.scripts = cloudime_script::Runtime::load(&dir, &[]);
+    r.set_scripts_for_tests(&dir, &[]);
     let normal = KeyModifiers::default();
 
     key(&mut r, 0x49, Some('i'), normal);
@@ -3085,7 +3085,7 @@ fn i_mode_with_mixture_matches_english_words_only() {
         app: None,
         protocol: PROTOCOL_VERSION,
     });
-    r.scripts = cloudime_script::Runtime::load(&dir, &[]);
+    r.set_scripts_for_tests(&dir, &[]);
     let normal = KeyModifiers::default();
 
     key(&mut r, 0x49, Some('i'), normal);
@@ -3129,7 +3129,7 @@ fn i_mode_shift_digit_runs_in_background_and_forwards_windows() {
 
     let mut r = router(9);
     r.config.scripts_dir = Some(dir.clone());
-    r.scripts = cloudime_script::Runtime::load(&dir, &[]);
+    r.set_scripts_for_tests(&dir, &[]);
     let (sender, receiver) = std::sync::mpsc::channel();
     r.set_script_window_sink(Box::new(RequestSink(sender)));
     let normal = KeyModifiers::default();
@@ -3280,7 +3280,10 @@ fn background_worker_handles_window_events_and_recycles_after_close() {
 
     let mut r = router(9);
     r.config.scripts_dir = Some(dir);
-    r.scripts = cloudime_script::Runtime::load(&r.config.scripts_dir.clone().unwrap(), &[]);
+    {
+        let dir = r.config.scripts_dir.clone().unwrap();
+        r.set_scripts_for_tests(&dir, &[]);
+    }
     let (sender, receiver) = std::sync::mpsc::channel();
     r.set_script_window_sink(Box::new(RequestSink(sender)));
 
@@ -3455,7 +3458,10 @@ fn background_worker_runs_timers_after_initial_dispatch() {
 
     let mut r = router(9);
     r.config.scripts_dir = Some(dir);
-    r.scripts = cloudime_script::Runtime::load(&r.config.scripts_dir.clone().unwrap(), &[]);
+    {
+        let dir = r.config.scripts_dir.clone().unwrap();
+        r.set_scripts_for_tests(&dir, &[]);
+    }
     let (sender, receiver) = std::sync::mpsc::channel();
     r.set_script_window_sink(Box::new(RequestSink(sender)));
 
@@ -3521,7 +3527,10 @@ fn background_worker_actions_apply_to_the_candidate_window() {
 
     let mut r = router(9);
     r.config.scripts_dir = Some(dir);
-    r.scripts = cloudime_script::Runtime::load(&r.config.scripts_dir.clone().unwrap(), &[]);
+    {
+        let dir = r.config.scripts_dir.clone().unwrap();
+        r.set_scripts_for_tests(&dir, &[]);
+    }
 
     let normal = KeyModifiers::default();
     let shift = KeyModifiers {
@@ -3594,7 +3603,10 @@ fn background_window_focused_key_routes_to_that_instance() {
 
     let mut r = router(9);
     r.config.scripts_dir = Some(dir);
-    r.scripts = cloudime_script::Runtime::load(&r.config.scripts_dir.clone().unwrap(), &[]);
+    {
+        let dir = r.config.scripts_dir.clone().unwrap();
+        r.set_scripts_for_tests(&dir, &[]);
+    }
     let (sender, receiver) = std::sync::mpsc::channel();
     r.set_script_window_sink(Box::new(RequestSink(sender)));
 
@@ -3630,25 +3642,13 @@ fn background_window_focused_key_routes_to_that_instance() {
     };
     key(&mut r, 0x4E, Some('n'), ctrl_alt);
     assert_eq!(r.notice.as_deref(), Some("count:2:按键后台"));
-    let main_count = r
-        .scripts
-        .lua()
-        .globals()
-        .get::<Option<i64>>("count")
-        .unwrap()
-        .unwrap_or(0);
+    let main_count = r.main_script_global_i64("count");
     assert_eq!(main_count, 0, "主运行时里的同文件夹副本不应再处理这一键");
 
     // worker 退出后窗口仍登记着：按键不能继续排除主副本，应回退主运行时。
     r.script_pool.finish_background(instance);
     key(&mut r, 0x4E, Some('n'), ctrl_alt);
-    let main_count = r
-        .scripts
-        .lua()
-        .globals()
-        .get::<Option<i64>>("count")
-        .unwrap()
-        .unwrap_or(0);
+    let main_count = r.main_script_global_i64("count");
     assert_eq!(main_count, 1, "后台 worker 退出后按键应回退主运行时");
 }
 
@@ -3688,8 +3688,11 @@ fn background_key_timeout_falls_back_to_main_runtime() {
 
     let mut r = router(9);
     r.config.scripts_dir = Some(dir);
-    r.scripts = cloudime_script::Runtime::load(&r.config.scripts_dir.clone().unwrap(), &[]);
-    r.background_key_timeout = Duration::from_millis(50);
+    {
+        let dir = r.config.scripts_dir.clone().unwrap();
+        r.set_scripts_for_tests(&dir, &[]);
+    }
+    r.script_sync_timeout = Duration::from_millis(50);
     let (sender, receiver) = std::sync::mpsc::channel();
     r.set_script_window_sink(Box::new(RequestSink(sender)));
 
@@ -3724,13 +3727,7 @@ fn background_key_timeout_falls_back_to_main_runtime() {
         ..KeyModifiers::default()
     };
     key(&mut r, 0x4E, Some('n'), ctrl_alt);
-    let main_count = r
-        .scripts
-        .lua()
-        .globals()
-        .get::<Option<i64>>("count")
-        .unwrap()
-        .unwrap_or(0);
+    let main_count = r.main_script_global_i64("count");
     assert_eq!(
         main_count, 1,
         "后台 worker 回信超时后应由主运行时接手这一键"
@@ -3777,7 +3774,10 @@ fn background_caret_request_round_trips_to_the_instance() {
 
     let mut r = router(9);
     r.config.scripts_dir = Some(dir);
-    r.scripts = cloudime_script::Runtime::load(&r.config.scripts_dir.clone().unwrap(), &[]);
+    {
+        let dir = r.config.scripts_dir.clone().unwrap();
+        r.set_scripts_for_tests(&dir, &[]);
+    }
     let (sender, receiver) = std::sync::mpsc::channel();
     r.set_script_window_sink(Box::new(RequestSink(sender)));
 
@@ -3864,7 +3864,7 @@ fn key_actions_reorder_and_display_candidates() {
     )
     .unwrap();
     let mut r = router(9);
-    r.scripts = cloudime_script::Runtime::load(&dir, &[]);
+    r.set_scripts_for_tests(&dir, &[]);
     let normal = KeyModifiers::default();
     compose(&mut r, "qq", normal);
     let (_, _, frame) = key(&mut r, 0x28, None, normal);
@@ -3899,7 +3899,7 @@ fn caret_actions_reorder_and_display_candidates() {
     )
     .unwrap();
     let mut r = router(9);
-    r.scripts = cloudime_script::Runtime::load(&dir, &[]);
+    r.set_scripts_for_tests(&dir, &[]);
     let normal = KeyModifiers::default();
     compose(&mut r, "qq", normal);
     key(&mut r, 0x28, None, normal);
@@ -3912,7 +3912,15 @@ fn caret_actions_reorder_and_display_candidates() {
             bottom: 220,
         },
     });
-    let frame = r.self_drawn_frame();
+    let started = Instant::now();
+    let mut frame = r.self_drawn_frame();
+    while frame.candidates.items.first().map(|c| c.text.as_str()) != Some("第2项")
+        && started.elapsed() < Duration::from_secs(2)
+    {
+        std::thread::sleep(Duration::from_millis(10));
+        r.tick();
+        frame = r.self_drawn_frame();
+    }
     assert_eq!(frame.candidates.items[0].text, "第2项", "order 应重排");
     assert_eq!(frame.candidates.items[1].text, "第1项");
     assert_eq!(frame.candidates.items[1].display.as_deref(), Some("光标①"));

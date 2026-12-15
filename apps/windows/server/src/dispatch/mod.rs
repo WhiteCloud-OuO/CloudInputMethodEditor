@@ -14,6 +14,7 @@ mod message;
 mod reload;
 mod rescore;
 mod script;
+mod script_host;
 mod script_pool;
 mod script_worker;
 mod session;
@@ -23,7 +24,6 @@ mod u_mode;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -48,8 +48,11 @@ pub use self::reload::DataDirs;
 use self::rescore::{ModelLoader, RescoreState};
 pub use self::rescore::{find_model, find_zhiyi};
 pub use self::script::{NoopScriptWindowSink, ScriptWindowSink};
+use self::script_host::MainScriptHost;
 use self::script_pool::ScriptPool;
-use self::script_worker::{ScriptCandidatesSnapshot, ScriptWorkerOutput, ScriptWorkerPool};
+use self::script_worker::{
+    ScriptCandidatesSnapshot, ScriptRuntimeShared, ScriptWorkerOutput, ScriptWorkerPool,
+};
 use self::session::SessionInfo;
 pub use self::status::{NoopStatusSink, StatusEvent, StatusItems, StatusSink, StatusView};
 use self::translate::Translate;
@@ -138,14 +141,17 @@ pub struct Router {
     /// 由 UI 线程的 `focus` / `blur` 事件维护（点窗口、`win:focus()`、收起 / 关掉）。
     focused_script_window: Option<(cloudime_script::WindowId, String)>,
 
+    /// 主脚本线程异步回传的光标位置请求：等下一次按键带 `want_caret`。
+    main_caret_wanted: bool,
+
     /// 后台 worker 调过 `cloudime.caret()`：等下一次按键的 `KeyResult` 请 DLL 量一次光标位置。
     background_caret_wanted: bool,
 
     /// 等这次 `caret` 回信的后台实例（只派给请求过位置的实例）。
     background_caret_waiters: std::collections::HashSet<cloudime_script::ScriptInstanceId>,
 
-    /// 后台副本窗口聚焦时同步等按键回信的超时；超时也回退主运行时（测试里会缩短）。
-    background_key_timeout: Duration,
+    /// 主脚本线程 / 后台副本窗口聚焦时同步等按键回信的超时（测试里会缩短）。
+    script_sync_timeout: Duration,
 
     /// 上一次给 `focus_app` 脚本派发时的前台程序：只有应用真的变了才派 `focus`（同一程序里换输入框不算）。
     last_script_focus_app: Option<String>,
@@ -255,9 +261,8 @@ pub struct Router {
     /// 本地词典与翻译 Tip（候选窗底部那一行左侧）。
     translate: Translate,
 
-    /// 用户脚本运行时：脚本目录（[`RouterConfig::scripts_dir`]）里的脚本在 [`Router::new`] 时加载，
-    /// 之后每次按键派发一次事件（见 [`script`]）。
-    scripts: cloudime_script::Runtime,
+    /// 用户脚本主运行时：Lua `Runtime` 在独立脚本线程上，这里只持有事件通道与静态元数据。
+    scripts: MainScriptHost,
 
     /// i 模式 Shift+数字起的后台脚本 worker 把结果送回工人线程。
     background_sender: Sender<ScriptWorkerOutput>,
@@ -313,68 +318,19 @@ pub struct Router {
 impl Router {
     pub fn new(engine: Engine, config: RouterConfig) -> Self {
         let mut engine = engine;
-        // 先把脚本运行时建起来（`config` 下面要被整体挪进 RouterConfig）。
-        let scripts = match config.scripts_dir.as_deref() {
-            Some(dir) => cloudime_script::Runtime::load(dir, &config.script_disabled),
-            None => cloudime_script::Runtime::none(),
-        };
-        // 安装目录（`cloudime.install_dir()` / `install_path()`）：与 `Scripts\` / `Images\` 同级的那一级。
-        if let Some(root) = cloudime_platform::resources::bundled_root() {
-            scripts.set_install_dir(root);
-        }
+        let script_config = Arc::new(Mutex::new(cloudime_platform::Config::default()));
+        let measure = MeasureService::default();
+        let script_render_settings = Arc::new(Mutex::new(config.render_settings()));
+        let document = Document::default();
+        let surrounding = Arc::new(Mutex::new(String::new()));
+        let focused_app_snapshot = Arc::new(Mutex::new(None));
+        let script_viewport_snapshot = Arc::new(Mutex::new(None));
+        let script_candidates_snapshot = Arc::new(Mutex::new(ScriptCandidatesSnapshot::default()));
+        let script_windows: Arc<Mutex<Box<dyn ScriptWindowSink>>> =
+            Arc::new(Mutex::new(Box::new(NoopScriptWindowSink)));
         // `cloudime.mcp.*`：有 mcp.toml 才接 sidecar 代理；没有就保持不可用。
         // 主运行时与后台 worker 共用同一个代理服务（只有一份 sidecar 连接 / 子进程）。
         let mcp = crate::mcp::service();
-        if let Some(service) = &mcp {
-            service.attach(&scripts);
-        }
-        // 脚本加载期登记的 V 模式候选：脚本层只给纯数据，这里映射成 Core 的注册表。
-        engine.set_script_v_mode(
-            scripts
-                .v_mode_entries()
-                .into_iter()
-                .map(|entry| cloudime_core::shortcut::ScriptVMode {
-                    prefix: entry.prefix,
-                    candidates: entry
-                        .candidates
-                        .into_iter()
-                        .map(|candidate| cloudime_core::shortcut::ScriptVModeCandidate {
-                            text: candidate.text,
-                            display: candidate.display,
-                            priority: candidate.priority,
-                        })
-                        .collect(),
-                })
-                .collect(),
-        );
-        // 脚本的量尺（`cloudime.ui.measure`）：懒加载的渲染器 + 当前字体设置（`apply_config` 会刷新），
-        // 主运行时和后台 worker 共用同一个量尺服务线程 —— 量出来的点宽与候选窗画出来的一致。
-        let measure = MeasureService::default();
-        let script_render_settings = Arc::new(Mutex::new(config.render_settings()));
-        scripts.set_measure({
-            let measure = measure.clone();
-            let settings = script_render_settings.clone();
-            Rc::new(move |text: &str, font: cloudime_script::MeasureFont| {
-                let settings = settings
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .clone();
-                measure.measure(&settings, text, font)
-            })
-        });
-        // 输入框文本（`cloudime.text.*`）：快照由 DLL 送（`Surrounding.document`）、按显示宽度切片
-        // 都在 `Document` 里；脚本这边通过一个闭包问 —— 拿不到就是 `nil`，同时会请 DLL 下一次带上。
-        let document = Document::default();
-        scripts.set_text_hook({
-            let document = document.clone();
-            Rc::new(move |range, limit| document.slice(range, limit))
-        });
-        // 剪贴板（`cloudime.clipboard.*`）：Server 就在用户会话里，直接用 Windows 剪贴板 API
-        scripts.set_clipboard(Rc::new(clipboard::set_text), Rc::new(clipboard::get_text));
-        scripts.set_keyboard(Rc::new(keyboard::press));
-        // 中文模式的符号映射缺省表在配置里（Core 自己缺省是空表），在这里接上，测试与正式跑的是同一条路
-        engine.set_punctuation_mapping(config.punctuation_mapping.clone());
-        // 本进程启动时配置里的主题：脚本 `apply_theme(false)` 回退到它
         let theme_at_startup = config.curr_theme.clone();
         let script_theme_name = Arc::new(Mutex::new(
             config
@@ -383,6 +339,31 @@ impl Router {
                 .unwrap_or_else(|| config.curr_theme.clone()),
         ));
         let script_worker_threads = config.script_worker_threads;
+        let shared = ScriptRuntimeShared {
+            config: script_config.clone(),
+            render_settings: script_render_settings.clone(),
+            measure: measure.clone(),
+            theme_name: script_theme_name.clone(),
+            focused_app: focused_app_snapshot.clone(),
+            surrounding: surrounding.clone(),
+            viewport: script_viewport_snapshot.clone(),
+            candidates: script_candidates_snapshot.clone(),
+            document: document.clone(),
+            script_windows: script_windows.clone(),
+            mcp: mcp.clone(),
+        };
+        let scripts = MainScriptHost::spawn(
+            config.scripts_dir.clone(),
+            config.script_disabled.clone(),
+            cloudime_platform::resources::bundled_root(),
+            shared,
+        );
+        // 脚本加载期登记的 V 模式候选：脚本线程只给纯数据，这里装进 Core 的注册表。
+        engine.set_script_v_mode(scripts.v_mode().to_vec());
+        // 中文模式的符号映射缺省表在配置里（Core 自己缺省是空表），在这里接上，测试与正式跑的是同一条路
+        engine.set_punctuation_mapping(config.punctuation_mapping.clone());
+        // 输入框文本（`cloudime.text.*`）：快照由 DLL 送（`Surrounding.document`）、按显示宽度切片
+        // 都在 `Document` 里；主脚本线程通过共享 `Document` 读取。
         let (background_sender, background_scripts) = mpsc::channel();
         let mut script_pool = ScriptPool::new();
         script_pool.register_main(scripts.script_infos());
@@ -399,7 +380,7 @@ impl Router {
             key_map_suppressed: false,
             i_mode: false,
             notice: None,
-            surrounding: Arc::new(Mutex::new(String::new())),
+            surrounding,
             input_box: None,
             candidate_weights: HashMap::new(),
             highlight: 0,
@@ -410,13 +391,14 @@ impl Router {
             reload: None,
             candidates: Box::new(NoopSink),
             status: Box::new(NoopStatusSink),
-            script_windows: Arc::new(Mutex::new(Box::new(NoopScriptWindowSink))),
+            script_windows,
             script_windows_ready: false,
             pending_script_windows: Vec::new(),
             focused_script_window: None,
+            main_caret_wanted: false,
             background_caret_wanted: false,
             background_caret_waiters: std::collections::HashSet::new(),
-            background_key_timeout: Duration::from_secs(2),
+            script_sync_timeout: Duration::from_secs(2),
             last_script_focus_app: None,
             mode: InputMode::default(),
             ime_active: false,
@@ -468,46 +450,13 @@ impl Router {
             scripts,
             background_sender,
             background_scripts,
-            script_config: Arc::new(Mutex::new(cloudime_platform::Config::default())),
+            script_config,
             script_theme_name,
-            focused_app_snapshot: Arc::new(Mutex::new(None)),
-            script_viewport_snapshot: Arc::new(Mutex::new(None)),
-            script_candidates_snapshot: Arc::new(Mutex::new(ScriptCandidatesSnapshot::default())),
+            focused_app_snapshot,
+            script_viewport_snapshot,
+            script_candidates_snapshot,
             script_render_settings,
         };
-        // 脚本的 `cloudime.get_curr_config()`：读上面那份快照（`set_script_config` / 热加载时刷新）
-        router.scripts.set_config_hook({
-            let snapshot = router.script_config.clone();
-            Rc::new(move |lua| {
-                let config = snapshot
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .clone();
-                script::config_table(lua, &config)
-            })
-        });
-        // 脚本的 `cloudime.get_theme()`：每次现按当前主题名读一遍主题文件，颜色是 `#AARRGGBB`
-        router.scripts.set_theme_hook({
-            let name = router.script_theme_name.clone();
-            Rc::new(move |lua| {
-                let name = name
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .clone();
-                let theme = config::load_theme(&name);
-                script::theme_table(lua, &theme)
-            })
-        });
-        // 脚本的 `cloudime.foreground_app()`：读「当前前台应用」快照（焦点一变就刷新）
-        router.scripts.set_app_hook({
-            let snapshot = router.focused_app_snapshot.clone();
-            Rc::new(move || {
-                snapshot
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .clone()
-            })
-        });
         // 把当前状态先记成基线：之后第一次真的变了才弹提示（否则第一次切换总被当成基线吞掉）。
         router.last_tip = Some(router.tip_state());
         // 启动时也要走一遍本地词典（`apply_config` 那条路只在配置**变了**时才走：
@@ -608,6 +557,25 @@ impl Router {
             .unwrap_or_else(|error| error.into_inner()) = config.clone();
     }
 
+    /// 测试里替换主脚本目录：重新起主脚本线程并刷新登记表 / 元数据。
+    #[cfg(test)]
+    pub(super) fn set_scripts_for_tests(&mut self, dir: &std::path::Path, disabled: &[String]) {
+        let shared = self.script_runtime_shared();
+        let host = MainScriptHost::spawn(
+            Some(dir.to_path_buf()),
+            disabled.to_vec(),
+            cloudime_platform::resources::bundled_root(),
+            shared,
+        );
+        self.script_pool.replace_main(host.script_infos());
+        self.scripts = host;
+    }
+
+    #[cfg(test)]
+    pub(super) fn main_script_global_i64(&self, name: &str) -> i64 {
+        self.scripts.read_global_i64(name)
+    }
+
     pub fn set_candidate_sink(&mut self, sink: Box<dyn CandidateSink>) {
         sink.configure(self.config.render_settings());
         // 「辅助窗口」的内容与显示方式（键位映射参考）：先送一份，方案换了在热加载里再送
@@ -631,25 +599,12 @@ impl Router {
     /// 装上脚本窗口的输出端（`cloudime.window.*`）：Windows 上由 `ui::UiHandle` 注入，
     /// 测试 / 非 Windows 下不装（请求丢掉，输入照常）。装好时补发 `startup` 那一拍攒下的操作。
     pub fn set_script_window_sink(&mut self, sink: Box<dyn ScriptWindowSink>) {
-        let sink = Arc::new(Mutex::new(sink));
-        self.script_windows = sink.clone();
+        // 主脚本线程 / 后台 worker 都共用同一份 Arc；原地替换里面的 sink，不能换外层 Arc。
+        *self
+            .script_windows
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = sink;
         self.script_windows_ready = true;
-        // 同步消息对话框：Lua 工人线程调用时，经同一个 sink 等 UI 线程返回按钮下标。
-        let dialog_sink = sink.clone();
-        self.scripts
-            .set_message_dialog_hook(Rc::new(move |request| {
-                dialog_sink
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .message_dialog(request)
-            }));
-        // 同步文本输入对话框：同一条通道，UI 线程同步返回字符串。
-        self.scripts
-            .set_text_input_dialog_hook(Rc::new(move |request| {
-                sink.lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .text_input_dialog(request)
-            }));
         for request in std::mem::take(&mut self.pending_script_windows) {
             self.script_windows
                 .lock()

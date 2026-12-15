@@ -757,6 +757,12 @@ fn a_focus_app_script_runs_when_the_caret_enters_the_program() {
     let mut router = router_in(config_with_scripts(dir), Some("notepad.exe".to_owned()));
     press(&mut router, letter('n'));
     press(&mut router, letter('i'));
+    // `focus` 是异步事件：等主脚本线程处理完并让 Router 收结果。
+    let started = std::time::Instant::now();
+    while !log.exists() && started.elapsed() < std::time::Duration::from_secs(2) {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        router.tick();
+    }
     let written = std::fs::read_to_string(&log).unwrap();
     assert_eq!(
         written

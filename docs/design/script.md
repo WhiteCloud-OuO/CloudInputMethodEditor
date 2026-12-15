@@ -357,10 +357,12 @@ Lua（cloudime.mcp.*）
 Lua 只负责交互、数据、位置和少量属性更新。旧 v2 页面树、旧 v1 元素表（`set_content` / `Document` 解析 /
 `cloudime.image.load`）以及旧控件渲染路径已删除。迁移记录见 `docs/plan/script-window-applayout-migration.md`。
 
-**线程与数据流**：脚本跑在工人线程、窗口在 CloudUI 宿主线程，两边不能直接互相调用（在 UI 线程回调 Lua
-会卡住所有应用的输入）。工人线程只产出 `cloudime-script` 的 `WindowRequest`（建窗 / 加载布局 / 换数据 /
-文本与列表更新 / 显示隐藏 / 焦点 / 关闭），由宿主线程的 `ScriptWindowApp` 消费；窗口事件反向经
-`ScriptWindowEvents` 回到工人线程派给 Lua `window` 事件。
+**线程与数据流**：候选窗 / 状态条渲染在 UI 线程，输入 / 引擎 / 候选状态在 Server 工人线程（Router），
+主运行时 Lua `Runtime` 在独立的 `cloudime-script-main` 脚本线程（`dispatch/script_host.rs`），脚本窗口在 CloudUI
+宿主线程。Router 不再直接持有或调用 Lua：同步的 `key` / `candidates` / i 模式 `manual` / `startup` 通过命令-回信等待
+（超时丢弃这一拍结果），`focus` / `caret` / `window` / 定时器 / HTTP / MCP 回调异步投递，结果由 `Router::tick`
+里的 `poll_main_script_outputs` 落地。脚本线程只产出 `WindowRequest`，由宿主线程的 `ScriptWindowApp` 消费；
+窗口事件反向经 `ScriptWindowEvents` 回到 Router 再投给脚本线程派发 `window` 事件。
 
 **运行实例**：每次加载脚本、每次 i 模式后台运行都会分配一个进程内唯一、单调递增不复用的
 `ScriptInstanceId`（文件夹名仍是脚本身份）。窗口请求带建窗实例归属，`window` 事件载荷带
@@ -378,7 +380,7 @@ DLL 回来的 `caret` 事件只派给请求过它的后台实例。
 后台副本自己的窗口拿到焦点时，组合键 `key` 事件会同步转给该实例的 worker，
 主运行时里同一文件夹的副本跳过（其他脚本仍按原规则过滤、合并）；worker 已退出 / 命令通道断开时
 主运行时副本不跳过；worker 处理按键超时或回信断开时，也由主运行时里同文件夹的副本接手这一键。
-主运行时里的脚本仍共用同一个 Lua 状态串行执行；
+主运行时里的脚本在独立主脚本线程上仍共用同一个 Lua 状态串行执行；
 实例退出后线程复用，但不迁移 / 共享 Lua 状态。
 
 ### 建窗口
@@ -517,9 +519,10 @@ DLL（应用进程）                     Server 工人线程（独占 Router + 
 
 两个钩子**夹住引擎**：`key` 在引擎处理之前、`candidates` 在引擎排序之后。
 
-**启动**（在 `Router::new` 里，工人线程上）：建 Lua 状态 → 装 `cloudime` 表与几处补丁 → 装预算钩子 →
-读 `Scripts\` 下的脚本文件夹（按文件夹名排序），每个文件夹执行根部的入口 `.lua`（每个脚本在加载时跑一遍、用 `cloudime.on` 登记）→ 全部加载完
-派一次 `startup`。目录不存在或没有有效脚本时不会注册处理函数，之后所有钩子点直接返回（空的 Lua 状态仍会创建，见文末「还没做」的惰性 Lua 状态）。
+**启动**（`Router::new` 等主脚本线程加载完才返回）：主脚本线程建 Lua 状态 → 装 `cloudime` 表与几处补丁 / 共享能力钩子 →
+装预算钩子 → 读 `Scripts\` 下的脚本文件夹（按文件夹名排序），每个文件夹执行根部的入口 `.lua`（每个脚本在加载时跑一遍、用
+`cloudime.on` 登记）→ 返回静态元数据（脚本清单、热键、V 模式）→ Router 派一次 `startup`（同步等窗口请求）。
+目录不存在或没有有效脚本时不会注册处理函数，之后所有钩子点直接返回（空的 Lua 状态仍会创建，见文末「还没做」的惰性 Lua 状态）。
 
 **每次按键**：`key` 是「引擎处理之前」那一拍，所以载荷里的 `composing` 反映的是**上一拍**的状态。返回的动作
 按固定顺序落地 —— `adjust` 先递给引擎（因此这一键的排序就用上），`passthrough` / `commit` 直接接管这一键
@@ -535,8 +538,9 @@ DLL（应用进程）                     Server 工人线程（独占 Router + 
 高亮按「原下标 → 新下标」跟着原来那个候选。**这一步与按键在同一拍里做完**，所以 DLL 拿到的帧已经带上脚本的
 顺序与显示。
 
-**以后某一拍**：`Router::tick()` 里 `poll_scripts_requests()`（工人循环超时与 DLL 的
-`Poll` 都会调它：组句时约 80 ms、闲置约 1 秒）。到点的请求调它的回调 `(结果表, 那一刻的候选表)`，
+**以后某一拍**：`Router::tick()` 里 `poll_main_script_outputs()`（工人循环超时与 DLL 的
+`Poll` 都会调它：组句时约 80 ms、闲置约 1 秒），收主脚本线程异步回传的定时器 / HTTP / MCP / focus / caret / window 结果。
+到点的请求调它的回调 `(结果表, 那一刻的候选表)`，
 返回的动作按同一套语义落地并立刻重画候选窗。
 
 **线程与共用**：上面全部在**同一条工人线程**上（DLL 每条连接只把消息投进通道，UI 线程的鼠标 / 点击也投回
