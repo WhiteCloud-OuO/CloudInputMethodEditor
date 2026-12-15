@@ -1140,7 +1140,7 @@ impl Router {
     }
 
     /// 把脚本要的重排 / 改显示落到 `composed` 的布局上。
-    fn apply_candidate_actions(
+    pub(super) fn apply_candidate_actions(
         &mut self,
         actions: &ScriptActions,
         mut candidates: Vec<Candidate>,

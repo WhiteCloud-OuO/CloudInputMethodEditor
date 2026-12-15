@@ -3847,6 +3847,36 @@ fn background_caret_request_round_trips_to_the_instance() {
     assert!(caret_ok, "caret 事件应回派给请求过它的后台实例");
 }
 
+/// `key` 处理函数返回的 `order` / `display` 在按键这一拍立刻生效（主运行时和后台副本共用）。
+#[test]
+fn key_actions_reorder_and_display_candidates() {
+    let dir = std::env::temp_dir().join("cloudime-key-tests-key-actions-order");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_script(
+        &dir,
+        "key_order.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'none', \
+         keys = { 'down' }, budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+         cloudime.on('key', function(event)\n\
+             return { order = { 2, 1 }, display = { [1] = '脚本①' } }\n\
+         end)\n",
+    )
+    .unwrap();
+    let mut r = router(9);
+    r.scripts = cloudime_script::Runtime::load(&dir, &[]);
+    let normal = KeyModifiers::default();
+    compose(&mut r, "qq", normal);
+    let (_, _, frame) = key(&mut r, 0x28, None, normal);
+    assert_eq!(frame.candidates.items[0].text, "第2项", "order 应重排");
+    assert_eq!(frame.candidates.items[1].text, "第1项");
+    assert_eq!(
+        frame.candidates.items[1].display.as_deref(),
+        Some("脚本①"),
+        "display 按原下标改，再跟着 order 移动"
+    );
+}
+
 #[test]
 fn ui_element_select_and_finalize_drive_the_composition() {
     let mut router = special_router();

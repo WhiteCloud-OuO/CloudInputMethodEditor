@@ -1662,7 +1662,9 @@ Server 装配直接退出，表现成「装完打不出候选、按键没反应�
 `order` / `display` **不绕开引擎**（2026-10-07 定）：`apply_candidate_actions` 把重排 / 改显示落到
 `Composed::Candidates` 的 `CandidateLayout` 上（`CandidateLayout::new` 重建），之后的方向键、数字键、鼠标
 点选都按新顺序走，选中第几个仍由 `Engine::commit` 去上屏 / 并进组句；高亮按「原下标 → 新下标」跟着原来那个
-候选走。越界 / 重复的项记日志跳过，脚本写错不会把候选搞没。
+候选走。越界 / 重复的项记日志跳过，脚本写错不会把候选搞没。`key` 处理函数返回的 `order` / `display` 在
+`handle_key_inner` 里 `apply_key`（含 `recompose`）之后立刻调用 `apply_candidate_actions`；`candidates`、HTTP 回调、
+定时器和后台 worker 回调也在各自那一拍同样落地。
 
 `adjust` **排序环节仍在 Core**（2026-10-07 定）：`handle_key` 里把它递给 `Engine::set_word_adjustments`
 （内容没变时 Core 自己跳过），Core 在 `engine/query` 里把它乘进每条命中的**用户权重因子**那一层 ——
