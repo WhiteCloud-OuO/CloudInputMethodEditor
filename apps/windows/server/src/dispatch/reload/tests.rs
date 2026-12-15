@@ -90,6 +90,39 @@ fn import_replace_and_remove_without_config_changes() {
 }
 
 #[test]
+fn script_worker_threads_follow_config_reload() {
+    let dir = std::env::temp_dir().join(format!("cloudime-reload-workers-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let config_path = dir.join("config.toml");
+    std::fs::write(&config_path, "[script]\nworker_threads = 2\n").unwrap();
+    modified_at(&config_path, 100);
+    let config = Config::load(&config_path).unwrap();
+    let mut router = Router::new(
+        Engine::new(Dictionary::default()),
+        RouterConfig::from(&config),
+    );
+    router.watch_config(
+        &config,
+        config_path.clone(),
+        DataDirs {
+            user_root: Some(dir.clone()),
+            ..DataDirs::default()
+        },
+    );
+    assert_eq!(router.script_workers.worker_count(), 2);
+
+    std::fs::write(&config_path, "[script]\nworker_threads = 6\n").unwrap();
+    modified_at(&config_path, 200);
+    poll(&mut router);
+    assert_eq!(router.config.script_worker_threads, 6);
+    assert_eq!(router.script_workers.worker_count(), 6);
+
+    drop(router);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn dictionary_changes_do_not_retry_broken_config() {
     let dir = std::env::temp_dir().join(format!("cloudime-reload-broken-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

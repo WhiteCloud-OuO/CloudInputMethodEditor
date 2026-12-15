@@ -260,6 +260,9 @@ impl Router {
         // 脚本换的主题也是会话内状态（这次运行一直有效），别被热加载抹掉
         let script_theme = self.config.script_theme.clone();
         self.config = RouterConfig::from(config);
+        // 后台脚本池线程数也可热加载：增线程立刻生效，缩线程在实例空闲后退出。
+        self.script_workers
+            .reconfigure(self.config.script_worker_threads);
         // 候选窗 Caps Lock 退格开关跟着配置热加载走
         self.candidates
             .set_caps_lock_backspace(self.config.caps_lock_as_backspace);

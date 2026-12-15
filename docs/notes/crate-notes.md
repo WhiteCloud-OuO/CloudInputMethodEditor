@@ -1399,8 +1399,11 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 再跑初始 `manual` / `key`；随后消费窗口事件命令、
 每轮刷新 `context` / 候选窗尺寸快照、轮询 `timers_due` / `has_pending_requests` / `poll_requests`，把动作和窗口请求
 经 `ScriptWorkerOutput::{Actions, Finished}` 回工人线程；动作里的 `ScriptActions` 装箱以压小结果枚举。
-`ScriptWorkerPool` 是懒启动的固定线程池（线程数来自 `[script] worker_threads`，`ScriptConfig::worker_count` 夹到 1–16，缺省 4；线程名 `cloudime-script-pool-*`，共享 job 通道）：一条线程结束
-一个持久实例后继续领下一个，超出并发上限的 `WorkerStart` 在通道里排队；`Router` 析构按字段顺序先由
+`ScriptWorkerPool` 是懒启动、可伸缩的线程池（线程数来自 `[script] worker_threads`，`ScriptConfig::worker_count` 夹到 1–16，缺省 4；
+线程名 `cloudime-script-pool-*`，共享 job 通道）：一条线程结束
+一个持久实例后继续领下一个，超出并发上限的 `WorkerStart` 在通道里排队；`ScriptWorkerPool::reconfigure` 由配置热加载调用，
+增加线程立即生效，缩容靠 `PoolShared { desired, live, resize_lock, next_index }` 让空闲线程在 `recv_timeout(50ms)` 后
+自行退出（正忙的实例做完当前 job 再退出）；`Router` 析构按字段顺序先由
 `ScriptPool::drop` 发 `Shutdown`，再让 `ScriptWorkerPool::drop` 丢掉 job 发送端并 join 线程。排队期间已收到
 `Shutdown` 的实例在 `run_worker` 开头直接退出，不执行初始事件。
 worker 的通用能力通过 `ScriptRuntimeShared`（`Arc<Mutex<…>>` 快照 + `Document` 文本快照 + 窗口 sink）注入；

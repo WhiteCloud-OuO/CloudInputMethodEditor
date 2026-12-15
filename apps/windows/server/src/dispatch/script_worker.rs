@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -139,21 +139,35 @@ struct WorkerJob {
     shared: ScriptRuntimeShared,
 }
 
+/// 空闲 worker 多久检查一次缩容；有任务时 `recv_timeout` 会立刻被唤醒。
+const WORKER_RETIRE_POLL: Duration = Duration::from_millis(50);
+
+/// 线程池各线程共享的收件端与伸缩状态。
+struct PoolShared {
+    receiver: Mutex<Receiver<WorkerJob>>,
+    desired: AtomicUsize,
+    live: AtomicUsize,
+    /// 伸缩与退出判定互斥，避免缩容途中又把线程加回来 / 减过头。
+    resize_lock: Mutex<()>,
+    next_index: AtomicUsize,
+}
+
 struct PoolInner {
     sender: Sender<WorkerJob>,
+    shared: Arc<PoolShared>,
     threads: Vec<JoinHandle<()>>,
 }
 
-/// 后台 / 手动实例的固定 worker 线程池：线程复用，忙时排队。
+/// 后台 / 手动实例的 worker 线程池：懒启动、线程复用、忙时排队；配置热加载可增 / 缩线程数。
 pub(super) struct ScriptWorkerPool {
-    workers: usize,
+    workers: AtomicUsize,
     inner: Mutex<Option<PoolInner>>,
 }
 
 impl ScriptWorkerPool {
     pub(super) fn new(workers: usize) -> Self {
         Self {
-            workers: workers.max(1),
+            workers: AtomicUsize::new(workers.max(1)),
             inner: Mutex::new(None),
         }
     }
@@ -161,11 +175,11 @@ impl ScriptWorkerPool {
     #[cfg(test)]
     fn with_workers(workers: usize) -> Self {
         let pool = Self::new(workers);
-        *lock(&pool.inner) = Some(PoolInner::spawn(pool.workers));
+        *lock(&pool.inner) = Some(PoolInner::spawn(pool.workers.load(Ordering::Relaxed)));
         pool
     }
 
-    /// 把一个实例交给线程池；首次提交时懒启动固定数量的 worker 线程。
+    /// 把一个实例交给线程池；首次提交时懒启动当前配置数量的 worker 线程。
     pub(super) fn submit(
         &self,
         start: WorkerStart,
@@ -175,7 +189,8 @@ impl ScriptWorkerPool {
     ) -> bool {
         let mut inner = lock(&self.inner);
         if inner.is_none() {
-            *inner = Some(PoolInner::spawn(self.workers));
+            let workers = self.workers.load(Ordering::Relaxed);
+            *inner = Some(PoolInner::spawn(workers));
         }
         let job = WorkerJob {
             start,
@@ -187,24 +202,99 @@ impl ScriptWorkerPool {
             .as_ref()
             .is_some_and(|pool| pool.sender.send(job).is_ok())
     }
+
+    /// 配置热加载改了 `[script] worker_threads`：运行期增加线程，或让多余的空闲线程自行退出
+    /// （正忙的实例做完当前 job 再退出）。还没懒启动时就只记下数量。
+    pub(super) fn reconfigure(&self, workers: usize) {
+        let workers = workers.max(1);
+        self.workers.store(workers, Ordering::Relaxed);
+        let mut inner = lock(&self.inner);
+        let Some(pool) = inner.as_mut() else {
+            return;
+        };
+        let _resize = lock(&pool.shared.resize_lock);
+        pool.shared.desired.store(workers, Ordering::Relaxed);
+        pool.threads.retain(|handle| !handle.is_finished());
+        loop {
+            let live = pool.shared.live.load(Ordering::Relaxed);
+            if live >= workers {
+                break;
+            }
+            match spawn_worker(pool.shared.clone()) {
+                Some(handle) => pool.threads.push(handle),
+                None => break,
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn worker_count(&self) -> usize {
+        self.workers.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    fn live_workers(&self) -> usize {
+        lock(&self.inner)
+            .as_ref()
+            .map_or(0, |pool| pool.shared.live.load(Ordering::Relaxed))
+    }
 }
 
 impl PoolInner {
     fn spawn(workers: usize) -> Self {
+        let workers = workers.max(1);
         let (sender, receiver) = mpsc::channel::<WorkerJob>();
-        let receiver = Arc::new(Mutex::new(receiver));
+        let shared = Arc::new(PoolShared {
+            receiver: Mutex::new(receiver),
+            desired: AtomicUsize::new(workers),
+            live: AtomicUsize::new(0),
+            resize_lock: Mutex::new(()),
+            next_index: AtomicUsize::new(0),
+        });
         let mut threads = Vec::with_capacity(workers);
-        for index in 0..workers.max(1) {
-            let receiver = receiver.clone();
-            match std::thread::Builder::new()
-                .name(format!("cloudime-script-pool-{index}"))
-                .spawn(move || worker_loop(receiver))
-            {
-                Ok(handle) => threads.push(handle),
-                Err(error) => tracing::error!(%error, index, "启动脚本池线程失败"),
+        for _ in 0..workers {
+            match spawn_worker(shared.clone()) {
+                Some(handle) => threads.push(handle),
+                None => break,
             }
         }
-        Self { sender, threads }
+        Self {
+            sender,
+            shared,
+            threads,
+        }
+    }
+}
+
+fn spawn_worker(shared: Arc<PoolShared>) -> Option<JoinHandle<()>> {
+    let index = shared.next_index.fetch_add(1, Ordering::Relaxed);
+    shared.live.fetch_add(1, Ordering::Relaxed);
+    let worker_shared = shared.clone();
+    match std::thread::Builder::new()
+        .name(format!("cloudime-script-pool-{index}"))
+        .spawn(move || worker_loop(worker_shared))
+    {
+        Ok(handle) => Some(handle),
+        Err(error) => {
+            shared.live.fetch_sub(1, Ordering::Relaxed);
+            tracing::error!(%error, index, "启动脚本池线程失败");
+            None
+        }
+    }
+}
+
+/// 线程数超过当前目标时，认领一个退出名额（`live` 立即减一）。
+fn try_retire(shared: &PoolShared) -> bool {
+    if shared.live.load(Ordering::Relaxed) <= shared.desired.load(Ordering::Relaxed) {
+        return false;
+    }
+    let _resize = lock(&shared.resize_lock);
+    let live = shared.live.load(Ordering::Relaxed);
+    if live > shared.desired.load(Ordering::Relaxed) {
+        shared.live.fetch_sub(1, Ordering::Relaxed);
+        true
+    } else {
+        false
     }
 }
 
@@ -221,11 +311,23 @@ impl Drop for ScriptWorkerPool {
     }
 }
 
-fn worker_loop(receiver: Arc<Mutex<Receiver<WorkerJob>>>) {
+fn worker_loop(shared: Arc<PoolShared>) {
     loop {
-        let job = lock(&receiver).recv();
-        let Ok(job) = job else {
-            break;
+        let job = {
+            let receiver = lock(&shared.receiver);
+            loop {
+                if try_retire(&shared) {
+                    return;
+                }
+                match receiver.recv_timeout(WORKER_RETIRE_POLL) {
+                    Ok(job) => break job,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        shared.live.fetch_sub(1, Ordering::Relaxed);
+                        return;
+                    }
+                }
+            }
         };
         let WorkerJob {
             start,
@@ -831,6 +933,69 @@ mod tests {
         );
 
         command.send(ScriptWorkerCommand::Shutdown).unwrap();
+        drop(pool);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pool_reconfigures_worker_count_at_runtime() {
+        let root = std::env::temp_dir().join(format!(
+            "cloudime-script-worker-reconfigure-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        write_pool_script(&root);
+        let entry = root.join("Scripts/pool/pool.lua");
+
+        let pool = ScriptWorkerPool::with_workers(1);
+        let (output, receiver) = mpsc::channel();
+        let shared = shared();
+
+        let (command1, commands1) = mpsc::channel();
+        assert!(pool.submit(
+            start(&entry, 201),
+            commands1,
+            output.clone(),
+            shared.clone()
+        ));
+        assert!(wait_for_created(
+            &receiver,
+            ScriptInstanceId::from_raw(201),
+            Duration::from_secs(2)
+        ));
+
+        let (command2, commands2) = mpsc::channel();
+        assert!(pool.submit(start(&entry, 202), commands2, output.clone(), shared));
+        assert!(
+            receiver.recv_timeout(Duration::from_millis(80)).is_err(),
+            "线程数为 1 时第二个实例应先排队"
+        );
+
+        pool.reconfigure(2);
+        assert_eq!(pool.worker_count(), 2);
+        assert!(
+            wait_for_created(
+                &receiver,
+                ScriptInstanceId::from_raw(202),
+                Duration::from_secs(2)
+            ),
+            "扩容后第二个实例应立刻由新线程接手"
+        );
+        assert_eq!(pool.live_workers(), 2);
+
+        // 缩容：正忙的线程不被打断，等实例结束后多余线程自己退出。
+        pool.reconfigure(1);
+        assert_eq!(pool.worker_count(), 1);
+        assert_eq!(pool.live_workers(), 2, "忙着的实例不应被强杀");
+        command2.send(ScriptWorkerCommand::Shutdown).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while pool.live_workers() > 1 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(pool.live_workers(), 1, "实例结束后多余线程应自行退出");
+
+        command1.send(ScriptWorkerCommand::Shutdown).unwrap();
+        drop(output);
         drop(pool);
         let _ = std::fs::remove_dir_all(&root);
     }
