@@ -17,6 +17,8 @@ pub(super) enum ScriptSource {
     Main,
     /// i 模式 `Shift+数字` 在独立线程里启动的一次性实例。
     Background,
+    /// 自动触发脚本的常驻后台实例（在主运行时之外、由后台脚本池管理）。
+    Auto,
 }
 
 /// 一个登记在案的脚本实例（后台实例退场后若窗口还在，会保留到窗口关闭）。
@@ -76,13 +78,33 @@ impl ScriptPool {
         name: &str,
         command: Sender<ScriptWorkerCommand>,
     ) -> ScriptInstanceId {
+        self.start_instance(ScriptSource::Background, folder, name, command)
+    }
+
+    /// 自动触发脚本的常驻后台实例：在工人线程分配实例编号并登记命令通道。
+    pub(super) fn start_auto(
+        &mut self,
+        folder: &str,
+        name: &str,
+        command: Sender<ScriptWorkerCommand>,
+    ) -> ScriptInstanceId {
+        self.start_instance(ScriptSource::Auto, folder, name, command)
+    }
+
+    fn start_instance(
+        &mut self,
+        source: ScriptSource,
+        folder: &str,
+        name: &str,
+        command: Sender<ScriptWorkerCommand>,
+    ) -> ScriptInstanceId {
         let instance_id = ScriptInstanceId::allocate();
         self.instances.insert(
             instance_id,
             ScriptInstance {
                 folder: folder.to_owned(),
                 name: name.to_owned(),
-                source: ScriptSource::Background,
+                source,
                 windows: HashSet::new(),
                 running: true,
                 command: Some(command),
@@ -96,7 +118,7 @@ impl ScriptPool {
         let Some(instance) = self.instances.get_mut(&instance_id) else {
             return;
         };
-        if instance.source != ScriptSource::Background {
+        if instance.source == ScriptSource::Main {
             return;
         }
         instance.running = false;
@@ -106,26 +128,38 @@ impl ScriptPool {
         }
     }
 
+    /// 清掉所有自动触发脚本实例登记（测试里替换脚本目录 / 重载时用）；窗口归属一并释放。
+    #[cfg(test)]
+    pub(super) fn remove_auto(&mut self) {
+        let removed: HashSet<ScriptInstanceId> = self
+            .instances
+            .iter()
+            .filter(|(_, instance)| instance.source == ScriptSource::Auto)
+            .map(|(id, _)| *id)
+            .collect();
+        self.window_owner
+            .retain(|_, owner| !removed.contains(owner));
+        self.instances.retain(|id, _| !removed.contains(id));
+    }
+
     /// 还有没有正在跑的后台 worker（工人循环据此保持较短的 tick 间隔，及时收 worker 结果）。
     pub(super) fn has_running_background(&self) -> bool {
         self.instances
             .values()
-            .any(|instance| instance.source == ScriptSource::Background && instance.running)
+            .any(|instance| instance.source != ScriptSource::Main && instance.running)
     }
 
     /// 这个实例是不是后台 worker 实例。
     pub(super) fn is_background(&self, instance_id: ScriptInstanceId) -> bool {
         self.instances
             .get(&instance_id)
-            .is_some_and(|instance| instance.source == ScriptSource::Background)
+            .is_some_and(|instance| instance.source != ScriptSource::Main)
     }
 
     /// 这个后台实例的 worker 还在跑（命令通道还在）；退出后窗口仍登记着时返回 `false`。
     pub(super) fn is_background_running(&self, instance_id: ScriptInstanceId) -> bool {
         self.instances.get(&instance_id).is_some_and(|instance| {
-            instance.source == ScriptSource::Background
-                && instance.running
-                && instance.command.is_some()
+            instance.source != ScriptSource::Main && instance.running && instance.command.is_some()
         })
     }
 
@@ -138,7 +172,7 @@ impl ScriptPool {
         let Some(instance) = self.instances.get(&instance_id) else {
             return false;
         };
-        if instance.source != ScriptSource::Background {
+        if instance.source == ScriptSource::Main {
             return false;
         }
         instance
@@ -242,6 +276,7 @@ mod tests {
             combination_modifiers: 0,
             wanted_keys: Vec::new(),
             i_mode: true,
+            priority: 0,
         }
     }
 

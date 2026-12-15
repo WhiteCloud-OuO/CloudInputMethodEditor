@@ -503,6 +503,23 @@ pub struct ScriptInfo {
     /// 会不会出现在 i 模式：`manual` 脚本恒为真；组合键脚本看 `show_in_i_mode`；
     /// 自动触发脚本恒为假。
     pub i_mode: bool,
+
+    /// 清单里的合并优先级（大的盖小的；同值按加载顺序）。
+    pub priority: i32,
+}
+
+impl ScriptInfo {
+    /// **自动触发脚本**：时间段 / 候选拼音 / 焦点程序，或不带修饰键的单键组合。
+    /// 这类脚本不会出现在 i 模式，Server 会把它们放进后台脚本池。
+    pub fn is_auto_trigger(&self) -> bool {
+        match self.trigger {
+            TriggerCondition::TimeRange
+            | TriggerCondition::CandidateContext
+            | TriggerCondition::FocusApp => true,
+            TriggerCondition::CombinationKey => self.combination_modifiers == 0,
+            TriggerCondition::Manual => false,
+        }
+    }
 }
 
 /// 一个脚本的清单（`cloudime.script{…}`）：每个脚本必须**最先**声明一次。
@@ -1057,6 +1074,16 @@ impl Runtime {
     /// `dlls` / `saved` 子目录不参与启动加载。跳过根部的 [`TEMPLATE_FILE`]（随包的清单骨架）
     /// 与 `disabled` 里列到的**文件夹名**（大小写不敏感；来自 `[script] disabled`）。
     pub fn load(dir: &Path, disabled: &[String]) -> Self {
+        Self::load_internal(dir, disabled, &[])
+    }
+
+    /// 和 [`Self::load`] 一样，但跳过 `excluded` 里的脚本文件夹名（大小写不敏感）。
+    /// Server 用它在主运行时里跳过已经进后台脚本池的自动触发脚本。
+    pub fn load_excluding(dir: &Path, disabled: &[String], excluded: &[String]) -> Self {
+        Self::load_internal(dir, disabled, excluded)
+    }
+
+    fn load_internal(dir: &Path, disabled: &[String], excluded: &[String]) -> Self {
         let mut runtime = Self::none();
         // 脚本目录的上一级就是安装目录：加载期就能用 `cloudime.install_dir()` / `install_path()`
         //（`Scripts\` 与 `Images\` 同级）。相对路径 / 没有上一级时留 `None`。
@@ -1097,6 +1124,10 @@ impl Runtime {
             };
             if is_disabled(id, disabled) {
                 tracing::debug!(folder = id, "跳过（已禁用）");
+                continue;
+            }
+            if is_excluded(id, excluded) {
+                tracing::debug!(folder = id, "跳过（由后台脚本池加载）");
                 continue;
             }
             let entries = match script_entries_in(&folder) {
@@ -1248,6 +1279,7 @@ impl Runtime {
             combination_modifiers: manifest.combination_modifiers,
             wanted_keys: manifest.wanted_keys.clone(),
             i_mode,
+            priority: manifest.priority,
         });
         self.triggers.push(manifest.trigger);
         self.needs_context |= manifest.needs_context;
@@ -3371,10 +3403,127 @@ fn parse_manifest(
     })
 }
 
+/// 扫描脚本目录并读取每个有效脚本的清单（只执行到 `cloudime.script{…}` 声明为止，不执行清单之后的脚本体）。
+///
+/// Server 用它把脚本分到主运行时 / 后台脚本池；真正加载仍由 [`Runtime::load_excluding`] /
+/// [`Runtime::load_file_instance`] 执行。清单动态构造导致探针读不出来的脚本不在这里返回，
+/// 会留在主运行时按原规则加载。
+#[derive(Debug, Clone)]
+pub struct ScriptEntry {
+    /// 入口 `.lua` 的完整路径。
+    pub path: PathBuf,
+
+    /// 从清单读出来的公开信息（`instance_id` 是探针临时分配的，真正加载时会换）。
+    pub info: ScriptInfo,
+}
+
+/// 扫描 `dir` 下有效脚本的清单信息（规则与 [`Runtime::load`] 一致：跳过禁用文件夹与模板）。
+pub fn probe_scripts(dir: &Path, disabled: &[String]) -> Vec<ScriptEntry> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut folders: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    folders.sort();
+    let mut scripts = Vec::new();
+    for folder in folders {
+        let Some(id) = folder.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if is_disabled(id, disabled) {
+            continue;
+        }
+        let Ok(entries) = script_entries_in(&folder) else {
+            continue;
+        };
+        let [path] = entries.as_slice() else {
+            continue;
+        };
+        let Some(manifest) = probe_manifest(path, &folder) else {
+            continue;
+        };
+        scripts.push(ScriptEntry {
+            path: path.clone(),
+            info: manifest_script_info(&manifest),
+        });
+    }
+    scripts
+}
+
+/// 在一次性 Lua 状态里执行到 `cloudime.script{…}` 为止：解析出清单后立刻报错中止脚本体。
+fn probe_manifest(path: &Path, folder: &Path) -> Option<Manifest> {
+    let source = std::fs::read_to_string(path).ok()?;
+    let file = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string());
+    let lua = Lua::new();
+    let manifest = Rc::new(RefCell::new(None));
+    let cloudime = lua.create_table().ok()?;
+    let slot = manifest.clone();
+    let default_name = file.clone();
+    let folder_owned = folder.to_path_buf();
+    cloudime
+        .set(
+            "script",
+            lua.create_function(move |_, options: Table| -> mlua::Result<()> {
+                let parsed = parse_manifest(
+                    &options,
+                    &default_name,
+                    Some(&folder_owned),
+                    ScriptInstanceId::from_raw(0),
+                )?;
+                *slot.borrow_mut() = Some(parsed);
+                Err(mlua::Error::RuntimeError(
+                    "__cloudime_manifest_probe_done__".to_owned(),
+                ))
+            })
+            .ok()?,
+        )
+        .ok()?;
+    lua.globals().set("cloudime", cloudime).ok()?;
+    let _ = lua
+        .load(&source)
+        .set_name(path.to_string_lossy().as_ref())
+        .exec();
+    manifest.borrow_mut().take()
+}
+
+fn manifest_i_mode(manifest: &Manifest) -> bool {
+    match manifest.trigger {
+        TriggerCondition::Manual => true,
+        TriggerCondition::CombinationKey => !manifest.auto_trigger() && manifest.show_in_i_mode,
+        _ => false,
+    }
+}
+
+fn manifest_script_info(manifest: &Manifest) -> ScriptInfo {
+    ScriptInfo {
+        instance_id: manifest.instance_id,
+        id: manifest.id.clone(),
+        name: manifest.name.clone(),
+        description: manifest.description.clone(),
+        file: manifest.file.clone(),
+        trigger: manifest.trigger,
+        combination_modifiers: manifest.combination_modifiers,
+        wanted_keys: manifest.wanted_keys.clone(),
+        i_mode: manifest_i_mode(manifest),
+        priority: manifest.priority,
+    }
+}
+
 /// 只扫描 `dir` 是否有可加载脚本（规则与 [`Runtime::load`] 完全一致，但不建 Lua 状态、不执行脚本）。
 ///
 /// Server 用它做惰性创建：没有可加载脚本时连脚本线程 / 空 Lua 状态都不建。
 pub fn has_scripts(dir: &Path, disabled: &[String]) -> bool {
+    has_scripts_excluding(dir, disabled, &[])
+}
+
+/// 和 [`has_scripts`] 一样，但忽略 `excluded` 里的文件夹名（主运行时跳过后台脚本池里的脚本）。
+pub fn has_scripts_excluding(dir: &Path, disabled: &[String], excluded: &[String]) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return false;
     };
@@ -3389,6 +3538,7 @@ pub fn has_scripts(dir: &Path, disabled: &[String]) -> bool {
             return false;
         };
         !is_disabled(id, disabled)
+            && !is_excluded(id, excluded)
             && script_entries_in(&folder).is_ok_and(|entries| entries.len() == 1)
     })
 }
@@ -3418,6 +3568,12 @@ fn is_disabled(id: &str, disabled: &[String]) -> bool {
                 extension.eq_ignore_ascii_case("lua") && stem.eq_ignore_ascii_case(id)
             })
     })
+}
+
+fn is_excluded(id: &str, excluded: &[String]) -> bool {
+    excluded
+        .iter()
+        .any(|entry| entry.trim().eq_ignore_ascii_case(id))
 }
 
 /// 量一段文字，拼成脚本要的表 `{ width, height }`（单位点）；没装量尺 / 量不了就报错。
@@ -5401,6 +5557,60 @@ error('boom')\n"
             "禁用的文件夹跳过"
         );
         assert!(has_scripts(&dir, &[]), "有合法入口文件夹才算有脚本");
+        assert!(
+            !has_scripts_excluding(&dir, &[], &["OFF".to_owned()]),
+            "排除的文件夹不算进主运行时"
+        );
+        assert!(has_scripts_excluding(&dir, &[], &["other".to_owned()]));
+    }
+
+    /// 探针只读清单：脚本清单之后的代码不能在探针里执行，且分类字段（trigger / priority / i_mode）正确。
+    #[test]
+    fn probe_scripts_reads_manifest_without_running_script_body() {
+        let dir = script_dir("probe");
+        let marker = dir.join("body-ran.txt");
+        write_raw_script(
+            &dir,
+            "auto.lua",
+            &format!(
+                "cloudime.script{{ api = 2, trigger_condition = 'focus_app', apps = {{ 'notepad.exe' }}, \
+                 priority = 7, timeout = 100, sync = true, handover = 'return', on_error = false }}\n\
+                 local file = io.open([[{}]], 'w')\n\
+                 if file then file:write('ran') file:close() end\n",
+                marker.display()
+            ),
+        );
+        write_raw_script(
+            &dir,
+            "manual.lua",
+            "cloudime.script{ api = 2, trigger_condition = 'manual', timeout = 100, \
+             sync = true, handover = 'return', on_error = false }\n",
+        );
+
+        let scripts = probe_scripts(&dir, &[]);
+        assert_eq!(scripts.len(), 2);
+        let auto = scripts
+            .iter()
+            .find(|entry| entry.info.id == "auto")
+            .unwrap();
+        assert_eq!(auto.info.trigger, TriggerCondition::FocusApp);
+        assert_eq!(auto.info.priority, 7);
+        assert!(auto.info.is_auto_trigger());
+        assert!(!auto.info.i_mode);
+        let manual = scripts
+            .iter()
+            .find(|entry| entry.info.id == "manual")
+            .unwrap();
+        assert_eq!(manual.info.trigger, TriggerCondition::Manual);
+        assert!(!manual.info.is_auto_trigger());
+        assert!(manual.info.i_mode);
+        assert!(
+            !marker.exists(),
+            "探针在清单声明处就中止，不应执行清单之后的脚本体"
+        );
+
+        let loaded = Runtime::load_excluding(&dir, &[], &["auto".to_owned()]);
+        assert_eq!(loaded.scripts().to_vec(), ["manual"]);
     }
 
     /// 一个脚本判无效时，撤掉的只是**它自己**登记的函数 —— 前一个脚本的不能跟着被撤。

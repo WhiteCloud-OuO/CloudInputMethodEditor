@@ -2435,15 +2435,16 @@ fn script_window_requests_reach_the_ui_sink_in_order() {
     r.set_script_window_sink(Box::new(RequestSink(sender)));
 
     // 输出端一装上，`startup` 那一拍攒下的「建窗口 + 显示」就补发过来
+    //（自动触发脚本跑在后台脚本池里，窗口编号用后台高号段，不再固定是 1）。
     let startup: Vec<_> = receiver.try_iter().collect();
     assert_eq!(startup.len(), 2, "startup：create + show");
+    let id = match &startup[0] {
+        cloudime_script::WindowRequest::Create(id, _) => *id,
+        other => panic!("第一条应是建窗口：{other:?}"),
+    };
     assert!(matches!(
-        startup[0],
-        cloudime_script::WindowRequest::Create(1, _)
-    ));
-    assert!(matches!(
-        startup[1],
-        cloudime_script::WindowRequest::Show(1, Some(_))
+        &startup[1],
+        cloudime_script::WindowRequest::Show(got, Some(_)) if *got == id
     ));
 
     // 按键处理函数里换内容：这一拍结束前送到
@@ -2452,8 +2453,8 @@ fn script_window_requests_reach_the_ui_sink_in_order() {
     let requests: Vec<_> = receiver.try_iter().collect();
     assert_eq!(requests.len(), 1);
     assert!(matches!(
-        requests[0],
-        cloudime_script::WindowRequest::SetText { id: 1, .. }
+        &requests[0],
+        cloudime_script::WindowRequest::SetText { id: got, .. } if *got == id
     ));
 }
 
@@ -3967,6 +3968,112 @@ fn no_scripts_skips_main_script_thread_and_lua_state() {
     r.set_scripts_for_tests(&dir, &disabled);
     assert!(r.scripts.is_active(), "扫描到可加载脚本才启动主脚本线程");
     assert_eq!(r.scripts.script_infos().len(), 1);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 自动触发脚本只进后台脚本池：没有手动触发脚本时主脚本线程不启动，按键结果仍同步合并回来。
+#[test]
+fn auto_trigger_scripts_run_in_the_background_pool_not_main_runtime() {
+    let root = std::env::temp_dir().join("cloudime-key-tests-auto-pool-only");
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("Scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_script(
+        &dir,
+        "auto.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'none', keys = { 'w' }, name = '自动', budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+         count = 0\n\
+         cloudime.on('key', function(event)\n\
+             count = count + 1\n\
+             return { notice = 'auto:' .. count }\n\
+         end)\n",
+    )
+    .unwrap();
+    let mut r = router(9);
+    r.set_scripts_for_tests(&dir, &[]);
+    assert!(
+        !r.scripts.is_active(),
+        "只有自动触发脚本时不应启动主脚本线程"
+    );
+    assert!(r.scripts.script_infos().is_empty());
+    assert!(r.script_pool.has_running_background());
+
+    let normal = KeyModifiers::default();
+    let (_, _, frame) = key(&mut r, 0x57, Some('w'), normal);
+    assert_eq!(frame.notice.as_deref(), Some("auto:1"));
+    let (_, _, frame) = key(&mut r, 0x57, Some('w'), normal);
+    assert_eq!(
+        frame.notice.as_deref(),
+        Some("auto:2"),
+        "同一自动触发实例的 Lua 状态跨按键保留"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 多个自动触发实例同拍回结果时按 `(priority, 加载顺序)` 合并，大的盖小的。
+#[test]
+fn auto_trigger_scripts_merge_by_priority() {
+    let root = std::env::temp_dir().join("cloudime-key-tests-auto-pool-priority");
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("Scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (folder, priority, tag) in [("a-low", 0, "low"), ("b-high", 10, "high")] {
+        let script_dir = dir.join(folder);
+        std::fs::create_dir_all(&script_dir).unwrap();
+        std::fs::write(
+            script_dir.join(format!("{folder}.lua")),
+            format!(
+                "cloudime.script{{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'none', keys = {{ 'w' }}, priority = {priority}, name = '{folder}', budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }}\n\
+                 count = 0\n\
+                 cloudime.on('key', function() count = count + 1 return {{ notice = '{tag}:' .. count }} end)\n"
+            ),
+        )
+        .unwrap();
+    }
+    let mut r = router(9);
+    r.set_scripts_for_tests(&dir, &[]);
+    let normal = KeyModifiers::default();
+    let (_, _, frame) = key(&mut r, 0x57, Some('w'), normal);
+    assert_eq!(frame.notice.as_deref(), Some("high:1"));
+    let (_, _, frame) = key(&mut r, 0x57, Some('w'), normal);
+    assert_eq!(
+        frame.notice.as_deref(),
+        Some("high:2"),
+        "两个自动触发实例各有独立 Lua 状态（同名全局 count 不互相影响）"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 测试替换脚本目录时旧自动触发实例会被停掉并从登记表清走，新目录的自动实例接管。
+#[test]
+fn replacing_scripts_stops_previous_auto_instances() {
+    let root = std::env::temp_dir().join("cloudime-key-tests-auto-pool-replace");
+    let _ = std::fs::remove_dir_all(&root);
+    let first = root.join("first");
+    let second = root.join("second");
+    for (dir, tag) in [(&first, "first"), (&second, "second")] {
+        std::fs::create_dir_all(dir).unwrap();
+        write_script(
+            dir,
+            "auto.lua",
+            format!(
+                "cloudime.script{{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'none', keys = {{ 'w' }}, name = '{tag}', budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }}\ncloudime.on('key', function() return {{ notice = '{tag}' }} end)\n"
+            ),
+        )
+        .unwrap();
+    }
+    let mut r = router(9);
+    let normal = KeyModifiers::default();
+    r.set_scripts_for_tests(&first, &[]);
+    let (_, _, frame) = key(&mut r, 0x57, Some('w'), normal);
+    assert_eq!(frame.notice.as_deref(), Some("first"));
+    r.set_scripts_for_tests(&second, &[]);
+    let (_, _, frame) = key(&mut r, 0x57, Some('w'), normal);
+    assert_eq!(frame.notice.as_deref(), Some("second"));
+    assert!(
+        r.script_pool.has_running_background(),
+        "新自动触发实例应仍在后台池里运行"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 

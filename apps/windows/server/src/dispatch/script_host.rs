@@ -4,7 +4,7 @@
 //! 同步命令只用于影响当前这一拍的 `key` / `candidates` / i 模式 `manual` / `startup`；
 //! 其余事件、定时器与 HTTP / MCP 回调都走异步队列，结果由 Router 的 tick 收走。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -15,76 +15,18 @@ use std::time::Duration;
 use cloudime_core::Candidate;
 use cloudime_platform::protocol::{InputMode, KeyEvent, ScreenRect};
 use cloudime_script::{
-    Runtime, ScriptInfo, ScriptInstanceId, ScriptWindowEvent, WindowId, WindowRequest, has_scripts,
-    mlua,
+    Runtime, ScriptInfo, ScriptInstanceId, ScriptWindowEvent, WindowId, WindowRequest,
+    has_scripts_excluding, mlua,
 };
 
 use super::script::{ScriptActions, ThemeCommand, candidates_payload, caret_payload, key_payload};
 use super::script_worker::{
-    ScriptRuntimeShared, callback_candidates_payload, install_shared_hooks, wait_time,
+    RuntimeMetadata, ScriptRuntimeShared, callback_candidates_payload, install_shared_hooks,
+    wait_time,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|error| error.into_inner())
-}
-
-/// 主运行时加载完以后 Router 会反复用到的静态元数据；运行时 Lua 状态留在脚本线程。
-#[derive(Default)]
-pub(super) struct MainScriptMetadata {
-    infos: Vec<ScriptInfo>,
-    v_mode: Vec<cloudime_core::shortcut::ScriptVMode>,
-    wanted_keys: Vec<u32>,
-    combination_hotkeys: Vec<(u8, u32)>,
-    combination_masks: u16,
-    wants_surrounding_text: bool,
-    has_any_handlers: bool,
-    handler_events: HashSet<String>,
-}
-
-impl MainScriptMetadata {
-    fn from_runtime(runtime: &Runtime) -> Self {
-        let mut handler_events = HashSet::new();
-        for event in [
-            "startup",
-            "key",
-            "candidates",
-            "focus",
-            "caret",
-            "time",
-            "window",
-            "manual",
-        ] {
-            if runtime.has_handlers(event) {
-                handler_events.insert(event.to_owned());
-            }
-        }
-        let v_mode = runtime
-            .v_mode_entries()
-            .into_iter()
-            .map(|entry| cloudime_core::shortcut::ScriptVMode {
-                prefix: entry.prefix,
-                candidates: entry
-                    .candidates
-                    .into_iter()
-                    .map(|candidate| cloudime_core::shortcut::ScriptVModeCandidate {
-                        text: candidate.text,
-                        display: candidate.display,
-                        priority: candidate.priority,
-                    })
-                    .collect(),
-            })
-            .collect();
-        Self {
-            infos: runtime.script_infos().to_vec(),
-            v_mode,
-            wanted_keys: runtime.wanted_keys(),
-            combination_hotkeys: runtime.combination_hotkeys(),
-            combination_masks: runtime.combination_key_masks(),
-            wants_surrounding_text: runtime.wants_surrounding_text(),
-            has_any_handlers: runtime.has_any_handlers(),
-            handler_events,
-        }
-    }
 }
 
 /// 一次主运行时脚本事件；全部是普通数据，可跨线程发送。
@@ -237,7 +179,7 @@ impl ActiveMainScript {
 
 /// Router 侧的主脚本线程句柄。
 pub(super) struct MainScriptHost {
-    metadata: MainScriptMetadata,
+    metadata: RuntimeMetadata,
     active: Option<ActiveMainScript>,
 }
 
@@ -247,14 +189,15 @@ impl MainScriptHost {
         disabled: Vec<String>,
         install_dir: Option<PathBuf>,
         shared: ScriptRuntimeShared,
+        excluded: Vec<String>,
     ) -> Self {
         let has_scripts = scripts_dir
             .as_deref()
-            .is_some_and(|dir| has_scripts(dir, &disabled));
+            .is_some_and(|dir| has_scripts_excluding(dir, &disabled, &excluded));
         if !has_scripts {
             tracing::debug!(dir = ?scripts_dir, "没有可加载脚本，不启动主脚本线程");
             return Self {
-                metadata: MainScriptMetadata::default(),
+                metadata: RuntimeMetadata::default(),
                 active: None,
             };
         }
@@ -272,7 +215,7 @@ impl MainScriptHost {
             .name("cloudime-script-main".to_owned())
             .spawn(move || {
                 let dir = scripts_dir.expect("主脚本线程只在扫描到脚本文件夹后才启动");
-                let runtime = Runtime::load(&dir, &disabled);
+                let runtime = Runtime::load_excluding(&dir, &disabled, &excluded);
                 if let Some(root) = install_dir {
                     runtime.set_install_dir(root);
                 }
@@ -280,7 +223,7 @@ impl MainScriptHost {
                 if let Some(mcp) = &thread_shared.mcp {
                     mcp.attach(&runtime);
                 }
-                let metadata = MainScriptMetadata::from_runtime(&runtime);
+                let metadata = RuntimeMetadata::from_runtime(&runtime);
                 let _ = ready_sender.send(metadata);
                 main_script_loop(
                     runtime,
@@ -296,7 +239,7 @@ impl MainScriptHost {
             Err(error) => {
                 tracing::error!(%error, "启动主脚本线程失败");
                 return Self {
-                    metadata: MainScriptMetadata::default(),
+                    metadata: RuntimeMetadata::default(),
                     active: None,
                 };
             }
@@ -307,7 +250,7 @@ impl MainScriptHost {
                 let _ = thread.join();
                 tracing::error!("主脚本线程加载失败，按无脚本处理");
                 return Self {
-                    metadata: MainScriptMetadata::default(),
+                    metadata: RuntimeMetadata::default(),
                     active: None,
                 };
             }
@@ -339,11 +282,11 @@ impl MainScriptHost {
     }
 
     pub(super) fn wanted_keys(&self) -> Vec<u32> {
-        self.metadata.wanted_keys.clone()
+        self.metadata.wanted_keys()
     }
 
     pub(super) fn combination_hotkeys(&self) -> Vec<(u8, u32)> {
-        self.metadata.combination_hotkeys.clone()
+        self.metadata.combination_hotkeys()
     }
 
     pub(super) fn combination_key_masks(&self) -> u16 {
@@ -359,7 +302,7 @@ impl MainScriptHost {
     }
 
     pub(super) fn has_handlers(&self, event: &str) -> bool {
-        self.metadata.handler_events.contains(event)
+        self.metadata.has_handlers(event)
     }
 
     /// 主运行时是否还有挂着的 HTTP / MCP 请求（`next_tick` 保持 20ms）。

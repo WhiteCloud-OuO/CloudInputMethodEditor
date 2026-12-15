@@ -774,3 +774,35 @@ fn a_focus_app_script_runs_when_the_caret_enters_the_program() {
     );
     assert!(written.contains("focus:notepad.exe"), "{written}");
 }
+
+/// `time_range` 自动触发脚本也进后台脚本池：worker 自己轮询时间段，到点派 `time`。
+#[test]
+fn a_time_range_script_runs_in_the_background_pool() {
+    let dir = script_dir("time-range");
+    let log = dir.join("time.txt");
+    write_script_with(
+        &dir,
+        "clock.lua",
+        "trigger_condition = 'time_range', time_range = { from = '00:00', to = '23:59' }",
+        format!(
+            "cloudime.on('time', function(event)\n\
+                 local file = io.open([[{log}]], 'a')\n\
+                 if file then\n\
+                     file:write('time:' .. tostring(event.app) .. '\\n')\n\
+                     file:close()\n\
+                 end\n\
+             end)\n",
+            log = log.display()
+        ),
+    )
+    .unwrap();
+
+    let mut router = router_with(config_with_scripts(dir));
+    let started = std::time::Instant::now();
+    while !log.exists() && started.elapsed() < std::time::Duration::from_secs(2) {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        router.tick();
+    }
+    let written = std::fs::read_to_string(&log).expect("time_range 脚本应在后台池里收到 time 事件");
+    assert!(written.starts_with("time:"), "{written}");
+}

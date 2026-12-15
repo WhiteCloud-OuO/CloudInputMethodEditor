@@ -15,7 +15,7 @@ use cloudime_platform::Config;
 use cloudime_platform::protocol::{InputMode, KeyEvent, ScreenRect};
 use cloudime_script::mlua;
 use cloudime_script::{
-    Runtime, ScriptInstanceId, ScriptWindowEvent, WindowAction, WindowId, WindowRequest,
+    Runtime, ScriptInfo, ScriptInstanceId, ScriptWindowEvent, WindowAction, WindowId, WindowRequest,
 };
 
 use crate::ui::MeasureService;
@@ -68,10 +68,109 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|error| error.into_inner())
 }
 
-/// 同步按键派发的回信（后台副本的窗口拿到焦点时由工人线程等它）。
-pub(super) struct WorkerKeyReply {
+/// 一条脚本线程加载完以后 Router 会反复用到的静态元数据（主脚本线程 / 自动触发后台实例共用）。
+#[derive(Default, Clone)]
+pub(super) struct RuntimeMetadata {
+    pub infos: Vec<ScriptInfo>,
+    pub v_mode: Vec<cloudime_core::shortcut::ScriptVMode>,
+    pub wanted_keys: Vec<u32>,
+    pub combination_hotkeys: Vec<(u8, u32)>,
+    pub combination_masks: u16,
+    pub wants_surrounding_text: bool,
+    pub has_any_handlers: bool,
+    pub handler_events: HashSet<String>,
+}
+
+impl RuntimeMetadata {
+    pub(super) fn from_runtime(runtime: &Runtime) -> Self {
+        let mut handler_events = HashSet::new();
+        for event in [
+            "startup",
+            "key",
+            "candidates",
+            "focus",
+            "caret",
+            "time",
+            "window",
+            "manual",
+        ] {
+            if runtime.has_handlers(event) {
+                handler_events.insert(event.to_owned());
+            }
+        }
+        let v_mode = runtime
+            .v_mode_entries()
+            .into_iter()
+            .map(|entry| cloudime_core::shortcut::ScriptVMode {
+                prefix: entry.prefix,
+                candidates: entry
+                    .candidates
+                    .into_iter()
+                    .map(|candidate| cloudime_core::shortcut::ScriptVModeCandidate {
+                        text: candidate.text,
+                        display: candidate.display,
+                        priority: candidate.priority,
+                    })
+                    .collect(),
+            })
+            .collect();
+        Self {
+            infos: runtime.script_infos().to_vec(),
+            v_mode,
+            wanted_keys: runtime.wanted_keys(),
+            combination_hotkeys: runtime.combination_hotkeys(),
+            combination_masks: runtime.combination_key_masks(),
+            wants_surrounding_text: runtime.wants_surrounding_text(),
+            has_any_handlers: runtime.has_any_handlers(),
+            handler_events,
+        }
+    }
+
+    pub(super) fn has_handlers(&self, event: &str) -> bool {
+        self.handler_events.contains(event)
+    }
+
+    pub(super) fn merge_from(&mut self, other: &Self) {
+        self.infos.extend(other.infos.iter().cloned());
+        self.v_mode.extend(other.v_mode.iter().cloned());
+        self.wanted_keys.extend(other.wanted_keys.iter().copied());
+        self.combination_hotkeys
+            .extend(other.combination_hotkeys.iter().copied());
+        self.combination_masks |= other.combination_masks;
+        self.wants_surrounding_text |= other.wants_surrounding_text;
+        self.has_any_handlers |= other.has_any_handlers;
+        self.handler_events
+            .extend(other.handler_events.iter().cloned());
+    }
+
+    pub(super) fn wanted_keys(&self) -> Vec<u32> {
+        let mut keys = self.wanted_keys.clone();
+        keys.sort_unstable();
+        keys.dedup();
+        keys
+    }
+
+    pub(super) fn combination_hotkeys(&self) -> Vec<(u8, u32)> {
+        let mut hotkeys = self.combination_hotkeys.clone();
+        hotkeys.retain(|(modifiers, _)| *modifiers != 0);
+        hotkeys.sort_unstable();
+        hotkeys.dedup();
+        hotkeys
+    }
+}
+
+/// 同步派发的回信（后台副本窗口拿到焦点时的按键，或自动触发脚本的 candidates）。
+pub(super) struct WorkerReply {
     pub actions: ScriptActions,
     pub windows: Vec<WindowRequest>,
+}
+
+/// 常驻自动触发脚本加载完（含 startup）后的握手：元数据与 startup 产生的动作 / 窗口。
+pub(super) struct WorkerReady {
+    pub instance: ScriptInstanceId,
+    pub metadata: RuntimeMetadata,
+    pub startup_actions: ScriptActions,
+    pub startup_windows: Vec<WindowRequest>,
 }
 
 /// 工人线程发给后台 worker 的命令。
@@ -82,7 +181,7 @@ pub(super) enum ScriptWorkerCommand {
     /// 这个后台实例调过 `cloudime.caret()`，DLL 量到的光标位置回派给它。
     Caret { rect: ScreenRect },
 
-    /// 后台副本自己的窗口拿到焦点时，工人线程同步转来的按键事件。
+    /// 后台副本自己的窗口拿到焦点时 / 自动触发脚本按键时，工人线程同步转来的按键事件。
     KeyEvent {
         event: KeyEvent,
         app: Option<String>,
@@ -90,8 +189,20 @@ pub(super) enum ScriptWorkerCommand {
         composing: bool,
         highlight: String,
         script_window: Option<(WindowId, String)>,
-        reply: Sender<WorkerKeyReply>,
+        reply: Sender<WorkerReply>,
     },
+
+    /// 自动触发脚本的 `candidates` 事件：引擎排完候选之后同步等它改排序 / 显示。
+    Candidates {
+        app: Option<String>,
+        pinyin: String,
+        candidates: Vec<Candidate>,
+        weights: HashMap<String, f64>,
+        reply: Sender<WorkerReply>,
+    },
+
+    /// 自动触发脚本的 `focus` 事件（异步，结果从 worker 输出通道回工人线程）。
+    Focus { app: Option<String> },
 
     /// Server 关闭 / 测试收尾时通知 worker 退出。
     Shutdown,
@@ -117,6 +228,9 @@ pub(super) enum WorkerTrigger {
 
     /// i 模式运行手动脚本：`manual` 事件。
     Manual { entry: String },
+
+    /// 自动触发脚本的常驻实例：只跑 `startup`，之后等事件 / 定时器 / 时间段触发，不自动退出。
+    Resident,
 }
 
 /// 启动一个后台 worker 所需的资料。
@@ -129,6 +243,8 @@ pub(super) struct WorkerStart {
     pub trigger: WorkerTrigger,
     pub surrounding: String,
     pub viewport: Option<(f32, f32)>,
+    /// 常驻实例（自动触发脚本）加载并跑完 startup 后发回握手。
+    pub ready: Option<Sender<WorkerReady>>,
 }
 
 /// 一个交给池线程执行的后台实例（线程只执行、不拥有——Lua `Runtime` 仍在执行它的线程上创建）。
@@ -161,6 +277,8 @@ struct PoolInner {
 /// 后台 / 手动实例的 worker 线程池：懒启动、线程复用、忙时排队；配置热加载可增 / 缩线程数。
 pub(super) struct ScriptWorkerPool {
     workers: AtomicUsize,
+    /// 自动触发脚本常驻实例数：它们各占一个池线程，不占 `worker_threads` 给后台 / 手动实例留的槽位。
+    resident: AtomicUsize,
     inner: Mutex<Option<PoolInner>>,
 }
 
@@ -168,6 +286,7 @@ impl ScriptWorkerPool {
     pub(super) fn new(workers: usize) -> Self {
         Self {
             workers: AtomicUsize::new(workers.max(1)),
+            resident: AtomicUsize::new(0),
             inner: Mutex::new(None),
         }
     }
@@ -175,11 +294,16 @@ impl ScriptWorkerPool {
     #[cfg(test)]
     fn with_workers(workers: usize) -> Self {
         let pool = Self::new(workers);
-        *lock(&pool.inner) = Some(PoolInner::spawn(pool.workers.load(Ordering::Relaxed)));
+        let desired = pool.desired();
+        *lock(&pool.inner) = Some(PoolInner::spawn(desired));
         pool
     }
 
-    /// 把一个实例交给线程池；首次提交时懒启动当前配置数量的 worker 线程。
+    fn desired(&self) -> usize {
+        self.workers.load(Ordering::Relaxed) + self.resident.load(Ordering::Relaxed)
+    }
+
+    /// 把一个实例交给线程池；首次提交时懒启动当前配置数量 + 常驻实例数的 worker 线程。
     pub(super) fn submit(
         &self,
         start: WorkerStart,
@@ -189,8 +313,7 @@ impl ScriptWorkerPool {
     ) -> bool {
         let mut inner = lock(&self.inner);
         if inner.is_none() {
-            let workers = self.workers.load(Ordering::Relaxed);
-            *inner = Some(PoolInner::spawn(workers));
+            *inner = Some(PoolInner::spawn(self.desired()));
         }
         let job = WorkerJob {
             start,
@@ -203,21 +326,31 @@ impl ScriptWorkerPool {
             .is_some_and(|pool| pool.sender.send(job).is_ok())
     }
 
+    /// 自动触发脚本常驻实例数量变化时调整线程预算（每个常驻实例预留一个池线程）。
+    pub(super) fn set_resident_count(&self, resident: usize) {
+        self.resident.store(resident, Ordering::Relaxed);
+        self.resize();
+    }
+
     /// 配置热加载改了 `[script] worker_threads`：运行期增加线程，或让多余的空闲线程自行退出
     /// （正忙的实例做完当前 job 再退出）。还没懒启动时就只记下数量。
     pub(super) fn reconfigure(&self, workers: usize) {
-        let workers = workers.max(1);
-        self.workers.store(workers, Ordering::Relaxed);
+        self.workers.store(workers.max(1), Ordering::Relaxed);
+        self.resize();
+    }
+
+    fn resize(&self) {
         let mut inner = lock(&self.inner);
         let Some(pool) = inner.as_mut() else {
             return;
         };
         let _resize = lock(&pool.shared.resize_lock);
-        pool.shared.desired.store(workers, Ordering::Relaxed);
+        let desired = self.desired();
+        pool.shared.desired.store(desired, Ordering::Relaxed);
         pool.threads.retain(|handle| !handle.is_finished());
         loop {
             let live = pool.shared.live.load(Ordering::Relaxed);
-            if live >= workers {
+            if live >= desired {
                 break;
             }
             match spawn_worker(pool.shared.clone()) {
@@ -241,18 +374,18 @@ impl ScriptWorkerPool {
 }
 
 impl PoolInner {
-    fn spawn(workers: usize) -> Self {
-        let workers = workers.max(1);
+    fn spawn(desired: usize) -> Self {
+        let desired = desired.max(1);
         let (sender, receiver) = mpsc::channel::<WorkerJob>();
         let shared = Arc::new(PoolShared {
             receiver: Mutex::new(receiver),
-            desired: AtomicUsize::new(workers),
+            desired: AtomicUsize::new(desired),
             live: AtomicUsize::new(0),
             resize_lock: Mutex::new(()),
             next_index: AtomicUsize::new(0),
         });
-        let mut threads = Vec::with_capacity(workers);
-        for _ in 0..workers {
+        let mut threads = Vec::with_capacity(desired);
+        for _ in 0..desired {
             match spawn_worker(shared.clone()) {
                 Some(handle) => threads.push(handle),
                 None => break,
@@ -358,94 +491,135 @@ fn run_worker(
     output: Sender<ScriptWorkerOutput>,
     shared: ScriptRuntimeShared,
 ) {
+    let WorkerStart {
+        instance,
+        folder,
+        path,
+        app,
+        mode,
+        trigger,
+        surrounding,
+        viewport,
+        ready,
+    } = job;
     // 排队期间 Server 已经退出：不要再跑初始事件。
     if matches!(commands.try_recv(), Ok(ScriptWorkerCommand::Shutdown)) {
         return;
     }
-    let runtime = Runtime::load_file_instance(&job.path, job.instance);
+    let persistent = matches!(trigger, WorkerTrigger::Resident);
+    let runtime = Runtime::load_file_instance(&path, instance);
     install_shared_hooks(&runtime, &shared);
     if let Some(mcp) = &shared.mcp {
         mcp.attach(&runtime);
     }
-    runtime.set_context(&job.surrounding);
-    runtime.set_viewport(job.viewport);
+    runtime.set_context(&surrounding);
+    runtime.set_viewport(viewport);
     runtime.set_window_id_allocator(next_background_window_id);
+    let metadata = RuntimeMetadata::from_runtime(&runtime);
 
     let mut open_windows = HashSet::new();
     let mut had_windows = false;
     // 每个后台实例也是独立 Lua 状态：加载完先像主运行时一样派一次 `startup`，再跑触发它的事件。
     let (startup_actions, startup_windows) = match runtime.lua().create_table() {
         Ok(payload) => {
-            let responses = runtime.dispatch_to_instance(job.instance, "startup", payload, None);
+            let responses = runtime.dispatch_to_instance(instance, "startup", payload, None);
             collect_responses(&runtime, responses, &mut open_windows, &mut had_windows)
         }
         Err(error) => {
-            tracing::warn!(%error, instance = job.instance.raw(), "后台脚本 startup 载荷创建失败");
+            tracing::warn!(%error, instance = instance.raw(), "后台脚本 startup 载荷创建失败");
             (ScriptActions::default(), Vec::new())
         }
     };
-    if startup_actions.caret || !startup_windows.is_empty() {
-        let actions = ScriptActions {
-            caret: startup_actions.caret,
-            ..ScriptActions::default()
-        };
-        let _ = output.send(ScriptWorkerOutput::Actions {
-            instance: job.instance,
-            actions: Box::new(actions),
-            windows: startup_windows,
-        });
-    }
-    let responses = match &job.trigger {
-        WorkerTrigger::Key(event) => {
-            match key_payload(
-                runtime.lua(),
-                job.app.as_deref(),
-                job.mode,
-                false,
-                "",
-                event,
-                None,
-            ) {
+    if persistent {
+        if let Some(ready_sender) = ready {
+            let _ = ready_sender.send(WorkerReady {
+                instance,
+                metadata: metadata.clone(),
+                startup_actions,
+                startup_windows,
+            });
+        }
+        // 清单都没加载成功（脚本无效）：常驻实例没有可派发的东西，直接退出。
+        if metadata.infos.is_empty() {
+            return;
+        }
+    } else {
+        if startup_actions.caret || !startup_windows.is_empty() {
+            let actions = ScriptActions {
+                caret: startup_actions.caret,
+                ..ScriptActions::default()
+            };
+            let _ = output.send(ScriptWorkerOutput::Actions {
+                instance,
+                actions: Box::new(actions),
+                windows: startup_windows,
+            });
+        }
+        let responses = match &trigger {
+            WorkerTrigger::Key(event) => {
+                match key_payload(runtime.lua(), app.as_deref(), mode, false, "", event, None) {
+                    Ok(payload) => {
+                        runtime.dispatch_to_script(&folder, "key", payload, app.as_deref())
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, instance = instance.raw(), "后台脚本组合键载荷创建失败");
+                        Vec::new()
+                    }
+                }
+            }
+            WorkerTrigger::Manual { entry } => match runtime.lua().create_table() {
                 Ok(payload) => {
-                    runtime.dispatch_to_script(&job.folder, "key", payload, job.app.as_deref())
+                    let _ = payload.set("app", app.as_deref());
+                    let _ = payload.set("file", folder.as_str());
+                    let _ = payload.set("entry", entry.as_str());
+                    let _ = payload.set("source", "i_mode");
+                    runtime.dispatch_to_script(&folder, "manual", payload, app.as_deref())
                 }
                 Err(error) => {
-                    tracing::warn!(%error, instance = job.instance.raw(), "后台脚本组合键载荷创建失败");
+                    tracing::warn!(%error, instance = instance.raw(), "后台脚本载荷创建失败");
                     Vec::new()
                 }
-            }
-        }
-        WorkerTrigger::Manual { entry } => match runtime.lua().create_table() {
-            Ok(payload) => {
-                let _ = payload.set("app", job.app.as_deref());
-                let _ = payload.set("file", job.folder.as_str());
-                let _ = payload.set("entry", entry.as_str());
-                let _ = payload.set("source", "i_mode");
-                runtime.dispatch_to_script(&job.folder, "manual", payload, job.app.as_deref())
-            }
-            Err(error) => {
-                tracing::warn!(%error, instance = job.instance.raw(), "后台脚本载荷创建失败");
-                Vec::new()
-            }
-        },
-    };
-    emit_responses(
-        &runtime,
-        job.instance,
-        responses,
-        &mut open_windows,
-        &mut had_windows,
-        &output,
-    );
+            },
+            WorkerTrigger::Resident => Vec::new(),
+        };
+        emit_responses(
+            &runtime,
+            instance,
+            responses,
+            &mut open_windows,
+            &mut had_windows,
+            &output,
+        );
+    }
     loop {
         runtime.set_context(&shared.surrounding());
         runtime.set_viewport(shared.viewport());
 
+        if runtime.time_due() {
+            let app = shared.focused_app();
+            let responses = match runtime.time_payload(app.as_deref()) {
+                Ok(payload) => {
+                    runtime.dispatch_to_instance(instance, "time", payload, app.as_deref())
+                }
+                Err(error) => {
+                    tracing::warn!(%error, instance = instance.raw(), "后台脚本 time 载荷创建失败");
+                    Vec::new()
+                }
+            };
+            emit_responses(
+                &runtime,
+                instance,
+                responses,
+                &mut open_windows,
+                &mut had_windows,
+                &output,
+            );
+        }
         if runtime.timers_due() {
             let responses = runtime.run_due_timers();
             emit_responses(
                 &runtime,
-                job.instance,
+                instance,
                 responses,
                 &mut open_windows,
                 &mut had_windows,
@@ -456,14 +630,14 @@ fn run_worker(
             let candidates = match callback_candidates_payload(&runtime, &shared) {
                 Ok(table) => table,
                 Err(error) => {
-                    tracing::warn!(%error, instance = job.instance.raw(), "后台脚本回调载荷创建失败");
+                    tracing::warn!(%error, instance = instance.raw(), "后台脚本回调载荷创建失败");
                     continue;
                 }
             };
             let responses = runtime.poll_requests(candidates);
             emit_responses(
                 &runtime,
-                job.instance,
+                instance,
                 responses,
                 &mut open_windows,
                 &mut had_windows,
@@ -472,11 +646,14 @@ fn run_worker(
         }
         // 建过窗口的实例（记事本这类）以最后一个窗口关闭为结束点，即使它还登记了周期回调 —
         // 否则关窗后后台副本会一直占着 worker。从不建窗口的纯后台实例由定时器 / 挂起请求维持。
-        let finished_windows = had_windows && open_windows.is_empty();
-        let finished_work =
-            !had_windows && !runtime.has_timers() && !runtime.has_pending_requests();
-        if finished_windows || finished_work {
-            break;
+        // 常驻的自动触发实例不按窗口 / 定时器退出，只在 Shutdown / 断开时结束。
+        if !persistent {
+            let finished_windows = had_windows && open_windows.is_empty();
+            let finished_work =
+                !had_windows && !runtime.has_timers() && !runtime.has_pending_requests();
+            if finished_windows || finished_work {
+                break;
+            }
         }
 
         let wait = wait_time(&runtime);
@@ -491,16 +668,16 @@ fn run_worker(
                 let payload = match cloudime_script::window_event_payload(runtime.lua(), &event) {
                     Ok(payload) => payload,
                     Err(error) => {
-                        tracing::warn!(%error, instance = job.instance.raw(), "建 `window` 事件载荷失败");
+                        tracing::warn!(%error, instance = instance.raw(), "建 `window` 事件载荷失败");
                         continue;
                     }
                 };
                 let app = shared.focused_app();
                 let responses =
-                    runtime.dispatch_to_instance(job.instance, "window", payload, app.as_deref());
+                    runtime.dispatch_to_instance(instance, "window", payload, app.as_deref());
                 emit_responses(
                     &runtime,
-                    job.instance,
+                    instance,
                     responses,
                     &mut open_windows,
                     &mut had_windows,
@@ -513,16 +690,16 @@ fn run_worker(
                 let responses = match caret_payload(runtime.lua(), rect) {
                     Ok(payload) => {
                         let app = shared.focused_app();
-                        runtime.dispatch_to_instance(job.instance, "caret", payload, app.as_deref())
+                        runtime.dispatch_to_instance(instance, "caret", payload, app.as_deref())
                     }
                     Err(error) => {
-                        tracing::warn!(%error, instance = job.instance.raw(), "后台脚本光标载荷创建失败");
+                        tracing::warn!(%error, instance = instance.raw(), "后台脚本光标载荷创建失败");
                         Vec::new()
                     }
                 };
                 emit_responses(
                     &runtime,
-                    job.instance,
+                    instance,
                     responses,
                     &mut open_windows,
                     &mut had_windows,
@@ -550,43 +727,113 @@ fn run_worker(
                     script_window.as_ref(),
                 ) {
                     Ok(payload) => {
-                        runtime.dispatch_to_instance(job.instance, "key", payload, app.as_deref())
+                        runtime.dispatch_to_instance(instance, "key", payload, app.as_deref())
                     }
                     Err(error) => {
-                        tracing::warn!(
-                            %error,
-                            instance = job.instance.raw(),
-                            "后台脚本按键载荷创建失败"
-                        );
+                        tracing::warn!(%error, instance = instance.raw(), "后台脚本按键载荷创建失败");
                         Vec::new()
                     }
                 };
-                let open_before = open_windows.clone();
-                let had_before = had_windows;
-                let (actions, windows) =
-                    collect_responses(&runtime, responses, &mut open_windows, &mut had_windows);
-                if let Err(reply) = reply.send(WorkerKeyReply { actions, windows }) {
-                    // 等回信的工人线程已经超时并回退了主运行时：丢弃这一拍结果并回滚新建窗口记录，
-                    // 避免和主运行时副本重复落地 / 建窗，也避免 worker 永远等不到丢失窗口的 Closed。
-                    let _ = reply;
-                    open_windows = open_before;
-                    had_windows = had_before;
-                    tracing::trace!(
-                        instance = job.instance.raw(),
-                        "后台按键回信超时，丢弃这一拍结果"
-                    );
-                }
+                reply_with_responses(
+                    &runtime,
+                    instance,
+                    responses,
+                    &mut open_windows,
+                    &mut had_windows,
+                    reply,
+                    "按键",
+                );
+            }
+            Ok(ScriptWorkerCommand::Candidates {
+                app,
+                pinyin,
+                candidates,
+                weights,
+                reply,
+            }) => {
+                runtime.set_context(&shared.surrounding());
+                runtime.set_viewport(shared.viewport());
+                let responses = match candidates_payload(
+                    runtime.lua(),
+                    app.as_deref(),
+                    &pinyin,
+                    &candidates,
+                    &weights,
+                ) {
+                    Ok(payload) => runtime.dispatch_to_instance(
+                        instance,
+                        "candidates",
+                        payload,
+                        app.as_deref(),
+                    ),
+                    Err(error) => {
+                        tracing::warn!(%error, instance = instance.raw(), "后台脚本候选载荷创建失败");
+                        Vec::new()
+                    }
+                };
+                reply_with_responses(
+                    &runtime,
+                    instance,
+                    responses,
+                    &mut open_windows,
+                    &mut had_windows,
+                    reply,
+                    "候选",
+                );
+            }
+            Ok(ScriptWorkerCommand::Focus { app }) => {
+                runtime.set_context(&shared.surrounding());
+                runtime.set_viewport(shared.viewport());
+                let responses = match runtime.lua().create_table() {
+                    Ok(payload) => {
+                        let _ = payload.set("app", app.as_deref());
+                        runtime.dispatch_to_instance(instance, "focus", payload, app.as_deref())
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, instance = instance.raw(), "后台脚本 focus 载荷创建失败");
+                        Vec::new()
+                    }
+                };
+                emit_responses(
+                    &runtime,
+                    instance,
+                    responses,
+                    &mut open_windows,
+                    &mut had_windows,
+                    &output,
+                );
             }
             Ok(ScriptWorkerCommand::Shutdown) => break,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
-    tracing::debug!(
-        instance = job.instance.raw(),
-        folder = %job.folder,
-        "后台脚本 worker 退出"
-    );
+    tracing::debug!(instance = instance.raw(), folder = %folder, "后台脚本 worker 退出");
+}
+
+fn reply_with_responses(
+    runtime: &Runtime,
+    instance: ScriptInstanceId,
+    responses: Vec<mlua::Table>,
+    open_windows: &mut HashSet<WindowId>,
+    had_windows: &mut bool,
+    reply: Sender<WorkerReply>,
+    event: &str,
+) {
+    let open_before = open_windows.clone();
+    let had_before = *had_windows;
+    let (actions, windows) = collect_responses(runtime, responses, open_windows, had_windows);
+    if reply.send(WorkerReply { actions, windows }).is_err() {
+        // 等回信的工人线程已经超时：丢弃这一拍结果并回滚新建窗口记录，
+        // 避免和主运行时 / 其他实例重复落地或建窗，也避免 worker 永远等不到丢失窗口的 Closed。
+        *open_windows = open_before;
+        *had_windows = had_before;
+        tracing::trace!(
+            instance = instance.raw(),
+            event,
+            "后台同步事件回信超时，丢弃这一拍结果"
+        );
+    }
 }
 
 /// 后台脚本窗口编号起点：和主运行时从 1 起的窗口编号分开。
@@ -785,6 +1032,7 @@ mod tests {
             },
             surrounding: String::new(),
             viewport: None,
+            ready: None,
         }
     }
 

@@ -1380,7 +1380,8 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 给运行时自己写 `context`；`rawset` 能绕过这道锁，但只改到脚本自己看到的那份（运行时的函数本体不受影响）。
 `cloudime.on` 只在加载期允许（`loading` 标记）；`http_get` 的响应时间限制不能超过清单里的 `timeout`。
 `cloudime.every(毫秒, 回调)` 也在加载期登记到 `Runtime::timers`，主脚本线程 / 后台 worker 循环先问 `timers_due()`，
-再调 `run_due_timers()`；回调按登记它的清单 `arm` 限额，返回值走「没有按键的那一拍」那套合并。
+再调 `run_due_timers()`；worker 循环还会问 `time_due()` 派 `time`；回调按登记它的清单 `arm` 限额，返回值走
+「没有按键的那一拍」那套合并。
 `Runtime::load(dir, disabled)` 读**安装目录**的 `Scripts\`（Server 里 `RouterConfig::from(&config).with_bundled_scripts()`
 指过去）：只扫**一级脚本文件夹**，按文件夹名排序，每个文件夹根部必须**正好一个** `.lua`（入口）才执行；
 **跳过 `template.lua`**（随包的清单骨架）与 `[script] disabled` 里列到的**文件夹名**（大小写不敏感）；
@@ -1394,29 +1395,49 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 主运行时的 Lua `Runtime` 跑在独立线程 `cloudime-script-main`（`apps/windows/server/src/dispatch/script_host.rs`）上：
 Router 只持 `MainScriptHost`（命令发送端 + 异步结果接收端 + 脚本静态元数据 + `pending_requests` / `queued` /
 `pending_outputs` 计数），不再直接持有 `Runtime` 或操作 `mlua::Table`。`MainScriptHost::spawn` 先用
-`cloudime_script::has_scripts`（与 `Runtime::load` 同一套扫描规则但不建 Lua 状态）检查脚本目录；没有可加载脚本时
-`active` 为 `None`，不启线程也不建空 Lua 状态。事件在脚本线程里拼载荷、派发并解析成可跨线程的
-`ScriptActions` / `WindowRequest` / `MainScriptReply` / `MainScriptOutput`：
+`cloudime_script::has_scripts_excluding`（与 `Runtime::load` 同一套扫描规则但不建 Lua 状态）检查脚本目录（排除已分给
+后台脚本池的自动触发脚本）；没有可加载脚本时 `active` 为 `None`，不启线程也不建空 Lua 状态。事件在脚本线程里拼载荷、
+派发并解析成可跨线程的 `ScriptActions` / `WindowRequest` / `MainScriptReply` / `MainScriptOutput`：
 `key`、`candidates`、i 模式 `manual`、`startup` 走同步请求-回信（`Router::script_sync_timeout`，缺省 2 秒；超时丢弃这一拍，
 迟到回信直接丢弃）；`focus`、`caret`、`window`、`time`、`cloudime.every`、HTTP / MCP 回调走异步队列，结果由
 `Router::tick` 的 `poll_main_script_outputs` 落地。`has_work()`（排队命令 / 挂起请求 / 未取结果）让 `next_tick` 在忙时保持 20ms。
 主脚本线程和后台 worker 共用 `ScriptRuntimeShared` 快照与服务（配置 / 主题 / 前台应用 / 文本 / 候选 / 量尺 / MCP / 剪贴板 /
 键盘 / 同步对话框 / 窗口 sink）；`set_script_window_sink` 原地替换同一份 `Arc<Mutex<…>>` 里的 sink。
+**自动触发脚本进池**：`cloudime-script` 新增 `probe_scripts(dir, disabled) -> Vec<ScriptEntry>`：在一次性 Lua 状态里
+只执行到 `cloudime.script{…}`（解析清单后立刻报错中止），不跑清单之后的脚本体；`ScriptInfo` 新增 `priority` 与
+`is_auto_trigger()`（`time_range` / `candidate_context` / `focus_app` / `modifiers == 0` 的单键组合）。Router 启动 /
+测试替换脚本时按探针把自动触发脚本挑出来：主运行时用 `Runtime::load_excluding` 跳过它们，自动触发脚本交给
+`dispatch/script_auto.rs::AutoScriptManager`，各自在后台脚本池起一个 `WorkerTrigger::Resident` 常驻 worker（独立 Lua 状态，
+`Runtime::load_file_instance`）；`ScriptPool` 新增 `ScriptSource::Auto` 与 `start_auto`，窗口归属 / `window` / `caret` /
+`send_command` 都把 Auto 当后台实例。常驻 worker 加载后先跑 `startup`，经 `WorkerStart.ready` 专用通道回
+`WorkerReady { instance, metadata, startup_actions, startup_windows }`（Router::new 同步等握手，把 V 模式 / 热键 /
+`needs_context` 和 startup 窗口 / 光标请求并回主状态；超时用探针清单兜底）；`WorkerTrigger::Resident` 不按窗口 / 定时器 /
+挂起请求退出，只在 `Shutdown` / 通道断开时结束。worker 循环自己轮询 `time_due()`（`time` 事件）、`timers_due()`、
+`has_pending_requests()`；新增 `ScriptWorkerCommand::Candidates`（同步回信）与 `Focus`（异步输出），
+`ScriptWorkerCommand::KeyEvent` / `Candidates` 的回信统一为 `WorkerReply`，超时或接收端断开时 worker 丢弃这一拍并回滚
+`open_windows` / `had_windows`。`AutoScriptManager` 按 `(priority, 加载顺序)` 合并各实例回信（`key` 只发给匹配的
+`modifiers == 0` + `wanted_keys` 实例，`candidates` 发给候选触发实例），`caret_instances` 并进
+`background_caret_waiters`；`Finished` 只标记该实例失活并继续跳过后续派发，`Router::poll_background_scripts` 统一走
+`forward_script_windows`。`ScriptWorkerPool` 增加 `resident` 计数：`desired = worker_threads + resident`，
+`set_resident_count` / `reconfigure` 都按这个预算增 / 缩线程，自动触发常驻实例不挤占 `worker_threads` 的槽位。
 后台 / 手动实例跑在可伸缩 worker 线程池（`[script] worker_threads`，1–16、缺省 4，
 配置热加载会调 `ScriptWorkerPool::reconfigure` 增 / 缩线程）上、
 各自有独立 Lua 状态，`Runtime::load_file_instance(path, id)` 供 worker 使用工人线程预分配的实例编号加载。`Runtime::has_timers` /
 `next_timer_deadline` 给 worker 自己计算等待时长。
 `ScriptWorker`（`apps/windows/server/src/dispatch/script_worker.rs`）负责后台实例循环：每次加载独立 Lua 状态后先
 `dispatch_to_instance(instance, "startup", …)`（主运行时的 startup 规则一致：窗口请求照常回传，返回表忽略），
-再跑初始 `manual` / `key`；随后消费窗口事件 / caret / 按键命令（收到每个命令前都刷新 `context` / 候选窗尺寸快照）、
-每轮刷新快照并轮询 `timers_due` / `has_pending_requests` / `poll_requests`，把动作和窗口请求
+再跑初始 `manual` / `key`（常驻自动触发实例无初始事件，改为把 startup 结果发给 `WorkerReady` 握手）；
+随后消费窗口事件 / caret / 按键 / 候选 / 焦点命令（收到每个命令前都刷新 `context` / 候选窗尺寸快照）、
+每轮刷新快照并轮询 `time_due` / `timers_due` / `has_pending_requests` / `poll_requests`，把动作和窗口请求
 经 `ScriptWorkerOutput::{Actions, Finished}` 回工人线程；动作里的 `ScriptActions` 装箱以压小结果枚举。
-`ScriptWorkerPool` 是懒启动、可伸缩的线程池（线程数来自 `[script] worker_threads`，`ScriptConfig::worker_count` 夹到 1–16，缺省 4；
-线程名 `cloudime-script-pool-*`，共享 job 通道）：一条线程结束
-一个持久实例后继续领下一个，超出并发上限的 `WorkerStart` 在通道里排队；`ScriptWorkerPool::reconfigure` 由配置热加载调用，
-增加线程立即生效，缩容靠 `PoolShared { desired, live, resize_lock, next_index }` 让空闲线程在 `recv_timeout(50ms)` 后
-自行退出（正忙的实例做完当前 job 再退出）；`Router` 析构按字段顺序先由
-`ScriptPool::drop` 发 `Shutdown`，再让 `ScriptWorkerPool::drop` 丢掉 job 发送端并 join 线程。排队期间已收到
+`ScriptWorkerPool` 是懒启动、可伸缩的线程池（`worker_threads` 来自 `[script] worker_threads`，`ScriptConfig::worker_count`
+夹到 1–16，缺省 4；线程名 `cloudime-script-pool-*`，共享 job 通道）：一条线程结束
+一个持久实例后继续领下一个，超出并发上限的 `WorkerStart` 在通道里排队；线程预算是
+`worker_threads + resident`（`resident` = 自动触发脚本常驻实例数，各占一个额外池线程）；
+`ScriptWorkerPool::reconfigure` 由配置热加载调用、`set_resident_count` 由自动实例管理调用，增加线程立即生效，
+缩容靠 `PoolShared { desired, live, resize_lock, next_index }` 让空闲线程在 `recv_timeout(50ms)` 后
+自行退出（正忙的实例做完当前 job 再退出）；`Router` 析构时先由 `AutoScriptManager` / `ScriptPool::drop` 发 `Shutdown`，
+再让 `ScriptWorkerPool::drop` 丢掉 job 发送端并 join 线程。排队期间已收到
 `Shutdown` 的实例在 `run_worker` 开头直接退出，不执行初始事件。
 worker 的通用能力通过 `ScriptRuntimeShared`（`Arc<Mutex<…>>` 快照 + `Document` 文本快照 + 窗口 sink）注入；
 `Document` 改为 `Arc<Mutex<…>>`，同步对话框 / 文本输入框共用 `Arc<Mutex<Box<dyn ScriptWindowSink>>>`。
@@ -2400,20 +2421,20 @@ u 模式复用同一件资产，但走 `CandidateSink::set_symbol_aux(Option<Key
 `window` 事件按归属回派：后台实例发 `ScriptWorkerCommand::WindowEvent` 给对应 worker（由 worker 在自己的 Lua
 状态里拼载荷、派发并回传窗口请求），主运行时仍走原同步路径。
 后台副本自己的脚本窗口拿到焦点时，`script_actions` 按 `window_owner` 找到**仍在跑的后台实例**，
-`ScriptWorkerCommand::KeyEvent` 带载荷字段与回信通道同步等 worker 的 `WorkerKeyReply`（`Router::script_sync_timeout`，缺省 2 秒；
+`ScriptWorkerCommand::KeyEvent` 带载荷字段与回信通道同步等 worker 的 `WorkerReply`（`Router::script_sync_timeout`，缺省 2 秒；
 超时后 worker 丢弃这一拍结果并回滚新建窗口记录，避免和主运行时副本重复落地 / 建窗）；主运行时用 `dispatch_except_script` 跳过同文件夹副本，
 其余脚本照常合并动作，后台回复里的窗口请求再走同一份 `forward_script_windows` 转 UI。先把命令真正送进 worker 才跳过主副本：
-worker 已退出 / 通道断开时 `start_background_key` 返回 `None`，或等待 `WorkerKeyReply` 超时 / 断开时，主运行时里同文件夹的副本
+worker 已退出 / 通道断开时 `start_background_key` 返回 `None`，或等待 `WorkerReply` 超时 / 断开时，主运行时里同文件夹的副本
 会再派发一次这一键（`with_script_actions_for`）接手。后台实例的 `Finished` 才让登记表回收
-（`finish_background`；窗口还开着时只标记停止并保留归属，最后一个窗口关闭后回收）。
+（`finish_background`；Auto 来源同规则；窗口还开着时只标记停止并保留归属，最后一个窗口关闭后回收）。
 `caret` 请求：worker 的 `collect_responses` 把 `runtime.take_caret_request()` 放进 `ScriptActions.caret`（`is_empty` 认它），
-随 `ScriptWorkerOutput::Actions` / `WorkerKeyReply` 回工人线程；工人线程记 `background_caret_wanted` 并在下一次 `KeyResult`
+随 `ScriptWorkerOutput::Actions` / `WorkerReply` 回工人线程；工人线程记 `background_caret_wanted` 并在下一次 `KeyResult`
 带上 `want_caret`，同时把发请求的实例记入 `background_caret_waiters`。`ClientMessage::Caret` 回来后，
 `dispatch_caret_to_scripts` 照常派主运行时，并给每个 waiters 实例发 `ScriptWorkerCommand::Caret { rect }`，由 worker 自己拼
 `caret_payload` 后 `dispatch_to_instance("caret", …)`；worker 退出时清理它的 waiter。
 worker 的 `ScriptActions` 还带 `redraw` / `size`（`runtime.take_redraw_request` / `take_size_request`），
 `poll_background_scripts` 落地时与主运行时的无按键回调走同一套：`apply_manual_actions` + 重画 / 尺寸 /
-`order` / `display` + `reconcile_candidates`（主运行时 `poll_script_time` 也补上了 `order` / `display`）。
+`order` / `display` + `reconcile_candidates`（主脚本线程的定时回调也走同一套 `apply_no_key_script_actions`）。
 `handle_script_window_event` 收到 `Closed` 时如果关的正是聚焦中的脚本窗口，会清掉 `focused_script_window`。
 
 「更多候选项」（`Router::show_more`，组句里 `Tab` 切、只活在一次组句里，`recompose` 收组句时清）：展开后一页从

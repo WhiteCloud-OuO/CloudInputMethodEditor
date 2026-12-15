@@ -62,7 +62,7 @@ use super::composed::Composed;
 use super::script_host::MainScriptEvent;
 use super::script_worker::{
     ScriptCandidatesSnapshot, ScriptRuntimeShared, ScriptWorkerCommand, ScriptWorkerOutput,
-    WorkerKeyReply, WorkerStart, WorkerTrigger,
+    WorkerReply, WorkerStart, WorkerTrigger,
 };
 
 /// 脚本窗口的输出端（UI 线程）：Router 把 `cloudime.window.*` 产出的请求交出去，窗口在那边建。
@@ -159,7 +159,7 @@ pub(super) enum OnlineCommand {
 
 impl ScriptActions {
     /// 把另一份已经合并好的动作并进来（后台副本按键结果用）；语义与表合并一致。
-    fn merge_actions(&mut self, other: Self) {
+    pub(super) fn merge_actions(&mut self, other: Self) {
         if other.passthrough {
             self.passthrough = true;
         }
@@ -513,7 +513,7 @@ impl Router {
         &self,
         instance: ScriptInstanceId,
         event: &KeyEvent,
-    ) -> Option<mpsc::Receiver<WorkerKeyReply>> {
+    ) -> Option<mpsc::Receiver<WorkerReply>> {
         let (reply, response) = mpsc::channel();
         let app = self.focused_app().map(str::to_owned);
         let command = ScriptWorkerCommand::KeyEvent {
@@ -530,13 +530,12 @@ impl Router {
             .then_some(response)
     }
 
-    /// 等后台 worker 回信；超时 / 断开返回 `None`，由调用方回退主运行时
-    /// （worker 那边会把超时后的结果按普通结果回传，避免窗口请求丢失）。
+    /// 等后台 worker 回信；超时 / 断开返回 `None`，由调用方回退主运行时。
     fn wait_background_key(
         &self,
         instance: ScriptInstanceId,
-        response: mpsc::Receiver<WorkerKeyReply>,
-    ) -> Option<WorkerKeyReply> {
+        response: mpsc::Receiver<WorkerReply>,
+    ) -> Option<WorkerReply> {
         match response.recv_timeout(self.script_sync_timeout) {
             Ok(reply) => Some(reply),
             Err(error) => {
@@ -589,6 +588,24 @@ impl Router {
                 windows.extend(reply.windows);
             }
         }
+        let timeout = self.script_sync_timeout;
+        let auto = self.auto_scripts.request_key(
+            super::script_auto::AutoKeyInput {
+                event,
+                app: app.as_deref(),
+                mode,
+                composing,
+                highlight: &highlight,
+                script_window: script_window.clone(),
+            },
+            timeout,
+        );
+        if !auto.caret_instances.is_empty() {
+            self.background_caret_wanted = true;
+            self.background_caret_waiters.extend(auto.caret_instances);
+        }
+        actions.merge_actions(auto.actions);
+        windows.extend(auto.windows);
         if let Some((instance, folder, response)) = background {
             if let Some(reply) = self.wait_background_key(instance, response) {
                 if reply.actions.caret {
@@ -612,6 +629,40 @@ impl Router {
         // 脚本在 `key` 处理函数里建 / 改 / 收窗口：这一拍结束前转给 UI 线程
         self.forward_script_windows(windows);
         actions
+    }
+
+    /// 合并主运行时与自动触发后台实例的元数据：DLL 输入设置 / 脚本前文 / 候选事件都要看两边。
+    pub(super) fn has_any_script_handlers(&self) -> bool {
+        self.scripts.has_any_handlers() || self.auto_scripts.has_any_handlers()
+    }
+
+    pub(super) fn has_candidate_scripts(&self) -> bool {
+        self.scripts.has_handlers("candidates") || self.auto_scripts.has_handlers("candidates")
+    }
+
+    pub(super) fn script_wanted_keys(&self) -> Vec<u32> {
+        let mut keys = self.scripts.wanted_keys();
+        keys.extend(self.auto_scripts.wanted_keys());
+        keys.sort_unstable();
+        keys.dedup();
+        keys
+    }
+
+    pub(super) fn script_combination_hotkeys(&self) -> Vec<(u8, u32)> {
+        let mut hotkeys = self.scripts.combination_hotkeys();
+        hotkeys.extend(self.auto_scripts.combination_hotkeys());
+        hotkeys.retain(|(modifiers, _)| *modifiers != 0);
+        hotkeys.sort_unstable();
+        hotkeys.dedup();
+        hotkeys
+    }
+
+    pub(super) fn script_combination_masks(&self) -> u16 {
+        self.scripts.combination_key_masks() | self.auto_scripts.combination_masks()
+    }
+
+    pub(super) fn script_wants_surrounding_text(&self) -> bool {
+        self.scripts.wants_surrounding_text() || self.auto_scripts.wants_surrounding_text()
     }
 
     /// 取走脚本（主运行时或后台 worker）要的光标位置请求：下一次按键顺路请 DLL 量。
@@ -750,6 +801,7 @@ impl Router {
             trigger,
             surrounding: shared.surrounding(),
             viewport: shared.viewport(),
+            ready: None,
         };
         if !self.script_workers.submit(
             job,
@@ -800,26 +852,47 @@ impl Router {
         };
         self.sync_script_snapshot();
         let app = self.focused_app().map(str::to_owned);
-        let event = MainScriptEvent::Candidates {
-            app,
-            pinyin,
-            candidates: candidates.clone(),
-            weights,
-        };
         let timeout = self.script_sync_timeout;
-        let Some(reply) = self.scripts.request(event, timeout) else {
-            return;
-        };
-        if reply.actions.is_empty() && reply.windows.is_empty() {
+        let mut merged = ScriptActions::default();
+        let mut windows = Vec::new();
+        if self.scripts.has_handlers("candidates") {
+            let event = MainScriptEvent::Candidates {
+                app: app.clone(),
+                pinyin: pinyin.clone(),
+                candidates: candidates.clone(),
+                weights: weights.clone(),
+            };
+            if let Some(reply) = self.scripts.request(event, timeout) {
+                if reply.actions.caret {
+                    self.main_caret_wanted = true;
+                }
+                merged.merge_actions(reply.actions);
+                windows.extend(reply.windows);
+            }
+        }
+        let auto = self.auto_scripts.request_candidates(
+            app.as_deref(),
+            &pinyin,
+            &candidates,
+            &weights,
+            timeout,
+        );
+        if !auto.caret_instances.is_empty() {
+            self.background_caret_wanted = true;
+            self.background_caret_waiters.extend(auto.caret_instances);
+        }
+        merged.merge_actions(auto.actions);
+        windows.extend(auto.windows);
+        if merged.is_empty() && windows.is_empty() {
             return;
         }
         // 这一拍也认 `notice` / `adjust`（HTTP 回调那一拍同理）：`adjust` 影响下一次查询，
         // `passthrough` / `commit` 得有按键才行，这里没有，记一条日志当没写。
-        self.apply_common_actions(&reply.actions);
-        self.apply_candidate_actions(&reply.actions, candidates, page_size);
+        self.apply_common_actions(&merged);
+        self.apply_candidate_actions(&merged, candidates, page_size);
         // 这一拍本来就是「重算」来的：`redraw()` / 改尺寸 / 主题请求已随回信带回来，
         // 这里不再重复重算；窗口请求照常转给 UI。
-        self.forward_script_windows(reply.windows);
+        self.forward_script_windows(windows);
     }
 
     /// 两个「非按键」时机（`candidates` 事件、HTTP 回调）共用的那几项：提示与加权 / 降权。
@@ -1174,17 +1247,7 @@ impl Router {
                             None,
                         );
                     }
-                    self.script_pool.observe_requests(&windows);
-                    for request in windows {
-                        if self.script_windows_ready {
-                            self.script_windows
-                                .lock()
-                                .unwrap_or_else(|error| error.into_inner())
-                                .script_window(request);
-                        } else {
-                            self.pending_script_windows.push(request);
-                        }
-                    }
+                    self.forward_script_windows(windows);
                 }
                 ScriptWorkerOutput::Finished { instance } => {
                     if self.background_caret_waiters.remove(&instance)
@@ -1192,6 +1255,7 @@ impl Router {
                     {
                         self.background_caret_wanted = false;
                     }
+                    self.auto_scripts.on_finished(instance);
                     self.script_pool.finish_background(instance);
                 }
             }
@@ -1285,15 +1349,32 @@ impl Router {
         let Some(app) = app else {
             return;
         };
-        if !self.scripts.has_handlers("focus") {
+        let main = self.scripts.has_handlers("focus");
+        let auto = self.auto_scripts.has_handlers("focus");
+        if !main && !auto {
             return;
         }
         self.sync_script_snapshot();
-        self.scripts.post(MainScriptEvent::Focus { app: Some(app) });
+        if main {
+            self.scripts.post(MainScriptEvent::Focus {
+                app: Some(app.clone()),
+            });
+        }
+        self.auto_scripts.dispatch_focus(&app);
+    }
+
+    /// 自动触发脚本在后台 worker 里跑完 `startup` 后，把光标请求与窗口请求并回主状态。
+    pub(super) fn apply_auto_startup(&mut self) {
+        let (caret_instances, windows) = self.auto_scripts.take_startup();
+        if !caret_instances.is_empty() {
+            self.background_caret_wanted = true;
+            self.background_caret_waiters.extend(caret_instances);
+        }
+        self.forward_script_windows(windows);
     }
 
     /// 把一批已经归属好的窗口请求转给 UI 线程（主运行时或后台副本按键结果共用）。
-    fn forward_script_windows(&mut self, requests: Vec<cloudime_script::WindowRequest>) {
+    pub(super) fn forward_script_windows(&mut self, requests: Vec<cloudime_script::WindowRequest>) {
         self.script_pool.observe_requests(&requests);
         for request in requests {
             if self.script_windows_ready {

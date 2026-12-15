@@ -162,7 +162,7 @@ impl Router {
                     // 只要还有脚本登记，就每段组句请 DLL 带一份整篇：快照得跟着文档走，读一次就冻结会
                     // 拿到旧的（`copy all` 这类会少掉后来敲进去的字）。代价是每段组句起始读一次文档，
                     // 与文档大小成正比、硬上限 20 万 UTF-16 单元；没脚本时永远是 `false`，零读取。
-                    want_document: self.scripts.has_any_handlers(),
+                    want_document: self.has_any_script_handlers(),
                 })
             }
             ClientMessage::ImeSwitched { session } => {

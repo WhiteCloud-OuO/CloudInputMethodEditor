@@ -91,7 +91,7 @@ impl Router {
         }
         self.attach_loaded_model();
         // 只有脚本可能要看 Core 的排序数字时才把权重留一份（没脚本就完全不多花这一步）
-        let wants_weights = self.scripts.has_handlers("candidates")
+        let wants_weights = self.has_candidate_scripts()
             || self.scripts.has_pending_requests()
             || self.script_pool.has_running_background();
         let query_started = Instant::now();
@@ -159,7 +159,7 @@ impl Router {
         self.schedule_rescoring();
         self.schedule_sentence();
         // 引擎排完了：交给脚本看一眼能不能改候选顺序 / 显示（没人登记就什么都不做）
-        if self.scripts.has_handlers("candidates") {
+        if self.has_candidate_scripts() {
             self.let_scripts_reorder_candidates();
         }
         // 双键拼音开着辅助码、又敲了大写辅助码却一个候选都没剩下：给一行提示。

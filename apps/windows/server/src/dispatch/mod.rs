@@ -14,6 +14,7 @@ mod message;
 mod reload;
 mod rescore;
 mod script;
+mod script_auto;
 mod script_host;
 mod script_pool;
 mod script_worker;
@@ -48,6 +49,7 @@ pub use self::reload::DataDirs;
 use self::rescore::{ModelLoader, RescoreState};
 pub use self::rescore::{find_model, find_zhiyi};
 pub use self::script::{NoopScriptWindowSink, ScriptWindowSink};
+use self::script_auto::AutoScriptManager;
 use self::script_host::MainScriptHost;
 use self::script_pool::ScriptPool;
 use self::script_worker::{
@@ -264,6 +266,10 @@ pub struct Router {
     /// 用户脚本主运行时：Lua `Runtime` 在独立脚本线程上，这里只持有事件通道与静态元数据。
     scripts: MainScriptHost,
 
+    /// 自动触发脚本的常驻后台实例（时间段 / 候选拼音 / 焦点程序 / 单键）：各自独立 Lua 状态，
+    /// 跑在后台脚本池的常驻线程上，主运行时不再加载它们。
+    auto_scripts: AutoScriptManager,
+
     /// i 模式 Shift+数字起的后台脚本 worker 把结果送回工人线程。
     background_sender: Sender<ScriptWorkerOutput>,
     background_scripts: Receiver<ScriptWorkerOutput>,
@@ -356,21 +362,46 @@ impl Router {
             script_windows: script_windows.clone(),
             mcp: mcp.clone(),
         };
+        let probe_dir = config.scripts_dir.clone();
+        let script_disabled = config.script_disabled.clone();
+        let script_entries = probe_dir
+            .as_deref()
+            .map(|dir| cloudime_script::probe_scripts(dir, &script_disabled))
+            .unwrap_or_default();
+        let auto_entries: Vec<cloudime_script::ScriptEntry> = script_entries
+            .into_iter()
+            .filter(|entry| entry.info.is_auto_trigger())
+            .collect();
+        let auto_ids: Vec<String> = auto_entries
+            .iter()
+            .map(|entry| entry.info.id.clone())
+            .collect();
         let scripts = MainScriptHost::spawn(
             config.scripts_dir.clone(),
             config.script_disabled.clone(),
             cloudime_platform::resources::bundled_root(),
-            shared,
+            shared.clone(),
+            auto_ids,
+        );
+        let script_workers = ScriptWorkerPool::new(script_worker_threads);
+        let (background_sender, background_scripts) = mpsc::channel();
+        let mut script_pool = ScriptPool::new();
+        script_pool.register_main(scripts.script_infos());
+        let auto_scripts = AutoScriptManager::start(
+            &auto_entries,
+            &shared,
+            &mut script_pool,
+            &script_workers,
+            background_sender.clone(),
         );
         // 脚本加载期登记的 V 模式候选：脚本线程只给纯数据，这里装进 Core 的注册表。
-        engine.set_script_v_mode(scripts.v_mode().to_vec());
+        let mut v_mode = scripts.v_mode().to_vec();
+        v_mode.extend_from_slice(auto_scripts.v_mode());
+        engine.set_script_v_mode(v_mode);
         // 中文模式的符号映射缺省表在配置里（Core 自己缺省是空表），在这里接上，测试与正式跑的是同一条路
         engine.set_punctuation_mapping(config.punctuation_mapping.clone());
         // 输入框文本（`cloudime.text.*`）：快照由 DLL 送（`Surrounding.document`）、按显示宽度切片
         // 都在 `Document` 里；主脚本线程通过共享 `Document` 读取。
-        let (background_sender, background_scripts) = mpsc::channel();
-        let mut script_pool = ScriptPool::new();
-        script_pool.register_main(scripts.script_infos());
         let mut router = Self {
             engine,
             config: RouterConfig {
@@ -450,8 +481,9 @@ impl Router {
             document,
             mcp,
             script_pool,
-            script_workers: ScriptWorkerPool::new(script_worker_threads),
+            script_workers,
             scripts,
+            auto_scripts,
             background_sender,
             background_scripts,
             script_config,
@@ -470,6 +502,8 @@ impl Router {
             &router.config.translate_dictionary,
             router.config.translate_reset_counter,
         );
+        // 自动触发脚本的 startup 已在各自后台 worker 里跑完：把窗口 / 光标请求并回主状态。
+        router.apply_auto_startup();
         // 脚本都加载完了，通知一声：脚本里可以做准备了。
         router.dispatch_startup_to_scripts();
         router
@@ -510,13 +544,13 @@ impl Router {
             auto_disable_without_text_input: self.config.auto_disable_without_text_input,
             // 组合键脚本在清单里声明的那几套修饰键（`combination_modifiers`）的并集：DLL 据此把命中的
             // 组合键（组句与否都算）送来问一趟；一个这类脚本都没有时是 0，按键路径与以前逐字节一致。
-            script_key_modifiers: self.scripts.combination_key_masks(),
+            script_key_modifiers: self.script_combination_masks(),
             script_global_hotkeys: self.config.script_global_hotkeys,
-            script_hotkeys: config::script_hotkeys(&self.scripts.combination_hotkeys()),
+            script_hotkeys: config::script_hotkeys(&self.script_combination_hotkeys()),
             // `key` 触发脚本声明的具体按键（`keys`）：位图，DLL 据此在没组句时也送这些键。
-            script_keys: config::script_key_bits(&self.scripts.wanted_keys()),
+            script_keys: config::script_key_bits(&self.script_wanted_keys()),
             // 有 `key` 触发脚本时让 DLL 每个按键前现读一份光标前文送上来（`cloudime.text.*`）。
-            script_wants_text: self.scripts.wants_surrounding_text(),
+            script_wants_text: self.script_wants_surrounding_text(),
             // 键位映射参考那套组合键（只有「按下组合键时」那种方式要）：DLL 据此在组句里专程送这一个键，
             // 别的组合键（`Ctrl+Alt` 之类）在按键路径上与以前逐字节一致。
             key_map_modifiers: if self.config.key_map_reference == KeyMapReference::Hotkey {
@@ -562,18 +596,42 @@ impl Router {
             .unwrap_or_else(|error| error.into_inner()) = config.clone();
     }
 
-    /// 测试里替换主脚本目录：重新起主脚本线程并刷新登记表 / 元数据。
+    /// 测试里替换主脚本目录：重新起主脚本线程与自动触发脚本后台实例，并刷新登记表 / 元数据。
     #[cfg(test)]
     pub(super) fn set_scripts_for_tests(&mut self, dir: &std::path::Path, disabled: &[String]) {
+        let entries = cloudime_script::probe_scripts(dir, disabled);
+        let auto_entries: Vec<cloudime_script::ScriptEntry> = entries
+            .into_iter()
+            .filter(|entry| entry.info.is_auto_trigger())
+            .collect();
+        let auto_ids: Vec<String> = auto_entries
+            .iter()
+            .map(|entry| entry.info.id.clone())
+            .collect();
         let shared = self.script_runtime_shared();
+        self.auto_scripts.shutdown(&mut self.script_pool);
+        self.script_pool.remove_auto();
         let host = MainScriptHost::spawn(
             Some(dir.to_path_buf()),
             disabled.to_vec(),
             cloudime_platform::resources::bundled_root(),
-            shared,
+            shared.clone(),
+            auto_ids,
         );
         self.script_pool.replace_main(host.script_infos());
         self.scripts = host;
+        let auto_scripts = AutoScriptManager::start(
+            &auto_entries,
+            &shared,
+            &mut self.script_pool,
+            &self.script_workers,
+            self.background_sender.clone(),
+        );
+        self.auto_scripts = auto_scripts;
+        self.apply_auto_startup();
+        let mut v_mode = self.scripts.v_mode().to_vec();
+        v_mode.extend_from_slice(self.auto_scripts.v_mode());
+        self.engine.set_script_v_mode(v_mode);
     }
 
     #[cfg(test)]
