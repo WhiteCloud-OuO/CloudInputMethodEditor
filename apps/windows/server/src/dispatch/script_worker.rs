@@ -96,9 +96,6 @@ pub(super) struct WorkerStart {
     pub viewport: Option<(f32, f32)>,
 }
 
-/// 后台 / 手动实例的固定线程池大小：同时最多跑这么多持久 worker，其余实例排队。
-const DEFAULT_WORKERS: usize = 4;
-
 /// 一个交给池线程执行的后台实例（线程只执行、不拥有——Lua `Runtime` 仍在执行它的线程上创建）。
 struct WorkerJob {
     start: WorkerStart,
@@ -114,21 +111,23 @@ struct PoolInner {
 
 /// 后台 / 手动实例的固定 worker 线程池：线程复用，忙时排队。
 pub(super) struct ScriptWorkerPool {
+    workers: usize,
     inner: Mutex<Option<PoolInner>>,
 }
 
 impl ScriptWorkerPool {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(workers: usize) -> Self {
         Self {
+            workers: workers.max(1),
             inner: Mutex::new(None),
         }
     }
 
     #[cfg(test)]
     fn with_workers(workers: usize) -> Self {
-        Self {
-            inner: Mutex::new(Some(PoolInner::spawn(workers))),
-        }
+        let pool = Self::new(workers);
+        *lock(&pool.inner) = Some(PoolInner::spawn(pool.workers));
+        pool
     }
 
     /// 把一个实例交给线程池；首次提交时懒启动固定数量的 worker 线程。
@@ -141,7 +140,7 @@ impl ScriptWorkerPool {
     ) -> bool {
         let mut inner = lock(&self.inner);
         if inner.is_none() {
-            *inner = Some(PoolInner::spawn(DEFAULT_WORKERS));
+            *inner = Some(PoolInner::spawn(self.workers));
         }
         let job = WorkerJob {
             start,

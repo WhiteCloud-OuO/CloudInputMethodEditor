@@ -172,6 +172,9 @@ pub struct RouterConfig {
     /// 为脚本提供全局热键（`[script] global_hotkeys`）。
     pub script_global_hotkeys: bool,
 
+    /// 后台 / 手动脚本实例的 worker 线程数（`[script] worker_threads`，启动时建池用）。
+    pub script_worker_threads: usize,
+
     /// 当前输入方案是不是全拼：全拼直接按 `u` 进 u 模式，别的方案用 `Ctrl+Alt+U`。
     pub full_pinyin: bool,
 
@@ -500,6 +503,7 @@ impl From<&Config> for RouterConfig {
             scripts_dir: None,
             script_disabled: config.script.disabled.clone(),
             script_global_hotkeys: config.script.global_hotkeys,
+            script_worker_threads: config.script.worker_count(),
             full_pinyin: input.input_schemes == cloudime_platform::InputScheme::FullPinyin,
             input_scheme: input.input_schemes,
             special_input: matches!(
@@ -528,6 +532,15 @@ impl Default for RouterConfig {
 #[cfg(test)]
 mod tests {
     use super::RouterConfig;
+
+    #[test]
+    fn script_worker_threads_follow_the_config() {
+        let mut config = cloudime_platform::Config::default();
+        config.script.worker_threads = 2;
+        assert_eq!(RouterConfig::from(&config).script_worker_threads, 2);
+        config.script.worker_threads = 99;
+        assert_eq!(RouterConfig::from(&config).script_worker_threads, 16);
+    }
 
     #[test]
     fn host_drawn_candidates_matches_program_names_case_insensitively() {

@@ -364,6 +364,7 @@ impl Router {
                 .unwrap_or_else(|| config.curr_theme.clone()),
         ));
         let script_render_settings = Arc::new(Mutex::new(config.render_settings()));
+        let script_worker_threads = config.script_worker_threads;
         let (background_sender, background_scripts) = mpsc::channel();
         let mut script_pool = ScriptPool::new();
         script_pool.register_main(scripts.script_infos());
@@ -441,7 +442,7 @@ impl Router {
             measure,
             document,
             script_pool,
-            script_workers: ScriptWorkerPool::new(),
+            script_workers: ScriptWorkerPool::new(script_worker_threads),
             scripts,
             background_sender,
             background_scripts,

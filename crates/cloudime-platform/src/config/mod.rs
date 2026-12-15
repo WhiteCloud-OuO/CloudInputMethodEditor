@@ -271,6 +271,8 @@ reset_counter = 0
 disabled = []
 # 为脚本提供全局热键：通过 TSF 注册脚本的组合快捷键，只在中文输入状态抢占，英文 / 禁用时放行。
 global_hotkeys = false
+# 后台 / 手动脚本实例的 worker 线程数（1–16，缺省 4）：同时最多跑这么多，其余实例排队；改完重启 Server。
+worker_threads = 4
 
 [theme]
 # 当前主题：Themes\ 下的主题文件名（一份主题就是候选窗口 / 悬浮工具栏 / 状态切换提示三个窗口的 21 个颜色）
@@ -497,6 +499,19 @@ mod tests {
         assert_eq!(config.script.disabled, ["niutrans-window", "ONLINE-SEARCH"]);
         // 模板里带着这一节（新装的用户不用手加）
         assert!(TEMPLATE.contains("[script]\n"));
+    }
+
+    #[test]
+    fn script_worker_threads_defaults_clamps_and_is_in_template() {
+        let config: Config = toml::from_str("").unwrap();
+        assert_eq!(config.script.worker_count(), 4);
+        let config: Config = toml::from_str("[script]\nworker_threads = 2\n").unwrap();
+        assert_eq!(config.script.worker_count(), 2);
+        let config: Config = toml::from_str("[script]\nworker_threads = 0\n").unwrap();
+        assert_eq!(config.script.worker_count(), 1);
+        let config: Config = toml::from_str("[script]\nworker_threads = 99\n").unwrap();
+        assert_eq!(config.script.worker_count(), 16);
+        assert!(TEMPLATE.contains("worker_threads = 4"));
     }
 
     #[test]

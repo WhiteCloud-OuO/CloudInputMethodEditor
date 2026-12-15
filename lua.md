@@ -533,7 +533,8 @@ local box = cloudime.ui.truncate(文本, 行宽 [, 选项])   -- → { text, lin
 通过 i 模式 `Shift+数字` 启动的后台实例会一直保持自己的运行时：窗口事件、`cloudime.every` 定时器和
 HTTP / MCP 异步回调都继续交给同一个实例。建过窗口的实例在最后一个窗口关闭后退出（即使还登记了定时器）；
 从不建窗口的纯后台实例由定时器 / 挂起请求维持，全部结束且没有挂起请求后退出。
-后台实例共用固定数量的 worker 线程（默认 4 个），同时运行的实例超过上限时会排队，等空闲线程接手。
+后台实例共用固定数量的 worker 线程（默认 4 个，配置 `[script] worker_threads` 可改 1–16），
+同时运行的实例超过上限时会排队，等空闲线程接手。
 
 > **布局格式（2026-12-14 起）**：窗口内容只支持 **Cloud UI AppLayout**（顶层 `version: 2` + `window` + `page`，
 > `{{...}}` 数据绑定）。旧 v2 页面树、旧 v1 元素表、内联 `set_content` 与 `cloudime.image.load`

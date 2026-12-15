@@ -1391,13 +1391,13 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 **脚本运行实例**：`ScriptInstanceId(u64)` 由进程内 `AtomicU64` 单调递增分配、不复用；`Runtime::load` 里的每个
 脚本、每次后台运行各有一个，`Manifest` 与 `ScriptInfo` 都带 `instance_id`，`Runtime::current_instance_id()`
 可查当前处理函数 / 定时器 / 回调所属实例，`Runtime::dispatch_to_instance` 只派给指定实例。
-主运行时的多个脚本仍共享同一个 Lua 状态串行执行；后台 / 手动实例跑在固定 worker 线程池（默认 4 条）上、
+主运行时的多个脚本仍共享同一个 Lua 状态串行执行；后台 / 手动实例跑在固定 worker 线程池（`[script] worker_threads`，1–16、缺省 4）上、
 各自有独立 Lua 状态，`Runtime::load_file_instance(path, id)` 供 worker 使用工人线程预分配的实例编号加载。`Runtime::has_timers` /
 `next_timer_deadline` 给 worker 自己计算等待时长。
 `ScriptWorker`（`apps/windows/server/src/dispatch/script_worker.rs`）负责后台实例循环：消费窗口事件命令、
 每轮刷新 `context` / 候选窗尺寸快照、轮询 `timers_due` / `has_pending_requests` / `poll_requests`，把动作和窗口请求
 经 `ScriptWorkerOutput::{Actions, Finished}` 回工人线程；动作里的 `ScriptActions` 装箱以压小结果枚举。
-`ScriptWorkerPool` 是懒启动的固定线程池（默认 4 条 `cloudime-script-pool-*` 线程，共享 job 通道）：一条线程结束
+`ScriptWorkerPool` 是懒启动的固定线程池（线程数来自 `[script] worker_threads`，`ScriptConfig::worker_count` 夹到 1–16，缺省 4；线程名 `cloudime-script-pool-*`，共享 job 通道）：一条线程结束
 一个持久实例后继续领下一个，超出并发上限的 `WorkerStart` 在通道里排队；`Router` 析构按字段顺序先由
 `ScriptPool::drop` 发 `Shutdown`，再让 `ScriptWorkerPool::drop` 丢掉 job 发送端并 join 线程。排队期间已收到
 `Shutdown` 的实例在 `run_worker` 开头直接退出，不执行初始事件。
