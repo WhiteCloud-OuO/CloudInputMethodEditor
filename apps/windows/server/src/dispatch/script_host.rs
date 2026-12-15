@@ -184,6 +184,14 @@ pub(super) struct MainScriptHost {
 }
 
 impl MainScriptHost {
+    /// 空句柄（没有脚本、没有线程）：启动 / 热重载前先换下旧句柄用。
+    pub(super) fn empty() -> Self {
+        Self {
+            metadata: RuntimeMetadata::default(),
+            active: None,
+        }
+    }
+
     pub(super) fn spawn(
         scripts_dir: Option<PathBuf>,
         disabled: Vec<String>,

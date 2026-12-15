@@ -172,8 +172,7 @@ impl AutoScriptManager {
         manager
     }
 
-    /// 停掉并清空当前自动触发实例（测试里替换脚本目录用）。
-    #[cfg(test)]
+    /// 停掉并清空当前自动触发实例（脚本热重载 / 测试替换脚本目录用）。
     pub(super) fn shutdown(&mut self, script_pool: &mut ScriptPool) {
         for instance in &self.instances {
             let _ = instance.command.send(ScriptWorkerCommand::Shutdown);

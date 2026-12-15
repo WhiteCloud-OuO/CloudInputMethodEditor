@@ -29,6 +29,51 @@ fn mtime(path: &Path) -> Option<SystemTime> {
         .ok()
 }
 
+/// 脚本目录快照：每个脚本文件夹根部的 `.lua` 与 `shared\*.lua`（`saved\` 里的脚本数据不算）。
+fn script_files_snapshot(dir: Option<&Path>) -> Vec<(PathBuf, Option<SystemTime>, u64)> {
+    let Some(dir) = dir else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut folders: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    folders.sort();
+    let mut files = Vec::new();
+    for folder in folders {
+        let mut lua = Vec::new();
+        for path in [folder.clone(), folder.join("shared")] {
+            let Ok(entries) = std::fs::read_dir(&path) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file()
+                    && path
+                        .extension()
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("lua"))
+                {
+                    lua.push(path);
+                }
+            }
+        }
+        lua.sort();
+        for path in lua {
+            let meta = std::fs::metadata(&path).ok();
+            files.push((
+                path,
+                meta.as_ref().and_then(|meta| meta.modified().ok()),
+                meta.map(|meta| meta.len()).unwrap_or(0),
+            ));
+        }
+    }
+    files
+}
+
 impl Router {
     /// 检查更新查到了要提示的新版本（开关关着、本地开发包都不算）。
     pub(super) fn update_available(&self) -> bool {
@@ -62,6 +107,7 @@ impl Router {
             .as_deref()
             .map(|dir| mtime(&super::key::smart_symbol::rules_path(dir)))
             .unwrap_or(None);
+        let script_files = script_files_snapshot(self.config.scripts_dir.as_deref());
         self.reload = Some(ConfigReload {
             config_path,
             last_check: Instant::now(),
@@ -71,6 +117,7 @@ impl Router {
             phrase_files,
             glossary_files,
             smart_symbol_mtime,
+            script_files,
             update: config.update.clone(),
             use_default_phrases: config.phrase.use_default_phrases,
             updates,
@@ -138,6 +185,19 @@ impl Router {
                 Err(error) => tracing::error!(%error, "配置热加载解析失败，保持原配置"),
             }
         }
+        let script_files = script_files_snapshot(self.config.scripts_dir.as_deref());
+        let script_files_changed = match &mut self.reload {
+            Some(reload) => {
+                let changed = script_files != reload.script_files;
+                reload.script_files = script_files;
+                changed
+            }
+            None => false,
+        };
+        if script_files_changed {
+            self.reload_scripts_from_disk();
+            tracing::info!("脚本文件变化，已热加载");
+        }
         if phrases_changed {
             self.reload_phrases();
         }
@@ -153,8 +213,24 @@ impl Router {
         }
     }
 
+    /// 脚本目录 / 禁用名单变化后重新装载脚本（主运行时 + 自动触发后台实例）。
+    pub(super) fn reload_scripts_from_disk(&mut self) {
+        let Some(dir) = self.config.scripts_dir.clone() else {
+            return;
+        };
+        let disabled = self.config.script_disabled.clone();
+        self.install_scripts(Some(dir.clone()), &disabled);
+        let script_files = script_files_snapshot(Some(&dir));
+        if let Some(reload) = &mut self.reload {
+            reload.script_files = script_files;
+        }
+        tracing::info!(dir = %dir.display(), "脚本已热加载");
+    }
+
     /// 应用新配置。
     fn apply_config(&mut self, config: &Config) {
+        let script_disabled_changed = self.config.script_disabled != config.script.disabled;
+        let scripts_dir = self.config.scripts_dir.clone();
         // 脚本的 `cloudime.get_curr_config()` 跟着换成新配置
         self.set_script_config(config);
         self.engine.set_fuzzy(config.input.fuzzy_rules());
@@ -260,9 +336,14 @@ impl Router {
         // 脚本换的主题也是会话内状态（这次运行一直有效），别被热加载抹掉
         let script_theme = self.config.script_theme.clone();
         self.config = RouterConfig::from(config);
+        // `scripts_dir` 不在 `RouterConfig::from` 里（测试缺省不读真实脚本目录），热加载保留启动时那份。
+        self.config.scripts_dir = scripts_dir;
         // 后台脚本池线程数也可热加载：增线程立刻生效，缩线程在实例空闲后退出。
         self.script_workers
             .reconfigure(self.config.script_worker_threads);
+        if script_disabled_changed {
+            self.reload_scripts_from_disk();
+        }
         // 候选窗 Caps Lock 退格开关跟着配置热加载走
         self.candidates
             .set_caps_lock_backspace(self.config.caps_lock_as_backspace);

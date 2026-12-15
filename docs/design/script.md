@@ -48,8 +48,8 @@
 - 信任边界：索引与文件都从 `raw.githubusercontent.com` 走 HTTPS，**没有单独的签名**，官方仓库就是信任根。
   装脚本等于获得远程 Lua 的执行能力，所以这里只从官方仓库取；页面顶上的风险声明同样适用。
   索引地址可以用环境变量 `CLOUDIME_SCRIPT_INDEX` 覆盖（调试或镜像用，不写进配置）。
-- 装完只是把文件放到位：脚本由 Server 启动时按正常规则加载，**不立刻执行**；默认就是启用的
-  （要停就加进 `[script] disabled`）。设置页提示用户点「重启输入法服务」。
+- 装完只是把文件放到位：Server 的配置 / 脚本目录热加载发现入口 `.lua` 变化后按正常规则重装（约 1 秒内，旧脚本窗口关掉）；
+  默认就是启用的（要停就加进 `[script] disabled`）。也可以点「重启输入法服务」。
 
 ## 脚本目录：一个脚本一个文件夹
 
@@ -315,7 +315,11 @@ Server 是一个进程、一条工人线程服务所有应用，所以脚本卡�
   （`cloudime.http_post(event.highlight, "……", { timeout_ms = 6000 }, …)`，见 `docs/design/online-translate.md`）。
 - 脚本能看到的 `cloudime.http_get` / `cloudime.http_post` 都是异步、时限必给（见「其余硬规则」）。
 - 脚本能看到的 `cloudime.mcp.*` 也是异步（`servers()` 除外），经独立 sidecar 调外部 MCP Server。
-- 改脚本要**重启 Server**（托盘右键「重启输入法服务」）才生效：不做热重载。
+- **脚本热加载**：Server 的配置热加载每秒检查 `[script] disabled` 与脚本目录快照（各脚本根部的入口 `.lua` + `shared\*.lua`
+  的路径 / mtime / 长度，`saved\` 不算）；变化后走同一条 `Router::install_scripts` 重装路径：停掉旧主脚本线程与自动触发
+  实例、关掉它们名下的旧脚本窗口（发 `WindowRequest::Close`），重新探针 / 加载并刷新 V 模式、热键与前文需求，重置
+  `focus` 分发并重新派 `startup`；i 模式起的后台实例与窗口保持不动。`RouterConfig::from` 不解析 `scripts_dir`，
+  配置热加载会保留启动时那份目录。
 
 ## MCP Client（2026-10-28）
 
@@ -596,7 +600,7 @@ Lua 状态 → 装 `cloudime` 表与几处补丁 / 共享能力钩子 → 装预
 - 「打开脚本目录」下面有「为脚本提供全局热键」开关（`[script] global_hotkeys`）：打开后 Server 把组合键脚本的
   「修饰键 + 键」列表随 `InputSettings` 下发，TSF 用 `ITfKeystrokeMgr::PreserveKey` 逐个注册（每个槽位一个 GUID）。
   `OnPreservedKey` 只在中文状态把键送回 Server；英文 / 禁用 / 键盘禁用时返回 `FALSE` 放行。
-  只注册带修饰键的组合，`combination_modifiers = "none"` 的单键不注册；改完要重启输入法服务。
+  只注册带修饰键的组合，`combination_modifiers = "none"` 的单键不注册；开关改动随配置热加载下发，下一次 `SyncMode` 生效。
 - 两个固定快捷键 `Ctrl + Alt + .`（简 / 繁）和 `Ctrl + Alt + ,`（中文 / 西文标点）在 `Activate` 时明确登记为 TSF 保留键，
   不再依赖设置是否已下发；停用时一起撤销。
 - 操作那一列（开关 + 两个按钮）钉死 **300 DIP**，三个控件都放开最小宽度（`min_width(0)`），开关再用

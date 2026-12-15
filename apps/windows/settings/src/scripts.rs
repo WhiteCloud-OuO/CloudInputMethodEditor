@@ -1,6 +1,6 @@
 //! 脚本页：`Scripts\<id>\` 下的用户脚本（启用 / 禁用 / 编辑 / 删除）与在线脚本入口。
 //!
-//! 本地改动写 `[script] disabled`；Server 只在启动时读一次脚本与名单，所以删改后要重启输入法服务。
+//! 本地改动写 `[script] disabled`；Server 热加载配置与脚本目录，删改后约 1 秒内自动生效。
 //! 在线列表与安装在「在线脚本」辅助窗口里做（见 `scripts_online.rs`），结果回来自动刷新本页。
 
 use std::path::{Path, PathBuf};
@@ -112,7 +112,7 @@ impl ScriptsPage {
         match config::set_value("script", "global_hotkeys", value) {
             Ok(()) => {
                 self.global_hotkeys = value;
-                self.status = "已保存，重启输入法服务后生效。".to_owned();
+                self.status = "已保存，输入法会自动应用。".to_owned();
             }
             Err(error) => self.status = error,
         }
@@ -130,7 +130,7 @@ impl ScriptsPage {
         match config::set_array("script", "disabled", &disabled) {
             Ok(()) => {
                 self.rows[index].enabled = enabled;
-                self.status = "已在配置里记下，重启输入法服务后生效。".to_owned();
+                self.status = "已保存，输入法会自动热加载。".to_owned();
             }
             Err(error) => self.status = error,
         }
@@ -196,7 +196,7 @@ impl ScriptsPage {
             log::warn(format!("清理脚本禁用名单失败：{error}"));
         }
         self.refresh();
-        self.status = format!("已删除 {id}，重启输入法服务后生效。");
+        self.status = format!("已删除 {id}，输入法会自动热加载。");
     }
 }
 

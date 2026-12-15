@@ -596,42 +596,12 @@ impl Router {
             .unwrap_or_else(|error| error.into_inner()) = config.clone();
     }
 
-    /// 测试里替换主脚本目录：重新起主脚本线程与自动触发脚本后台实例，并刷新登记表 / 元数据。
+    /// 测试里替换主脚本目录：走与热重载同一条装载路径。
     #[cfg(test)]
     pub(super) fn set_scripts_for_tests(&mut self, dir: &std::path::Path, disabled: &[String]) {
-        let entries = cloudime_script::probe_scripts(dir, disabled);
-        let auto_entries: Vec<cloudime_script::ScriptEntry> = entries
-            .into_iter()
-            .filter(|entry| entry.info.is_auto_trigger())
-            .collect();
-        let auto_ids: Vec<String> = auto_entries
-            .iter()
-            .map(|entry| entry.info.id.clone())
-            .collect();
-        let shared = self.script_runtime_shared();
-        self.auto_scripts.shutdown(&mut self.script_pool);
-        self.script_pool.remove_auto();
-        let host = MainScriptHost::spawn(
-            Some(dir.to_path_buf()),
-            disabled.to_vec(),
-            cloudime_platform::resources::bundled_root(),
-            shared.clone(),
-            auto_ids,
-        );
-        self.script_pool.replace_main(host.script_infos());
-        self.scripts = host;
-        let auto_scripts = AutoScriptManager::start(
-            &auto_entries,
-            &shared,
-            &mut self.script_pool,
-            &self.script_workers,
-            self.background_sender.clone(),
-        );
-        self.auto_scripts = auto_scripts;
-        self.apply_auto_startup();
-        let mut v_mode = self.scripts.v_mode().to_vec();
-        v_mode.extend_from_slice(self.auto_scripts.v_mode());
-        self.engine.set_script_v_mode(v_mode);
+        self.config.scripts_dir = Some(dir.to_path_buf());
+        self.config.script_disabled = disabled.to_vec();
+        self.install_scripts(Some(dir.to_path_buf()), disabled);
     }
 
     #[cfg(test)]

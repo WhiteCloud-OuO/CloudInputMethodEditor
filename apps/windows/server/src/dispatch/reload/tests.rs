@@ -122,6 +122,168 @@ fn script_worker_threads_follow_config_reload() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn write_auto_script(dir: &Path, folder: &str, notice: &str) {
+    let folder = dir.join(folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join(format!("{}.lua", folder.file_name().unwrap().to_string_lossy())),
+        format!(
+            "cloudime.script{{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'none', keys = {{ 'w' }}, name = '{notice}', budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }}\n\
+             cloudime.on('key', function() return {{ notice = '{notice}' }} end)\n"
+        ),
+    )
+    .unwrap();
+}
+
+fn press_script_key(router: &mut Router) -> Option<String> {
+    use cloudime_platform::protocol::{KeyEvent, KeyModifiers};
+    router
+        .script_actions(&KeyEvent::new(0x57, Some('w'), KeyModifiers::default()))
+        .notice
+}
+
+#[test]
+fn script_file_changes_reload_without_restart() {
+    use cloudime_platform::protocol::KeyModifiers;
+
+    let dir = std::env::temp_dir().join(format!(
+        "cloudime-reload-script-files-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let scripts = dir.join("Scripts");
+    write_auto_script(&scripts, "demo", "旧版");
+    let config_path = dir.join("config.toml");
+    std::fs::write(&config_path, "").unwrap();
+    let config = Config::load(&config_path).unwrap();
+    let mut router = Router::new(
+        Engine::new(Dictionary::default()),
+        RouterConfig {
+            scripts_dir: Some(scripts.clone()),
+            ..RouterConfig::from(&config)
+        },
+    );
+    router.watch_config(&config, config_path, DataDirs::default());
+    assert_eq!(press_script_key(&mut router).as_deref(), Some("旧版"));
+
+    // 改脚本入口（清单 / 脚本正文）→ 下一次热加载拍重装脚本
+    write_auto_script(&scripts, "demo", "新版");
+    modified_at(&scripts.join("demo/demo.lua"), 200);
+    poll(&mut router);
+    assert_eq!(press_script_key(&mut router).as_deref(), Some("新版"));
+
+    // 新增脚本文件夹也能被扫描到
+    write_auto_script(&scripts, "other", "另一个");
+    modified_at(&scripts.join("other/other.lua"), 300);
+    poll(&mut router);
+    let event =
+        cloudime_platform::protocol::KeyEvent::new(0x57, Some('w'), KeyModifiers::default());
+    let actions = router.script_actions(&event);
+    assert!(
+        actions.notice.is_some(),
+        "新增的自动触发脚本应进入后台池并生效"
+    );
+
+    // 删除脚本文件夹 → 旧实例停掉，不再响应
+    std::fs::remove_dir_all(scripts.join("demo")).unwrap();
+    std::fs::remove_dir_all(scripts.join("other")).unwrap();
+    poll(&mut router);
+    assert!(press_script_key(&mut router).is_none());
+
+    drop(router);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn script_disabled_config_toggle_reloads_without_restart() {
+    let dir = std::env::temp_dir().join(format!(
+        "cloudime-reload-script-disabled-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let scripts = dir.join("Scripts");
+    write_auto_script(&scripts, "demo", "可用");
+    let config_path = dir.join("config.toml");
+    std::fs::write(&config_path, "").unwrap();
+    let config = Config::load(&config_path).unwrap();
+    let mut router = Router::new(
+        Engine::new(Dictionary::default()),
+        RouterConfig {
+            scripts_dir: Some(scripts),
+            ..RouterConfig::from(&config)
+        },
+    );
+    router.watch_config(&config, config_path.clone(), DataDirs::default());
+    assert_eq!(press_script_key(&mut router).as_deref(), Some("可用"));
+
+    std::fs::write(&config_path, "[script]\ndisabled = [\"demo\"]\n").unwrap();
+    modified_at(&config_path, 200);
+    poll(&mut router);
+    assert!(
+        press_script_key(&mut router).is_none(),
+        "禁用名单热加载后脚本应卸载"
+    );
+
+    std::fs::write(&config_path, "").unwrap();
+    modified_at(&config_path, 300);
+    poll(&mut router);
+    assert_eq!(
+        press_script_key(&mut router).as_deref(),
+        Some("可用"),
+        "重新启用后脚本应重新装载"
+    );
+
+    drop(router);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn manual_script_file_change_reloads_main_host() {
+    let dir = std::env::temp_dir().join(format!(
+        "cloudime-reload-script-main-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let scripts = dir.join("Scripts");
+    let write = |commit: &str| {
+        let folder = scripts.join("manual");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("manual.lua"),
+            format!(
+                "cloudime.script{{ api = 2, trigger_condition = 'manual', name = '手动', budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }}\n\
+                 cloudime.on('manual', function() return {{ commit = '{commit}' }} end)\n"
+            ),
+        )
+        .unwrap();
+    };
+    write("旧版");
+    let config_path = dir.join("config.toml");
+    std::fs::write(&config_path, "").unwrap();
+    let config = Config::load(&config_path).unwrap();
+    let mut router = Router::new(
+        Engine::new(Dictionary::default()),
+        RouterConfig {
+            scripts_dir: Some(scripts.clone()),
+            ..RouterConfig::from(&config)
+        },
+    );
+    router.watch_config(&config, config_path, DataDirs::default());
+    assert_eq!(router.run_manual_script("manual").as_deref(), Some("旧版"));
+
+    write("新版");
+    modified_at(&scripts.join("manual/manual.lua"), 200);
+    poll(&mut router);
+    assert_eq!(
+        router.run_manual_script("manual").as_deref(),
+        Some("新版"),
+        "主运行时脚本热加载后应按新脚本文本执行"
+    );
+
+    drop(router);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn dictionary_changes_do_not_retry_broken_config() {
     let dir = std::env::temp_dir().join(format!("cloudime-reload-broken-{}", std::process::id()));

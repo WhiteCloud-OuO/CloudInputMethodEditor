@@ -61,16 +61,6 @@ impl ScriptPool {
         }
     }
 
-    /// 替换主运行时登记的脚本实例（测试里重新加载脚本用）；后台实例和窗口归属保持不动。
-    #[cfg(test)]
-    pub(super) fn replace_main(&mut self, infos: &[ScriptInfo]) {
-        self.instances
-            .retain(|_, instance| instance.source != ScriptSource::Main);
-        self.window_owner
-            .retain(|_, owner| self.instances.contains_key(owner));
-        self.register_main(infos);
-    }
-
     /// 后台脚本启动前由工人线程分配实例编号并登记命令通道。
     pub(super) fn start_background(
         &mut self,
@@ -128,18 +118,29 @@ impl ScriptPool {
         }
     }
 
-    /// 清掉所有自动触发脚本实例登记（测试里替换脚本目录 / 重载时用）；窗口归属一并释放。
-    #[cfg(test)]
-    pub(super) fn remove_auto(&mut self) {
+    /// 移走主运行时与自动触发实例的登记，并返回它们名下的窗口编号（脚本热重载时关掉旧窗口）。
+    /// i 模式起的 Background 实例与窗口保持不动。
+    pub(super) fn take_script_windows(&mut self) -> Vec<WindowId> {
+        let mut windows = Vec::new();
         let removed: HashSet<ScriptInstanceId> = self
             .instances
             .iter()
-            .filter(|(_, instance)| instance.source == ScriptSource::Auto)
+            .filter(|(_, instance)| instance.source != ScriptSource::Background)
             .map(|(id, _)| *id)
             .collect();
+        for id in &removed {
+            if let Some(instance) = self.instances.get(id) {
+                windows.extend(instance.windows.iter().copied());
+            }
+        }
+        for id in &removed {
+            self.instances.remove(id);
+        }
         self.window_owner
             .retain(|_, owner| !removed.contains(owner));
-        self.instances.retain(|id, _| !removed.contains(id));
+        windows.sort_unstable();
+        windows.dedup();
+        windows
     }
 
     /// 还有没有正在跑的后台 worker（工人循环据此保持较短的 tick 间隔，及时收 worker 结果）。

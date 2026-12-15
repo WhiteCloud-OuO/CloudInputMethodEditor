@@ -55,11 +55,13 @@ use cloudime_script::mlua;
 use windows::Win32::Foundation::POINT;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::mpsc;
 
 use super::Router;
 use super::composed::Composed;
-use super::script_host::MainScriptEvent;
+use super::script_auto::AutoScriptManager;
+use super::script_host::{MainScriptEvent, MainScriptHost};
 use super::script_worker::{
     ScriptCandidatesSnapshot, ScriptRuntimeShared, ScriptWorkerCommand, ScriptWorkerOutput,
     WorkerReply, WorkerStart, WorkerTrigger,
@@ -1229,6 +1231,13 @@ impl Router {
                     actions,
                     windows,
                 } => {
+                    if self.script_pool.instance(instance).is_none() {
+                        tracing::trace!(
+                            instance = instance.raw(),
+                            "忽略已不在登记表里的后台脚本结果"
+                        );
+                        continue;
+                    }
                     tracing::trace!(
                         instance = instance.raw(),
                         windows = windows.len(),
@@ -1361,6 +1370,75 @@ impl Router {
             });
         }
         self.auto_scripts.dispatch_focus(&app);
+    }
+
+    /// 装载（或热重载）脚本目录：重探清单，停掉旧的主脚本线程与自动触发实例、启动新的，
+    /// 刷新登记表 / V 模式，并关掉旧脚本窗口（i 模式起的后台实例与窗口保持不动）。
+    pub(super) fn install_scripts(&mut self, dir: Option<PathBuf>, disabled: &[String]) {
+        let entries = dir
+            .as_deref()
+            .map(|dir| cloudime_script::probe_scripts(dir, disabled))
+            .unwrap_or_default();
+        let auto_entries: Vec<cloudime_script::ScriptEntry> = entries
+            .into_iter()
+            .filter(|entry| entry.info.is_auto_trigger())
+            .collect();
+        let auto_ids: Vec<String> = auto_entries
+            .iter()
+            .map(|entry| entry.info.id.clone())
+            .collect();
+        let shared = self.script_runtime_shared();
+
+        let mut old_auto = std::mem::take(&mut self.auto_scripts);
+        old_auto.shutdown(&mut self.script_pool);
+        drop(old_auto);
+        let old_main = std::mem::replace(&mut self.scripts, MainScriptHost::empty());
+        drop(old_main);
+        let close_windows = self.script_pool.take_script_windows();
+
+        let host = MainScriptHost::spawn(
+            dir,
+            disabled.to_vec(),
+            cloudime_platform::resources::bundled_root(),
+            shared.clone(),
+            auto_ids,
+        );
+        let main_infos = host.script_infos().to_vec();
+        self.scripts = host;
+        self.script_pool.register_main(&main_infos);
+        let auto_scripts = AutoScriptManager::start(
+            &auto_entries,
+            &shared,
+            &mut self.script_pool,
+            &self.script_workers,
+            self.background_sender.clone(),
+        );
+        self.auto_scripts = auto_scripts;
+
+        self.main_caret_wanted = false;
+        self.background_caret_waiters
+            .retain(|instance| self.script_pool.is_background_running(*instance));
+        self.background_caret_wanted = !self.background_caret_waiters.is_empty();
+        if let Some((window, _)) = &self.focused_script_window
+            && self.script_pool.owner_of_window(*window).is_none()
+        {
+            self.focused_script_window = None;
+        }
+        self.script_candidates_dirty = true;
+
+        let mut v_mode = self.scripts.v_mode().to_vec();
+        v_mode.extend_from_slice(self.auto_scripts.v_mode());
+        self.engine.set_script_v_mode(v_mode);
+
+        let close_requests = close_windows
+            .into_iter()
+            .map(cloudime_script::WindowRequest::Close)
+            .collect();
+        self.forward_script_windows(close_requests);
+        self.apply_auto_startup();
+        self.dispatch_startup_to_scripts();
+        self.last_script_focus_app = None;
+        self.dispatch_focus_scripts();
     }
 
     /// 自动触发脚本在后台 worker 里跑完 `startup` 后，把光标请求与窗口请求并回主状态。
