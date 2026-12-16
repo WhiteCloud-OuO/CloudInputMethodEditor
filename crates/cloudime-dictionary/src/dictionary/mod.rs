@@ -457,6 +457,8 @@ impl Dictionary {
             .map(|(i, s)| SyllablePattern {
                 text: s,
                 complete: !(last_is_partial && i + 1 == count),
+                initial: false,
+                group: &[],
             })
             .collect();
         self.lookup_pattern(&pattern)
@@ -604,7 +606,8 @@ impl Dictionary {
             }
             // 区间已经很小：直接逐键比对剩下的模式，比继续二分 + 递归便宜（全简拼时小块极多）。
             // 当前位置只按这一种写法比（`an` 的区间里也有 `ang…`，那些留给 `ang` 那一轮，否则重复）
-            if sub.len() <= LINEAR_SCAN_LIMIT {
+            let special = current.initial || !current.group.is_empty();
+            if sub.len() <= LINEAR_SCAN_LIMIT || (special && last) {
                 self.scan_range(current, &positions[depth + 1..], base_len, sub, mode, out);
                 continue;
             }
@@ -659,7 +662,9 @@ impl Dictionary {
                         prefix.push(' ');
                         // 这个音节名下的键：先是可能存在的「正好到此为止」的键，然后是 `音节 + 空格` 开头的一段
                         let block = self.prefix_range(prefix, position..sub.end);
-                        self.narrow(positions, depth + 1, prefix, block.clone(), mode, out);
+                        if current.accepts(syllable) {
+                            self.narrow(positions, depth + 1, prefix, block.clone(), mode, out);
+                        }
                         position = block.end.max(position + 1);
                     }
                 }

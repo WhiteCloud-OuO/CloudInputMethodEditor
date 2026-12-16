@@ -5,16 +5,64 @@ use cloudime_dictionary::SyllablePattern;
 #[derive(Debug, Clone, Default)]
 pub struct Expanded {
     /// 每个位置的 (写法, 代价) 与「是否完整音节」（同一位置的写法完整性相同）。
-    positions: Vec<(Vec<(String, f64)>, bool)>,
+    positions: Vec<ExpandedPosition>,
 
     /// 有没有任何一个位置带了敲的原样以外的写法：没有就不必逐条命中算代价。
     alternatives: bool,
 }
 
+#[derive(Debug, Clone, Default)]
+struct ExpandedPosition {
+    forms: Vec<(String, f64)>,
+    complete: bool,
+    initial: bool,
+    group: Vec<String>,
+}
+
+impl ExpandedPosition {
+    fn pattern<'a>(&'a self, text: &'a str) -> SyllablePattern<'a> {
+        SyllablePattern {
+            text,
+            complete: self.complete,
+            initial: self.initial,
+            group: &self.group,
+        }
+    }
+}
+
 impl Expanded {
+    #[cfg(test)]
     pub(super) fn new(positions: impl IntoIterator<Item = (Vec<(String, f64)>, bool)>) -> Self {
-        let positions: Vec<_> = positions.into_iter().collect();
-        let alternatives = positions.iter().any(|(forms, _)| forms.len() > 1);
+        let positions: Vec<_> = positions
+            .into_iter()
+            .map(|(forms, complete)| ExpandedPosition {
+                forms,
+                complete,
+                initial: false,
+                group: Vec::new(),
+            })
+            .collect();
+        let alternatives = positions.iter().any(|position| position.forms.len() > 1);
+        Self {
+            positions,
+            alternatives,
+        }
+    }
+
+    /// 带双拼简拼形状的位置：声母 / 零声母组原样保留，不套模糊音。
+    pub(super) fn with_parts(
+        positions: impl IntoIterator<Item = (Vec<(String, f64)>, bool, bool, Vec<String>)>,
+    ) -> Self {
+        let positions: Vec<_> = positions
+            .into_iter()
+            .map(|(forms, complete, initial, group)| ExpandedPosition {
+                forms,
+                complete,
+                initial,
+                group,
+            })
+            .collect();
+        let alternatives = positions.iter().any(|position| position.forms.len() > 1);
         Self {
             positions,
             alternatives,
@@ -23,15 +71,15 @@ impl Expanded {
 
     /// 给 `index` 位置加一种写法；已有同样写法时只留代价低的那个。不完整的位置（简拼、前缀）不加。
     pub fn push_alternative(&mut self, index: usize, text: &str, cost: f64) {
-        let Some((forms, complete)) = self.positions.get_mut(index) else {
+        let Some(position) = self.positions.get_mut(index) else {
             return;
         };
-        if !*complete {
+        if !position.complete {
             return;
         }
-        match forms.iter_mut().find(|(t, _)| t == text) {
+        match position.forms.iter_mut().find(|(t, _)| t == text) {
             Some(existing) => existing.1 = existing.1.min(cost),
-            None => forms.push((text.to_owned(), cost)),
+            None => position.forms.push((text.to_owned(), cost)),
         }
         self.alternatives = true;
     }
@@ -40,13 +88,11 @@ impl Expanded {
     pub fn positions(&self) -> Vec<Vec<SyllablePattern<'_>>> {
         self.positions
             .iter()
-            .map(|(forms, complete)| {
-                forms
+            .map(|position| {
+                position
+                    .forms
                     .iter()
-                    .map(|(text, _)| SyllablePattern {
-                        text,
-                        complete: *complete,
-                    })
+                    .map(|(text, _)| position.pattern(text))
                     .collect()
             })
             .collect()
@@ -59,18 +105,13 @@ impl Expanded {
 
     /// `index` 位置命中音节 `syllable` 的代价：敲的原样 0，模糊音 / 敲错变体按写法记的代价；哪种写法都对不上（不该发生）算 0。
     pub fn cost(&self, index: usize, syllable: &str) -> f64 {
-        let Some((forms, complete)) = self.positions.get(index) else {
+        let Some(position) = self.positions.get(index) else {
             return 0.0;
         };
-        forms
+        position
+            .forms
             .iter()
-            .find(|(text, _)| {
-                SyllablePattern {
-                    text,
-                    complete: *complete,
-                }
-                .accepts(syllable)
-            })
+            .find(|(text, _)| position.pattern(text).accepts(syllable))
             .map_or(0.0, |(_, cost)| *cost)
     }
 

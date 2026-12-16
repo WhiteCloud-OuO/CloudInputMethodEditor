@@ -10,6 +10,15 @@ pub struct Syllable {
 
     /// 是完整音节；否则是声母（简拼 `k`）或未打完的前缀（`zho`）。
     pub complete: bool,
+
+    /// 双拼简拼的声母精确匹配（`text` 是完整声母，`z` 不匹配 `zh...`）。
+    pub initial: bool,
+
+    /// 双拼零声母简拼组：非空时只匹配这些完整音节。
+    pub group: Vec<String>,
+
+    /// 双拼辅助码（大写，贴在音节后显示；普通全拼为空）。
+    pub auxiliary: String,
 }
 
 impl Syllable {
@@ -17,6 +26,9 @@ impl Syllable {
         Self {
             text: text.to_owned(),
             complete: true,
+            initial: false,
+            group: Vec::new(),
+            auxiliary: String::new(),
         }
     }
 
@@ -24,6 +36,31 @@ impl Syllable {
         Self {
             text: text.to_owned(),
             complete: false,
+            initial: false,
+            group: Vec::new(),
+            auxiliary: String::new(),
+        }
+    }
+
+    /// 双拼简拼按方案声母精确匹配（`text` 是完整声母）。
+    pub fn initial(text: &str) -> Self {
+        Self {
+            text: text.to_owned(),
+            complete: false,
+            initial: true,
+            group: Vec::new(),
+            auxiliary: String::new(),
+        }
+    }
+
+    /// 双拼零声母简拼：`text` 是显示 / 收窄用的公共前缀，`group` 是允许的完整音节。
+    pub fn group(text: &str, group: Vec<String>) -> Self {
+        Self {
+            text: text.to_owned(),
+            complete: false,
+            initial: false,
+            group,
+            auxiliary: String::new(),
         }
     }
 
@@ -31,6 +68,8 @@ impl Syllable {
         SyllablePattern {
             text: canonical_syllable(&self.text),
             complete: self.complete,
+            initial: self.initial,
+            group: &self.group,
         }
     }
 }

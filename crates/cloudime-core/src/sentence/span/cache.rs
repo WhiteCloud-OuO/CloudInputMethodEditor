@@ -32,6 +32,13 @@ impl SpanCache {
                     key.push('|');
                 }
                 key.push_str(canonical_syllable(pattern.text));
+                if pattern.initial {
+                    key.push('#');
+                }
+                if !pattern.group.is_empty() {
+                    key.push('@');
+                    key.push_str(&pattern.group.join(","));
+                }
                 if !pattern.complete {
                     key.push('…');
                 }

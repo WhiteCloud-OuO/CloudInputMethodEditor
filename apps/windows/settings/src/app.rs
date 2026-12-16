@@ -825,7 +825,7 @@ impl SettingsApp {
 
     fn set_switch(&mut self, name: &str, value: bool) {
         match name {
-            "input-use-jian-pin" => self.input.set_use_jian_pin(value),
+            "input-use-jian-pin" | "dual-use-jian-pin" => self.input.set_use_jian_pin(value),
             "input-show-raw-input" => self.input.set_raw_input(value),
             "input-mixture" => self.input.set_mixture(value),
             "input-smart-english-space" | "dual-smart-english-space" => {

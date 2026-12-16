@@ -99,7 +99,7 @@ input_schemes = "full_pinyin"
 # 双键拼音下显示原始输入按键：拼音行显示敲的按键（ypdo）、没选候选回车也上屏原始按键；
 # 关掉则显示 / 上屏展开后的完整拼音（yunduo）
 show_raw_input = true
-# 使用简拼：中文模式下打出 YD 就能得到「云朵」，不必打全 YUNDUO。关掉只认完整音节（末尾没打完的照样算）
+# 使用简拼：中文模式下打出 YD 就能得到「云朵」，不必打全 YUNDUO；双键拼音也认单键简拼与完整双拼混用。关掉只认完整音节（末尾没打完的照样算）
 use_jian_pin = true
 # 模糊音列表：勾选项的数值相加 —— zh/z·ch/c·sh/s 1、r/l·n/l 2、ng/n 4、ü/u 8、f/h 16；0 为全关
 mo_hu_yin_list = 0

@@ -103,9 +103,9 @@ struct Reading {
     /// 这一段按键的几种切法。同一个位置有几种可能时（尾巴上那半个音节）就列几份，候选按**并集**出。
     segmentations: Vec<Segmentation>,
 
-    /// `spans[n]` = 前 n 个音节在按键串里占几个键（`spans[0]` 恒为 0）—— 打分时的「覆盖多少」用它，
-    /// 不用读法里的字母数，见 [`crate::shuangpin::Table::typed_covered`]。
-    spans: Vec<usize>,
+    /// 与 `segmentations` 一一对应的按键跨度：`spans[i][n]` = 第 i 种切分前 n 个音节占几个键。
+    /// 混合简拼下每个音节占 1 键或 2 键，不能按音节数乘二推。
+    spans: Vec<Vec<usize>>,
 }
 
 /// V 模式里 `@` 后面的省份拼音 + 字母；不是 `v@...` 就 `None`。
@@ -1124,75 +1124,84 @@ impl Engine {
         // （`keys` 仍是原始按键：拼音行的原始显示与「中英混合输入」照旧读它）
         let reading_keys = crate::auxiliary::keys_for_reading(keys, self.auxiliary_mode);
         let reading_keys = reading_keys.as_ref();
-        let mut last: Option<Result<Query, ParseError>> = None;
-        let mut found: Option<(Query, Vec<String>)> = None;
-        for expansion in table.expand(reading_keys) {
-            let pinyin = expansion.to_pinyin();
-            let segmentations = table.segmentations(&expansion);
-            // 这个解法连一个音节都不出来（按键当不了首键）：没有读法，看下一个解法
-            let Some(count) = segmentations
-                .first()
-                .map(|segmentation| segmentation.syllables.len())
-            else {
+        let expansions = table.expand_with_abbreviations(reading_keys, self.use_jian_pin);
+        let mut segmentations = Vec::new();
+        let mut spans = Vec::new();
+        let mut primary_pinyin: Option<String> = None;
+        for expansion in expansions {
+            let expansion_segmentations = table.segmentations(&expansion);
+            if expansion_segmentations.is_empty() {
                 continue;
-            };
-            let reading = Reading {
-                // 覆盖多少按**按键数**算：同一段按键的几种切法用同一把尺子（见 `Table::typed_covered`）
-                spans: (0..=count)
-                    .map(|syllables| table.typed_covered(keys, syllables))
-                    .collect(),
-                segmentations,
-            };
-            // `auxiliary` 是**这个词每个字敲的辅助码**（不是 `segmentations` 里的那个字形 ——
-            // 候选匹配用不到它）；半音节后面紧跟的码也在它那个音节上（`yH` = 「要」的码 `H`），
-            // 没声母的那些键凑不出简拼、码记在尾巴上，接在最后一个。
-            let mut typed_auxiliary: Vec<String> = expansion
-                .syllables
-                .iter()
-                .map(|syllable| syllable.auxiliary.clone())
-                .collect();
-            if !expansion.trailing.is_empty() {
-                typed_auxiliary.push(expansion.trailing_auxiliary.clone());
             }
-            match self.query_reading(
-                &pinyin,
-                Some(reading),
-                rest.to_owned(),
-                start,
-                false,
-                english,
-            ) {
-                Ok(query) if !query.candidates.items.is_empty() => {
-                    found = Some((query, typed_auxiliary));
-                    break;
+            if primary_pinyin.is_none() {
+                primary_pinyin = Some(expansion.to_pinyin());
+            }
+            for segmentation in expansion_segmentations {
+                let count = segmentation.syllables.len();
+                let mut segmentation_spans = Vec::with_capacity(count + 1);
+                segmentation_spans.push(0);
+                let mut total = 0;
+                for length in &expansion.key_lens {
+                    total += usize::from(*length);
+                    segmentation_spans.push(total);
                 }
-                other => last = Some(other),
+                while segmentation_spans.len() <= count {
+                    total += 1 + expansion.trailing_auxiliary.chars().count();
+                    segmentation_spans.push(total);
+                }
+                segmentation_spans.truncate(count + 1);
+                segmentations.push(segmentation);
+                spans.push(segmentation_spans);
             }
         }
-        // 一种解法都出不了候选（或一种解法都没有）：**不再按全拼读一遍** ——
-        // 双键拼音下的按键不是拼音字母，按全拼读就是「另一种解释」，正是要挡掉的那种混进候选。
-        let (mut query, typed_auxiliary) = match found {
-            Some(found) => found,
-            None => match last {
-                Some(last) => (last?, Vec::new()),
-                None => {
-                    // 按键根本不是这套方案的键：拼音这边没戏，但开着「中英混合输入」时
-                    // **原始按键照样查英文词**（`hello` 在双拼表里解不出来，英文词表里有）
-                    if !english {
-                        return Err(ParseError::NoSegmentation);
-                    }
-                    let query = self.english_only_query(keys, rest.to_owned(), start);
-                    if query.candidates.items.is_empty() {
-                        return Err(ParseError::NoSegmentation);
-                    }
-                    (query, Vec::new())
+        // 一种读法都没有：**不再按全拼读一遍** —— 双键拼音下的按键不是拼音字母，
+        // 按全拼读就是「另一种解释」。开着「中英混合输入」时原始按键照样查英文词。
+        if segmentations.is_empty() {
+            if !english {
+                return Err(ParseError::NoSegmentation);
+            }
+            let query = self.english_only_query(keys, rest.to_owned(), start);
+            if query.candidates.items.is_empty() {
+                return Err(ParseError::NoSegmentation);
+            }
+            return self.shuangpin_display(table, keys, query);
+        }
+        let pinyin = primary_pinyin.unwrap_or_default();
+        let reading = Reading {
+            segmentations,
+            spans,
+        };
+        let mut query = match self.query_reading(
+            &pinyin,
+            Some(reading),
+            rest.to_owned(),
+            start,
+            false,
+            english,
+        ) {
+            Ok(query) => query,
+            Err(error) => {
+                if !english {
+                    return Err(error);
                 }
-            },
+                let query = self.english_only_query(keys, rest.to_owned(), start);
+                if query.candidates.items.is_empty() {
+                    return Err(error);
+                }
+                return self.shuangpin_display(table, keys, query);
+            }
         };
         // 配置要求显示原始按键：候选照旧按展开后的拼音出，拼音行按敲的显示（大小写按敲的来），
         // 音节之间补上半角 `'` —— 光给一串按键看不出打了几段
         if self.show_raw_input {
-            query.typed_display = Some(table.typed_marked(keys));
+            let marked = query
+                .segmentations
+                .first()
+                .and_then(|segmentation| {
+                    table.typed_marked_segmentation(keys, &segmentation.syllables)
+                })
+                .unwrap_or_else(|| table.typed_marked(keys));
+            query.typed_display = Some(marked);
         } else {
             // 关掉时拼音行显示**展开后的完整拼音**（`es` → `shou`）：显示串的字母跟敲的按键对不上，
             // 光标得按「作用域那一整段显示完」算（`expanded_pinyin`）；也不能让 Shift 那套显示串顶上来 ——
@@ -1217,10 +1226,12 @@ impl Engine {
                     )
                 });
             } else {
-                query
-                    .candidates
-                    .items
-                    .retain(|candidate| keeps_candidate(candidate, &typed_auxiliary, codes));
+                query.candidates.items.retain(|candidate| {
+                    match table.typed_auxiliary_for_syllables(keys, &candidate.syllables) {
+                        Some((typed, _)) => keeps_candidate(candidate, &typed, codes),
+                        None => candidate.syllables.is_empty(),
+                    }
+                });
             }
         }
         // 候选右侧要显示的辅助码：
@@ -1244,21 +1255,37 @@ impl Engine {
                         candidate.auxiliary_typed = typed;
                     }
                 }
-            } else if let Some(related) = query
-                .segmentations
-                .first()
-                .map(|segmentation| segmentation.syllables.len())
-                .and_then(|count| count.checked_sub(1))
-            {
+            } else {
                 for candidate in &mut query.candidates.items {
-                    if let Some((code, typed)) =
-                        candidate_auxiliary(candidate, related, &typed_auxiliary, codes)
+                    if let Some((typed, true)) =
+                        table.typed_auxiliary_for_syllables(keys, &candidate.syllables)
+                        && !candidate.syllables.is_empty()
                     {
-                        candidate.auxiliary = Some(code);
-                        candidate.auxiliary_typed = typed;
+                        let related = candidate.syllables.len() - 1;
+                        if let Some((code, typed)) =
+                            candidate_auxiliary(candidate, related, &typed, codes)
+                        {
+                            candidate.auxiliary = Some(code);
+                            candidate.auxiliary_typed = typed;
+                        }
                     }
                 }
             }
+        }
+        Ok(query)
+    }
+
+    fn shuangpin_display(
+        &self,
+        table: &crate::shuangpin::Table,
+        keys: &str,
+        mut query: Query,
+    ) -> Result<Query, ParseError> {
+        if self.show_raw_input {
+            query.typed_display = Some(table.typed_marked(keys));
+        } else {
+            query.typed_display = None;
+            query.expanded_pinyin = true;
         }
         Ok(query)
     }
@@ -1319,6 +1346,10 @@ impl Engine {
         let head_wins = english_tail
             .as_ref()
             .is_some_and(|t| !t.competes || self.mixed_beats_plain(keys, t));
+        let reading_spans = reading
+            .as_ref()
+            .map(|reading| reading.spans.clone())
+            .unwrap_or_default();
         let parsed = match &reading {
             Some(reading) => Ok((reading.segmentations.clone(), "")),
             None => match &english_tail {
@@ -1398,8 +1429,12 @@ impl Engine {
             }
             // 覆盖多少：交进来的读法按**按键数**（同一段按键的几种切法得用同一把尺子），
             // 自己切的那种按读法里的字母数
-            let coverage = match &reading {
-                Some(reading) => reading.spans.last().copied().unwrap_or(0),
+            let coverage = match reading_spans.get(segmentation_index) {
+                Some(spans) => spans
+                    .get(count)
+                    .copied()
+                    .or_else(|| spans.last().copied())
+                    .unwrap_or(0),
                 None => segmentation.letters(),
             };
             // 词级候选只按敲的原样与模糊音查；一处编辑的纠错读法由 [`Self::correction_readings`] 另加
@@ -1446,12 +1481,8 @@ impl Engine {
             for prefix_len in (1..count).rev() {
                 let prefix = &patterns[..prefix_len];
                 let prefix_letters: usize = prefix.iter().map(|p| p.text.len()).sum();
-                let coverage = match &reading {
-                    Some(reading) => reading
-                        .spans
-                        .get(prefix_len)
-                        .copied()
-                        .unwrap_or(prefix_letters),
+                let coverage = match reading_spans.get(segmentation_index) {
+                    Some(spans) => spans.get(prefix_len).copied().unwrap_or(prefix_letters),
                     None => prefix_letters,
                 };
                 let hits = memo.entry(pattern_key(prefix)).or_insert_with(|| {
@@ -1486,7 +1517,7 @@ impl Engine {
             segmentations = segmentations.len(),
             "候选池"
         );
-        if !strict {
+        if !strict || segmentations.len() > 1 {
             let mut order: Vec<usize> = (0..segmentations.len()).collect();
             order.sort_by(|&a, &b| {
                 let qa = segmentation_quality[a].unwrap_or((0, 0));

@@ -6,7 +6,14 @@ use crate::parser::Segmentation;
 pub(crate) fn join_marked(segmentations: &[Segmentation], tail: &str) -> String {
     let mut text = segmentations
         .first()
-        .map(|s| s.joined("'"))
+        .map(|segmentation| {
+            segmentation
+                .syllables
+                .iter()
+                .map(|syllable| format!("{}{}", syllable.text, syllable.auxiliary))
+                .collect::<Vec<_>>()
+                .join("'")
+        })
         .unwrap_or_default();
     if !tail.is_empty() {
         if !text.is_empty() {

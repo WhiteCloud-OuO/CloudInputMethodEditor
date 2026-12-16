@@ -551,6 +551,13 @@ fn pattern_key(pattern: &[cloudime_dictionary::SyllablePattern<'_>]) -> String {
     let mut key = String::with_capacity(pattern.len() * 7);
     for p in pattern {
         key.push_str(p.text);
+        if p.initial {
+            key.push('#');
+        }
+        if !p.group.is_empty() {
+            key.push('@');
+            key.push_str(&p.group.join(","));
+        }
         if !p.complete {
             key.push('*');
         }

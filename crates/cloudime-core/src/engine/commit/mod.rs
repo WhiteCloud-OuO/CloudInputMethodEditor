@@ -469,8 +469,11 @@ impl Engine {
             // 5 个键怎么也算不出 4 个音节）：它必然是按**整段**读出来的，整段吃掉 ——
             // 不然 `typed_covered` 返回 0，选完候选拼音串原样留着（`不受影响buesy`）。
             // 覆盖得了就按它那几个音节换算按键数（`vhdo` 选 云朵 只吃 4 个键，剩下的接着打）。
-            let covered =
-                table.typed_covered(&self.composition.typed_scope(), candidate.syllables.len());
+            let typed = self.composition.typed_scope();
+            let covered = table
+                .typed_span_for_syllables(&typed, &candidate.syllables)
+                .filter(|covered| *covered > 0)
+                .unwrap_or_else(|| table.typed_covered(&typed, candidate.syllables.len()));
             if covered == 0 {
                 return self.whole_scope();
             }

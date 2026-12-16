@@ -7,12 +7,15 @@
 //! 同键多义（`t` = `ve`/`ue`）两端都试，所以一次可能给出几种串（封顶 [`MAX_ALTERNATIVES`]）。
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use crate::parser::Segmentation;
 
 /// 一次组句最多给几个候选串。
 pub const MAX_ALTERNATIVES: usize = 9;
+
+/// 开了简拼时最多给几个读法（含完整双拼、全简拼、混合简拼）。
+pub const MAX_ABBREVIATION_ALTERNATIVES: usize = 32;
 
 /// 一个音节最多几位的辅助码。
 pub const MAX_AUXILIARY: usize = 4;
@@ -66,6 +69,12 @@ pub struct Syllable {
 
     /// 这个音节是**简拼**：只敲了声母（用户在 `'` 分词后一个键就打完了）。查词按前缀匹配。
     pub partial: bool,
+
+    /// 双拼简拼的声母精确匹配（`pinyin` 是完整声母；`z` 不匹配 `zh...`）。
+    pub initial: bool,
+
+    /// 双拼零声母简拼组：非空时只匹配这些完整音节。
+    pub allowed: Vec<String>,
 }
 
 /// 一种解法：整串音节。
@@ -73,6 +82,9 @@ pub struct Syllable {
 pub struct Expansion {
     /// 按顺序解出来的音节。
     pub syllables: Vec<Syllable>,
+
+    /// 每个音节在按键串里占几个键（含紧跟的辅助码；`'` 不算）：简拼 1 键、完整音节 2 键。
+    pub key_lens: Vec<u8>,
 
     /// 尾巴上没解完的按键（还在打的那半个音节），原样带着。
     pub trailing: String,
@@ -112,7 +124,371 @@ impl Table {
         let keys: Vec<char> = keys.chars().map(|key| self.exchange_key(key)).collect();
         let mut out = Vec::new();
         self.walk(&keys, 0, Vec::new(), &mut out);
+        for expansion in &mut out {
+            expansion.key_lens = expansion
+                .syllables
+                .iter()
+                .map(|syllable| {
+                    (if syllable.partial { 1 } else { 2 })
+                        + syllable.auxiliary.chars().count() as u8
+                })
+                .collect();
+        }
         out
+    }
+
+    /// 开了简拼时的解码：完整双拼照旧，另外认单键简拼（按方案声母精确匹配 / 零声母组），
+    /// 给出全简拼、首字全码 + 后续声母、前面声母 + 后续全码和任意混合的读法。
+    /// `abbreviations` 为假时等同 [`Self::expand`]。
+    pub fn expand_with_abbreviations(&self, keys: &str, abbreviations: bool) -> Vec<Expansion> {
+        if !abbreviations {
+            return self.expand(keys);
+        }
+        let chars: Vec<char> = keys.chars().map(|key| self.exchange_key(key)).collect();
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        for expansion in self.expand(keys) {
+            push_unique_expansion(&mut out, &mut seen, expansion);
+        }
+        let mut current = Vec::new();
+        let mut lens = Vec::new();
+        self.walk_first_complete(&chars, 0, &mut current, &mut lens, &mut out, &mut seen);
+        current.clear();
+        lens.clear();
+        self.walk_leading_initials(&chars, 0, &mut current, &mut lens, &mut out, &mut seen);
+        current.clear();
+        lens.clear();
+        self.walk_all_initials(&chars, 0, &mut current, &mut lens, &mut out, &mut seen);
+        current.clear();
+        lens.clear();
+        self.walk_mixed(&chars, 0, &mut current, &mut lens, &mut out, &mut seen);
+        out
+    }
+
+    fn skip_apostrophes(keys: &[char], mut index: usize) -> usize {
+        while keys.get(index) == Some(&'\'') {
+            index += 1;
+        }
+        index
+    }
+
+    fn complete_steps(&self, keys: &[char], index: usize) -> Vec<(Syllable, usize, u8)> {
+        let (Some(&raw_first), Some(&raw_second)) = (keys.get(index), keys.get(index + 1)) else {
+            return Vec::new();
+        };
+        if raw_first == '\'' || raw_second == '\'' {
+            return Vec::new();
+        }
+        if self.auxiliary && (raw_first.is_ascii_uppercase() || raw_second.is_ascii_uppercase()) {
+            return Vec::new();
+        }
+        let pinyins = self.syllable(raw_first, raw_second);
+        if pinyins.is_empty() {
+            return Vec::new();
+        }
+        let auxiliary = self.auxiliary_run(keys, index + 2);
+        let next = index + 2 + auxiliary.chars().count();
+        let consumed = (next - index) as u8;
+        pinyins
+            .into_iter()
+            .map(|pinyin| {
+                (
+                    Syllable {
+                        pinyin,
+                        auxiliary: auxiliary.clone(),
+                        partial: false,
+                        initial: false,
+                        allowed: Vec::new(),
+                    },
+                    next,
+                    consumed,
+                )
+            })
+            .collect()
+    }
+
+    fn abbreviation_steps(&self, keys: &[char], index: usize) -> Vec<(Syllable, usize, u8)> {
+        let Some(&raw) = keys.get(index) else {
+            return Vec::new();
+        };
+        if raw == '\'' || (self.auxiliary && raw.is_ascii_uppercase()) {
+            return Vec::new();
+        }
+        let key = raw.to_ascii_lowercase();
+        if !key.is_ascii_alphabetic() {
+            return Vec::new();
+        }
+        let auxiliary = self.auxiliary_run(keys, index + 1);
+        let next = index + 1 + auxiliary.chars().count();
+        let consumed = (next - index) as u8;
+        let mut steps = Vec::new();
+        if let Some(initial) = self.initial(key) {
+            steps.push((
+                Syllable {
+                    pinyin: initial,
+                    auxiliary: auxiliary.clone(),
+                    partial: true,
+                    initial: true,
+                    allowed: Vec::new(),
+                },
+                next,
+                consumed,
+            ));
+        }
+        let allowed: Vec<String> = self
+            .zero_initials
+            .iter()
+            .filter(|((first, _), _)| *first == key)
+            .map(|(_, final_)| final_.clone())
+            .collect();
+        if !allowed.is_empty() {
+            let pinyin = common_prefix(&allowed);
+            steps.push((
+                Syllable {
+                    pinyin,
+                    auxiliary,
+                    partial: true,
+                    initial: false,
+                    allowed,
+                },
+                next,
+                consumed,
+            ));
+        }
+        steps
+    }
+
+    fn walk_all_initials(
+        &self,
+        keys: &[char],
+        index: usize,
+        current: &mut Vec<Syllable>,
+        lens: &mut Vec<u8>,
+        out: &mut Vec<Expansion>,
+        seen: &mut HashSet<String>,
+    ) {
+        if out.len() >= MAX_ABBREVIATION_ALTERNATIVES {
+            return;
+        }
+        let index = Self::skip_apostrophes(keys, index);
+        if index >= keys.len() {
+            push_current(out, seen, current, lens);
+            return;
+        }
+        for (syllable, next, consumed) in self.abbreviation_steps(keys, index) {
+            current.push(syllable);
+            lens.push(consumed);
+            self.walk_all_initials(keys, next, current, lens, out, seen);
+            current.pop();
+            lens.pop();
+            if out.len() >= MAX_ABBREVIATION_ALTERNATIVES {
+                break;
+            }
+        }
+    }
+
+    fn walk_first_complete(
+        &self,
+        keys: &[char],
+        index: usize,
+        current: &mut Vec<Syllable>,
+        lens: &mut Vec<u8>,
+        out: &mut Vec<Expansion>,
+        seen: &mut HashSet<String>,
+    ) {
+        if out.len() >= MAX_ABBREVIATION_ALTERNATIVES {
+            return;
+        }
+        let index = Self::skip_apostrophes(keys, index);
+        for (syllable, next, consumed) in self.complete_steps(keys, index) {
+            current.push(syllable);
+            lens.push(consumed);
+            self.walk_all_initials(keys, next, current, lens, out, seen);
+            current.pop();
+            lens.pop();
+            if out.len() >= MAX_ABBREVIATION_ALTERNATIVES {
+                break;
+            }
+        }
+    }
+
+    fn append_complete_suffix(
+        &self,
+        keys: &[char],
+        index: usize,
+        current: &mut Vec<Syllable>,
+        lens: &mut Vec<u8>,
+        out: &mut Vec<Expansion>,
+        seen: &mut HashSet<String>,
+    ) {
+        if out.len() >= MAX_ABBREVIATION_ALTERNATIVES {
+            return;
+        }
+        let index = Self::skip_apostrophes(keys, index);
+        if index >= keys.len() {
+            push_current(out, seen, current, lens);
+            return;
+        }
+        for (syllable, next, consumed) in self.complete_steps(keys, index) {
+            current.push(syllable);
+            lens.push(consumed);
+            self.append_complete_suffix(keys, next, current, lens, out, seen);
+            current.pop();
+            lens.pop();
+            if out.len() >= MAX_ABBREVIATION_ALTERNATIVES {
+                break;
+            }
+        }
+    }
+
+    fn walk_leading_initials(
+        &self,
+        keys: &[char],
+        index: usize,
+        current: &mut Vec<Syllable>,
+        lens: &mut Vec<u8>,
+        out: &mut Vec<Expansion>,
+        seen: &mut HashSet<String>,
+    ) {
+        if out.len() >= MAX_ABBREVIATION_ALTERNATIVES {
+            return;
+        }
+        let index = Self::skip_apostrophes(keys, index);
+        self.append_complete_suffix(keys, index, current, lens, out, seen);
+        if out.len() >= MAX_ABBREVIATION_ALTERNATIVES || index >= keys.len() {
+            return;
+        }
+        for (syllable, next, consumed) in self.abbreviation_steps(keys, index) {
+            current.push(syllable);
+            lens.push(consumed);
+            self.walk_leading_initials(keys, next, current, lens, out, seen);
+            current.pop();
+            lens.pop();
+            if out.len() >= MAX_ABBREVIATION_ALTERNATIVES {
+                break;
+            }
+        }
+    }
+
+    fn walk_mixed(
+        &self,
+        keys: &[char],
+        index: usize,
+        current: &mut Vec<Syllable>,
+        lens: &mut Vec<u8>,
+        out: &mut Vec<Expansion>,
+        seen: &mut HashSet<String>,
+    ) {
+        if out.len() >= MAX_ABBREVIATION_ALTERNATIVES {
+            return;
+        }
+        let index = Self::skip_apostrophes(keys, index);
+        if index >= keys.len() {
+            push_current(out, seen, current, lens);
+            return;
+        }
+        for (syllable, next, consumed) in self.complete_steps(keys, index) {
+            current.push(syllable);
+            lens.push(consumed);
+            self.walk_mixed(keys, next, current, lens, out, seen);
+            current.pop();
+            lens.pop();
+            if out.len() >= MAX_ABBREVIATION_ALTERNATIVES {
+                return;
+            }
+        }
+        for (syllable, next, consumed) in self.abbreviation_steps(keys, index) {
+            current.push(syllable);
+            lens.push(consumed);
+            self.walk_mixed(keys, next, current, lens, out, seen);
+            current.pop();
+            lens.pop();
+            if out.len() >= MAX_ABBREVIATION_ALTERNATIVES {
+                return;
+            }
+        }
+    }
+
+    /// 候选的完整拼音各音节在按键串里实际吃掉多少字节（简拼 1 键 / 全码 2 键 / 辅助码也算）。
+    /// 按候选的音节序列对齐按键；对不上返回 `None`（调用方退回旧的按键数估算）。
+    pub fn typed_span_for_syllables(&self, keys: &str, syllables: &[String]) -> Option<usize> {
+        if syllables.is_empty() {
+            return None;
+        }
+        let chars: Vec<char> = keys.chars().map(|key| self.exchange_key(key)).collect();
+        self.align_syllables(&chars, 0, syllables, 0)
+            .map(|(end, _)| end)
+    }
+
+    /// 候选各音节在按键串里实际对上的辅助码（大写）以及候选是否覆盖了整个按键串。
+    /// 逐字辅助码筛选与显示用它：简拼 / 混合读法下按候选自己的音节与按键对齐，不靠整段读法猜。
+    pub fn typed_auxiliary_for_syllables(
+        &self,
+        keys: &str,
+        syllables: &[String],
+    ) -> Option<(Vec<String>, bool)> {
+        if syllables.is_empty() {
+            return None;
+        }
+        let chars: Vec<char> = keys.chars().map(|key| self.exchange_key(key)).collect();
+        let (end, auxiliary) = self.align_syllables(&chars, 0, syllables, 0)?;
+        let covered_all = chars[end..].iter().all(|key| *key == '\'');
+        Some((auxiliary, covered_all))
+    }
+
+    fn align_syllables(
+        &self,
+        keys: &[char],
+        index: usize,
+        syllables: &[String],
+        syllable_index: usize,
+    ) -> Option<(usize, Vec<String>)> {
+        if syllable_index >= syllables.len() {
+            let mut end = index;
+            while keys.get(end) == Some(&'\'') {
+                end += 1;
+            }
+            return Some((end, Vec::new()));
+        }
+        let mut index = index;
+        while keys.get(index) == Some(&'\'') {
+            index += 1;
+        }
+        if index >= keys.len() {
+            return None;
+        }
+        let target = cloudime_dictionary::canonical_syllable(&syllables[syllable_index]);
+        for (syllable, next, _) in self.complete_steps(keys, index) {
+            if cloudime_dictionary::canonical_syllable(&syllable.pinyin) == target
+                && let Some((end, mut rest)) =
+                    self.align_syllables(keys, next, syllables, syllable_index + 1)
+            {
+                let mut auxiliary = Vec::with_capacity(rest.len() + 1);
+                auxiliary.push(syllable.auxiliary);
+                auxiliary.append(&mut rest);
+                return Some((end, auxiliary));
+            }
+        }
+        for (syllable, next, _) in self.abbreviation_steps(keys, index) {
+            let matched = if !syllable.allowed.is_empty() {
+                syllable
+                    .allowed
+                    .iter()
+                    .any(|member| cloudime_dictionary::canonical_syllable(member) == target)
+            } else {
+                initial_accepts(&syllable.pinyin, target)
+            };
+            if matched
+                && let Some((end, mut rest)) =
+                    self.align_syllables(keys, next, syllables, syllable_index + 1)
+            {
+                let mut auxiliary = Vec::with_capacity(rest.len() + 1);
+                auxiliary.push(syllable.auxiliary);
+                auxiliary.append(&mut rest);
+                return Some((end, auxiliary));
+            }
+        }
+        None
     }
 
     /// 开了辅助码时**第一个键是大写**（Caps Lock / Shift 卡着）就把它压成小写：大写只能当辅助码，
@@ -149,12 +525,17 @@ impl Table {
             .syllables
             .iter()
             .map(|syllable| {
-                // 简拼（手动分词后只敲了声母）：按**前缀**查
-                if syllable.partial {
-                    crate::parser::Syllable::partial(&syllable.pinyin)
-                } else {
+                let mut result = if !syllable.partial {
                     crate::parser::Syllable::complete(&syllable.pinyin)
-                }
+                } else if !syllable.allowed.is_empty() {
+                    crate::parser::Syllable::group(&syllable.pinyin, syllable.allowed.clone())
+                } else if syllable.initial {
+                    crate::parser::Syllable::initial(&syllable.pinyin)
+                } else {
+                    crate::parser::Syllable::partial(&syllable.pinyin)
+                };
+                result.auxiliary = syllable.auxiliary.clone();
+                result
             })
             .collect();
         let mut out: Vec<Segmentation> = Vec::new();
@@ -167,16 +548,20 @@ impl Table {
             if let Some(initial) = self.initial(first)
                 && self
                     .pair_syllables(first)
-                    .any(|syllable| syllable.starts_with(&initial))
+                    .any(|syllable| initial_accepts(&initial, &syllable))
             {
                 let mut syllables = head.clone();
-                syllables.push(crate::parser::Syllable::partial(&initial));
+                let mut tail = crate::parser::Syllable::initial(&initial);
+                tail.auxiliary = expansion.trailing_auxiliary.clone();
+                syllables.push(tail);
                 out.push(Segmentation { syllables });
             }
             for ((key, _), final_) in &self.zero_initials {
                 if *key == first {
                     let mut syllables = head.clone();
-                    syllables.push(crate::parser::Syllable::complete(final_));
+                    let mut tail = crate::parser::Syllable::complete(final_);
+                    tail.auxiliary = expansion.trailing_auxiliary.clone();
+                    syllables.push(tail);
                     out.push(Segmentation { syllables });
                 }
             }
@@ -302,6 +687,57 @@ impl Table {
         groups.join("'")
     }
 
+    /// 按给定切分的音节分组显示原始按键：完整音节两键、简拼一键、辅助码贴前一个音节；
+    /// 按键与切分对不上（多出按键等）返回 `None`，调用方退回 [`Self::typed_marked`]。
+    pub fn typed_marked_segmentation(
+        &self,
+        keys: &str,
+        syllables: &[crate::parser::Syllable],
+    ) -> Option<String> {
+        let chars: Vec<char> = keys.chars().collect();
+        let mut groups = Vec::with_capacity(syllables.len());
+        let mut index = 0;
+        for syllable in syllables {
+            while chars.get(index) == Some(&'\'') {
+                index += 1;
+            }
+            let available = chars.get(index..).unwrap_or_default();
+            if available.is_empty() {
+                return None;
+            }
+            let take = if syllable.complete
+                && available.len() >= 2
+                && available[1] != '\''
+                && !(self.auxiliary && available[1].is_ascii_uppercase())
+            {
+                2
+            } else {
+                1
+            };
+            let region = &available[..take.min(available.len())];
+            if region.contains(&'\'') {
+                return None;
+            }
+            let mut group: String = region.iter().collect();
+            index += region.len();
+            if self.auxiliary {
+                let mut auxiliary = 0;
+                while auxiliary < MAX_AUXILIARY
+                    && chars.get(index).is_some_and(char::is_ascii_uppercase)
+                {
+                    group.push(chars[index]);
+                    index += 1;
+                    auxiliary += 1;
+                }
+            }
+            groups.push(group);
+        }
+        if chars[index..].iter().any(|key| *key != '\'') {
+            return None;
+        }
+        Some(groups.join("'"))
+    }
+
     fn walk(&self, keys: &[char], index: usize, done: Vec<Syllable>, out: &mut Vec<Expansion>) {
         if out.len() >= MAX_ALTERNATIVES {
             return;
@@ -309,6 +745,7 @@ impl Table {
         if index >= keys.len() {
             out.push(Expansion {
                 syllables: done,
+                key_lens: Vec::new(),
                 trailing: String::new(),
                 trailing_auxiliary: String::new(),
             });
@@ -331,6 +768,8 @@ impl Table {
                     pinyin: initial,
                     auxiliary,
                     partial: true,
+                    initial: true,
+                    allowed: Vec::new(),
                 });
                 self.walk(keys, end + 1, next, out);
                 return;
@@ -344,6 +783,7 @@ impl Table {
             if lone.is_ascii_alphabetic() && !is_auxiliary {
                 out.push(Expansion {
                     syllables: done,
+                    key_lens: Vec::new(),
                     trailing: lone.to_string(),
                     trailing_auxiliary: String::new(),
                 });
@@ -371,12 +811,15 @@ impl Table {
                                 pinyin: initial,
                                 auxiliary,
                                 partial: true,
+                                initial: true,
+                                allowed: Vec::new(),
                             });
                             self.walk(keys, end, next, out);
                         }
                         None if end >= keys.len() && first.is_ascii_alphabetic() => {
                             out.push(Expansion {
                                 syllables: done,
+                                key_lens: Vec::new(),
                                 trailing: first.to_string(),
                                 trailing_auxiliary: auxiliary,
                             });
@@ -401,6 +844,8 @@ impl Table {
                 pinyin,
                 auxiliary: auxiliary.clone(),
                 partial: false,
+                initial: false,
+                allowed: Vec::new(),
             });
             self.walk(keys, index + consumed, next, out);
         }
@@ -459,6 +904,80 @@ impl Table {
     fn finals(&self, key: char) -> Option<&[String]> {
         let mapping = self.remapping.get(&key)?;
         (!mapping.finals.is_empty()).then_some(mapping.finals.as_slice())
+    }
+}
+
+fn common_prefix(values: &[String]) -> String {
+    let mut prefix = values.first().cloned().unwrap_or_default();
+    for value in values.iter().skip(1) {
+        while !value.starts_with(&prefix) {
+            prefix.pop();
+        }
+    }
+    prefix
+}
+
+fn initial_accepts(initial: &str, syllable: &str) -> bool {
+    let actual =
+        if syllable.starts_with("zh") || syllable.starts_with("ch") || syllable.starts_with("sh") {
+            &syllable[..2]
+        } else {
+            &syllable[..syllable.len().min(1)]
+        };
+    actual == initial
+}
+
+fn push_current(
+    out: &mut Vec<Expansion>,
+    seen: &mut HashSet<String>,
+    syllables: &[Syllable],
+    lens: &[u8],
+) {
+    push_unique_expansion(
+        out,
+        seen,
+        Expansion {
+            syllables: syllables.to_vec(),
+            key_lens: lens.to_vec(),
+            trailing: String::new(),
+            trailing_auxiliary: String::new(),
+        },
+    );
+}
+
+fn push_unique_expansion(
+    out: &mut Vec<Expansion>,
+    seen: &mut HashSet<String>,
+    expansion: Expansion,
+) {
+    if out.len() >= MAX_ABBREVIATION_ALTERNATIVES {
+        return;
+    }
+    let mut signature = String::new();
+    for syllable in &expansion.syllables {
+        signature.push_str(&syllable.pinyin);
+        signature.push('|');
+        if syllable.partial {
+            signature.push('~');
+        }
+        if syllable.initial {
+            signature.push('i');
+        }
+        if !syllable.allowed.is_empty() {
+            signature.push('g');
+            for member in &syllable.allowed {
+                signature.push_str(member);
+                signature.push(',');
+            }
+        }
+        signature.push_str(&syllable.auxiliary);
+        signature.push(';');
+    }
+    signature.push_str(&expansion.trailing);
+    signature.push('/');
+    signature.push_str(&expansion.trailing_auxiliary);
+    if seen.insert(signature) {
+        out.push(expansion);
     }
 }
 
@@ -1004,6 +1523,56 @@ mod tests {
 
         // 那个键没有声母（`a`）时简拼这一支不成立
         assert!(table.expand("a'a").is_empty());
+    }
+
+    /// 开了简拼的展开：完整双拼照旧，另外给出全简拼 / 首字全码 + 后续声母 / 前面声母 + 后续全码 / 任意混合；
+    /// 声母精确（`z` 不匹配 `zh`），零声母组按表里的完整音节列出。
+    #[test]
+    fn abbreviations_generate_pure_and_mixed_readings() {
+        let table = natural();
+        // 严格模式不变
+        assert_eq!(
+            table.expand_with_abbreviations("ypdo", false).len(),
+            table.expand("ypdo").len()
+        );
+        // `ypdo` 仍是完整 `yun'duo`
+        let strict = table.expand_with_abbreviations("ypdo", true);
+        assert!(
+            strict
+                .iter()
+                .any(|expansion| expansion.to_pinyin() == "yun'duo"),
+            "{:?}",
+            strict.iter().map(Expansion::to_pinyin).collect::<Vec<_>>()
+        );
+        // `nh`：`n` + `h`（全简拼），同时保留完整双拼的 `nang`
+        let expansions = table.expand_with_abbreviations("nh", true);
+        assert!(expansions.iter().any(|expansion| {
+            expansion.syllables.len() == 2
+                && expansion.syllables[0].initial
+                && expansion.syllables[0].pinyin == "n"
+                && expansion.syllables[1].initial
+                && expansion.syllables[1].pinyin == "h"
+        }));
+        assert!(
+            expansions
+                .iter()
+                .any(|expansion| expansion.syllables.len() == 1
+                    && expansion.syllables[0].pinyin == "nang")
+        );
+        // 零声母组：`a` 一键带出 `a` / `ai` / `an` / `ang` / `ao` 整组
+        let expansions = table.expand_with_abbreviations("a", true);
+        let group = expansions
+            .iter()
+            .flat_map(|expansion| expansion.syllables.iter())
+            .find(|syllable| !syllable.allowed.is_empty())
+            .expect("零声母组");
+        assert!(group.allowed.contains(&"ai".to_owned()), "{group:?}");
+        assert!(group.partial && !group.initial);
+        // 展开数量封顶
+        assert!(
+            table.expand_with_abbreviations("ypdoypdoypdo", true).len()
+                <= MAX_ABBREVIATION_ALTERNATIVES
+        );
     }
 
     /// Exchange 作用在物理键上，且发生在查表之前。

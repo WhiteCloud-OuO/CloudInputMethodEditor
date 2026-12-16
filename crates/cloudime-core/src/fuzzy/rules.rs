@@ -130,14 +130,22 @@ impl FuzzyRules {
 
     /// 把一串模式扩展成每个位置的多种写法（第一种是用户敲的，代价 0；模糊音写法扣 [`FUZZY_PENALTY`]）。
     pub fn expand(&self, patterns: &[SyllablePattern<'_>]) -> Expanded {
-        Expanded::new(patterns.iter().map(|p| {
+        Expanded::with_parts(patterns.iter().map(|p| {
+            if p.initial || !p.group.is_empty() {
+                return (
+                    vec![(p.text.to_owned(), 0.0)],
+                    p.complete,
+                    p.initial,
+                    p.group.to_vec(),
+                );
+            }
             let forms = self
                 .alternatives(*p)
                 .into_iter()
                 .enumerate()
                 .map(|(index, text)| (text, if index == 0 { 0.0 } else { FUZZY_PENALTY }))
                 .collect();
-            (forms, p.complete)
+            (forms, p.complete, false, Vec::new())
         }))
     }
 

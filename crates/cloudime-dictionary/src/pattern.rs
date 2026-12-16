@@ -105,6 +105,12 @@ pub struct SyllablePattern<'a> {
 
     /// 为真时要求音节与 `text` 完全相等，否则只要求以 `text` 开头（简拼、未打完的音节）。
     pub complete: bool,
+
+    /// 双拼简拼的声母精确匹配：`text` 是完整声母（如 `z` / `zh`），`z` 不匹配 `zh...`。
+    pub initial: bool,
+
+    /// 双拼零声母简拼组：非空时只匹配这些完整音节（如首道 `u` 键 = `e` / `ei` / `eng`）。
+    pub group: &'a [String],
 }
 
 impl<'a> SyllablePattern<'a> {
@@ -112,6 +118,8 @@ impl<'a> SyllablePattern<'a> {
         Self {
             text,
             complete: true,
+            initial: false,
+            group: &[],
         }
     }
 
@@ -119,17 +127,57 @@ impl<'a> SyllablePattern<'a> {
         Self {
             text,
             complete: false,
+            initial: false,
+            group: &[],
+        }
+    }
+
+    /// 双拼简拼的声母精确匹配：`text` 是完整声母（`zh` / `ch` / `sh` 或单字母）。
+    pub fn initial(text: &'a str) -> Self {
+        Self {
+            text,
+            complete: false,
+            initial: true,
+            group: &[],
+        }
+    }
+
+    /// 双拼零声母简拼组：只匹配 `group` 里的完整音节；`text` 是显示 / 收窄用的公共前缀。
+    pub fn group(text: &'a str, group: &'a [String]) -> Self {
+        Self {
+            text,
+            complete: false,
+            initial: false,
+            group,
         }
     }
 
     pub fn accepts(&self, syllable: &str) -> bool {
-        let text = canonical_syllable(self.text);
         let syllable = canonical_syllable(syllable);
+        if !self.group.is_empty() {
+            return self
+                .group
+                .iter()
+                .any(|member| canonical_syllable(member) == syllable);
+        }
+        let text = canonical_syllable(self.text);
+        if self.initial {
+            return syllable_initial(syllable) == text;
+        }
         if self.complete {
             syllable == text
         } else {
             syllable.starts_with(text)
         }
+    }
+}
+
+/// 拼音音节的声母：`zh` / `ch` / `sh` 两字母，其余取首字母（`y` / `w` 按书写算声母）。
+fn syllable_initial(syllable: &str) -> &str {
+    if syllable.starts_with("zh") || syllable.starts_with("ch") || syllable.starts_with("sh") {
+        &syllable[..2]
+    } else {
+        &syllable[..syllable.len().min(1)]
     }
 }
 

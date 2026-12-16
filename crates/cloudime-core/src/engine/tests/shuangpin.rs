@@ -356,6 +356,40 @@ fn uppercase_is_an_auxiliary_code_not_a_pinyin_key() {
     assert!(texts.iter().any(|text| text == "开发"), "{texts:?}");
 }
 
+/// 简拼 + 半字辅助码（双前）：`nhcNH` 用 `n + hc` 简拼出「你好」，末尾 `NH` 对上双前码。
+#[test]
+fn jian_pin_with_derived_auxiliary_code_stays_aligned() {
+    let mut aux = mixed_table();
+    aux.auxiliary = true;
+    let mut app = mixed_engine();
+    app.set_shuangpin(Some(aux));
+    app.set_auxiliary_codes(Some(Box::new(Codes::new(&[("你", "NB"), ("好", "HF")]))));
+    app.set_auxiliary_mode(AuxiliaryMode::DoubleHead);
+
+    let texts = candidates(&mut app, "nhcNH");
+    assert!(texts.iter().any(|text| text == "你好"), "{texts:?}");
+    let you = app
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .into_iter()
+        .find(|candidate| candidate.text == "你好")
+        .unwrap();
+    assert_eq!(you.auxiliary.as_deref(), Some("NH"));
+    assert_eq!(you.auxiliary_typed.as_deref(), Some("NH"));
+
+    let texts = candidates(&mut app, "nhcXX");
+    assert!(!texts.iter().any(|text| text == "你好"), "{texts:?}");
+
+    // 关掉「显示原始输入按键」时，展开后的拼音串上也要带着敲进去的大写辅助码
+    app.set_show_raw_input(false);
+    let texts = candidates(&mut app, "nihcNH");
+    assert!(texts.iter().any(|text| text == "你好"), "{texts:?}");
+    let query = app.query().unwrap();
+    assert_eq!(query.marked_text(), "ni'haoNH");
+}
+
 /// **半字辅助码（双前 / 双后 / 首尾）**：单字用它本身的码；多字词用「首字一位 + 尾字一位」推出来的
 /// 两位；只认**整段末尾**那串大写，中间那些大写直接丢掉（不当音节、也不当码）。规则见 `crate::auxiliary`。
 #[test]
@@ -426,9 +460,12 @@ fn a_manual_boundary_allows_jian_pin() {
     let texts = candidates(&mut app, "k'f");
     assert!(texts.iter().any(|text| text == "开发"), "{texts:?}");
 
-    // 不分词时还是「两键一个音节」：`kf` 里 `f` 不是韵母键，整段解不出来
+    // 开着简拼时不分词也认 `kf`（`k` + `f` 两个声母）；关掉简拼回到严格两键一音节
+    let texts = candidates(&mut app, "kf");
+    assert!(texts.iter().any(|text| text == "开发"), "{texts:?}");
+    app.set_use_jian_pin(false);
     app.set_input("kf");
-    assert!(app.query().is_err(), "不分词就不按简拼读");
+    assert!(app.query().is_err(), "关掉简拼后不分词不按简拼读");
 }
 
 /// 选「整句」候选时按键要**整段吃掉**：它的音节数可能比按下的键多 —— `buesy`（3 个音节、5 个键）
@@ -546,9 +583,18 @@ fn the_pinyin_row_follows_show_raw_input() {
     let mut aux = table();
     aux.auxiliary = true;
     let mut with_aux = engine();
-    with_aux.set_shuangpin(Some(aux));
+    with_aux.set_shuangpin(Some(aux.clone()));
     with_aux.set_input("klfaF");
     assert_eq!(with_aux.query().unwrap().marked_text(), "kl'faF");
+
+    // 关掉原始按键显示展开后的完整拼音时，辅助码大写也要跟着显示出来
+    let mut expanded_aux = engine();
+    expanded_aux.set_shuangpin(Some(aux));
+    expanded_aux.set_show_raw_input(false);
+    expanded_aux.set_input("klfaF");
+    let query = expanded_aux.query().unwrap();
+    assert_eq!(query.marked_text(), "kai'faF");
+    assert_eq!(query.segments_cursor(), 7, "`kai'faF|`");
 
     let mut expanded = engine();
     expanded.set_shuangpin(Some(table()));
@@ -591,6 +637,37 @@ fn the_pinyin_row_follows_show_raw_input() {
     let query = shoudao_engine.query().unwrap();
     assert_eq!(query.marked_text(), "shou");
     assert_eq!(query.segments_cursor(), 4, "`shou|`，不是 `sh|ou`");
+}
+
+/// 简拼 + 逐字辅助码：`nhcF`（`n` 简拼 + `hc` 全码带辅助码 F）能出「你好」，
+/// 候选右侧的码与已敲的 F 对得上；敲错 X 时筛掉。
+#[test]
+fn jian_pin_with_per_char_auxiliary_code_stays_aligned() {
+    let mut aux = mixed_table();
+    aux.auxiliary = true;
+    let mut app = mixed_engine();
+    app.set_shuangpin(Some(aux));
+    app.set_auxiliary_codes(Some(Box::new(Codes::new(&[
+        ("你好", "NF"),
+        ("你", "NB"),
+        ("好", "HF"),
+    ]))));
+
+    let texts = candidates(&mut app, "nhcF");
+    assert!(texts.iter().any(|text| text == "你好"), "{texts:?}");
+    let you = app
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .into_iter()
+        .find(|candidate| candidate.text == "你好")
+        .unwrap();
+    assert_eq!(you.auxiliary.as_deref(), Some("HF"));
+    assert_eq!(you.auxiliary_typed.as_deref(), Some("F"));
+
+    let texts = candidates(&mut app, "nhcX");
+    assert!(!texts.iter().any(|text| text == "你好"), "{texts:?}");
 }
 
 /// 选中候选要把对应的**按键**从缓冲区吃掉：`klfa` 选「开发」后拼音串里不该再留着 `klfa`。
@@ -807,6 +884,222 @@ fn english_words_are_matched_by_the_raw_keys_under_shuangpin() {
         has_english(with_aux.query().ok()),
         "第一个键大写压成小写，英文照掺"
     );
+}
+
+/// 双拼简拼测试用的键位表：小鹤式的 `v=zh`、`i=ch`、`c=ao`、`h=ang`，以及零声母组。
+fn mixed_table() -> shuangpin::Table {
+    use std::collections::BTreeMap;
+    let mut remapping: BTreeMap<char, shuangpin::KeyMapping> = BTreeMap::new();
+    let mut put = |key: char, initials: &[&str], finals: &[&str]| {
+        remapping.insert(
+            key,
+            shuangpin::KeyMapping {
+                initials: initials.iter().map(|text| (*text).to_owned()).collect(),
+                finals: finals.iter().map(|text| (*text).to_owned()).collect(),
+            },
+        );
+    };
+    put('v', &["zh"], &[]);
+    put('i', &["ch"], &["i"]);
+    put('u', &["sh"], &["u"]);
+    put('c', &[], &["ao"]);
+    put('a', &[], &["a"]);
+    put('h', &[], &["ang"]);
+    put('l', &[], &["ai"]);
+    let zero_initials = [
+        ("aa", "a"),
+        ("ai", "ai"),
+        ("ee", "e"),
+        ("en", "en"),
+        ("er", "er"),
+    ]
+    .into_iter()
+    .map(|(keys, final_)| {
+        let mut chars = keys.chars();
+        (
+            (chars.next().unwrap(), chars.next().unwrap()),
+            final_.to_owned(),
+        )
+    })
+    .collect();
+    shuangpin::Table {
+        zero_initials,
+        remapping,
+        exchange: Vec::new(),
+        auxiliary: false,
+    }
+}
+
+fn mixed_engine() -> Engine {
+    let dictionary = Dictionary::parse(
+        "你好\tni hao\t9000\n\
+         你好吗\tni hao ma\t8000\n\
+         不知道\tbu zhi dao\t9000\n\
+         支持\tzhi chi\t9000\n\
+         字\tzi\t9000\n\
+         爱\tai\t9000\n\
+         恩\ten\t9000\n\
+         开发\tkai fa\t9000\n\
+         囊\tnang\t10\n",
+    )
+    .unwrap();
+    let mut engine = Engine::new(dictionary);
+    engine.set_shuangpin(Some(mixed_table()));
+    engine
+}
+
+/// 双拼简拼：全简拼（`nh` → 你好）、任意混合（`nihma` → 你好吗）、
+/// 首字全码 + 后续声母（`nihm`）、前面声母 + 后续全码（`nhcma`）都出候选。
+#[test]
+fn automatic_jian_pin_covers_pure_and_mixed_readings() {
+    let mut engine = mixed_engine();
+
+    // 全简拼；同时 `nh` 也是完整双拼 `nang`（囊），完整读法照旧保留
+    let texts = candidates(&mut engine, "nh");
+    assert!(texts.iter().any(|text| text == "你好"), "{texts:?}");
+    assert!(texts.iter().any(|text| text == "囊"), "{texts:?}");
+
+    // 前面声母 + 后面完整双拼：`n` + `hc`（好）
+    let texts = candidates(&mut engine, "nhc");
+    assert!(texts.iter().any(|text| text == "你好"), "{texts:?}");
+
+    // 首字全码 + 后续声母：`ni` + `h` + `m`
+    let texts = candidates(&mut engine, "nihm");
+    assert!(texts.iter().any(|text| text == "你好吗"), "{texts:?}");
+
+    // 前面声母 + 后续全码：`n` + `hc` + `ma`
+    let texts = candidates(&mut engine, "nhcma");
+    assert!(texts.iter().any(|text| text == "你好吗"), "{texts:?}");
+
+    // 任意混合：`ni` + `h` + `ma`
+    let texts = candidates(&mut engine, "nihma");
+    assert!(texts.iter().any(|text| text == "你好吗"), "{texts:?}");
+
+    // 全简拼按方案声母：小鹤 `v=zh`，`b v d` → 不知道
+    let texts = candidates(&mut engine, "bvd");
+    assert!(texts.iter().any(|text| text == "不知道"), "{texts:?}");
+}
+
+/// 简拼读法也参与整句组句：词库里只有单字时，`nihm` / `bvd` 也能由语言模型拼成整句。
+#[test]
+fn jian_pin_readings_participate_in_sentence_generation() {
+    let dictionary = Dictionary::parse(
+        "你\tni\t9000\n好\thao\t9000\n吗\tma\t9000\n不\tbu\t9000\n知\tzhi\t9000\n道\tdao\t9000\n",
+    )
+    .unwrap();
+    let mut engine = Engine::new(dictionary);
+    engine.set_shuangpin(Some(mixed_table()));
+
+    for keys in ["nihm", "bvd"] {
+        let texts = candidates(&mut engine, keys);
+        let expected = if keys == "nihm" {
+            "你好吗"
+        } else {
+            "不知道"
+        };
+        assert!(
+            texts.iter().any(|text| text == expected),
+            "`{keys}` 应能拼出 {expected}：{texts:?}"
+        );
+    }
+}
+
+/// 一个键同时有方案声母和零声母组时（首道 `e` = `sh` + `en` / `er`），两支候选都出。
+#[test]
+fn jian_pin_key_with_initial_and_zero_group_yields_both() {
+    let mut table = mixed_table();
+    table.remapping.insert(
+        'e',
+        shuangpin::KeyMapping {
+            initials: vec!["sh".to_owned()],
+            finals: vec!["e".to_owned()],
+        },
+    );
+    table.zero_initials.insert(('e', 'n'), "en".to_owned());
+    table.zero_initials.insert(('e', 'r'), "er".to_owned());
+    let dictionary = Dictionary::parse("是\tshi\t9000\n恩\ten\t9000\n二\ter\t9000\n").unwrap();
+    let mut engine = Engine::new(dictionary);
+    engine.set_shuangpin(Some(table));
+    let texts = candidates(&mut engine, "e");
+    assert!(texts.iter().any(|text| text == "是"), "{texts:?}");
+    assert!(texts.iter().any(|text| text == "恩"), "{texts:?}");
+    assert!(texts.iter().any(|text| text == "二"), "{texts:?}");
+}
+
+/// 简拼声母精确按方案映射：`v` 是 `zh`、`i` 是 `ch`；`z` 不再兼作 `zh`。
+#[test]
+fn jian_pin_matches_the_scheme_initial_strictly() {
+    let mut engine = mixed_engine();
+    let texts = candidates(&mut engine, "vi");
+    assert!(texts.iter().any(|text| text == "支持"), "{texts:?}");
+
+    engine.set_input("zi");
+    let texts: Vec<String> = engine
+        .query()
+        .ok()
+        .into_iter()
+        .flat_map(|query| query.candidates.items)
+        .map(|candidate| candidate.text)
+        .collect();
+    assert!(
+        !texts.iter().any(|text| text == "支持"),
+        "`z` 不该匹配 `zh`：{texts:?}"
+    );
+}
+
+/// 零声母简拼组按方案表匹配；也能关掉简拼回到原来的两键一音节。
+#[test]
+fn jian_pin_zero_initial_group_and_switch() {
+    let mut engine = mixed_engine();
+    let texts = candidates(&mut engine, "a");
+    assert!(texts.iter().any(|text| text == "爱"), "{texts:?}");
+    let texts = candidates(&mut engine, "e");
+    assert!(texts.iter().any(|text| text == "恩"), "{texts:?}");
+
+    engine.set_use_jian_pin(false);
+    engine.set_input("nhc");
+    let texts: Vec<String> = engine
+        .query()
+        .ok()
+        .into_iter()
+        .flat_map(|query| query.candidates.items)
+        .map(|candidate| candidate.text)
+        .collect();
+    assert!(
+        !texts.iter().any(|text| text == "你好"),
+        "关掉简拼后 `nhc` 不该按 `n + hc` 出 你好：{texts:?}"
+    );
+}
+
+/// 选简拼候选时只吃掉它实际用到的键，剩下的按键留在组句里。
+#[test]
+fn committing_jian_pin_candidates_consumes_their_keys() {
+    let mut whole = mixed_engine();
+    whole.set_input("nhc");
+    let word = whole
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .into_iter()
+        .find(|candidate| candidate.text == "你好")
+        .expect("nhc 出 你好");
+    assert_eq!(whole.commit(&word).as_deref(), Some("你好"));
+    assert!(whole.composition().is_empty(), "三键都被吃掉");
+
+    let mut prefix = mixed_engine();
+    prefix.set_input("nhcma");
+    let word = prefix
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .into_iter()
+        .find(|candidate| candidate.text == "你好")
+        .expect("nhcma 前缀出 你好");
+    assert_eq!(prefix.commit(&word), None, "还剩 ma");
+    assert_eq!(prefix.composition().selected_text(), "你好");
+    assert_eq!(prefix.composition().text(), "ma");
 }
 
 fn query_texts(engine: &Engine) -> Vec<String> {
