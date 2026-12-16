@@ -17,10 +17,12 @@ beta.1 只把**声笔飞单**做成普通静态形码方案：
 ## 2. 方案目录
 
 ```text
-InputSchemes/ShapeCode/shengbi-feidan/
-  scheme.toml
-  table.tsv
-  NOTICE.md
+InputSchemes/ShapeCode/shengbi/
+  config.toml              name = "声笔输入" / scheme = "shengbi-feidan"
+  shengbi-feidan/
+    scheme.toml
+    table.tsv
+    NOTICE.md
 ```
 
 不提供 `level1.tsv` / `roots.tsv` / 字根字体；一级简码、字根与键位映射参考都是五笔方案的功能，
@@ -144,7 +146,7 @@ b,a	报纸	1
 
 ### 5.5 飞天（beta.2.2a）
 
-- 方案目录 `InputSchemes/ShapeCode/shengbi-feitian/`；
+- 方案目录 `InputSchemes/ShapeCode/shengbi/shengbi-feitian/`；
 - 基础表 `sbft.dict.yaml`：44,922 条、1–10 码；编码字符集 `a-z`、数字、`;`、`'`；
 - extended：`sbft.extended.dict.yaml` 的 4 码前缀，1,066,637 条；
 - 42 延迟顶：3 码 `s x s` + 第 4 码时，顶前 2 码，留下第 3、4 码；

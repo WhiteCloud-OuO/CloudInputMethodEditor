@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use cloudime_platform::{
-    FontChoice, InputScheme, ItemNumberStyle, LayoutMode, LocalModelMode, MAX_ASSOCIATION_COUNTS,
+    FontChoice, ItemNumberStyle, LayoutMode, LocalModelMode, MAX_ASSOCIATION_COUNTS,
     MAX_CANDIDATE_COUNT, MIN_ASSOCIATION_COUNTS, MIN_CANDIDATE_COUNT, MouseWordSelection,
     PreeditMode, SENTENCE_DELAY_STEP_MS, SENTENCE_DELAY_STEPS, ZhiyiTier,
 };
@@ -51,8 +51,6 @@ pub(crate) struct CandidatePage {
     pub(crate) show_more: bool,
     /// 候选窗显示时 `[` / `]` 是否用于翻页（否则移输入光标）；`false` 是缺省。
     pub(crate) brackets_page: bool,
-    /// 只有全键拼音的普通候选窗认「展示更多候选项 / 鼠标选词 / 展开宽度」。
-    pub(crate) full_pinyin: bool,
     pub(crate) fonts: Vec<FontState>,
     pub(crate) symbol_font: String,
     pub(crate) japanese_font: String,
@@ -111,7 +109,6 @@ impl CandidatePage {
             item_max_width: candidate.candidate_item_maximum_width.to_string(),
             show_more: candidate.show_more_candidate_items,
             brackets_page: candidate.candidate_brackets_page,
-            full_pinyin: config.input.input_schemes == InputScheme::FullPinyin,
             fonts: vec![
                 font(&candidate.pinyin_font),
                 font(&candidate.candidate_font),

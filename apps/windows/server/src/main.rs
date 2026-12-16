@@ -34,12 +34,19 @@ fn migrate_shape_words(user: &Path, root: &Path) {
     if schemes.is_empty() {
         return;
     }
+    let leaves: Vec<_> = schemes
+        .iter()
+        .flat_map(|entry| entry.leaves.iter())
+        .collect();
+    if leaves.is_empty() {
+        return;
+    }
     let mut copied = 0usize;
-    for entry in &schemes {
+    for leaf in &leaves {
         let target = root
             .join("WordBank")
             .join("ShapeCode")
-            .join(&entry.id)
+            .join(&leaf.id)
             .join("user-words.tsv");
         if target.is_file() {
             continue;
@@ -57,7 +64,7 @@ fn migrate_shape_words(user: &Path, root: &Path) {
     match std::fs::rename(&legacy, legacy.with_extension("tsv.legacy")) {
         Ok(()) => tracing::info!(
             copied,
-            schemes = schemes.len(),
+            schemes = leaves.len(),
             "旧的共享形码用户词已按方案复制，原文件改名为 .legacy"
         ),
         Err(error) => tracing::warn!(

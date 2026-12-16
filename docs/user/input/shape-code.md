@@ -1,7 +1,7 @@
 ---
 title: 形码输入（五笔86）
 order: 6
-description: 按字形编码打字：五笔 86 与声笔飞单码表、一级简码、z 模式反查、通配符与自动上屏。
+description: 按字形编码打字：五笔 86 与声笔输入（飞单 / 飞天）码表、一级简码、z 模式反查、通配符与自动上屏。
 ---
 
 ## 形码输入（五笔86）
@@ -83,9 +83,9 @@ zyunduo → 云朵 [fcms]
 - **v 模式**（`Ctrl + Alt + V`）：两项自动上屏都跳过，`v` 后面的字母只当表达式 / 原样输入，
   不会因为凑满四位被当作「四码唯一」或「第五码顶字」。
 
-这些开关都在「设置 → 输入 → 输入方案 = 形码输入」那块面板里，记在方案目录的 `use_input_scheme.cfg`。
-它们是**五笔特有**的：切到形码输入下的其他方案（声笔飞天 / 飞单）时，这些设置项会隐藏、也不会生效，
-设置页只显示方案下拉和刷新 / 应用按钮。中英文混合输入的英文纠错档位同时作用于五笔和拼音的混输。
+这些开关都在「设置 → 输入 → 输入方案 = 形码输入」那块面板里，记在五笔目录的 `InputSchemes\ShapeCode\wubi\config.toml`。
+它们是**五笔特有**的：切到形码输入下的其他方案（声笔输入里的飞单 / 飞天）时，这些设置项会隐藏、也不会生效；
+声笔输入下只显示顶层的「方案」与「声笔方案」下拉和刷新 / 应用按钮。中英文混合输入的英文纠错档位同时作用于五笔和拼音的混输。
 
 ## 键位映射参考（字根）
 
@@ -101,8 +101,10 @@ zyunduo → 云朵 [fcms]
 
 ## 声笔飞单（beta.1）
 
-安装目录里还带一份**声笔飞单**静态方案（`shengbi-feidan`）。在设置页的「形码输入」面板里选它，
-或把 `use_input_scheme.cfg` 改成 `scheme = shengbi-feidan`。
+安装目录里带**声笔输入**分组，下面有**声笔飞单**（`shengbi-feidan`）和**声笔飞天**（`shengbi-feitian`）两个子方案。
+在设置页的「形码输入」面板里先把「方案」选成**声笔输入**，再在「声笔方案」下拉里选它；
+也可以改配置：根目录 `use_input_scheme.cfg` 写 `scheme = shengbi`，`shengbi\config.toml` 写
+`scheme = "shengbi-feidan"`。
 
 beta.1 只做单字 + 基础词组的静态码表，按前缀查询、手动选词；行为与五笔不同：
 
@@ -153,7 +155,7 @@ beta.1 只做单字 + 基础词组的静态码表，按前缀查询、手动选�
 
 ## 声笔飞天（beta.2.2a）
 
-飞天使用 `InputSchemes\ShapeCode\shengbi-feitian\`，基础表来自 `sbft.dict.yaml`，编码最长 10 码。
+飞天使用 `InputSchemes\ShapeCode\shengbi\shengbi-feitian\`，基础表来自 `sbft.dict.yaml`，编码最长 10 码。
 
 - 单字与飞单同编码，但采用 **42 延迟顶**：输入 `zrw` 时「作 zr」不顶，继续输入 `o` 才顶「作」并留下 `wo`；
 - 4 码词组会查 `extended.tsv`（`sbft.extended` 的 4 码前缀，106 万条），排在前缀候选之前；
@@ -162,7 +164,7 @@ beta.1 只做单字 + 基础词组的静态码表，按前缀查询、手动选�
 - 过滤强度、动态笔画筛选、组合变换尚未实现；
 - 候选提示（缩减码 / 声声词 / 声笔字 / 数选）已接，见上面的「候选提示」。
 
-飞天与飞单共用一个“形码输入”面板；换方案改 `use_input_scheme.cfg` 或设置页下拉。
+飞天与飞单共用一个“形码输入”面板；在「声笔方案」下拉里切换，或改 `shengbi\config.toml` 的 `scheme`。
 
 ## 组合变换
 
@@ -205,13 +207,14 @@ beta.1 只做单字 + 基础词组的静态码表，按前缀查询、手动选�
 
 ## 换方案 / 换码表
 
-形码方案放在**安装目录**的 `InputSchemes\ShapeCode\` 下，一个方案一个子目录；每个方案学到的用户词在
-`WordBank\ShapeCode\<方案>\user-words.tsv`：
+形码方案放在**安装目录**的 `InputSchemes\ShapeCode\` 下：顶层方案一个目录（`wubi\`、`shengbi\`），
+每个叶子方案学到的用户词在 `WordBank\ShapeCode\<叶子方案>\user-words.tsv`：
 
 ```text
 InputSchemes\ShapeCode\
-  use_input_scheme.cfg      scheme = wubi
+  use_input_scheme.cfg      scheme = wubi（只记当前顶层方案：wubi / shengbi）
   wubi\
+    config.toml             五笔设置（英文混输 / 四码唯一 / 第五码顶字 / 剩余编码 / Z 自动造词 / 键位参考）
     scheme.toml
     table.tsv
     banks\                  导入的形码词库（*.tsv / *.txt，跟 table.tsv 一起读；设置页「导入词库…」放进来）
@@ -221,19 +224,23 @@ InputSchemes\ShapeCode\
     zigen.ttf               字根字体（更纱黑体子集，OFL.txt 同一目录）
     NOTICE.md               码表来源与改动说明
     LICENSE-wubi86-jidian.txt  码表的 MIT 许可证（极点五笔社区词库）
-  shengbi-feidan\
-    scheme.toml
-    table.tsv
-    extended.tsv            飞单大写词 4 码前缀表
-    NOTICE.md               来源、作者授权与改动说明
-  shengbi-feitian\
-    scheme.toml
-    table.tsv
-    extended.tsv            飞天 4 码词组表
-    NOTICE.md
+  shengbi\
+    config.toml             声笔输入设置：name = "声笔输入"、scheme = "shengbi-feidan"
+    shengbi-feidan\
+      scheme.toml
+      table.tsv
+      extended.tsv          飞单大写词 4 码前缀表
+      NOTICE.md             来源、作者授权与改动说明
+    shengbi-feitian\
+      scheme.toml
+      table.tsv
+      extended.tsv          飞天 4 码词组表
+      NOTICE.md
 ```
 
-- 换方案：设置页的「形码输入」面板里选，或改 `use_input_scheme.cfg` 的 `scheme = wubi`。
+- 换方案：设置页的「形码输入」面板里选顶层方案（五笔 / 声笔输入）；选声笔输入后再用「声笔方案」下拉选飞单 / 飞天。
+  也可以改根目录 `use_input_scheme.cfg` 的 `scheme = wubi` / `shengbi`，以及 `shengbi\config.toml` 的 `scheme`。
+  具体方案的设置放在各自顶层目录的 `config.toml`，根目录 `use_input_scheme.cfg` 只记当前方案。
 - 换码表：改 `wubi\scheme.toml` 的 `[Shape] Table`，或直接替换 `table.tsv`。
   码表是 UTF-8 的「编码 + 制表符 + 文字 + 制表符 + 权重」，一行一条；`#` 开头是注释。
   单字与词组取自极点五笔社区词库（[KyleBing/rime-wubi86-jidian](https://github.com/KyleBing/rime-wubi86-jidian)，MIT）；

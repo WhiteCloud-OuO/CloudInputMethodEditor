@@ -4,10 +4,10 @@
 //! 上下文禁了键盘（密码框，见 [`context`](crate::com::context)）时没在组句的键一律放行。
 
 use windows::Win32::Foundation::{FALSE, LPARAM, TRUE, WPARAM};
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CAPITAL, VK_SPACE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CAPITAL, VK_ESCAPE, VK_INSERT, VK_SPACE};
 use windows::Win32::UI::TextServices::{ITfContext, ITfKeyEventSink_Impl};
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
-use windows::core::{BOOL, GUID, Ref, Result};
+use windows::core::{BOOL, GUID, Interface, Ref, Result};
 
 use std::time::Instant;
 
@@ -56,6 +56,15 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         // 光标前那个字（挂在这一层是因为它对**所有**键都调，见上面注释）。
         // 组句里不另读：那份前文由起组句那次读写会话送，且组句期间不变。
         // 智能符号只在中文状态、正常接管的程序里需要，英文模式 / 名单程序不额外读。
+        let event = self.key_event(vk);
+        let eat = self.would_eat(&event);
+        let caret_changed = !eat
+            && !self.raw_input()
+            && !self.mode_state.disabled()
+            && caret_invalidates_local_before(&event);
+        if caret_changed && let Ok(context) = pic.ok() {
+            self.notify_caret_changed(context.as_raw() as u64);
+        }
         let settings = self.input_settings.borrow();
         let input = settings.as_ref();
         let smart_text = input.is_some_and(|input| {
@@ -64,7 +73,8 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 && !self.mode_state.disabled()
                 && !self.mode_state.english()
         });
-        if (smart_text || input.is_some_and(|input| input.script_wants_text))
+        if !caret_changed
+            && (smart_text || input.is_some_and(|input| input.script_wants_text))
             && !self.shared.composing()
             && let Ok(context) = pic.ok()
         {
@@ -74,7 +84,6 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 self.engine.clone(),
             );
         }
-        let eat = self.would_eat(&self.key_event(vk));
         crate::com::log::timing(format_args!(
             "时序 test_us={} vk={vk} eat={eat}",
             started.elapsed().as_micros()
@@ -377,6 +386,16 @@ impl TextService_Impl {
         self.forward_key(pic, event)
     }
 
+    /// 通知 Server 清掉本地光标前文（不等待回包；引擎正被别处借着就算了，下一条消息补上）。
+    fn notify_caret_changed(&self, context: u64) {
+        if let Ok(mut guard) = self.engine.try_borrow_mut()
+            && let Some(client) = guard.as_mut()
+            && let Err(error) = client.caret_changed(context)
+        {
+            log(&format!("报光标前文作废失败: {error}"));
+        }
+    }
+
     /// 把按键送给 Server 并按结果更新文档；返回吃不吃。
     fn forward_key(&self, pic: Ref<ITfContext>, event: KeyEvent) -> bool {
         let forward_started = Instant::now();
@@ -578,6 +597,25 @@ fn modifier_mask(event: &KeyEvent) -> u8 {
     event.modifiers.mask() as u8
 }
 
+/// 没被输入法吃掉的这个按键会不会改动文档或光标（编辑 / 导航 / 可打印直通 / 命令组合）：
+/// 会的话本地记的「光标前文」作废，通知 Server 清掉，下一段输入不从旧文本末尾续空格。
+fn caret_invalidates_local_before(event: &KeyEvent) -> bool {
+    // 组句里的 Esc / Insert 会被输入法吃掉，走不到这里；没组句时它们不改文档 / 光标，别清前文。
+    if matches!(
+        windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(event.virtual_key as u16),
+        VK_ESCAPE | VK_INSERT
+    ) {
+        return false;
+    }
+    if is_edit(event.virtual_key) || is_nav(event.virtual_key) {
+        return true;
+    }
+    if event.character.is_some_and(|c| !c.is_control()) {
+        return true;
+    }
+    event.modifiers.has_command_key() && !is_modifier_key(event.virtual_key)
+}
+
 /// 智能符号要的空格：中文状态、没在组句、不带修饰键。它不在「可打印标点 / 数字」那条规则里，
 /// 不在这里主动吃就永远到不了 Server（空格会直接被应用吃掉）。
 ///
@@ -721,8 +759,8 @@ mod tests {
     use cloudime_platform::protocol::{KeyEvent, KeyModifiers};
 
     use super::{
-        eats_without_server, is_modifier_key, is_replay, smart_space_key, wants_declared_key,
-        wants_script_key,
+        caret_invalidates_local_before, eats_without_server, is_modifier_key, is_replay,
+        smart_space_key, wants_declared_key, wants_script_key,
     };
     use crate::com::key::event::to_key_event;
 
@@ -1257,5 +1295,35 @@ mod tests {
             ..combo.modifiers
         };
         assert!(!eats_without_server(&combo));
+    }
+
+    #[test]
+    fn non_ime_edits_invalidate_local_before() {
+        assert!(caret_invalidates_local_before(&key(0x08, false, false))); // Backspace
+        assert!(caret_invalidates_local_before(&key(0x2E, false, false))); // Delete
+        assert!(caret_invalidates_local_before(&key(0x25, false, false))); // Left
+        assert!(caret_invalidates_local_before(&key(0x41, false, true))); // English 'a'
+        assert!(
+            !caret_invalidates_local_before(&key(0x1B, false, false)),
+            "空闲 Esc 不改文本"
+        );
+        assert!(
+            !caret_invalidates_local_before(&key(0x2D, false, false)),
+            "Insert 不改文本"
+        );
+        let ctrl_a = KeyEvent::new(
+            0x41,
+            Some('\u{1}'),
+            KeyModifiers {
+                ctrl: true,
+                ..KeyModifiers::default()
+            },
+        );
+        assert!(caret_invalidates_local_before(&ctrl_a));
+        let shift = KeyEvent::new(0x10, None, KeyModifiers::default());
+        assert!(
+            !caret_invalidates_local_before(&shift),
+            "修饰键本身不算改动"
+        );
     }
 }

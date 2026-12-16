@@ -92,7 +92,7 @@ pub enum Command {
         source: PathBuf,
 
         /// 方案目录（写出 table.tsv）
-        #[arg(long, default_value = "InputSchemes/ShapeCode/shengbi-feidan")]
+        #[arg(long, default_value = "InputSchemes/ShapeCode/shengbi/shengbi-feidan")]
         out: PathBuf,
 
         /// 最长编码长度（声笔 4）
@@ -111,7 +111,7 @@ pub enum Command {
         file: String,
 
         /// 方案目录（写出 extended.tsv）
-        #[arg(long, default_value = "InputSchemes/ShapeCode/shengbi-feidan")]
+        #[arg(long, default_value = "InputSchemes/ShapeCode/shengbi/shengbi-feidan")]
         out: PathBuf,
     },
 
@@ -122,7 +122,7 @@ pub enum Command {
         source: PathBuf,
 
         /// 方案目录（写出 table.tsv）
-        #[arg(long, default_value = "InputSchemes/ShapeCode/shengbi-feitian")]
+        #[arg(long, default_value = "InputSchemes/ShapeCode/shengbi/shengbi-feitian")]
         out: PathBuf,
     },
 

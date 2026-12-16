@@ -81,6 +81,14 @@ impl Router {
                 tracing::debug!(?session, ?text, "焦点离开，结束组句");
                 Some(ServerMessage::Committed { session, text })
             }
+            ClientMessage::CaretChanged { session, context } => {
+                if self.focused == Some(session)
+                    && (context == 0 || self.input_box.is_none() || self.input_box == Some(context))
+                {
+                    self.clear_smart_text();
+                }
+                None
+            }
             ClientMessage::Surrounding {
                 session,
                 text,

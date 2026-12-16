@@ -376,9 +376,11 @@ impl Router {
         if self.focused != Some(session) {
             return;
         }
-        // 换了输入框（TSF 上下文变了）：这个应用里上一框的历史不再当前文。
+        // 换了输入框（TSF 上下文变了）：这个应用里上一框的历史不再当前文，
+        // 本地维护的光标前文（智能符号 / 英文单词智能空格用）也不能带给新输入框。
         if context != 0 && self.input_box != Some(context) {
             self.input_box = Some(context);
+            self.clear_smart_text();
             self.engine.enter_input_box();
         }
         // 脚本的 `cloudime.context`：`key` 触发脚本每个按键前现读的那份前文走这里

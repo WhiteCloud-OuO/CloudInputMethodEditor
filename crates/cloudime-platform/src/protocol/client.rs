@@ -70,6 +70,17 @@ pub enum ClientMessage {
         session: SessionId,
     },
 
+    /// 没被输入法吃掉的按键（退格 / 删除 / 方向键 / 英文直通等）改动了文档或光标：
+    /// Server 清掉本地维护的光标前文（`smart_text` / `smart_before`），下一段输入不沿用旧前文。
+    CaretChanged {
+        /// 会话标识。
+        session: SessionId,
+
+        /// 发生修改的输入框上下文标识（DLL 的 `ITfContext` 指针）；`0` = 不校验。
+        #[serde(default)]
+        context: u64,
+    },
+
     /// 组句起始时 DLL 主动送来的应用光标前文，给本地整句模型当前文。
     /// 在起组句的那次编辑会话里顺手读，不另开会话、不回话；密码框 / 读不到时不发，Server 退回本会话历史。
     Surrounding {

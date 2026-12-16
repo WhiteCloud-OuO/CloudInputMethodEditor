@@ -8,14 +8,19 @@
 //!
 //! 两次空格必须在 [`SMART_SPACE_INTERVAL`] 内；超时后第二下按普通空格处理，不会误替换。
 //! 计时不另起后台线程 / 定时器：记下第一击的时刻，第二击进来时比一下即可。
+//!
+//! 「英文单词之间智能插入空格」也放在这里：同样依赖 `smart_text` 维护的光标前文，在选中纯英文候选时决定前面补不补空格。
 
 mod rules;
 
 use std::time::{Duration, Instant};
 
-use cloudime_core::{SmartSymbol, smart_space_double, smart_space_single};
+use cloudime_core::{
+    Candidate, CandidateKind, SmartSymbol, smart_space_double, smart_space_single,
+};
+use cloudime_platform::InputScheme;
 use cloudime_platform::pairwise_completion;
-use cloudime_platform::protocol::KeyEvent;
+use cloudime_platform::protocol::{InputMode, KeyEvent};
 
 use super::input::keyboard_close;
 use super::{Effect, codes};
@@ -57,6 +62,15 @@ impl Router {
             self.smart_space = None;
             self.smart_space_down = None;
         }
+    }
+
+    /// 换输入框 / 失焦时清掉本地光标前文与智能符号状态：上一处的文字不能再给新输入框用。
+    pub(crate) fn clear_smart_text(&mut self) {
+        self.smart_before = None;
+        self.smart_text.clear();
+        self.smart_guard = None;
+        self.smart_space = None;
+        self.smart_space_down = None;
     }
 
     /// DLL 送来的光标前文：更新「光标前一个字符」与本地那份「光标前文」（智能符号按整句匹配用）。
@@ -205,6 +219,47 @@ impl Router {
             at: Instant::now(),
         });
         Some(self.commit_smart_symbol(symbol, None))
+    }
+
+    /// 英文单词之间智能插入空格（候选）：只认 `CandidateKind::English`，其余条件见
+    /// [`Self::apply_english_word_space_to_text`]；中英混合整句（`Sentence`）直接跳过。
+    pub(crate) fn apply_english_word_space(&self, candidate: &Candidate, commit: String) -> String {
+        if candidate.kind != CandidateKind::English {
+            return commit;
+        }
+        self.apply_english_word_space_to_text(commit)
+    }
+
+    /// 英文单词之间智能插入空格（按上屏文本判断）：中文输入状态、当前方案的中英文混合输入开着时，
+    /// 待上屏文本**全部是 ASCII 字母**且光标前最后一个字符是英文字母，先补一个半角空格再上屏。
+    /// 回车原样上屏也走这条（`world` 可以补，含中文的 `Json文件` / `电脑CPU` 全部跳过）。
+    ///
+    /// 前文用本地维护的 `smart_text`（来源是 DLL 的光标前文与本次上屏文本），不能看 `smart_before`
+    /// —— 组句期间敲的字母会把 `smart_before` 改成最后敲的键，不是应用里的光标前文。
+    pub(crate) fn apply_english_word_space_to_text(&self, commit: String) -> String {
+        if !self.config.smart_space_between_english_words || self.mode != InputMode::Chinese {
+            return commit;
+        }
+        let mixed_input = match self.config.input_scheme {
+            InputScheme::FullPinyin => self.engine.mixture_input(),
+            InputScheme::DualKeyPinyin => self.engine.shuangpin_mixture_input(),
+            InputScheme::ShapeCode => false,
+        };
+        if !mixed_input
+            || commit.is_empty()
+            || !commit.bytes().all(|byte| byte.is_ascii_alphabetic())
+            || !self
+                .smart_text
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_alphabetic())
+        {
+            return commit;
+        }
+        let mut spaced = String::with_capacity(commit.len() + 1);
+        spaced.push(' ');
+        spaced.push_str(&commit);
+        spaced
     }
 
     /// 上屏一个智能符号；`replaced` 是双击时要先删掉的第一击输出。

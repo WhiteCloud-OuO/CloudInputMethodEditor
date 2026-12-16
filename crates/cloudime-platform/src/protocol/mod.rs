@@ -100,7 +100,10 @@ mod session;
 /// [`ServerMessage::UserWord`]。这条只有设置页发、DLL 不发；协议枚举变了，按规矩 +1 并同源重装。
 /// v29 给 [`Candidate`] 加了 `syllable_correction`（中文音节纠错的字内标注）；DLL 不认识会静默丢掉
 /// 整条候选帧，所以后端与 DLL 必须同源重装。
-pub const PROTOCOL_VERSION: u32 = 29;
+/// v30 新增 [`ClientMessage::CaretChanged`]：TSF 在没被输入法吃掉的编辑 / 导航 / 直通字符按键前通知
+/// Server 清掉本地维护的光标前文（清空文本后不能沿用上一段输入的末尾判断）。老 DLL 不会发这条消息，
+/// 只少一次前文清理；老 Server 解不了新枚举变体，必须同源重装。
+pub const PROTOCOL_VERSION: u32 = 30;
 
 /// 从哪个协议版本起 DLL 会在 `OpenSession` 后阻塞读一条 [`ServerMessage::SessionOpened`]。
 /// 门槛是固定值而不是当前版本：以后版本再升，没重启的应用里那些旧 DLL 仍在等这条回包，

@@ -149,10 +149,13 @@ key_map_hotkey = ctrl+f1 ; 上面选 hotkey 时用的组合键
 - **不做拼错纠正**：`hallo` 不会出 hello —— 那条「差一个字母」的猜测哪儿都没有了（`english/edit.rs` 已删）。
 - 开了辅助码时：**第一个键大写 → 只把它压成小写**（见 §4），照旧是正常双拼，英文照这份开关匹配。
 - 快捷候选（V 模式里的 `vrq` / `vsj` / `vxq` / `vxz`、表达式 `v1+2`）只在 V 模式里有效；普通输入的 `rq` / `sj` / `xq` 不再出快捷候选。
+- **英文单词之间智能插入空格**（`[input] smart_space_between_english_words`，缺省开）：只对全键拼音 / 双键拼音、且当前方案的 `mixture_input` 开着时生效。中文输入状态选中的候选是**纯英文词**（`CandidateKind::English` 且最终上屏文本全是 ASCII 字母；中英混合整句 `Sentence` 不算）时，如果光标前最后一个字符也是 ASCII 字母，Server 在上屏文本前补一个半角空格（`hello|` 选 `world` → `hello world`）。按回车原样上屏（含 Ctrl+回车）走同一套文本判断：待上屏文本全是 ASCII 字母（如 `world` / `JsonFile`）才补，包含中文（如 `Json文件` / `电脑CPU`）跳过。前文用 DLL 送来的光标前文与本地已上屏文本维护的 `smart_text`（组句期间敲的字母不算上屏前文）；英文模式、非纯英文候选、光标前是中文 / 空白 / 标点时不补。设置页全键拼音和双键拼音面板的开关读写同一项配置。
 
 设置页「双键拼音」面板里与这两件事有关的项：
 
 - **「中英文混合输入」**（ToggleSwitch）：写 `use_input_scheme.cfg` 的 `mixture_input` 行，改完让 Server 重读。
+- **「英文单词之间智能插入空格」**（ToggleSwitch，缺省开）：与全键拼音面板的开关读写同一项 `[input] smart_space_between_english_words`，
+  只在当前方案的中英文混合输入开着时生效（行为见上）。
 - **「在候选项显示辅助码」**（ToggleSwitch）：写 `use_input_scheme.cfg` 的 `candidate_auxiliary` 行，
   改完让 Server 重读；在「辅助码方案」下面（见 §4）。
 - **「使用辅助码」**（ToggleSwitch）：直接改写当前方案文件的 `[Auxiliary] UsingAuxiliaryCodes`

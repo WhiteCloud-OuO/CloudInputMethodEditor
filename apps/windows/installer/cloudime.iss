@@ -193,18 +193,19 @@ Source: "{#Repo}\assets\sample\dict.tsv";        DestDir: "{app}\assets\sample";
 ; 随包辅助码表（双键拼音）：程序首次运行会把它们**播种**到用户可写的
 ; {app}\InputSchemes\DoubleKeysPinyin\AuxiliaryCodes\（同名已有就不动），设置页的「辅助码方案」下拉里就能选到。
 ; 首道双拼的两张首右码表是专有许可、禁止再分发，未取得作者书面授权前不装 *.tsv。
-; 形码方案（五笔 86）：码表 / 一级简码 / 字根字体随版本更新；use_input_scheme.cfg 只在没有时铺一份（保住用户选项）。
+; 形码方案（五笔 86）：码表 / 一级简码 / 字根字体随版本更新；config.toml 与 use_input_scheme.cfg 只在没有时铺一份（保住用户选项）。
 ; 码表取自极点五笔社区词库（KyleBing/rime-wubi86-jidian，MIT）：NOTICE.md 与 LICENSE-wubi86-jidian.txt 必须跟 table.tsv 同目录分发。
-Source: "{#Repo}\InputSchemes\ShapeCode\wubi\*"; DestDir: "{app}\InputSchemes\ShapeCode\wubi"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+Source: "{#Repo}\InputSchemes\ShapeCode\wubi\*"; DestDir: "{app}\InputSchemes\ShapeCode\wubi"; Excludes: "config.toml"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+Source: "{#Repo}\InputSchemes\ShapeCode\wubi\config.toml"; DestDir: "{app}\InputSchemes\ShapeCode\wubi"; Flags: onlyifdoesntexist
 ; 字根字体（键位映射参考用）：会装到 {app}\InputSchemes\ShapeCode\wubi\zigen.ttf，
 ; 程序按文件私有加载，不装系统字体；漏了它别的机器上字根会退回普通汉字。OFL.txt 是字体的许可证，必须同目录。
 Source: "{#Repo}\InputSchemes\ShapeCode\wubi\zigen.ttf";   DestDir: "{app}\InputSchemes\ShapeCode\wubi"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#Repo}\InputSchemes\ShapeCode\wubi\roots_pua.tsv"; DestDir: "{app}\InputSchemes\ShapeCode\wubi"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#Repo}\InputSchemes\ShapeCode\wubi\OFL.txt";     DestDir: "{app}\InputSchemes\ShapeCode\wubi"; Flags: ignoreversion skipifsourcedoesntexist
-; 声笔飞单：码表 / 方案 / NOTICE 随版本更新。作者授权见 NOTICE.md 与 assets\lexicon\SHENGBI.md。
-Source: "{#Repo}\InputSchemes\ShapeCode\shengbi-feidan\*"; DestDir: "{app}\InputSchemes\ShapeCode\shengbi-feidan"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
-; 声笔飞天：基础表 + 4 码 extended；授权同飞单。
-Source: "{#Repo}\InputSchemes\ShapeCode\shengbi-feitian\*"; DestDir: "{app}\InputSchemes\ShapeCode\shengbi-feitian"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+; 声笔输入：分组配置只在没有时铺一份；子方案飞单 / 飞天随版本更新。作者授权见各自 NOTICE.md 与 assets\lexicon\SHENGBI.md。
+Source: "{#Repo}\InputSchemes\ShapeCode\shengbi\*"; DestDir: "{app}\InputSchemes\ShapeCode\shengbi"; Excludes: "config.toml"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+Source: "{#Repo}\InputSchemes\ShapeCode\shengbi\config.toml"; DestDir: "{app}\InputSchemes\ShapeCode\shengbi"; Flags: onlyifdoesntexist
+; 根 use_input_scheme.cfg 只记当前顶层形码方案；只在没有时铺一份，保住用户选择。
 Source: "{#Repo}\InputSchemes\ShapeCode\use_input_scheme.cfg"; DestDir: "{app}\InputSchemes\ShapeCode"; Flags: onlyifdoesntexist
 ; 悬浮状态条的图标按钮：排布表与 icons\ 装在 data\ 下，Server 按 exe 位置读 {app}\data\icons-arrangement.cfg
 Source: "{#Repo}\apps\windows\server\src\ui\status\icons-arrangement.cfg"; DestDir: "{app}\data"; Flags: ignoreversion

@@ -8,7 +8,7 @@
   唯一例外是 **z 模式**：以 `z` 开头的输入临时交给拼音引擎（见 §4.3）。
 - **本地模型**只影响拼音查询：纯五笔不接选词 / 整句模型（码表顺序固定，便于盲打），
   但 z 模式走的是拼音引擎，启用了本地模型时临时拼音的候选与整句照常由模型排序，见 `docs/user/input/local-model.md`。
-- 形码方案与五笔码表**随仓库提供**：`InputSchemes/ShapeCode/`（含 `use_input_scheme.cfg` 与 `wubi/` 全部文件）
+- 形码方案与码表**随仓库提供**：`InputSchemes/ShapeCode/`（含 `use_input_scheme.cfg`、`wubi/` 与 `shengbi/` 全部文件）
   进版本库，装机时由安装包铺到安装目录；`InputSchemes/DoubleKeysPinyin/` 才是本机配置，不进版本库。
 
 ## 1. 目录与文件
@@ -16,33 +16,62 @@
 | 项 | 约定 |
 |---|---|
 | 方案目录 | **安装目录**下的 `InputSchemes\ShapeCode\`（`bundled_root()`；与双键拼音的 `InputSchemes\DoubleKeysPinyin\` 同级） |
-| 一个方案 | 一个子目录：`wubi\`、`cangjie\`、`shengbi\`；**子目录名就是方案 id** |
-| 方案文件 | 子目录里的 `scheme.toml`；没有 `scheme.toml` 的子目录不算方案（扫描时直接跳过） |
-| 码表 | 方案文件 `[Shape] Table` 指的 TSV（缺省 `table.tsv`），相对方案目录；`banks\*.tsv` / `*.txt` 并进来一起当码表读 |
-| 导入词库 | 方案目录的 `banks\`：设置页「导入词库…」放进去的额外词表，跟 `table.tsv` 合并（同一编码按权重排）；移除挪进 `banks\removed\` |
-| 学习用户词 | 安装目录 `WordBank\ShapeCode\<方案 id>\user-words.tsv`：按方案分家，各学各的；旧版共享的 `%APPDATA%\CloudIME\user-shape-words.tsv` 启动时按方案复制一份并改名 `.legacy` |
+| 顶层方案 | 一个顶层子目录：`wubi\`（独立方案）或 `shengbi\`（分组方案「声笔输入」）；**顶层目录名就是顶层方案 id** |
+| 叶子方案 | 含 `scheme.toml` 的目录：`wubi\` 自己，或分组目录下的 `shengbi\shengbi-feidan\`、`shengbi\shengbi-feitian\`；叶子目录名就是叶子方案 id |
+| 分组方案 | 顶层目录**没有** `scheme.toml`、但直接子目录里有含 `scheme.toml` 的方案；设置页显示分组名，并提供子方案下拉 |
+| 方案文件 | 叶子目录里的 `scheme.toml`；没有 `scheme.toml` 的叶子子目录不算方案（扫描时直接跳过） |
+| 用户设置 | 顶层方案目录里的 `config.toml`：`wubi\config.toml` 记五笔选项；`shengbi\config.toml` 记分组显示名 `name` 与当前子方案 `scheme` |
+| 码表 | 方案文件 `[Shape] Table` 指的 TSV（缺省 `table.tsv`），相对叶子方案目录；`banks\*.tsv` / `*.txt` 并进来一起当码表读 |
+| 导入词库 | 叶子方案目录的 `banks\`：设置页「导入词库…」放进去的额外词表，跟 `table.tsv` 合并（同一编码按权重排）；移除挪进 `banks\removed\` |
+| 学习用户词 | 安装目录 `WordBank\ShapeCode\<叶子方案 id>\user-words.tsv`：按叶子方案分家，各学各的；旧版共享的 `%APPDATA%\CloudIME\user-shape-words.tsv` 启动时按方案复制一份并改名 `.legacy` |
 | 一级简码 | 方案文件 `[Shape] LevelOne` 指的 TSV（缺省 `level1.tsv`），文件不在就是没有一级简码 |
-| 当前方案 | 方案目录下的 `use_input_scheme.cfg`，键值行 `scheme = wubi`（与双键拼音同一套文件格式与文件名） |
-| 缺省方案 | `.cfg` 没写 / 指不到时取**目录名升序第一个读得出来的方案**，并把 `scheme` 行重建过去 |
+| 当前方案 | 根目录 `use_input_scheme.cfg` 只记 `scheme = wubi` / `scheme = shengbi`；声笔选的子方案记在 `shengbi\config.toml` 的 `scheme` |
+| 缺省方案 | 根 `.cfg` 没写 / 指不到时取顶层目录名升序第一个可用方案并重建；分组子方案没写 / 指不到时取第一个可用子方案并写回 `shengbi\config.toml` |
+| 旧版迁移 | 根下旧的 `shengbi-feidan\` / `shengbi-feitian\` 自动搬进 `shengbi\`；根 `.cfg` 里旧选项搬到 `wubi\config.toml`，根 `.cfg` 只保留 `scheme`，旧的 `shengbi-feidan` 自动改成 `shengbi` + 子方案 |
 | 数据许可 | `wubi\NOTICE.md` 记码表来源与改动，`wubi\LICENSE-wubi86-jidian.txt` 是上游 MIT 全文；两者随方案目录一起装进安装包 |
 
 ```text
 InputSchemes/ShapeCode/
   use_input_scheme.cfg      scheme = wubi
-                            mixture_input = off
-                            unique_commit = on
-                            fifth_key_commit = on
-                            remaining_codes = on
-                            z_auto_learn = off
-                            z_auto_learn_weight = 2000
   wubi/
+    config.toml             五笔用户设置（见下表）
     scheme.toml
     table.tsv
-    banks/                导入的形码词库（*.tsv / *.txt；optional）
+    banks/                  导入的形码词库（*.tsv / *.txt；optional）
     level1.tsv
-  cangjie/                  以后的方案（现在空目录，不算方案）
   shengbi/
+    config.toml
+      name = "声笔输入"
+      scheme = "shengbi-feidan"
+    shengbi-feidan/
+      scheme.toml
+      table.tsv
+      extended.tsv
+      reverse.tsv / strokes.tsv / hints.tsv
+      NOTICE.md
+    shengbi-feitian/
+      scheme.toml
+      table.tsv
+      extended.tsv
+      reverse.tsv / strokes.tsv / hints.tsv
+      NOTICE.md
+  cangjie/                  以后的方案（现在空目录，不算方案）
 ```
+
+`config.toml` 是标准 TOML，键名小写、大小写不敏感读取；布尔写成 `true` / `false`（旧的 `on` / `off` 字符串仍认）：
+
+| 文件 | 键 | 缺省 | 说明 |
+|---|---|---|---|
+| `shengbi/config.toml` | `name` | 目录名 | 分组在设置页「方案」下拉里显示的名字（仓库带 `声笔输入`） |
+| `shengbi/config.toml` | `scheme` | 第一个可用子方案 | 当前声笔方案：`shengbi-feidan` / `shengbi-feitian` |
+| `wubi/config.toml` | `mixture_input` | `false` | 英文混输 |
+| `wubi/config.toml` | `unique_commit` | `true` | 四码唯一时自动上屏 |
+| `wubi/config.toml` | `fifth_key_commit` | `true` | 第五码顶字上屏 |
+| `wubi/config.toml` | `remaining_codes` | `true` | 在候选项显示剩余编码 |
+| `wubi/config.toml` | `z_auto_learn` | `false` | Z 模式自动造词 |
+| `wubi/config.toml` | `z_auto_learn_weight` | `2000` | Z 模式自动造词权重（10–65535） |
+| `wubi/config.toml` | `key_map_reference` | `off` | 键位映射参考：`off` / `hotkey` / `always`（仓库样例带 `always`） |
+| `wubi/config.toml` | `key_map_hotkey` | `ctrl+f1` | 键位映射参考组合键 |
 
 WordBank/ShapeCode/ 里是学习到的用户词（不在方案目录）：
 
@@ -246,7 +275,7 @@ z 模式反查码只在这种候选上填（`Candidate::auxiliary`）；纯五�
 
 ### 4.4 英文混输
 
-方案目录 `.cfg` 的 `mixture_input`（缺省 `off`）开着时，**纯五笔**的候选后面再追加以敲的键匹配的英文词：
+`wubi/config.toml` 的 `mixture_input`（缺省 `false`）开着时，**纯五笔**的候选后面再追加以敲的键匹配的英文词：
 
 - 整段英文词 + 前缀补全，大小写跟着敲的走；
 - `[input] english_correction` 对这里同样生效：关闭只查精确词与前缀补全，基本档用误拼表补常见拼错，
@@ -257,17 +286,17 @@ z 模式反查码只在这种候选上填（`Candidate::auxiliary`）；纯五�
 
 ### 4.5 在候选项显示剩余编码
 
-方案目录 `.cfg` 的 `remaining_codes`（缺省 `on`；只有 `[Options] RemainingCodes = true` 的方案生效）
+`wubi/config.toml` 的 `remaining_codes`（缺省 `true`；只有 `[Options] RemainingCodes = true` 的方案生效）
 开着时，纯五笔的中文候选在完整编码比已敲前缀长时带上剩余编码：
 
 - 例：云朵的编码是 `fcms`，敲 `fc` 时候选显示 `云朵 [ms]`；
 - `[ms]` 与 z 模式反查的 `[fcms]` 用同一套来源角标字体与颜色，和候选之间隔一个空格；
 - 已敲满完整编码、通配码 / z 模式、或者用户词没有更长编码时不显示；
-- 这个开关走 `use_input_scheme.cfg`，不进 `config.toml`。
+- 这个开关走方案目录的 `config.toml`，不进根 `use_input_scheme.cfg` 与全局 `config.toml`。
 
 ### 4.6 Z 模式自动造词
 
-`.cfg` 的 `z_auto_learn`（缺省 `off`；只有 `[Options] ZModeAutoLearn = true` 的方案生效）开着时，
+`wubi/config.toml` 的 `z_auto_learn`（缺省 `false`；只有 `[Options] ZModeAutoLearn = true` 的方案生效）开着时，
 在 z 模式（临时拼音）上屏的中文词语会加入形码用户词库：
 
 - 只处理**两个汉字及以上**的词语；单字不造（码表里本来就有）；
@@ -288,18 +317,18 @@ z 模式反查码只在这种候选上填（`Candidate::auxiliary`）；纯五�
 - **五笔候选只按静态权重排**：`Learner` 的选择次数不参与形码排序；纯五笔也不自动造用户词
   （形码的“音节”是编码，不能拿它造带拼音读音的词）。四码唯一 / 第五码顶字见 §6。
 
-## 6. 自动上屏（`.cfg` 的两个开关）
+## 6. 自动上屏（`wubi/config.toml` 的两个开关）
 
 这三个开关（英文混输 / 四码唯一 / 第五码顶字）是**五笔特有的能力**：方案要写 `[Options]` 里对应项
 才会出现在设置页、运行时也才生效。仓颉 / 声笔没写就不显示这些开关（设置页换成那个方案自己的设置项），
-`.cfg` 里就算留着 `on` 也不会偷偷生效（`current_options()` 按方案能力位清掉）。
+`config.toml` 里就算留着 `true` 也不会偷偷生效（`current_options()` 按方案能力位清掉）。
 
 | 键 | 缺省 | 说明 |
 |---|---|---|
-| `unique_commit` | `on` | **四码唯一时自动上屏**：敲满 `MaxCodeLength`（五笔 4）且候选只剩一条，直接上屏，不用再按空格 |
-| `fifth_key_commit` | `on` | **第五码顶字上屏**：敲满 4 码后再按一个字母，先把当前首选上屏，再把这个字母当新一段编码 |
+| `unique_commit` | `true` | **四码唯一时自动上屏**：敲满 `MaxCodeLength`（五笔 4）且候选只剩一条，直接上屏，不用再按空格 |
+| `fifth_key_commit` | `true` | **第五码顶字上屏**：敲满 4 码后再按一个字母，先把当前首选上屏，再把这个字母当新一段编码 |
 
-- 英文混输开着时，**第五码顶字会被跳过**（第五个字母可能还是英文词的一部分），即使 `fifth_key_commit = on`。
+- 英文混输开着时，**第五码顶字会被跳过**（第五个字母可能还是英文词的一部分），即使 `fifth_key_commit = true`。
 - 4 码没有候选时第五码不顶任何东西，只把这 4 个无效编码丢掉、第五码重新起一段。
 - 两项都只在**纯五笔**下生效（z 模式不算）。
 
@@ -319,14 +348,18 @@ z 模式反查码只在这种候选上填（`Candidate::auxiliary`）；纯五�
 
 「输入 → 输入方案 = 形码输入」那块面板：
 
-- **方案**下拉：列 `InputSchemes\ShapeCode\` 下含 `scheme.toml` 的目录（读不出来的红字列原因），
-  选中写 `.cfg` 的 `scheme` 行；下面有 `[刷新方案] [应用方案] [打开方案目录]`。
-- **方案自己的设置项**按 `scheme.toml` 的 `[Options]` 生成：五笔显示**中英文混合输入**（`mixture_input`）、
+- **方案**下拉：列 `InputSchemes\ShapeCode\` 下的顶层方案（`wubi` → 五笔86、`shengbi` → 声笔输入；
+  顶层目录没有 `scheme.toml`、子目录有 `scheme.toml` 的是分组方案）；读不出来的红字列原因。
+  选中写根 `use_input_scheme.cfg` 的 `scheme` 行；下面有 `[刷新方案] [应用方案] [打开方案目录]`。
+- **声笔方案**下拉：选中分组方案「声笔输入」时出现，列 `shengbi\` 下含 `scheme.toml` 的子目录
+  （声笔飞单 / 声笔飞天），选中写 `shengbi\config.toml` 的 `scheme`。
+- **方案自己的设置项**按当前叶子方案 `scheme.toml` 的 `[Options]` 生成：五笔显示**中英文混合输入**（`mixture_input`）、
   **英文纠错**（`EnglishCorrection`，复用 `[input] english_correction`）、**四码唯一时自动上屏**
   （`unique_commit`）、**第五码顶字上屏**（`fifth_key_commit`）、**在候选项显示剩余编码**
   （`remaining_codes`，缺省开）五个开关，中英文混合输入开着时第五码顶字置灰；
   另外还有 **启用键位映射参考**（`key_map_reference`）与**组合键**（`key_map_hotkey`）两项 ——
-  辅助窗口画每个键的代表性字根。没声明 `[Options]` 的方案只显示方案信息与按钮。
+  辅助窗口画每个键的代表性字根。这些用户选项都写顶层方案目录的 `config.toml`（五笔是 `wubi\config.toml`）。
+  没声明 `[Options]` 的方案只显示方案信息与按钮。
 - 字根窗口复用双键拼音的辅助窗口：三排键盘、`asdfghjkl` 第二排没有 `;`、没有零声母表；
   格子里字根从键位下面开始排，字号比韵母小一档；`Z` 格写「通配」。
 - 改完点「应用方案」，设置页把 `input_schemes` 原样再写一遍，Server 顺着配置热加载重读码表与开关。

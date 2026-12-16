@@ -139,11 +139,7 @@ impl Router {
         self.hover_cell = None;
         self.pending_commit = None;
         // 光标位置 / 焦点变了：智能符号的本地前文与双击空格状态都不能再用
-        self.smart_before = None;
-        self.smart_text.clear();
-        self.smart_guard = None;
-        self.smart_space = None;
-        self.smart_space_down = None;
+        self.clear_smart_text();
         self.translate.end_choices();
         // 在线翻译那一行只活在一次组句里（收起时连在跑的请求一起丢）
         self.online.clear();

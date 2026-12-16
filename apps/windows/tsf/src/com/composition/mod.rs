@@ -145,11 +145,11 @@ pub(crate) fn apply(
     }) = input
     {
         report_privacy(engine, private);
-        if before.is_some() || document.is_some() {
-            let started = Instant::now();
-            report_surrounding(engine, before.unwrap_or_default(), document, id);
-            surround_us = started.elapsed().as_micros();
-        }
+        // 哪怕读不到前文也送一条空的：带上当前 `ITfContext`，Server 据此识别换了输入框并清掉
+        // 上一处的本地光标前文（新开的空白记事本不能沿用上一窗口末尾的英文判断）。
+        let started = Instant::now();
+        report_surrounding(engine, before.unwrap_or_default(), document, id);
+        surround_us = started.elapsed().as_micros();
     }
     let caret_started = Instant::now();
     if !update.sync_pair {

@@ -301,6 +301,10 @@ pub struct InputConfig {
     /// 中英混合输入：中文模式下也出英文词与英文补全（`KALAOK` → 卡拉OK / `hello` → hello）。
     pub mixture_input: bool,
 
+    /// 英文单词之间智能插入空格：中英文混合输入开启时，上屏纯英文单词若光标前一个字符是英文字母，
+    /// 先补一个半角空格再上屏（`hello|` 选 `world` → `hello world`）。缺省开。
+    pub smart_space_between_english_words: bool,
+
     /// 英文拼写纠错的档位：关闭 / 基本 / 强化。缺省关闭。
     pub english_correction: cloudime_core::english::EnglishCorrection,
 
@@ -352,6 +356,7 @@ impl Default for InputConfig {
             mo_hu_yin_list: 0,
             simp_trad_chinese_chars_toggle: SimpTrad::Simplified,
             mixture_input: true,
+            smart_space_between_english_words: true,
             english_correction: cloudime_core::english::EnglishCorrection::Off,
             full_half_punctuation_marks_toggle: FullHalfPunctuation::Follow,
             smart_symbols: false,
@@ -457,6 +462,22 @@ mod tests {
         assert!(!config.show_raw_input);
         let config: InputConfig = toml::from_str("").unwrap();
         assert!(config.show_raw_input, "配置里没这一项也按缺省");
+    }
+
+    #[test]
+    fn smart_space_between_english_words_defaults_to_on() {
+        assert!(
+            InputConfig::default().smart_space_between_english_words,
+            "缺省开"
+        );
+        let config: InputConfig =
+            toml::from_str("smart_space_between_english_words = false\n").unwrap();
+        assert!(!config.smart_space_between_english_words);
+        let config: InputConfig = toml::from_str("").unwrap();
+        assert!(
+            config.smart_space_between_english_words,
+            "老配置没这一项也按缺省开"
+        );
     }
 
     #[test]

@@ -1,0 +1,17 @@
+# 五笔输入（wubi）的设置；只影响五笔方案。
+# 英文混输：五笔候选后面追加英文词（缺省 false）
+mixture_input = false
+# 四码唯一时自动上屏（缺省 true）
+unique_commit = true
+# 第五码顶字上屏（缺省 true；英文混输开着时不生效）
+fifth_key_commit = true
+# 在候选项显示剩余编码（缺省 true）
+remaining_codes = true
+# Z 模式（临时拼音）自动造词（缺省 false）
+z_auto_learn = false
+# Z 模式自动造词默认权重（10–65535，缺省 2000）
+z_auto_learn_weight = 2000
+# 键位映射参考：off / hotkey / always（缺省 always）
+key_map_reference = "always"
+# 键位映射参考组合键（缺省 ctrl+f1）
+key_map_hotkey = "ctrl+f1"

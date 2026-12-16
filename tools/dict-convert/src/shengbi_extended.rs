@@ -11,7 +11,7 @@ use tracing::info;
 
 use crate::error::ConvertError;
 
-/// 输出文件名（放在方案目录，由安装包 `shengbi-feidan\*` 一起带走）。
+/// 输出文件名（放在方案目录，由安装包 `shengbi\shengbi-feidan\*` 一起带走）。
 pub const EXTENDED_FILE: &str = "extended.tsv";
 
 /// 一个 4 码前缀 + 文字。

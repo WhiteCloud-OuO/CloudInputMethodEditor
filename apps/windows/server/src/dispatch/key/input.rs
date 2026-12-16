@@ -265,7 +265,10 @@ impl Router {
         {
             return None;
         }
-        Some(Effect::Changed(Some(self.engine.take_raw_english())))
+        let text = self.engine.take_raw_english();
+        Some(Effect::Changed(Some(
+            self.apply_english_word_space_to_text(text),
+        )))
     }
 
     /// `Ctrl + 反引号`：上屏高亮候选的译文（本地词典的翻译 Tip）。有多条释义就先让用户挑一条
@@ -422,7 +425,7 @@ impl Router {
                 if self.engine.special_input() {
                     let before = self.engine.composition().scope().to_owned();
                     if let Some(text) = self.engine.commit_literal_letter() {
-                        return Effect::Changed(Some(text));
+                        return Effect::Changed(Some(self.apply_english_word_space_to_text(text)));
                     }
                     if self.engine.composition().scope() != before {
                         return Effect::Changed(None);
@@ -430,7 +433,8 @@ impl Router {
                 }
                 let expression = self.calculator_expression();
                 let raw = self.engine.take_raw();
-                Effect::Changed(Some(expression.unwrap_or(raw)))
+                let text = expression.unwrap_or(raw);
+                Effect::Changed(Some(self.apply_english_word_space_to_text(text)))
             }
             // Tab：表达式模式里是「进 / 出表达式计算面板」；否则展开 / 收起「更多候选项」
             // （原来是翻页，Shift + Tab 上一页）。设置里关掉时这一键照样吃掉但什么也不做——

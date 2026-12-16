@@ -154,11 +154,18 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 `Engine::expression_mode` 见到形码表返回 `false`（`v` / `u` / `i` 只是编码键）；`push` 里 Shift 敲的大写
 和双键拼音一样按小写进缓冲区（`push_shifted`），拼音行按原样显示。形码候选只按静态权重排；
 **形码用户词**（beta.2.2b-c，2026-11-28）单独插在静态候选之前（见下文）。`shape_code.rs`（platform）读 `InputSchemes\ShapeCode\`：
-一个子目录一个方案（必须有 `scheme.toml`），`scheme.toml` 的 `[Info] Name / Version / Author` 与
+顶层目录含 `scheme.toml` 的是独立方案（`wubi`）；不含 `scheme.toml`、但子目录含 `scheme.toml` 的是分组方案
+（`shengbi` → 显示名取 `shengbi/config.toml` 的 `name = "声笔输入"`，叶子是 `shengbi-feidan` / `shengbi-feitian`）。
+叶子目录必须有 `scheme.toml`，含 `[Info] Name / Version / Author` 与
 `[Shape] Table / MaxCodeLength / CodeAlphabet / ZModes / Wildcard / DigitsAsCode / NamePlate / PinyinVModeShortcuts`
-（节名 / 键名大小写不敏感，`Name` / `Version` 必填，`Table` 缺省 `table.tsv`、`MaxCodeLength` 1–10 缺省 4）；
-`use_input_scheme.cfg` 的 `scheme` 指子目录名，指不到就取目录名升序第一个可用方案并重建该行
-（`resolve_current` / `write_current`，别的行原样保留）。`current_table()` 把码表交给 Server / CLI 的 `Engine::set_shape`。
+（节名 / 键名大小写不敏感，`Name` / `Version` 必填，`Table` 缺省 `table.tsv`、`MaxCodeLength` 1–10 缺省 4）。
+根 `use_input_scheme.cfg` **只记顶层方案** `scheme = wubi` / `scheme = shengbi`（指不到取顶层目录名升序第一个可用方案并重建该行，
+`resolve_current` / `write_current` 不再保留其它行）；分组子方案由 `shengbi/config.toml` 的 `scheme` 决定
+（`resolve_leaf_current` / `set_leaf_current`，指不到写回第一个可用子方案）。方案选项（混合输入 / 四码唯一 / 第五码顶字 /
+剩余编码 / Z 自动造词权重 / 键位映射参考与组合键）搬进顶层目录 `wubi/config.toml`，用 `toml_edit` 写回保留其它键和注释；
+根 `.cfg` 里旧版选项和旧 `shengbi-*` 根目录由 `migrate_legacy_layout` 自动迁移。`current_id()` 返回**叶子方案 id**
+（声笔返回 `shengbi-feidan` / `shengbi-feitian`），`WordBank\ShapeCode\<叶子>\user-words.tsv` 与 `banks\` 按叶子分家；
+`current_table()` 把码表交给 Server / CLI 的 `Engine::set_shape`。
 `candidates(pattern, limit)` 里的 `*` 是**一位通配**（纯五笔把敲的 `z` 换成 `*`，`fc*s` 命中 `fccs` / `fcis`；
 拼音行也按 `typed_display` 显示成 `*`）。`Table::load_level_one` 读 `[Shape] LevelOne`（缺省 `level1.tsv`，
 一行「键<TAB>字」，a–y，z 不占）；`query_shape` 单键时把它插到候选最前面、`auxiliary = "①"`。
@@ -628,7 +635,7 @@ Core 侧 `engine/choice/`：`ChoiceTier`（流畅 5 条 / 32 字、均衡 9 / 64
 形码的方案目录与码表见 `docs/design/shape-code.md`；简拼 / 中英文混合输入只在全键拼音面板生成，模糊音在全键拼音与形码两块面板都生成——形码的 z 模式共用这套设置）、`show_raw_input`（双键拼音下显示原始输入按键，**缺省开**；见 `Engine::show_raw_input`）、`use_jian_pin`、`mo_hu_yin_list`（位图，**一位一条规则**共十二位：zh/z 1、ch/c 2、sh/s 4、r/l 8、n/l 16、
 f/h 32、u/ü 64、uo/o 128、an/ang 256、en/eng 512、in/ing 1024、wang/huang 2048，`MO_HU_YIN_BITS`；0.0.3 起从「五组合并位」改成一位一条，
 老配置同一数值的含义会变，用户重勾一遍即可。Core 侧的规则见 `FuzzyRules`：`uo_o` 走 `luo`↔`lo` 这类合法音节对，
-`wang_huang` 是 `wang`↔`huang` 整音节成对互换，只对完整音节生效）、`simp_trad_chinese_chars_toggle`、`mixture_input`、`full_half_punctuation_marks_toggle`、
+`wang_huang` 是 `wang`↔`huang` 整音节成对互换，只对完整音节生效）、`simp_trad_chinese_chars_toggle`、`mixture_input`、`smart_space_between_english_words`（英文单词之间智能插入空格，缺省 `true`；全键拼音和双键拼音面板各有一个开关、读写同一项）、`full_half_punctuation_marks_toggle`、
 `smart_symbols`（智能符号，缺省 `false`；设置页「智能符号（空格）」写它）、
 `[input.punctuation_marks_mapping]`（位图：`/`→`、` 1、小键盘 `/`→`÷` 2、小键盘 `*`→`×` 4、`~`→`～` 8、`·`→`` ` `` 16，
 `PUNCTUATION_MAPPING_BITS`，只做单键替换；老配置里的表与 `~=` 这类两键规则已下线，读到表退回缺省位图）、`punctuation_marks_pairwise_completion`（位图）、
@@ -654,7 +661,7 @@ f/h 32、u/ü 64、uo/o 128、an/ang 256、en/eng 512、in/ing 1024、wang/huang
 `[dictionaries] domains / disabled` 删，写回前留一份 `config.toml.bak`；重写用 `config::write_with_template`（从模板起步保住注释，再把序列化出来的值覆盖上去）；
 `protocol` 模块是 Windows Server ↔ TSF DLL 的 IPC 协议类型
 （`ClientMessage` / `ServerMessage` / `Frame` / `PreeditSegment`，全 serde，两端共用，见 `docs/design/architecture.md`「Windows：TSF」；
-`PROTOCOL_VERSION` 目前是 28；下面按时间记每次 +1 的原因（v9 删掉 `CandidateKind::Emoji` 变体——删枚举变体老 DLL 同样整条帧解析失败；
+`PROTOCOL_VERSION` 目前是 30；下面按时间记每次 +1 的原因（v9 删掉 `CandidateKind::Emoji` 变体——删枚举变体老 DLL 同样整条帧解析失败；
 v10 给 `InputSettings` 加了 `full_width_chars`；v11 给 `ServerMessage::KeyResult` 加了 `caret_shift` 与 `delete_before`
 （成对补全把光标停在括号中间、两键符号规则撤掉上一个键的输出）；v12 给 `InputSettings` 加了 `raw_input`（「不显示候选框」名单里的
 程序完全不接管）；v13 去掉 `CandidateKind::Custom` 的固定位置载荷（短语改成按权重整体排在最前）；
@@ -716,6 +723,30 @@ DLL 据此在**组句里**把这一个键送来问一趟（`eats_key` 里那条�
 最后一个字给内置规则用。
 `Router.smart_before` 由 DLL 前文与本进程刚上屏的文本共同维护；`stop_rescoring` 清 `surrounding` 时**不**清它，
 否则每次选完词都要等下一份前文。
+
+**英文单词之间智能插入空格**（2026-12-16）：`RouterConfig.smart_space_between_english_words` 来自
+`[input] smart_space_between_english_words`（缺省 `true`，设置页全键拼音 / 双键拼音面板都写它）。
+`dispatch/composed/mod.rs::commit_index` 在 `Engine::commit` 返回整段上屏文本后调
+`Router::apply_english_word_space`（在 `dispatch/key/smart_symbol/mod.rs`）：只认 `CandidateKind::English`
+且最终上屏文本全是 ASCII 字母，`Router.mode == InputMode::Chinese`，当前方案对应的中英混合开关开着
+（全键拼音 `Engine::mixture_input()`、双键拼音 `Engine::shuangpin_mixture_input()`，形码不参与），
+再看 `Router.smart_text` 最后一个字符是不是 ASCII 字母，是就在前面补一个半角空格。
+**不能用 `smart_before`**：组句期间敲的拼音字母会把 `smart_before` 改成最后敲的键，不是应用里的光标前文；
+`smart_text` 只在 DLL 前文与真正上屏时更新（组句里输入不入），正好是 `hello|` 里的 `o`。
+键盘选词、鼠标点候选、UIElement `Finalize` 都走 `commit_index`，统一生效；中英混合整句（`Sentence`）
+不处理，光标前是中文 / 空白 / 标点 / 行首也不补。
+回车原样上屏（普通回车、Ctrl+回车的 `take_raw` / `take_raw_english`，以及特殊输入逐字上屏）调用
+`apply_english_word_space_to_text`：不再看候选类型，只要求待上屏文本非空且全是 ASCII 字母（含中文的
+`Json文件` / `电脑CPU` 自然跳过），其余设置 / 模式 / 混合输入 / `smart_text` 前文条件与候选路径共用。
+`Surrounding.context` 变化（换输入框 / 新窗口）时 `set_surrounding` 调 `clear_smart_text` 清掉上一处的
+`smart_text` / `smart_before`；TSF 组句起始即使读不到光标前文（比如空白新文档）也仍发一条空的
+`Surrounding` 带上 `context`，这样新开的空白记事本不会误用上一输入框末尾的英文判断，
+同一输入框里读不到前文的宿主仍靠本地 `smart_text` 兜底。
+协议 v30 新增 `ClientMessage::CaretChanged { session, context }`：TSF 的 `OnTestKeyDown` 发现**没被输入法吃掉**
+的按键会改文档 / 光标（退格、删除、方向键、导航键、英文直通字符、命令组合等；空闲的 Esc / Insert 不算）时
+直接通知 Server，Server 只在聚焦会话且输入框上下文匹配时 `clear_smart_text`。记事本清空文本（Ctrl+A / 退格）
+后再次输入不会沿用清空前 `smart_text` 里的旧英文末尾；TSF 对应跳过这一次按键前的 `SurroundingSession`
+请求，避免旧前文异步补回来。
 
 **v23** 给 `ClientMessage::Surrounding` 加了 `context`（DLL 侧 `ITfContext` 指针）：Server 发现它变了就
 `Engine::enter_input_box()`，把当前应用的上下文历史清掉。老 DLL 不带、读成 `0`，只少这个重置，不坏已有输入；
@@ -1625,9 +1656,12 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
   程序名单写 `program_list_of_hiding_candidate`（不区分大小写去重）；本地模型模式与文件缺失提示沿用旧逻辑。
   非全键拼音时「展示更多候选项 / 鼠标选词 / 展开宽度」由 `candidate_full_pinyin` 置灰。
 - 输入页（`src/input.rs`）：全键拼音与公共项写 `[input]`；模糊音 / 符号映射 / 成对补全按位掩码读写；
-  双键 / 形码的方案、辅助码、键位映射写 `InputSchemes\<目录>\use_input_scheme.cfg`，
+  双键的方案、辅助码、键位映射写 `InputSchemes\DoubleKeysPinyin\use_input_scheme.cfg`；
+  形码根 `use_input_scheme.cfg` 只记顶层方案（`wubi` / `shengbi`），`ShapeState` 的选项、键位映射与
+  「声笔方案」写各自顶层目录的 `config.toml`（`wubi/config.toml`、`shengbi/config.toml`）。
   每次改完把 `input_schemes` 原样再写一次触发 Server 重读；「应用方案」双键会重启服务。
-  输入页的下拉分散在按方案出现的面板里，用 `input_seeded` 记录已同步过的控件名。
+  输入页的下拉分散在按方案出现的面板里，用 `input_seeded` 记录已同步过的控件名；
+  形码顶层改成 `shengbi` 时清掉 `shape-sub-scheme` 的种子，让新出现的「声笔方案」下拉同步骤选。
 - 主题页（`src/theme/`）：21 个槽位与 `ThemeFile` 一一对应，颜色框改动只进草稿并重渲染预览；
   选中的主题会立即写回 `%APPDATA%\CloudIME\Themes\<名字>.json`，「应用主题」写 `[theme] curr_theme` 并重启服务；
   「删除主题」只删用户目录里的自定义主题（Default / Panic 禁用），删到正在应用的主题时配置切回 `Default.json`；
@@ -1653,7 +1687,7 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
 （`input_schemes::current_table()` / `current_auxiliary_boxed()`），并挂 `.cfg` 里那份中英混合输入
 （`input_schemes::mixture_input()` → `Engine::set_shuangpin_mixture_input`；`config.toml` 里那份只管全键拼音）。
 形码方案同样在启动与热加载时挂 `Engine::set_shape`（`input_schemes::current_shape_table()`；
-`InputSchemes\ShapeCode\` 的当前码表，读不出来就是 `None`、退回全键拼音），与双键拼音互斥。
+`InputSchemes\ShapeCode\` 的当前叶子方案码表，声笔先按 `shengbi/config.toml` 选飞单 / 飞天，读不出来就是 `None`、退回全键拼音），与双键拼音互斥。
 「在候选项显示辅助码」也读 `.cfg`（`input_schemes::candidate_auxiliary()` → `RouterConfig::candidate_auxiliary`，
 只有双键拼音认它）→ `RenderSettings::candidate_auxiliary` → 候选窗口 `configure` 存进 `Cell` → 组行时
 （`ui/candidates/row.rs::from_candidate`）把 `Candidate::auxiliary` 套成 `[XH]` 填进 `Row::auxiliary`。
@@ -1952,7 +1986,7 @@ Chromium 把「物理键还按着时注入的同名键」当自动重复，宿�
 各进程都是同样那几个值，拿它当会话号会在 Server 那边撞号。四条切换入口都汇到
 `service/mode.rs::switch_mode` 一处拦住（内置英文模式下发为关时才拦英文，协议值现在恒开）；状态条点击在 Server 侧（`dispatch/status/mod.rs`）走同一条路，
 「输入」页在 `settings/src/panel/pages/input.rs`，
-对应 `[input]` 那九项（最前面是「输入方案」下拉 `ComboBox`（**全键拼音**（缺省；界面名，配置值仍是 `full_pinyin`）/ 双键拼音 / 形码输入，落 `input_schemes`；形码输入那块是方案下拉 + 「英文混输」「四码唯一时自动上屏」「第五码顶字上屏」三个开关与 `[刷新方案] [应用方案] [打开方案目录]`（`pick_shape_scheme` / `set_shape_option` / `apply_shape_scheme` / `open_shape_scheme_dir`，开关都写形码目录的 `use_input_scheme.cfg`；英文混输开着时第五码顶字置灰））；选中的方案会在下拉**紧跟后面**生成它自己的那块面板（`scheme_body`：粗体标题 + 若干行，套 `scheme_card` 的卡片外观 —— `Border` 的卡片底色 / 圆角 / 1 DIP 边框 / 内边距）—— 使用简拼、模糊音、中英文混合输入就放在「全键拼音」那一块里，双键拼音那块是方案下拉 + 「显示原始输入按键」开关（`show_raw_input`，配置项）+ 「中英文混合输入」开关（`set_scheme_mixture_input` 写 `use_input_scheme.cfg` 的 `mixture_input`，`[input] mixture_input` 那份只管全键拼音）+ 「使用辅助码」开关（`set_auxiliary_codes` 改写方案文件的 `[Auxiliary] UsingAuxiliaryCodes`）+「辅助码方案」下拉 + 「在候选项显示辅助码」开关（`set_candidate_auxiliary` 写 `candidate_auxiliary`，开了辅助码且表读得出来时才可点）（`pick_auxiliary_scheme` 写 `use_input_scheme.cfg` 的 `auxiliary` 行；下拉只列辅助码表，是否使用由「使用辅助码」开关控制，打开开关但还没选表时自动选第一份）**紧挨着右边再加一个下拉**选「辅助码怎么对」（`AuxiliaryMode` 四种，`panel::pick_auxiliary_mode` 写 `auxiliary_mode` 行；两个下拉都在「使用辅助码」开着、且表读得出来时可点）+「启用键位映射参考」下拉（`set_key_map_reference` 写 `key_map_reference`：关闭 / 按下组合键时 / 始终跟随候选窗口）+「键位映射参考组合键」两个下拉夹一个 `+` 的 `TextBlock`（`set_key_map_hotkey` 写 `key_map_hotkey`，`ctrl+f1` 这样；下面那行注说明组合键可能被系统 / 应用占用）+ `[刷新方案] [应用方案] [打开方案目录]`（`apply_dual_key_scheme` 写 `input_schemes` 并 `crate::server::restart`，让方案 `WordBank` 的词库重新装配；无效方案红字列原因），别的方案下**压根不生成**，所以不用 `is_enabled` 置灰（早先那版置灰的写法已删）；框架**没导出 `Visibility`**（整个 crate 搜 `visibility` 一处都没有，也没有 `Popup` / `Flyout` 元素、没有「拿到底层 XAML 对象」的公开口子；`LayoutControl` 只给 `opacity` / 对齐 / `margin` / `exit_transition`，`CanvasChildExt` 给 `canvas_left` / `canvas_top`），所以「隐藏」就是不把它放进 children（`controls::feedback` 同一条路）。面板会改变子项个数，而 `children` 是**按位置认身份**的，插进来会让后面每一项换身份被重建（丢焦点 / 选中态）—— 所以这一页改用 `keyed_children` 并给每项一个 key。模糊音、符号映射、符号成对补全三组勾选都用 `ListView`，每项是一份 `ListViewItem`、内容就是一个自带文本的 `CheckBox`（`CheckBox` 是 `ContentControl`，文本直接 `.content(label)`，不用再套 `TextBlock`）；列表共用 `controls::scroll_list`——`selection_mode(None)` 不要选中高亮，`max_height` 卡在 5 行（`LIST_ROW_HEIGHT × LIST_VISIBLE_ROWS`），超出的组（符号成对补全 10 项）由列表自己出滚动条；简繁单选与候选页的排布单选走 `controls::radio_row`——**独立 `RadioButton`** 横排（同一个 `group_name` 互斥），**不用框架的 `RadioButtons` 容器**：容器一行内容的「期望高度」比实际渲染矮（渲染 32、期望 25），渲染出来的选项比自己盒子低 3.5px，左边的标签按盒子居中后看着总差一点，从外面（`min_height` / 套一层面板）也调不动；独立控件和开关 / 下拉一样是单控件，居中对得上；标点全半角下拉等）；标签与控件默认**垂直居中**（`controls::labeled`，标签不设对齐会被拉伸到整行高、文字却画在自己顶部，40 高的开关行里就偏上约 10px）；一行很高的控件（`ListView`、单选）改用 `controls::labeled_top` / `field_top`，标签顶对齐、与第一行内容对齐；「候选」页在 `pages/candidates.rs`，
+对应 `[input]` 那九项（最前面是「输入方案」下拉 `ComboBox`（**全键拼音**（缺省；界面名，配置值仍是 `full_pinyin`）/ 双键拼音 / 形码输入，落 `input_schemes`；形码输入那块是顶层方案下拉（`shape-scheme`，五笔86 / 声笔输入）+ 选中声笔输入才出现的「声笔方案」下拉（`shape-sub-scheme`，列 `shengbi` 的子方案并写 `shengbi/config.toml`）+ 按叶子方案能力显示的「英文混输」「四码唯一时自动上屏」「第五码顶字上屏」「剩余编码」「Z 自动造词」「键位映射参考」等开关与 `[刷新方案] [应用方案] [打开方案目录]`（`select_shape` / `select_shape_sub` / `set_shape_option` / `apply_shape` / `open_shape_dir`，方案选项都写顶层目录的 `config.toml`；英文混输开着时第五码顶字置灰））；选中的方案会在下拉**紧跟后面**生成它自己的那块面板（`scheme_body`：粗体标题 + 若干行，套 `scheme_card` 的卡片外观 —— `Border` 的卡片底色 / 圆角 / 1 DIP 边框 / 内边距）—— 使用简拼、模糊音、中英文混合输入、英文单词之间智能插入空格就放在「全键拼音」那一块里，双键拼音那块是方案下拉 + 「显示原始输入按键」开关（`show_raw_input`，配置项）+ 「中英文混合输入」开关（`set_scheme_mixture_input` 写 `use_input_scheme.cfg` 的 `mixture_input`，`[input] mixture_input` 那份只管全键拼音）+ 「英文单词之间智能插入空格」开关（`dual-smart-english-space`，写 `[input] smart_space_between_english_words`，与全键拼音开关同一项）+ 「使用辅助码」开关（`set_auxiliary_codes` 改写方案文件的 `[Auxiliary] UsingAuxiliaryCodes`）+「辅助码方案」下拉 + 「在候选项显示辅助码」开关（`set_candidate_auxiliary` 写 `candidate_auxiliary`，开了辅助码且表读得出来时才可点）（`pick_auxiliary_scheme` 写 `use_input_scheme.cfg` 的 `auxiliary` 行；下拉只列辅助码表，是否使用由「使用辅助码」开关控制，打开开关但还没选表时自动选第一份）**紧挨着右边再加一个下拉**选「辅助码怎么对」（`AuxiliaryMode` 四种，`panel::pick_auxiliary_mode` 写 `auxiliary_mode` 行；两个下拉都在「使用辅助码」开着、且表读得出来时可点）+「启用键位映射参考」下拉（`set_key_map_reference` 写 `key_map_reference`：关闭 / 按下组合键时 / 始终跟随候选窗口）+「键位映射参考组合键」两个下拉夹一个 `+` 的 `TextBlock`（`set_key_map_hotkey` 写 `key_map_hotkey`，`ctrl+f1` 这样；下面那行注说明组合键可能被系统 / 应用占用）+ `[刷新方案] [应用方案] [打开方案目录]`（`apply_dual_key_scheme` 写 `input_schemes` 并 `crate::server::restart`，让方案 `WordBank` 的词库重新装配；无效方案红字列原因），别的方案下**压根不生成**，所以不用 `is_enabled` 置灰（早先那版置灰的写法已删）；框架**没导出 `Visibility`**（整个 crate 搜 `visibility` 一处都没有，也没有 `Popup` / `Flyout` 元素、没有「拿到底层 XAML 对象」的公开口子；`LayoutControl` 只给 `opacity` / 对齐 / `margin` / `exit_transition`，`CanvasChildExt` 给 `canvas_left` / `canvas_top`），所以「隐藏」就是不把它放进 children（`controls::feedback` 同一条路）。面板会改变子项个数，而 `children` 是**按位置认身份**的，插进来会让后面每一项换身份被重建（丢焦点 / 选中态）—— 所以这一页改用 `keyed_children` 并给每项一个 key。模糊音、符号映射、符号成对补全三组勾选都用 `ListView`，每项是一份 `ListViewItem`、内容就是一个自带文本的 `CheckBox`（`CheckBox` 是 `ContentControl`，文本直接 `.content(label)`，不用再套 `TextBlock`）；列表共用 `controls::scroll_list`——`selection_mode(None)` 不要选中高亮，`max_height` 卡在 5 行（`LIST_ROW_HEIGHT × LIST_VISIBLE_ROWS`），超出的组（符号成对补全 10 项）由列表自己出滚动条；简繁单选与候选页的排布单选走 `controls::radio_row`——**独立 `RadioButton`** 横排（同一个 `group_name` 互斥），**不用框架的 `RadioButtons` 容器**：容器一行内容的「期望高度」比实际渲染矮（渲染 32、期望 25），渲染出来的选项比自己盒子低 3.5px，左边的标签按盒子居中后看着总差一点，从外面（`min_height` / 套一层面板）也调不动；独立控件和开关 / 下拉一样是单控件，居中对得上；标点全半角下拉等）；标签与控件默认**垂直居中**（`controls::labeled`，标签不设对齐会被拉伸到整行高、文字却画在自己顶部，40 高的开关行里就偏上约 10px）；一行很高的控件（`ListView`、单选）改用 `controls::labeled_top` / `field_top`，标签顶对齐、与第一行内容对齐；「候选」页在 `pages/candidates.rs`，
 对应 `[candidate]`（本地模型下拉四档：关闭 / 基本（含章）/ 增强（知意）/ 混合（含章+知意），写 `local_model` 并同步旧布尔键、排布单选、个数滑轨（右侧跟一个当前值数字）、联想候选项目上限滑轨 0–4、四个「字体…」按钮弹系统字体对话框 `font_dialog.rs`、
 符号补充字体 / 日文补充字体两个按钮只取 `pick_family` 的字族名（落 `symbol_font` / `japanese_font`）、序号样式下拉、最小宽度、展示更多候选项（`ToggleSwitch`：**非全键拼音方案下置灰**，`is_enabled(false)` —— 它下面的「使用鼠标选词」下拉（`mode_combo` 返回的是 `ComboBox`，能直接接 `.is_enabled()`）与「展开后每个候选项的最大宽度」（`NumberBox`）跟着一起置灰；它的 U / I / V 三种模式也只在「全键拼音」下有效，写在说明里）、按程序隐藏的名单（下面每行一个 2 列 `Grid`——`Star` 列放程序名、「删除」按钮放第二列，外壳用 `controls::scroll_list` 卡 5 行，多了自己滚动））；「短语」页在 `pages/phrase.rs`（顶部「启用软件自带短语」开关；列表每行是一个 5 列 `Grid`——短语内容（`Star` 列，`Wrap` + `max_lines(3)` + 省略号）/ 候选内容 / 触发字母串 / 位置 / 编辑·删除两个按钮，列宽全部钉死（含操作列，否则表头那行没有按钮、`Star` 列会多占一截导致表头与数据行错位）；表单 + 列表读写安装目录 `Phrases\Phrase.db` 的 `user` 表）；
 「主题」页在 `pages/theme/`：`mod.rs` 是页面（`Slot` 是那 21 个颜色槽，`ALL` / `label()` / `get()` / `set()`，顺序与页面一致；高亮 / 普通候选序号各一项；「新建主题」按钮 + 名字 `TextBox` + 「确认保存」按钮、「选择主题」`ComboBox` + 「刷新主题」/「应用主题」两个按钮、21 行「名称 + 可点的 `#aarrggbb`」，末尾挂 `color_dialog::ColorDialog`）；
@@ -2409,8 +2443,8 @@ u 模式复用同一件资产，但走 `CandidateSink::set_symbol_aux(Option<Key
 `Engine::start_expression` 强制表达式前缀，`query_inner` 在强制状态跳过双拼查询。
 ⚠️ `auxiliary_toggle` / `set_auxiliary` / `set_symbol_aux` 必须写在 `impl CandidateSink for UiHandle` 里：Router 拿的是
 `Box<dyn CandidateSink>`，写成固有方法会落到 trait 的**空默认体**上（真机踩过，有回归测试盯着）。
-显示方式与组合键在 `use_input_scheme.cfg` 的 `key_map_reference`（`off` / `hotkey` / `always`）与 `key_map_hotkey`
-（`RouterConfig::from` 从方案目录读，热加载跟着刷新；`always` 经 `CandidateSink::set_auxiliary_mode` 告诉候选窗口，
+显示方式与组合键在双键拼音的 `use_input_scheme.cfg` / 形码顶层目录的 `config.toml` 的 `key_map_reference`（`off` / `hotkey` / `always`）与 `key_map_hotkey`
+（`RouterConfig::from` 从对应当前方案目录读，热加载跟着刷新；`always` 经 `CandidateSink::set_auxiliary_mode` 告诉候选窗口，
 它每次 `show` 就把资产带上）。`hotkey` 那种方式下组句里按配置的那套组合键切（`Router::key_map_reference`，
 **精确匹配**修饰键位图 + 虚拟键码）；`Ctrl+Alt` / `Alt+Shift` 那两套平时 DLL 不往 Server 送，所以 Server 把当前这套
 随 `InputSettings::key_map_modifiers` / `key_map_key` 下发，DLL 在组句里专程送这一个键（见 `eats_key`）。
@@ -2684,10 +2718,10 @@ u 模式符号窗口的键位映射也并了进来：`Frame.symbol_aux` 带当�
 - `english-typos`：`assets/lexicon/05_english/06_misspellings.tsv` + `data/generated/english.tsv` →
   `data/generated/english-typos.tsv`（`误拼<TAB>建议词`，全小写）。只留纯字母、非自映射、建议词在词表里的行；
   每个误拼最多 5 条，按「误拼 → 建议词」排序。当前 98,393 对（跳过 1,312）。
-- `shengbi-feidan`：读 `sbsrf` 的 `sbfd.dict.yaml` + `sbf.dict.yaml` → `InputSchemes/ShapeCode/shengbi-feidan/table.tsv`。
+- `shengbi-feidan`：读 `sbsrf` 的 `sbfd.dict.yaml` + `sbf.dict.yaml` → `InputSchemes/ShapeCode/shengbi/shengbi-feidan/table.tsv`。
   YAML 头到 `...` 之后按 `文字<TAB>编码<TAB>权重[<TAB>stem]` 读；权重省略按 1、0 改 1，同一 `(文字, 编码)` 取最大，
   源文件顺序保留；字符集 `a-z ' ; , . / 0-9`、最长 4 码。当前合并 48,161 条 / 43,283 个文字。
-- `shengbi-feitian`：读 `sbft.dict.yaml` → `InputSchemes/ShapeCode/shengbi-feitian/table.tsv`；字符集
+- `shengbi-feitian`：读 `sbft.dict.yaml` → `InputSchemes/ShapeCode/shengbi/shengbi-feitian/table.tsv`；字符集
   `a-z 0-9 ; '`、最长 10 码，当前 44,922 条。
 - `shengbi-extended`：读 `--file` 指定的 extended 词典（飞单 `sbfm.extended.dict.yaml`、飞天 `sbft.extended.dict.yaml`），
   取前 4 码写 `extended.tsv`；飞单 1,066,641 条、飞天 1,066,637 条。
@@ -2889,8 +2923,10 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 - 2026-12-12 窗口高度动画期间不画阴影：新增 `Shadow::invisible()`（留白 / 圆角与 `Shadow::panel()` 一致，颜色全透明），`cloud-ui` 的 app 窗口在 `height_animation` 期间用它出图，动画结束后的那一帧恢复 `Shadow::panel()`。三类对话框（`MessageDialog` / `TextInputDialog` / `TextListDialog`）走 `AuxiliaryWindowTemplate::set_shadow_hidden`：展开前隐藏、结束后恢复并重画这一帧，收起动画也先隐藏；四类下拉复合控件（`ComboBox` / `CalendarBox` / `QuickColorBox` / `QuickFontBox`）走 app 窗口自动生效。详见 CloudUI `docs/design/app-host.md` §2.1.1 与 `dialog.md`。
 - 2026-12-13 新增关闭透明淡出：`Context::set_close_fade(true)`，标题栏 × / Alt+F4 / `Context::close()` 都由窗口壳把不透明度在 220ms 内淡到 0 再销毁（与短语编辑窗口的淡入淡出一致，不改窗口高度）。「下载其他词典」窗口用 `WindowOptions::opacity = 0.0` + 应用逐帧 `ctx.set_opacity` 淡入，关闭走窗口壳淡出；设置页遮罩在窗口真正消失后再 0.35→0 淡掉。CloudUI 同步新增 `Context::set_opacity` 与 `set_close_fade`。
 - 2026-12-13 QuickColorBox 主按钮左侧加 30pt 实色预览框（连续曲率圆角 8、1 物理像素黑边，内部直接铺当前 RGB，不叠白底 / alpha）；外框与圆角先吸附到物理像素，直边和 1px 边框不发虚，内部不会出现透明色混出的杂色。按钮宽度收到 162，加上 8pt 间距正好占主题页 `color_box` 的 200pt 槽，不再被右侧滚动条压住。颜色绑定每帧同步，切主题 / 改色时预览框跟着变。
-- 2026-12-12 形码新增「在候选项显示剩余编码」：`use_input_scheme.cfg` 的 `remaining_codes`（缺省 on），能力位 `[Options] RemainingCodes`。纯五笔候选的完整编码比已敲前缀长时，把剩余那一段填进 `Candidate::auxiliary`，候选窗按来源角标样式画成 `[ms]`。
-- 2026-12-12 形码新增「Z 模式自动造词」：`use_input_scheme.cfg` 的 `z_auto_learn` / `z_auto_learn_weight`（缺省 off / 2000，权重 10–65535），能力位 `[Options] ZModeAutoLearn`。z 模式上屏的两字及以上词语，五笔码表没有的按五笔词组规则（二字各取前两码、三字 1+1+2、四字各取一码、多字前三 + 末）算码，写进当前方案的 `WordBank\ShapeCode\<方案>\user-words.tsv`（按方案分家）；已有词不重复造。
+- 2026-12-16 形码目录重构：顶层 `shengbi/` 合并声笔飞单 / 飞天为「声笔输入」，子方案放 `shengbi/shengbi-feidan/`、`shengbi/shengbi-feitian/`，`shengbi/config.toml` 记显示名与子方案选择；`wubi/config.toml` 承接原来根 `use_input_scheme.cfg` 的五笔选项（含键位映射参考），根 `use_input_scheme.cfg` 只保留当前顶层方案 `scheme`，旧布局与旧选项由 `migrate_legacy_layout` 自动迁移（升级安装时旧方案目录的 `banks\` 也会并入新目录）；设置页新增「声笔方案」`combo_box`，Server 键位映射从当前形码顶层目录 `config.toml` 读。
+- 2026-12-16 新增「英文单词之间智能插入空格」：`[input] smart_space_between_english_words`（缺省 `true`），全键拼音与双键拼音面板在「中英文混合输入」下方各一个开关、读写同一项。只在中文输入状态、当前方案的中英文混合输入开启时生效；`commit_index` 对 `CandidateKind::English` 且最终上屏文本全是 ASCII 字母的候选，若 `smart_text` 末字是 ASCII 字母，就在前面补一个半角空格（`hello|` 选 `world` → `hello world`）；回车原样上屏的待上屏文本全部是 ASCII 字母（如 `world` / `JsonFile`）也走同一规则，包含中文（如 `Json文件` / `电脑CPU`）跳过；中英混合整句 `Sentence`、英文模式、非纯英文候选、光标前非英文字母都不补。换输入框（`Surrounding.context` 变化）清掉旧 `smart_text`；协议 v30 新增 `CaretChanged`，TSF 在没被吃掉的编辑 / 导航 / 直通按键前通知 Server 清掉本地前文，新开记事本或清空文本后再次输入都不会误带前一个末尾的空格。
+- 2026-12-12 形码新增「在候选项显示剩余编码」：`wubi/config.toml` 的 `remaining_codes`（缺省 true），能力位 `[Options] RemainingCodes`。纯五笔候选的完整编码比已敲前缀长时，把剩余那一段填进 `Candidate::auxiliary`，候选窗按来源角标样式画成 `[ms]`。
+- 2026-12-12 形码新增「Z 模式自动造词」：`wubi/config.toml` 的 `z_auto_learn` / `z_auto_learn_weight`（缺省 false / 2000，权重 10–65535），能力位 `[Options] ZModeAutoLearn`。z 模式上屏的两字及以上词语，五笔码表没有的按五笔词组规则（二字各取前两码、三字 1+1+2、四字各取一码、多字前三 + 末）算码，写进当前方案的 `WordBank\ShapeCode\<方案>\user-words.tsv`（按方案分家）；已有词不重复造。
 - 2026-12-12 形码用户词按方案分家：`FrequencyLearner::from_path_with_banks` 第三个参数给 `shape` 路径，`Learner::set_shape_words_path` 切方案时写回旧文件、读新文件；旧的共享 `%APPDATA%\CloudIME\user-shape-words.tsv` 启动时复制给每个现有方案并改名 `.legacy`。形码的导入词库放方案目录 `banks\*.tsv|*.txt`，跟 `table.tsv` 合并解析，设置页「形码输入」面板能导入 / 移除。
 - 2026-12-12 设置页「词库」新增用户自造词表：列出 `UserWordBank.db` 每条（词 / 拼音 / 语言 / 当前权重），可改权重（`base = 新权重`、重选次数清 0）或删除；Server 在跑时走 `ClientMessage::UserWord` 改内存并立即 flush（`PROTOCOL_VERSION` 27→28），连不上才直接改文件。
 - 2026-12-12 设置页「导入词库」支持 `.qj` / `.tsv` / `.txt` / Rime `.dict.yaml` / 搜狗 `.scel` / 百度 `.bcd`：非 `.db` 先调随包的 `cloudime-dict-convert import` 转临时 `.db` 再导入（工具新增 `import` 子命令，随安装包分发；文本权重低于 100 抬到 100，缺拼音的词用内置 `Dict.db` 补读音）。

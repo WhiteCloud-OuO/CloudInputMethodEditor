@@ -1,0 +1,5 @@
+# 声笔输入（shengbi）的设置；只影响声笔方案。
+# 顶层方案名（设置页「方案」下拉显示）
+name = "声笔输入"
+# 声笔方案：shengbi-feidan = 声笔飞单 / shengbi-feitian = 声笔飞天
+scheme = "shengbi-feidan"

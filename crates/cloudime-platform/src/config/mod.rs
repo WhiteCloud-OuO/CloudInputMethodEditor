@@ -107,6 +107,8 @@ mo_hu_yin_list = 0
 simp_trad_chinese_chars_toggle = "simplified"
 # 中英混合输入：中文模式下也出英文词与英文补全（KALAOK 出「卡拉OK」、hello 出 hello）
 mixture_input = true
+# 英文单词之间智能插入空格：中英文混合输入开启时，上屏纯英文单词若光标前是英文字母，先补一个半角空格再上屏（缺省开）
+smart_space_between_english_words = true
 # 英文拼写纠错：off 关闭（缺省）/ basic 基本（只在拼音不像话时纠错）/ strong 强化（没有精确英文词就纠错）
 english_correction = "off"
 # 标点符号全 / 半角：follow 跟随中文 / 英文模式（中文全角、英文半角）/ full 一律全角 / half 一律半角

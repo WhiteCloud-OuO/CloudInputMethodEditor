@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use crate::dispatch::key::codes;
 use crate::dispatch::{CandidateEvent, CandidateSink, RenderSettings, Router, RouterConfig};
-use cloudime_core::{CandidateKind, CustomPhrase, Engine, NameTables};
+use cloudime_core::{Candidate, CandidateKind, CustomPhrase, Engine, NameTables};
 use cloudime_dictionary::{Dictionary, WordList};
 use cloudime_platform::LayoutMode;
 use cloudime_platform::MouseWordSelection;
@@ -2105,6 +2105,245 @@ fn ctrl_enter_commits_the_raw_letters() {
     // 没在组句：归应用
     let mut r = router(5);
     assert_eq!(key(&mut r, 0x0D, None, ctrl).0, KeyOutcome::Passthrough);
+}
+
+fn test_english_candidate(text: &str, kind: CandidateKind) -> Candidate {
+    Candidate {
+        text: text.to_owned(),
+        display: None,
+        kind,
+        syllables: Vec::new(),
+        reading: None,
+        auxiliary: None,
+        auxiliary_typed: None,
+        syllable_correction: None,
+    }
+}
+
+/// 英文单词之间智能插入空格：光标前是英文字母时，选中的纯英文候选前面补一个半角空格。
+#[test]
+fn smart_space_is_inserted_before_english_word_after_ascii_letter() {
+    let normal = KeyModifiers::default();
+    let mut r = router(9);
+    // 第一键让会话聚焦，随后 DLL 送来组句前的光标前文 `hello|`（和真机起组句时的时序一致）。
+    let _ = key(&mut r, 0x48, Some('h'), normal);
+    surrounding(&mut r, "hello");
+    compose(&mut r, "elp", normal);
+    let index = r
+        .engine
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .iter()
+        .position(|candidate| candidate.kind == CandidateKind::English && candidate.text == "help")
+        .expect("应有英文候选 help");
+    assert!(index < 9);
+    let (outcome, commit, _) = key(
+        &mut r,
+        0x31 + index as u32,
+        Some(char::from(b'1' + index as u8)),
+        normal,
+    );
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(commit.as_deref(), Some(" help"));
+}
+
+/// 光标前不是英文字母（中文 / 空格 / 标点 / 空）时不补空格。
+#[test]
+fn smart_space_is_not_inserted_after_non_ascii_letter() {
+    let normal = KeyModifiers::default();
+    for before in ["你好", "hello ", "hello.", ""] {
+        let mut r = router(9);
+        let _ = key(&mut r, 0x48, Some('h'), normal);
+        surrounding(&mut r, before);
+        compose(&mut r, "elp", normal);
+        let index = r
+            .engine
+            .query()
+            .unwrap()
+            .candidates
+            .items
+            .iter()
+            .position(|candidate| {
+                candidate.kind == CandidateKind::English && candidate.text == "help"
+            })
+            .expect("应有英文候选 help");
+        assert!(index < 9);
+        let (_, commit, _) = key(
+            &mut r,
+            0x31 + index as u32,
+            Some(char::from(b'1' + index as u8)),
+            normal,
+        );
+        assert_eq!(commit.as_deref(), Some("help"), "{before:?}");
+    }
+}
+
+/// 回车原样上屏的内容全部是英文时，同样适用智能插入空格。
+#[test]
+fn smart_space_applies_to_enter_committed_all_english_text() {
+    let normal = KeyModifiers::default();
+    let mut r = router(9);
+    let _ = key(&mut r, 0x57, Some('w'), normal);
+    surrounding(&mut r, "hello");
+    compose(&mut r, "orld", normal);
+    let (outcome, commit, _) = key(&mut r, 0x0D, None, normal);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(commit.as_deref(), Some(" world"));
+}
+
+/// 回车待上屏文本包含中文（选中中文 + 剩余英文、中英混合整句等）时跳过插入空格。
+#[test]
+fn smart_space_skips_enter_committed_text_containing_chinese() {
+    let normal = KeyModifiers::default();
+    let mut r = router(9);
+    let _ = key(&mut r, 0x4E, Some('n'), normal);
+    surrounding(&mut r, "hello");
+    compose(&mut r, "iworld", normal);
+    let index = r
+        .engine
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .iter()
+        .position(|candidate| candidate.kind == CandidateKind::Chinese && candidate.text == "你")
+        .expect("应有中文候选 你");
+    assert!(index < 9);
+    let (_, commit, _) = key(
+        &mut r,
+        0x31 + index as u32,
+        Some(char::from(b'1' + index as u8)),
+        normal,
+    );
+    assert_eq!(commit, None, "还有 world 留在组句里");
+    let (_, commit, _) = key(&mut r, 0x0D, None, normal);
+    assert_eq!(commit.as_deref(), Some("你world"));
+
+    assert_eq!(
+        r.apply_english_word_space_to_text("Json文件".into()),
+        "Json文件"
+    );
+    assert_eq!(
+        r.apply_english_word_space_to_text("电脑CPU".into()),
+        "电脑CPU"
+    );
+    assert_eq!(
+        r.apply_english_word_space_to_text("JsonFile".into()),
+        " JsonFile"
+    );
+}
+
+/// 新换输入框（TSF 上下文变了）时，不能沿用上一框的光标前文：新开的空白记事本开头不补空格。
+#[test]
+fn smart_space_does_not_reuse_previous_input_box_text() {
+    let normal = KeyModifiers::default();
+    let mut r = router(9);
+    let _ = key(&mut r, 0x48, Some('h'), normal);
+    r.handle(ClientMessage::Surrounding {
+        session: SessionId(1),
+        text: "hello".to_owned(),
+        document: None,
+        context: 11,
+    });
+    assert_eq!(r.smart_text, "hello");
+    // 上一处组句散掉，换到新输入框：新框光标前为空。
+    let _ = key(&mut r, 0x1B, None, normal);
+    r.handle(ClientMessage::Surrounding {
+        session: SessionId(1),
+        text: String::new(),
+        document: None,
+        context: 12,
+    });
+    assert!(
+        r.smart_text.is_empty(),
+        "换输入框要清掉上一处的本地光标前文"
+    );
+
+    compose(&mut r, "help", normal);
+    let index = r
+        .engine
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .iter()
+        .position(|candidate| candidate.kind == CandidateKind::English && candidate.text == "help")
+        .expect("应有英文候选 help");
+    assert!(index < 9);
+    let (_, commit, _) = key(
+        &mut r,
+        0x31 + index as u32,
+        Some(char::from(b'1' + index as u8)),
+        normal,
+    );
+    assert_eq!(commit.as_deref(), Some("help"), "空白新输入框开头不补空格");
+}
+
+/// 用户在输入框里清空 / 移动光标等非输入法按键操作后，本地维护的前文要作废，不能拿旧末尾继续补空格。
+#[test]
+fn smart_space_clears_after_non_ime_edit() {
+    let normal = KeyModifiers::default();
+    let mut r = router(9);
+    compose(&mut r, "hello", normal);
+    let (_, commit, _) = key(&mut r, 0x0D, None, normal);
+    assert_eq!(commit.as_deref(), Some("hello"));
+    assert_eq!(r.smart_text, "hello");
+
+    // TSF 侧发现没被吃掉的按键（清空文本、方向键、命令组合等）改动了文档 / 光标。
+    r.handle(ClientMessage::CaretChanged {
+        session: SessionId(1),
+        context: 0,
+    });
+    assert!(r.smart_text.is_empty());
+
+    compose(&mut r, "hello", normal);
+    let (_, commit, _) = key(&mut r, 0x0D, None, normal);
+    assert_eq!(
+        commit.as_deref(),
+        Some("hello"),
+        "清空后再次输入开头不补空格"
+    );
+}
+
+/// 开关关闭、对应方案的中英文混合输入关闭、英文模式、非纯英文候选（如中英混合整句）都不补空格。
+#[test]
+fn smart_space_respects_its_switch_mixture_input_and_candidate_kind() {
+    let normal = KeyModifiers::default();
+    let mut r = router(9);
+    let _ = key(&mut r, 0x41, Some('a'), normal);
+    surrounding(&mut r, "hello");
+    let english = test_english_candidate("help", CandidateKind::English);
+    assert_eq!(r.apply_english_word_space(&english, "help".into()), " help");
+
+    let mixed_sentence = test_english_candidate("help", CandidateKind::Sentence);
+    assert_eq!(
+        r.apply_english_word_space(&mixed_sentence, "help".into()),
+        "help"
+    );
+    assert_eq!(
+        r.apply_english_word_space(&english, "hello世界".into()),
+        "hello世界"
+    );
+
+    r.config.smart_space_between_english_words = false;
+    assert_eq!(r.apply_english_word_space(&english, "help".into()), "help");
+    r.config.smart_space_between_english_words = true;
+
+    r.engine.set_mixture_input(false);
+    assert_eq!(r.apply_english_word_space(&english, "help".into()), "help");
+    r.engine.set_mixture_input(true);
+
+    r.config.input_scheme = cloudime_platform::InputScheme::DualKeyPinyin;
+    r.engine.set_shuangpin_mixture_input(false);
+    assert_eq!(r.apply_english_word_space(&english, "help".into()), "help");
+    r.engine.set_shuangpin_mixture_input(true);
+    assert_eq!(r.apply_english_word_space(&english, "help".into()), " help");
+
+    r.config.input_scheme = cloudime_platform::InputScheme::FullPinyin;
+    r.mode = cloudime_platform::protocol::InputMode::English;
+    assert_eq!(r.apply_english_word_space(&english, "help".into()), "help");
 }
 
 #[test]

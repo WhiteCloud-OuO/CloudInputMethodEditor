@@ -169,6 +169,33 @@
                     "width": "100%",
                     "layout": { "direction": "row", "gap": 8, "align": "center" },
                     "children": [
+                      { "type": "label", "text": "英文单词之间智能插入空格" },
+                      {
+                        "type": "hint_box",
+                        "name": "hint-smart-english-space",
+                        "hint_text": "只在中英文混合输入开着时生效。上屏纯英文单词时，如果输入光标前一个字符也是英文字母，会先插入一个半角空格再上屏（hello 后选 world → hello world）；中英混合的整句候选项不处理。"
+                      },
+                      { "type": "flex_spacer" },
+                      { "type": "switch", "name": "input-smart-english-space", "value": "{{input_smart_english_space}}" }
+                    ],
+                    "grow": 1
+                  }
+                ]
+              },
+              {
+                "type": "panel",
+                "border_width": 1,
+                "border_color": "#00000000",
+                "background": "#00000000",
+                "height": 44,
+                "padding": 5,
+                "children": [
+                  {
+                    "type": "stem",
+                    "height": "100%",
+                    "width": "100%",
+                    "layout": { "direction": "row", "gap": 8, "align": "center" },
+                    "children": [
                       { "type": "label", "text": "英文纠错" },
                       {
                         "type": "hint_box",
@@ -300,6 +327,33 @@
                       },
                       { "type": "flex_spacer" },
                       { "type": "switch", "name": "dual-mixture", "value": "{{dual_mixture}}" }
+                    ],
+                    "grow": 1
+                  }
+                ]
+              },
+              {
+                "type": "panel",
+                "border_width": 1,
+                "border_color": "#00000000",
+                "background": "#00000000",
+                "height": 44,
+                "padding": 5,
+                "children": [
+                  {
+                    "type": "stem",
+                    "height": "100%",
+                    "width": "100%",
+                    "layout": { "direction": "row", "gap": 8, "align": "center" },
+                    "children": [
+                      { "type": "label", "text": "英文单词之间智能插入空格" },
+                      {
+                        "type": "hint_box",
+                        "name": "hint-dual-smart-english-space",
+                        "hint_text": "只在中英文混合输入开着时生效。上屏纯英文单词时，如果输入光标前一个字符也是英文字母，会先插入一个半角空格再上屏（hello 后选 world → hello world）；中英混合的整句候选项不处理。"
+                      },
+                      { "type": "flex_spacer" },
+                      { "type": "switch", "name": "dual-smart-english-space", "value": "{{input_smart_english_space}}" }
                     ],
                     "grow": 1
                   }
@@ -532,18 +586,56 @@
                       {
                         "type": "hint_box",
                         "name": "hint-shape-scheme",
-                        "hint_text": "形码方案放安装目录的 InputSchemes\\ShapeCode（一个方案一个子目录，里面要有 scheme.toml）。换方案后点「应用方案」让输入法服务重读。"
+                        "hint_text": "形码方案放安装目录的 InputSchemes\\ShapeCode：独立方案目录里要有 scheme.toml；声笔输入是 shengbi 分组目录，子方案放它的子目录里。换方案后点「应用方案」让输入法服务重读。"
                       },
                       { "type": "label", "text": "（形码方案目录里还没有方案）", "style": "muted", "visible": "{{shape_missing}}" },
                       { "type": "flex_spacer" },
                       {
                         "type": "combo_box",
                         "name": "shape-scheme",
-                        "max_visible_items": 10,
+                        "max_visible_items": 0,
+                        "max_list_height": 640,
                         "items": "{{shape_names}}",
                         "selected": 0,
                         "width": 260,
                         "visible": "{{shape_has_items}}"
+                      }
+                    ],
+                    "grow": 1
+                  }
+                ]
+              },
+              {
+                "type": "panel",
+                "border_width": 1,
+                "border_color": "#00000000",
+                "background": "#00000000",
+                "height": 44,
+                "visible": "{{shape_sub_visible}}",
+                "padding": 5,
+                "children": [
+                  {
+                    "type": "stem",
+                    "height": "100%",
+                    "width": "100%",
+                    "layout": { "direction": "row", "gap": 8, "align": "center" },
+                    "children": [
+                      { "type": "label", "text": "声笔方案" },
+                      {
+                        "type": "hint_box",
+                        "name": "hint-shape-sub-scheme",
+                        "hint_text": "声笔输入下可选的子方案（声笔飞单 / 声笔飞天），放在 InputSchemes\\ShapeCode\\shengbi 的子目录里。选中记在 shengbi\\config.toml；换方案后点「应用方案」让输入法服务重读。"
+                      },
+                      { "type": "flex_spacer" },
+                      {
+                        "type": "combo_box",
+                        "name": "shape-sub-scheme",
+                        "max_visible_items": 0,
+                        "max_list_height": 640,
+                        "items": "{{shape_sub_names}}",
+                        "selected": 0,
+                        "width": 260,
+                        "visible": "{{shape_sub_has_items}}"
                       }
                     ],
                     "grow": 1

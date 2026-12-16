@@ -153,11 +153,15 @@ pub(crate) struct ShapeState {
     entries: Vec<ShapeEntry>,
     pub(crate) names: Vec<String>,
     pub(crate) selected: Option<usize>,
+    /// 分组方案（声笔输入）下的子方案名；独立方案为空。
+    pub(crate) sub_names: Vec<String>,
+    /// 分组方案当前选中的子方案下标。
+    pub(crate) sub_selected: Option<usize>,
     pub(crate) options: ShapeOptions,
     pub(crate) key_map_reference: usize,
     pub(crate) key_map_modifiers: usize,
     pub(crate) key_map_key: usize,
-    /// 当前方案导入的形码词库文件名（`banks\*.tsv` / `*.txt`）。
+    /// 当前叶子方案导入的形码词库文件名（`banks\*.tsv` / `*.txt`）。
     pub(crate) banks: Vec<String>,
     /// 「Z 模式自动造词默认权重」编辑框里的原文（写入时再夹到 10–65535）。
     pub(crate) z_auto_weight: String,
@@ -165,13 +169,32 @@ pub(crate) struct ShapeState {
 }
 
 impl ShapeState {
+    fn selected_entry(&self) -> Option<&ShapeEntry> {
+        self.selected.and_then(|index| self.entries.get(index))
+    }
+
+    fn selected_leaf(&self) -> Option<&input_schemes::ShapeLeaf> {
+        let entry = self.selected_entry()?;
+        let index = if entry.grouped { self.sub_selected? } else { 0 };
+        entry.leaves.get(index)
+    }
+
+    /// 当前顶层方案目录的 `config.toml` 所在目录（选项 / 声笔方案都写这里）。
+    fn config_dir(&self) -> Option<std::path::PathBuf> {
+        self.selected_entry().map(|entry| entry.dir.clone())
+    }
+
     /// 当前方案支持的设置项；没选 / 读不出来时全都当作不支持。
     pub(crate) fn capabilities(&self) -> input_schemes::ShapeCapabilities {
-        self.selected
-            .and_then(|index| self.entries.get(index))
-            .and_then(|entry| entry.scheme.as_ref().ok())
+        self.selected_leaf()
+            .and_then(|leaf| leaf.scheme.as_ref().ok())
             .map(|scheme| scheme.capabilities)
             .unwrap_or_default()
+    }
+
+    /// 当前是不是分组方案（设置页显示「声笔方案」下拉）。
+    pub(crate) fn has_sub_schemes(&self) -> bool {
+        self.selected_entry().is_some_and(|entry| entry.grouped)
     }
 
     fn load() -> Self {
@@ -179,6 +202,8 @@ impl ShapeState {
             entries: Vec::new(),
             names: Vec::new(),
             selected: None,
+            sub_names: Vec::new(),
+            sub_selected: None,
             options: ShapeOptions::default(),
             key_map_reference: 0,
             key_map_modifiers: 0,
@@ -191,11 +216,9 @@ impl ShapeState {
         state
     }
 
-    /// 当前选中的方案目录（还没「应用方案」时就是设置页里选的那份）。
+    /// 当前选中的叶子方案目录（还没「应用方案」时就是设置页里选的那份）。
     pub(crate) fn selected_dir(&self) -> Option<std::path::PathBuf> {
-        self.selected
-            .and_then(|index| self.entries.get(index))
-            .map(|entry| entry.dir.clone())
+        self.selected_leaf().map(|leaf| leaf.dir.clone())
     }
 
     fn dir() -> Option<std::path::PathBuf> {
@@ -207,6 +230,8 @@ impl ShapeState {
             self.entries.clear();
             self.names.clear();
             self.selected = None;
+            self.sub_names.clear();
+            self.sub_selected = None;
             self.options = ShapeOptions::default();
             self.key_map_reference = 0;
             self.key_map_modifiers = 0;
@@ -223,29 +248,52 @@ impl ShapeState {
             .as_deref()
             .and_then(|id| self.entries.iter().position(|entry| entry.id == id))
             .or_else(|| (!self.entries.is_empty()).then_some(0));
-        self.banks = self
-            .selected_dir()
-            .map(|dir| {
-                input_schemes::shape_bank_files(&dir)
-                    .iter()
-                    .filter_map(|path| path.file_name().and_then(|name| name.to_str()))
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
-        self.problems = self
-            .selected
-            .and_then(|index| self.entries.get(index))
-            .map(|entry| entry.problems())
-            .unwrap_or_default();
-        self.options = input_schemes::read_shape_options(&dir);
+        self.sub_names.clear();
+        self.sub_selected = None;
+        self.problems.clear();
+        self.banks.clear();
+        self.options = ShapeOptions::default();
+        self.key_map_reference = 0;
+        self.key_map_modifiers = 0;
+        self.key_map_key = 0;
+
+        let Some(selected) = self.selected else {
+            self.z_auto_weight = self.options.z_auto_learn_weight.to_string();
+            return;
+        };
+        let Some(entry) = self.entries.get(selected) else {
+            self.z_auto_weight = self.options.z_auto_learn_weight.to_string();
+            return;
+        };
+        let config_dir = entry.dir.clone();
+        let grouped = entry.grouped;
+        let leaf_id = input_schemes::resolve_shape_leaf_current(&config_dir, entry);
+        let leaf_index = leaf_id.as_deref().and_then(|id| {
+            entry
+                .leaves
+                .iter()
+                .position(|leaf| leaf.id.eq_ignore_ascii_case(id))
+        });
+        if grouped {
+            self.sub_names = entry.leaves.iter().map(|leaf| leaf.label()).collect();
+            self.sub_selected = leaf_index.or_else(|| (!entry.leaves.is_empty()).then_some(0));
+        }
+        if let Some(leaf) = leaf_index.and_then(|index| entry.leaves.get(index)) {
+            self.banks = input_schemes::shape_bank_files(&leaf.dir)
+                .iter()
+                .filter_map(|path| path.file_name().and_then(|name| name.to_str()))
+                .map(str::to_owned)
+                .collect();
+            self.problems = leaf.problems();
+        }
+        self.options = input_schemes::read_shape_options(&config_dir);
         self.z_auto_weight = self.options.z_auto_learn_weight.to_string();
-        let reference = input_schemes::read_key_map_reference(&dir);
+        let reference = input_schemes::read_shape_key_map_reference(&config_dir);
         self.key_map_reference = KeyMapReference::ALL
             .iter()
             .position(|item| *item == reference)
             .unwrap_or(0);
-        let hotkey = input_schemes::read_key_map_hotkey(&dir);
+        let hotkey = input_schemes::read_shape_key_map_hotkey(&config_dir);
         self.key_map_modifiers = KeyMapModifiers::ALL
             .iter()
             .position(|item| *item == hotkey.modifiers)
@@ -263,6 +311,7 @@ pub(crate) struct InputPage {
     pub(crate) show_raw_input: bool,
     pub(crate) fuzzy: Vec<bool>,
     pub(crate) mixture_input: bool,
+    pub(crate) smart_space_between_english_words: bool,
     pub(crate) english_correction: usize,
     pub(crate) simp_trad: usize,
     pub(crate) full_half: usize,
@@ -295,6 +344,7 @@ impl InputPage {
                 MO_HU_YIN_BITS[index].0
             }),
             mixture_input: input.mixture_input,
+            smart_space_between_english_words: input.smart_space_between_english_words,
             english_correction: EnglishCorrection::ALL
                 .iter()
                 .position(|mode| *mode == input.english_correction)
@@ -340,6 +390,7 @@ impl InputPage {
             ("dual-key-map-mod", Some(self.dual.key_map_modifiers)),
             ("dual-key-map-key", Some(self.dual.key_map_key)),
             ("shape-scheme", self.shape.selected),
+            ("shape-sub-scheme", self.shape.sub_selected),
             ("shape-key-map-mod", Some(self.shape.key_map_modifiers)),
             ("shape-key-map-key", Some(self.shape.key_map_key)),
         ]
@@ -360,6 +411,11 @@ impl InputPage {
 
     pub(crate) fn set_mixture(&mut self, value: bool) {
         self.mixture_input = save_bool("mixture_input", value, &mut self.notice);
+    }
+
+    pub(crate) fn set_smart_space_between_english_words(&mut self, value: bool) {
+        self.smart_space_between_english_words =
+            save_bool("smart_space_between_english_words", value, &mut self.notice);
     }
 
     pub(crate) fn set_english_correction(&mut self, index: usize) {
@@ -681,11 +737,29 @@ impl InputPage {
         };
         match input_schemes::set_shape_current(&dir, &id) {
             Ok(()) => {
-                self.shape.selected = Some(index);
-                self.shape.problems = self.shape.entries[index].problems();
+                self.shape.refresh();
                 self.notice = format!("形码方案已记下「{label}」；点「应用方案」生效。");
             }
             Err(error) => self.notice = format!("写 use_input_scheme.cfg 失败：{error}"),
+        }
+    }
+
+    /// 选分组方案（声笔输入）下的子方案：写 `shengbi/config.toml` 的 `scheme`。
+    pub(crate) fn select_shape_sub(&mut self, index: usize) {
+        let Some(entry) = self.shape.selected_entry() else {
+            self.notice = "还没有选中的形码方案。".to_owned();
+            return;
+        };
+        let Some(leaf) = entry.leaves.get(index) else {
+            return;
+        };
+        let (dir, id, label) = (entry.dir.clone(), leaf.id.clone(), leaf.label());
+        match input_schemes::set_shape_leaf_current(&dir, &id) {
+            Ok(()) => {
+                self.shape.refresh();
+                self.notice = format!("声笔方案已记下「{label}」；点「应用方案」生效。");
+            }
+            Err(error) => self.notice = format!("写 config.toml 失败：{error}"),
         }
     }
 
@@ -787,7 +861,7 @@ impl InputPage {
     }
 
     pub(crate) fn set_shape_option(&mut self, key: &'static str, value: bool, label: &str) {
-        let Some(dir) = ShapeState::dir() else {
+        let Some(dir) = self.shape.config_dir() else {
             self.notice = "找不到安装目录，改不了。".to_owned();
             return;
         };
@@ -797,7 +871,7 @@ impl InputPage {
                 let state = if value { "打开" } else { "关闭" };
                 self.reload_scheme_for_server(&format!("已{state}「{label}」；"));
             }
-            Err(error) => self.notice = format!("写 use_input_scheme.cfg 失败：{error}"),
+            Err(error) => self.notice = format!("写 config.toml 失败：{error}"),
         }
     }
 
@@ -810,7 +884,7 @@ impl InputPage {
         let Ok(weight) = trimmed.parse::<u32>() else {
             return;
         };
-        let Some(dir) = ShapeState::dir() else {
+        let Some(dir) = self.shape.config_dir() else {
             self.notice = "找不到安装目录，改不了。".to_owned();
             return;
         };
@@ -819,7 +893,7 @@ impl InputPage {
                 self.shape.options = input_schemes::read_shape_options(&dir);
                 self.reload_scheme_for_server("已更新 Z 模式自动造词权重；");
             }
-            Err(error) => self.notice = format!("写 use_input_scheme.cfg 失败：{error}"),
+            Err(error) => self.notice = format!("写 config.toml 失败：{error}"),
         }
     }
 
@@ -827,7 +901,7 @@ impl InputPage {
         let Some(mode) = KeyMapReference::ALL.get(index).copied() else {
             return;
         };
-        let Some(dir) = ShapeState::dir() else {
+        let Some(dir) = self.shape.config_dir() else {
             self.notice = "找不到安装目录，改不了。".to_owned();
             return;
         };
@@ -836,7 +910,7 @@ impl InputPage {
                 self.shape.key_map_reference = index;
                 self.reload_scheme_for_server(&format!("键位映射参考：{}；", mode.label()));
             }
-            Err(error) => self.notice = format!("写 use_input_scheme.cfg 失败：{error}"),
+            Err(error) => self.notice = format!("写 config.toml 失败：{error}"),
         }
     }
 
@@ -860,7 +934,7 @@ impl InputPage {
         let Some(key) = KeyMapKey::ALL.get(self.shape.key_map_key).copied() else {
             return;
         };
-        let Some(dir) = ShapeState::dir() else {
+        let Some(dir) = self.shape.config_dir() else {
             self.notice = "找不到安装目录，改不了。".to_owned();
             return;
         };
@@ -869,7 +943,7 @@ impl InputPage {
             Ok(()) => {
                 self.reload_scheme_for_server(&format!("键位映射参考组合键：{}；", hotkey.value()))
             }
-            Err(error) => self.notice = format!("写 use_input_scheme.cfg 失败：{error}"),
+            Err(error) => self.notice = format!("写 config.toml 失败：{error}"),
         }
     }
 

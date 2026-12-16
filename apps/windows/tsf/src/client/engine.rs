@@ -126,6 +126,14 @@ impl<S: Read + Write> EngineClient<S> {
         })
     }
 
+    /// 非输入法按键改动了文档 / 光标：通知 Server 清掉本地维护的光标前文。不等待回包。
+    pub fn caret_changed(&mut self, context: u64) -> Result<(), ClientError> {
+        self.send(&ClientMessage::CaretChanged {
+            session: self.session,
+            context,
+        })
+    }
+
     /// 起组句时报输入框私密与否；与上次报的相同就不发（Server 缺省按不私密）。不回话。
     pub fn set_private(&mut self, private: bool) -> Result<(), ClientError> {
         if self.private == Some(private) || (self.private.is_none() && !private) {

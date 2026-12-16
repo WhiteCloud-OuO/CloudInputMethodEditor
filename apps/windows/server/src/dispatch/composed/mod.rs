@@ -389,7 +389,8 @@ impl Router {
             self.engine.select_name_part(&candidate.text);
             return None;
         }
-        self.engine.commit(&candidate)
+        let commit = self.engine.commit(&candidate)?;
+        Some(self.apply_english_word_space(&candidate, commit))
     }
 
     /// 宿主 UIElement 的 `SetSelection`：页内下标落到当前页的绝对高亮。

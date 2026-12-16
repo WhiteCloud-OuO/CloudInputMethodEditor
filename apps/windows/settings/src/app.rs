@@ -161,6 +161,7 @@ impl SettingsApp {
     fn data(&self, page_height: f32) -> serde_json::Value {
         let mut visible = [false; PAGE_COUNT];
         visible[self.page.min(PAGE_COUNT - 1)] = true;
+        let full_pinyin = self.input.input_scheme == 0;
         let shape_caps = self.input.shape.capabilities();
         let user_total = self.user_words.len();
         let user_pages = user_total.div_ceil(bank::USER_WORD_PAGE_SIZE).max(1);
@@ -332,8 +333,8 @@ impl SettingsApp {
             "candidate_min_width": self.candidate.min_width,
             "candidate_item_max_width": self.candidate.item_max_width,
             "candidate_show_more": self.candidate.show_more,
-            "candidate_full_pinyin": self.candidate.full_pinyin,
-            "candidate_full_pinyin_accessibility": if self.candidate.full_pinyin {
+            "candidate_full_pinyin": full_pinyin,
+            "candidate_full_pinyin_accessibility": if full_pinyin {
                 "full"
             } else {
                 "disabled"
@@ -362,6 +363,7 @@ impl SettingsApp {
             "input_show_raw_input": self.input.show_raw_input,
             "input_fuzzy": self.input.fuzzy,
             "input_mixture": self.input.mixture_input,
+            "input_smart_english_space": self.input.smart_space_between_english_words,
             "input_english_correction": [
                 self.input.english_correction == 0,
                 self.input.english_correction == 1,
@@ -410,6 +412,9 @@ impl SettingsApp {
             "shape_names": self.input.shape.names,
             "shape_missing": self.input.shape.names.is_empty(),
             "shape_has_items": !self.input.shape.names.is_empty(),
+            "shape_sub_names": self.input.shape.sub_names,
+            "shape_sub_visible": self.input.shape.has_sub_schemes(),
+            "shape_sub_has_items": !self.input.shape.sub_names.is_empty(),
             "shape_problems": self.input.shape.problems,
             "shape_problems_visible": !self.input.shape.problems.is_empty(),
             "shape_bank_rows": self
@@ -823,6 +828,9 @@ impl SettingsApp {
             "input-use-jian-pin" => self.input.set_use_jian_pin(value),
             "input-show-raw-input" => self.input.set_raw_input(value),
             "input-mixture" => self.input.set_mixture(value),
+            "input-smart-english-space" | "dual-smart-english-space" => {
+                self.input.set_smart_space_between_english_words(value)
+            }
             "input-smart-symbols" => self.input.set_smart_symbols(value),
             "input-half-wide" => self.input.set_half_wide_after_digit(value),
             "input-special-word" => self.input.set_special_input_word(value),
@@ -863,7 +871,11 @@ impl SettingsApp {
             "aux-mode" => self.input.select_auxiliary_mode(index),
             "dual-key-map-mod" => self.input.set_dual_key_map_modifiers(index),
             "dual-key-map-key" => self.input.set_dual_key_map_key(index),
-            "shape-scheme" => self.input.select_shape(index),
+            "shape-scheme" => {
+                self.input.select_shape(index);
+                self.input_seeded.remove("shape-sub-scheme");
+            }
+            "shape-sub-scheme" => self.input.select_shape_sub(index),
             "shape-key-map-mod" => self.input.set_shape_key_map_modifiers(index),
             "shape-key-map-key" => self.input.set_shape_key_map_key(index),
             _ => {}

@@ -69,12 +69,12 @@ beta.2 使用的扩展表：
 3. 权重 `0` 写成 `1`；同一 `(文字, 编码)` 去重，权重取最大；
 4. 编码只允许 `a-z`、`'`、`;`、`,`、`.`、`/`、`0-9`，最大长度 4；
 5. 不把 Rime 的 `encoder` 规则套到 beta.1 静态表上；词组用源文件里已有的编码；
-6. 输出格式沿用 `InputSchemes/ShapeCode/<方案>/table.tsv` 的「编码 + 制表符 + 文字 + 制表符 + 权重」。
+6. 输出格式沿用 `InputSchemes/ShapeCode/shengbi/<子方案>/table.tsv` 的「编码 + 制表符 + 文字 + 制表符 + 权重」。
 
 beta.1 只做静态前缀查询，不实现顶功；因此 `sbf` 中含 `;` / `'` 等“选字 / 顶屏”语义的编码，在 beta.1 里只按普通编码字符处理，具体交互在 D1 设计。
 
 ## 许可与来源同步
 
 - 本文件是 `assets/lexicon/` 下的声笔数据说明；
-- 正式方案目录 `InputSchemes/ShapeCode/shengbi-feidan/NOTICE.md` 引用本文件；
+- 正式方案目录 `InputSchemes/ShapeCode/shengbi/shengbi-feidan/NOTICE.md` 引用本文件；
 - 若上游后续提供正式许可证，以最严格的一份为准，并更新本文件与 NOTICE。

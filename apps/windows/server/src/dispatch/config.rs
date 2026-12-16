@@ -116,6 +116,10 @@ pub struct RouterConfig {
     /// **暂不接配置文件**，等设置页与配置项补上后再从这里改。
     pub smart_symbols: bool,
 
+    /// 英文单词之间智能插入空格（`[input] smart_space_between_english_words`，缺省开）：
+    /// 中文输入状态、中英文混合输入开启时，上屏纯英文单词若光标前是英文字母，先补一个半角空格。
+    pub smart_space_between_english_words: bool,
+
     /// 繁体输出（`[input] simp_trad_chinese_chars_toggle`）；状态条「简 / 繁」按钮与设置页共用这一份。
     pub traditional: bool,
 
@@ -413,26 +417,33 @@ impl From<&Config> for RouterConfig {
         } else {
             cloudime_platform::input_schemes::ShapeOptions::default()
         };
-        // 键位映射参考的显示方式 / 组合键：双键拼音读它自己的方案目录；形码只在方案声明 `KeyMap` 时读。
-        let key_map_dir = match input.input_schemes {
+        // 键位映射参考的显示方式 / 组合键：双键拼音读自己的方案目录；形码读当前方案目录的 config.toml。
+        let (key_map_reference, key_map_hotkey) = match input.input_schemes {
             cloudime_platform::InputScheme::DualKeyPinyin => {
-                cloudime_platform::input_schemes::double_keys_dir()
+                let dir = cloudime_platform::input_schemes::double_keys_dir();
+                let reference = dir.as_deref().map_or(
+                    cloudime_platform::input_schemes::KeyMapReference::Off,
+                    cloudime_platform::input_schemes::read_key_map_reference,
+                );
+                let hotkey = dir.as_deref().map_or_else(
+                    cloudime_platform::input_schemes::KeyMapHotkey::default,
+                    cloudime_platform::input_schemes::read_key_map_hotkey,
+                );
+                (reference, hotkey)
             }
             cloudime_platform::InputScheme::ShapeCode
                 if cloudime_platform::input_schemes::current_shape_capabilities().key_map =>
             {
-                cloudime_platform::input_schemes::shape_code_dir()
+                (
+                    cloudime_platform::input_schemes::current_shape_key_map_reference(),
+                    cloudime_platform::input_schemes::current_shape_key_map_hotkey(),
+                )
             }
-            _ => None,
+            _ => (
+                cloudime_platform::input_schemes::KeyMapReference::Off,
+                cloudime_platform::input_schemes::KeyMapHotkey::default(),
+            ),
         };
-        let key_map_reference = key_map_dir.as_deref().map_or(
-            cloudime_platform::input_schemes::KeyMapReference::Off,
-            cloudime_platform::input_schemes::read_key_map_reference,
-        );
-        let key_map_hotkey = key_map_dir.as_deref().map_or_else(
-            cloudime_platform::input_schemes::KeyMapHotkey::default,
-            cloudime_platform::input_schemes::read_key_map_hotkey,
-        );
         Self {
             page_size: candidate.candidate_count(),
             layout: candidate.candidate_arrangement_direction,
@@ -488,6 +499,7 @@ impl From<&Config> for RouterConfig {
             english_full_width_punctuation: punctuation.full_width(true),
             full_width_chars: false,
             smart_symbols: input.smart_symbols,
+            smart_space_between_english_words: input.smart_space_between_english_words,
             traditional: input.simp_trad_chinese_chars_toggle == SimpTrad::Traditional,
             punctuation_mapping: input.punctuation_mapping(),
             pairwise_completion: input.punctuation_marks_pairwise_completion,

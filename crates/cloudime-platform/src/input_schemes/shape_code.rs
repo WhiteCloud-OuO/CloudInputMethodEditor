@@ -4,17 +4,27 @@
 //!
 //! ```text
 //! InputSchemes/ShapeCode/
-//!   use_input_scheme.cfg   键值行：scheme = wubi
+//!   use_input_scheme.cfg   键值行：scheme = wubi / shengbi（只记当前方案目录）
 //!   wubi/
+//!     config.toml          五笔的用户级设置
 //!     scheme.toml          [Info] Name / Version / Author，[Shape] Table / MaxCodeLength
 //!     table.tsv            编码<TAB>文字<TAB>权重
+//!   shengbi/
+//!     config.toml          声笔输入的设置与「声笔方案」选择
+//!     shengbi-feidan/
+//!       scheme.toml
+//!       table.tsv
+//!     shengbi-feitian/
+//!       scheme.toml
+//!       table.tsv
 //!   cangjie/               以后的方案，一个方案一个目录
 //! ```
 //!
-//! 一个方案一个子目录，`use_input_scheme.cfg` 的 `scheme` 指目录名；换方案只改这一行。
+//! 顶层目录本身含 `scheme.toml` 就是独立方案；不含 `scheme.toml`、但子目录含 `scheme.toml` 就是分组方案
+//! （声笔输入），由自己的 `config.toml` 选子方案。换当前方案只改根目录 `use_input_scheme.cfg` 的 `scheme`。
 //! Core 不读文件：这里把 `table.tsv` 解析成 [`cloudime_core::shape::Table`] 再交给 Engine。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use cloudime_core::shape::{
@@ -27,6 +37,9 @@ use super::{KeyCap, KeyMapLayout};
 
 /// 方案文件（每个方案目录一份）。
 pub const SCHEME_FILE: &str = "scheme.toml";
+
+/// 顶层方案目录里的用户设置文件（`wubi/config.toml`、`shengbi/config.toml`）。
+pub const CONFIG_FILE: &str = "config.toml";
 
 /// 方案文件里没写 `Table` 时用的码表文件名。
 pub const DEFAULT_TABLE: &str = "table.tsv";
@@ -46,13 +59,32 @@ pub const DEFAULT_ROOT_FONT_FAMILY: &str = "云朵字根";
 /// 方案文件里没写 `MaxCodeLength` 时的最长编码长度（五笔 4 键）。
 pub const DEFAULT_MAX_CODE_LENGTH: usize = 4;
 
-/// `use_input_scheme.cfg` 里形码自己的几个开关（用户级，不进 `config.toml`）。
+/// 方案目录 `config.toml` 里的键（用户级；不再写根目录 `use_input_scheme.cfg`）。
 const KEY_MIXTURE_INPUT: &str = "mixture_input";
 const KEY_UNIQUE_COMMIT: &str = "unique_commit";
 const KEY_FIFTH_KEY_COMMIT: &str = "fifth_key_commit";
 const KEY_REMAINING_CODES: &str = "remaining_codes";
 const KEY_Z_AUTO_LEARN: &str = "z_auto_learn";
 const KEY_Z_AUTO_LEARN_WEIGHT: &str = "z_auto_learn_weight";
+const KEY_MAP_REFERENCE: &str = "key_map_reference";
+const KEY_MAP_HOTKEY: &str = "key_map_hotkey";
+const KEY_SCHEME: &str = "scheme";
+const KEY_NAME: &str = "name";
+
+/// 从旧版根目录 `use_input_scheme.cfg` 搬到 `wubi/config.toml` 的键。
+const LEGACY_OPTION_KEYS: [&str; 8] = [
+    KEY_MIXTURE_INPUT,
+    KEY_UNIQUE_COMMIT,
+    KEY_FIFTH_KEY_COMMIT,
+    KEY_REMAINING_CODES,
+    KEY_Z_AUTO_LEARN,
+    KEY_Z_AUTO_LEARN_WEIGHT,
+    KEY_MAP_REFERENCE,
+    KEY_MAP_HOTKEY,
+];
+
+/// 旧版声笔方案直接放在 `ShapeCode/` 根下的两个目录名。
+const LEGACY_SHENGBI_IDS: [&str; 2] = ["shengbi-feidan", "shengbi-feitian"];
 
 /// Z 模式自动造词的默认权重。
 pub const DEFAULT_Z_AUTO_LEARN_WEIGHT: u32 = 2000;
@@ -167,20 +199,20 @@ pub fn bank_files(scheme_dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// 目录里的一份形码方案。
+/// 顶层方案目录里的一个叶子方案（独立方案就是它自己；声笔输入下是飞单 / 飞天）。
 #[derive(Debug)]
-pub struct ShapeEntry {
-    /// 方案 id：子目录名。
+pub struct ShapeLeaf {
+    /// 叶子方案 id：目录名（`wubi` / `shengbi-feidan` / `shengbi-feitian`）。
     pub id: String,
 
-    /// 方案目录。
+    /// 含 `scheme.toml` 的方案目录。
     pub dir: PathBuf,
 
     /// 读出来的方案；`Err` 里是失败原因（设置页用红字展示）。
     pub scheme: Result<ShapeScheme, ShapeSchemeError>,
 }
 
-impl ShapeEntry {
+impl ShapeLeaf {
     /// 下拉里显示的名字：读不出来就用目录名兜底。
     pub fn label(&self) -> String {
         match &self.scheme {
@@ -195,6 +227,37 @@ impl ShapeEntry {
             Ok(_) => String::new(),
             Err(error) => error.to_string(),
         }
+    }
+}
+
+/// 顶层方案目录：独立方案（`wubi`）或分组方案（`shengbi`）。
+#[derive(Debug)]
+pub struct ShapeEntry {
+    /// 顶层方案 id：目录名（写进根目录 `use_input_scheme.cfg`）。
+    pub id: String,
+
+    /// 顶层方案目录（`config.toml` 在这里）。
+    pub dir: PathBuf,
+
+    /// 顶层下拉里显示的名字。
+    pub name: String,
+
+    /// 是否由子目录组成（声笔输入）；独立方案为 `false`。
+    pub grouped: bool,
+
+    /// 可选叶子方案；独立方案只有自己一个，分组方案是各子目录（按目录名升序）。
+    pub leaves: Vec<ShapeLeaf>,
+}
+
+impl ShapeEntry {
+    /// 顶层下拉里显示的名字。
+    pub fn label(&self) -> String {
+        self.name.clone()
+    }
+
+    /// 至少有一份读得出来的叶子方案。
+    pub fn is_usable(&self) -> bool {
+        self.leaves.iter().any(|leaf| leaf.scheme.is_ok())
     }
 }
 
@@ -270,30 +333,100 @@ pub enum ShapeSchemeError {
     Invalid(String),
 }
 
-/// 扫方案目录：只认**含 `scheme.toml` 的子目录**，按目录名（大小写不敏感）升序。
+/// 扫方案目录：顶层含 `scheme.toml` 的目录是独立方案；不含 `scheme.toml`、但子目录含
+/// `scheme.toml` 的目录是分组方案（声笔输入）。都按目录名（大小写不敏感）升序。
+/// 旧版放在根下的 `shengbi-feidan` / `shengbi-feitian` 会先自动搬进 `shengbi/`。
 /// 目录不在 / 读不动 → 空表。
 pub fn list(dir: &Path) -> Vec<ShapeEntry> {
+    migrate_legacy_layout(dir);
     let Ok(files) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
+    let mut paths: Vec<(String, PathBuf)> = files
+        .flatten()
+        .map(|file| file.path())
+        .filter(|path| path.is_dir())
+        .filter_map(|path| {
+            let id = path.file_name()?.to_str()?.to_owned();
+            Some((id, path))
+        })
+        .collect();
+    paths.sort_by_key(|(id, _)| id.to_ascii_lowercase());
+
     let mut entries: Vec<ShapeEntry> = Vec::new();
-    for file in files.flatten() {
-        let path = file.path();
-        if !path.is_dir() || !path.join(SCHEME_FILE).is_file() {
-            continue;
+    for (id, path) in paths {
+        if path.join(SCHEME_FILE).is_file() {
+            let scheme = load(&path);
+            let name = scheme
+                .as_ref()
+                .map(|scheme| scheme.name.clone())
+                .unwrap_or_else(|_| id.clone());
+            let leaf = ShapeLeaf {
+                id: id.clone(),
+                dir: path.clone(),
+                scheme,
+            };
+            entries.push(ShapeEntry {
+                id,
+                dir: path,
+                name,
+                grouped: false,
+                leaves: vec![leaf],
+            });
+        } else {
+            let leaves = child_leaves(&path);
+            if leaves.is_empty() {
+                continue;
+            }
+            let name = config_string(&path, KEY_NAME)
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| id.clone());
+            entries.push(ShapeEntry {
+                id,
+                dir: path,
+                name,
+                grouped: true,
+                leaves,
+            });
         }
-        let Some(id) = path.file_name().and_then(|value| value.to_str()) else {
-            continue;
-        };
-        let scheme = load(&path);
-        entries.push(ShapeEntry {
-            id: id.to_owned(),
-            dir: path,
-            scheme,
-        });
     }
+    // 升级后旧目录可能还留在根下（新目录已装好时迁移不会覆盖）；同名的按分组里的子方案隐藏。
+    let grouped_leaf_ids: BTreeSet<String> = entries
+        .iter()
+        .filter(|entry| entry.grouped)
+        .flat_map(|entry| entry.leaves.iter())
+        .map(|leaf| leaf.id.to_ascii_lowercase())
+        .collect();
+    entries.retain(|entry| {
+        entry.grouped || !grouped_leaf_ids.contains(&entry.id.to_ascii_lowercase())
+    });
     entries.sort_by_key(|entry| entry.id.to_ascii_lowercase());
     entries
+}
+
+/// 分组目录下的叶子方案（直接子目录里含 `scheme.toml` 的），按目录名升序。
+fn child_leaves(dir: &Path) -> Vec<ShapeLeaf> {
+    let Ok(files) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut children: Vec<(String, PathBuf)> = files
+        .flatten()
+        .map(|file| file.path())
+        .filter(|path| path.is_dir() && path.join(SCHEME_FILE).is_file())
+        .filter_map(|path| {
+            let id = path.file_name()?.to_str()?.to_owned();
+            Some((id, path))
+        })
+        .collect();
+    children.sort_by_key(|(id, _)| id.to_ascii_lowercase());
+    children
+        .into_iter()
+        .map(|(id, path)| ShapeLeaf {
+            scheme: load(&path),
+            id,
+            dir: path,
+        })
+        .collect()
 }
 
 /// 读一个方案目录：`scheme.toml` + 它指的码表。
@@ -725,18 +858,253 @@ fn capabilities(root: &toml::Value) -> ShapeCapabilities {
     }
 }
 
-/// 方案目录里有哪些方案 id（含 `scheme.toml` 的子目录，按目录名升序）；只扫目录名，不读码表。
-fn scheme_ids(dir: &Path) -> Vec<String> {
+/// 顶层方案目录列表：`(id, 目录, 是否分组)`，按 id 升序；只扫目录名，不加载码表。
+fn top_scheme_dirs(root: &Path) -> Vec<(String, PathBuf, bool)> {
+    let Ok(files) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut tops: Vec<(String, PathBuf, bool)> = files
+        .flatten()
+        .map(|file| file.path())
+        .filter(|path| path.is_dir())
+        .filter_map(|path| {
+            let id = path.file_name()?.to_str()?.to_owned();
+            let grouped = if path.join(SCHEME_FILE).is_file() {
+                false
+            } else if !child_scheme_ids(&path).is_empty() {
+                true
+            } else {
+                return None;
+            };
+            Some((id, path, grouped))
+        })
+        .collect();
+    let grouped_leaf_ids: BTreeSet<String> = tops
+        .iter()
+        .filter(|(_, _, grouped)| *grouped)
+        .flat_map(|(_, dir, _)| child_scheme_ids(dir))
+        .map(|id| id.to_ascii_lowercase())
+        .collect();
+    tops.retain(|(id, _, grouped)| {
+        *grouped || !grouped_leaf_ids.contains(&id.to_ascii_lowercase())
+    });
+    tops.sort_by_key(|(id, _, _)| id.to_ascii_lowercase());
+    tops
+}
+
+/// 分组目录下含 `scheme.toml` 的子目录 id，按目录名升序。
+fn child_scheme_ids(dir: &Path) -> Vec<String> {
     let Ok(files) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut ids: Vec<String> = files
         .flatten()
-        .filter(|file| file.path().is_dir() && file.path().join(SCHEME_FILE).is_file())
-        .filter_map(|file| file.file_name().to_str().map(str::to_owned))
+        .map(|file| file.path())
+        .filter(|path| path.is_dir() && path.join(SCHEME_FILE).is_file())
+        .filter_map(|path| path.file_name()?.to_str().map(str::to_owned))
         .collect();
     ids.sort_by_key(|id| id.to_ascii_lowercase());
     ids
+}
+
+/// 把 `source` 目录下目标里还没有的文件挪到 `target`（升级时合并旧方案目录的导入词库）。
+fn merge_missing_files(source: &Path, target: &Path) {
+    let Ok(entries) = std::fs::read_dir(source) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let from = entry.path();
+        let to = target.join(entry.file_name());
+        if from.is_dir() {
+            merge_missing_files(&from, &to);
+            continue;
+        }
+        if to.exists() {
+            continue;
+        }
+        if let Some(parent) = to.parent()
+            && std::fs::create_dir_all(parent).is_err()
+        {
+            continue;
+        }
+        if std::fs::rename(&from, &to).is_err() && std::fs::copy(&from, &to).is_err() {
+            tracing::warn!(from = %from.display(), to = %to.display(), "合并旧形码词库失败");
+        }
+    }
+}
+
+/// 读方案目录 `config.toml` 的顶层键值表（大小写不敏感由调用方处理）。
+fn config_table(dir: &Path) -> Option<toml::Table> {
+    let text = std::fs::read_to_string(dir.join(CONFIG_FILE)).ok()?;
+    if text.trim().is_empty() {
+        return None;
+    }
+    toml::from_str::<toml::Value>(&text)
+        .ok()?
+        .as_table()
+        .cloned()
+}
+
+fn table_value<'a>(table: &'a toml::Table, key: &str) -> Option<&'a toml::Value> {
+    table
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(key))
+        .map(|(_, value)| value)
+}
+
+/// 读 `config.toml` 的字符串键；布尔 / 整数也转成字符串方便兼容旧写法。
+fn config_string(dir: &Path, key: &str) -> Option<String> {
+    let table = config_table(dir)?;
+    match table_value(&table, key)? {
+        toml::Value::String(text) => Some(text.clone()),
+        toml::Value::Boolean(flag) => Some(flag.to_string()),
+        toml::Value::Integer(number) => Some(number.to_string()),
+        _ => None,
+    }
+}
+
+/// 读 `config.toml` 的布尔键；也认旧的 `on` / `off` / `1` / `0` 字符串。
+fn config_bool(table: &toml::Table, key: &str, default: bool) -> bool {
+    match table_value(table, key) {
+        Some(toml::Value::Boolean(flag)) => *flag,
+        Some(toml::Value::String(text)) => super::flag_of(text),
+        Some(toml::Value::Integer(number)) => *number != 0,
+        _ => default,
+    }
+}
+
+/// 改 `config.toml` 的一个顶层键（文件不在 / 空文件就新建；保留其它键与注释）。
+fn set_config_value(
+    dir: &Path,
+    key: &str,
+    value: impl Into<toml_edit::Value>,
+) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join(CONFIG_FILE);
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut document: toml_edit::DocumentMut = if existing.trim().is_empty() {
+        toml_edit::DocumentMut::new()
+    } else {
+        existing.parse().map_err(|error| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("{} 不是合法的 TOML：{error}", path.display()),
+            )
+        })?
+    };
+    let existing_key = document
+        .as_table()
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(key))
+        .map(|(name, _)| name.to_owned());
+    if let Some(existing_key) = existing_key {
+        if existing_key == key {
+            document[key] = toml_edit::value(value);
+        } else {
+            document.remove(&existing_key);
+            document[key] = toml_edit::value(value);
+        }
+    } else {
+        document[key] = toml_edit::value(value);
+    }
+    cloudime_core::storage::write_atomic_str(&path, &document.to_string())
+}
+
+fn set_config_flag(dir: &Path, key: &str, on: bool) -> std::io::Result<()> {
+    set_config_value(dir, key, on)
+}
+
+/// 旧版根目录 `use_input_scheme.cfg` 的一个形码选项搬到 `wubi/config.toml`。
+fn migrate_option_value(dir: &Path, key: &str, raw: &str) -> std::io::Result<()> {
+    let value = raw.trim();
+    match key {
+        KEY_Z_AUTO_LEARN_WEIGHT => {
+            let weight = value
+                .parse::<u32>()
+                .unwrap_or(DEFAULT_Z_AUTO_LEARN_WEIGHT)
+                .clamp(10, 65535);
+            set_config_value(dir, key, i64::from(weight))
+        }
+        KEY_MAP_REFERENCE => set_config_value(dir, key, super::KeyMapReference::of(value).key()),
+        KEY_MAP_HOTKEY => set_config_value(dir, key, super::KeyMapHotkey::of(value).value()),
+        _ => set_config_flag(dir, key, super::flag_of(value)),
+    }
+}
+
+/// 旧版布局升级：
+/// - 根下的 `shengbi-feidan` / `shengbi-feitian` 搬进 `shengbi/`；
+/// - 根 `use_input_scheme.cfg` 里旧的 `scheme = shengbi-feidan` 改成 `scheme = shengbi`，
+///   并把旧子方案写进 `shengbi/config.toml`；
+/// - 根 `.cfg` 里的形码选项搬进 `wubi/config.toml`，根 `.cfg` 只留 `scheme`。
+fn migrate_legacy_layout(root: &Path) {
+    for id in LEGACY_SHENGBI_IDS {
+        let old = root.join(id);
+        let target = root.join("shengbi").join(id);
+        if old.is_dir() && old.join(SCHEME_FILE).is_file() {
+            if !target.exists() {
+                let group = root.join("shengbi");
+                match std::fs::create_dir_all(&group).and_then(|()| std::fs::rename(&old, &target))
+                {
+                    Ok(()) => {
+                        tracing::info!(from = %old.display(), to = %target.display(), "已把旧声笔方案目录搬进 shengbi/")
+                    }
+                    Err(error) => tracing::warn!(%error, id, "搬旧声笔方案目录失败"),
+                }
+            } else {
+                // 新版本目录已经装好（升级安装）：把旧方案目录里的导入词库 / 用户数据搬过去，别丢。
+                let old_banks = old.join(BANKS_DIR);
+                if old_banks.is_dir() {
+                    merge_missing_files(&old_banks, &target.join(BANKS_DIR));
+                }
+            }
+        }
+    }
+
+    let cfg = super::read_config(root);
+    let old_scheme = cfg
+        .get("scheme")
+        .map(|value| value.trim().to_owned())
+        .unwrap_or_default();
+    let mut root_scheme = old_scheme.clone();
+    let mut rewrite_root = false;
+
+    if LEGACY_SHENGBI_IDS
+        .iter()
+        .any(|id| id.eq_ignore_ascii_case(&old_scheme))
+    {
+        let group = root.join("shengbi");
+        if std::fs::create_dir_all(&group).is_ok() {
+            if let Err(error) = set_config_value(&group, KEY_SCHEME, old_scheme.clone()) {
+                tracing::warn!(%error, "写 shengbi/config.toml 失败");
+            }
+            root_scheme = "shengbi".to_owned();
+            rewrite_root = true;
+        }
+    }
+
+    let has_legacy_options = LEGACY_OPTION_KEYS.iter().any(|key| cfg.contains_key(*key));
+    if has_legacy_options {
+        let wubi = root.join("wubi");
+        if wubi.is_dir() {
+            for key in LEGACY_OPTION_KEYS {
+                if let Some(raw) = cfg.get(key)
+                    && let Err(error) = migrate_option_value(&wubi, key, raw)
+                {
+                    tracing::warn!(%error, key, "搬旧形码选项到 wubi/config.toml 失败");
+                }
+            }
+        }
+        if !root_scheme.is_empty() {
+            rewrite_root = true;
+        }
+    }
+
+    if rewrite_root
+        && !root_scheme.is_empty()
+        && let Err(error) = write_current(root, &root_scheme)
+    {
+        tracing::warn!(%error, "重建形码方案的 use_input_scheme.cfg 失败");
+    }
 }
 
 /// 只读一个方案目录的 `scheme.toml` 能力位（不加载码表；读不出来就是全不支持）。
@@ -903,11 +1271,57 @@ fn root_font_in(scheme_dir: &Path, root: &toml::Value) -> Option<(String, PathBu
     path.is_file().then_some((family, path))
 }
 
+/// 当前顶层方案所选叶子方案的目录（声笔要再读 `shengbi/config.toml`）。
+#[derive(Debug, Clone)]
+struct CurrentPaths {
+    /// 顶层方案目录（它的 `config.toml` 放用户设置）。
+    entry_dir: PathBuf,
+    /// 叶子方案目录（含 `scheme.toml` 与码表）。
+    leaf_dir: PathBuf,
+    /// 叶子方案 id（用户词 / 导入词库按它分家）。
+    leaf_id: String,
+}
+
+/// 当前顶层方案目录与叶子方案目录；只扫目录结构与 `config.toml`，不加载码表。
+fn current_paths_in(root: &Path) -> Option<CurrentPaths> {
+    migrate_legacy_layout(root);
+    let tops = top_scheme_dirs(root);
+    let first = tops.first()?.clone();
+    let wanted = super::read_current(root).unwrap_or_default();
+    let (top_id, top_dir, grouped) = tops
+        .into_iter()
+        .find(|(id, _, _)| id.eq_ignore_ascii_case(wanted.trim()))
+        .unwrap_or(first);
+    if !grouped {
+        return Some(CurrentPaths {
+            entry_dir: top_dir.clone(),
+            leaf_dir: top_dir,
+            leaf_id: top_id,
+        });
+    }
+    let children = child_scheme_ids(&top_dir);
+    let first_leaf = children.first()?.clone();
+    let wanted_leaf = config_string(&top_dir, KEY_SCHEME).unwrap_or_default();
+    let leaf_id = children
+        .into_iter()
+        .find(|id| id.eq_ignore_ascii_case(wanted_leaf.trim()))
+        .unwrap_or(first_leaf);
+    let leaf_dir = top_dir.join(&leaf_id);
+    Some(CurrentPaths {
+        entry_dir: top_dir,
+        leaf_dir,
+        leaf_id,
+    })
+}
+
+fn current_paths() -> Option<CurrentPaths> {
+    let root = shape_code_dir()?;
+    current_paths_in(&root)
+}
+
 /// 当前方案的字根字体（见 [`root_font_in`]）。
 pub fn current_root_font() -> Option<(String, PathBuf)> {
-    let dir = shape_code_dir()?;
-    let id = current_scheme_id(&dir)?;
-    let scheme_dir = dir.join(id);
+    let scheme_dir = current_paths()?.leaf_dir;
     let text = std::fs::read_to_string(scheme_dir.join(SCHEME_FILE)).ok()?;
     let root: toml::Value = toml::from_str(&text).ok()?;
     root_font_in(&scheme_dir, &root)
@@ -918,9 +1332,7 @@ pub fn current_root_font() -> Option<(String, PathBuf)> {
 /// 有 `[Shape] RootFont` 且字体文件在、`RootsPua` 也读得出来时用 PUA 字根（配合字根字体）；
 /// 否则退回普通汉字的 `Roots`。
 pub fn current_key_map_layout() -> Option<KeyMapLayout> {
-    let dir = shape_code_dir()?;
-    let id = current_scheme_id(&dir)?;
-    let scheme_dir = dir.join(id);
+    let scheme_dir = current_paths()?.leaf_dir;
     let text = std::fs::read_to_string(scheme_dir.join(SCHEME_FILE)).ok()?;
     let root: toml::Value = toml::from_str(&text).ok()?;
     if !capabilities(&root).key_map {
@@ -995,39 +1407,34 @@ fn load_level_one_map(source: &str) -> BTreeMap<char, String> {
     map
 }
 
-/// 当前方案 id：`.cfg` 指得到就用它，否则目录名升序第一个。
-fn current_scheme_id(dir: &Path) -> Option<String> {
-    super::read_current(dir)
-        .filter(|id| dir.join(id).join(SCHEME_FILE).is_file())
-        .or_else(|| scheme_ids(dir).into_iter().next())
-}
-
-/// **当前方案**：`use_input_scheme.cfg` 的 `scheme` 指哪份用哪份；指不到（没写 / 指错了）
-/// 就取按目录名升序的**第一个可用方案**，并把 `.cfg` 重建过来。
+/// **当前方案**：根 `.cfg` 指定顶层方案（声笔输入再按 `shengbi/config.toml` 选飞单 / 飞天）；
+/// 指不到（没写 / 指错了）就取按目录名升序的**第一个可用方案**，并把配置重建过来。
 pub fn current() -> Option<ShapeScheme> {
     let dir = shape_code_dir()?;
     let entries = list(&dir);
     let current = resolve_current(&dir, &entries)?;
-    for entry in entries {
-        if entry.id.eq_ignore_ascii_case(&current) {
-            return match entry.scheme {
-                Ok(scheme) => Some(scheme),
-                Err(error) => {
-                    tracing::warn!(id = %entry.id, %error, "形码方案读不出来，这一轮退回全键拼音");
-                    None
-                }
-            };
+    let entry = entries
+        .into_iter()
+        .find(|entry| entry.id.eq_ignore_ascii_case(&current))?;
+    let leaf_id = resolve_leaf_current(&entry.dir, &entry)?;
+    let leaf = entry
+        .leaves
+        .into_iter()
+        .find(|leaf| leaf.id.eq_ignore_ascii_case(&leaf_id))?;
+    match leaf.scheme {
+        Ok(scheme) => Some(scheme),
+        Err(error) => {
+            tracing::warn!(id = %leaf.id, %error, "形码方案读不出来，这一轮退回全键拼音");
+            None
         }
     }
-    None
 }
 
-/// **当前方案 id**（方案目录名，如 `wubi`）：`use_input_scheme.cfg` 指的、或第一个可用方案。
+/// **当前叶子方案 id**（如 `wubi` / `shengbi-feidan`）：用户词与导入词库按它分家。
 ///
-/// Server 与设置页按它分家存用户数据（每个方案一份用户词、一份导入词库），没有方案时返回 `None`。
+/// 声笔输入返回选中的子方案 id（`shengbi-feidan` / `shengbi-feitian`），保持旧的用户词路径不变。
 pub fn current_id() -> Option<String> {
-    let dir = shape_code_dir()?;
-    current_scheme_id(&dir)
+    current_paths().map(|paths| paths.leaf_id)
 }
 
 /// 当前方案的学习用户词文件：**安装目录** `WordBank\ShapeCode\<方案>\user-words.tsv`。
@@ -1044,11 +1451,9 @@ pub fn current_user_words_path() -> Option<PathBuf> {
     )
 }
 
-/// 当前方案的导入词库目录（`InputSchemes\ShapeCode\<方案>\banks`）。
+/// 当前叶子方案的导入词库目录（`InputSchemes\ShapeCode\<方案>\banks` 或声笔子目录下的 `banks`）。
 pub fn current_banks_dir() -> Option<PathBuf> {
-    let dir = shape_code_dir()?;
-    let id = current_id()?;
-    Some(banks_dir(&dir.join(id)))
+    Some(banks_dir(&current_paths()?.leaf_dir))
 }
 
 /// **当前方案**的码表（Server / CLI 挂到 Engine 上）；没有可用方案为 `None`（退回全键拼音）。
@@ -1101,19 +1506,30 @@ pub fn current_table_and_extended() -> Option<ShapeData> {
     ))
 }
 
-/// 读方案目录 `use_input_scheme.cfg` 里的形码开关；没写就是 [`ShapeOptions::default`]。
+/// 读方案目录 `config.toml` 里的形码开关；没写就是 [`ShapeOptions::default`]。
+///
+/// `dir` 是顶层方案目录（`wubi/` 或 `shengbi/`），不是根 `ShapeCode/`。
 pub fn read_options(dir: &Path) -> ShapeOptions {
-    let config = super::read_config(dir);
+    let table = config_table(dir);
     let flag = |key: &str, default: bool| {
-        config
-            .get(key)
-            .map_or(default, |value| super::flag_of(value))
+        table
+            .as_ref()
+            .map_or(default, |table| config_bool(table, key, default))
     };
-    let z_auto_learn_weight = config
-        .get(KEY_Z_AUTO_LEARN_WEIGHT)
-        .and_then(|value| value.trim().parse::<u32>().ok())
-        .unwrap_or(DEFAULT_Z_AUTO_LEARN_WEIGHT)
-        .clamp(10, 65535);
+    let z_auto_learn_weight = match table
+        .as_ref()
+        .and_then(|table| table_value(table, KEY_Z_AUTO_LEARN_WEIGHT))
+    {
+        Some(toml::Value::Integer(number)) => {
+            u32::try_from(*number).unwrap_or(DEFAULT_Z_AUTO_LEARN_WEIGHT)
+        }
+        Some(toml::Value::String(text)) => text
+            .trim()
+            .parse::<u32>()
+            .unwrap_or(DEFAULT_Z_AUTO_LEARN_WEIGHT),
+        _ => DEFAULT_Z_AUTO_LEARN_WEIGHT,
+    }
+    .clamp(10, 65535);
     ShapeOptions {
         mixture_input: flag(KEY_MIXTURE_INPUT, false),
         unique_commit: flag(KEY_UNIQUE_COMMIT, true),
@@ -1129,11 +1545,11 @@ pub fn read_options(dir: &Path) -> ShapeOptions {
 /// **只返回当前方案支持的那几项**：方案没有声明 `[Options]` 里的能力时一律按关处理，
 /// 切到仓颉 / 声笔时五笔特有的三项不会偷偷生效。
 pub fn current_options() -> ShapeOptions {
-    let Some(dir) = shape_code_dir() else {
+    let Some(paths) = current_paths() else {
         return ShapeOptions::default();
     };
-    let mut options = read_options(&dir);
-    let capabilities = current_capabilities();
+    let mut options = read_options(&paths.entry_dir);
+    let capabilities = read_capabilities(&paths.leaf_dir);
     options.mixture_input &= capabilities.mixture_input;
     options.unique_commit &= capabilities.unique_commit;
     options.fifth_key_commit &= capabilities.fifth_key_commit;
@@ -1142,51 +1558,81 @@ pub fn current_options() -> ShapeOptions {
     options
 }
 
-/// 写「Z 模式自动造词默认权重」一项（10–65535），只改 `.cfg` 的一行。
+/// 写「Z 模式自动造词默认权重」一项（10–65535），写进方案目录的 `config.toml`。
 pub fn set_z_auto_learn_weight(dir: &Path, weight: u32) -> std::io::Result<()> {
-    set_config_line(
+    set_config_value(
         dir,
         KEY_Z_AUTO_LEARN_WEIGHT,
-        &weight.clamp(10, 65535).to_string(),
+        i64::from(weight.clamp(10, 65535)),
     )
 }
 
 /// 当前方案声明支持哪些用户级开关（只读 `scheme.toml`，不加载码表）。
 pub fn current_capabilities() -> ShapeCapabilities {
-    let Some(dir) = shape_code_dir() else {
-        return ShapeCapabilities::default();
-    };
-    current_scheme_id(&dir)
-        .map(|id| read_capabilities(&dir.join(id)))
+    current_paths()
+        .map(|paths| read_capabilities(&paths.leaf_dir))
         .unwrap_or_default()
 }
 
-/// 改一项开关（`mixture_input` / `unique_commit` / `fifth_key_commit`），别的行原样保留。
+/// 改一项开关（`mixture_input` / `unique_commit` / `fifth_key_commit`），写方案目录的 `config.toml`。
 pub fn set_option(dir: &Path, key: &str, on: bool) -> std::io::Result<()> {
-    set_config_line(dir, key, super::flag_key(on))
+    set_config_flag(dir, key, on)
 }
 
-/// 换当前方案：只改 `scheme` 那一行（另外几行原样留着）。
+/// 换当前顶层方案：根目录 `use_input_scheme.cfg` 只记 `scheme` 一行。
 pub fn set_current(dir: &Path, id: &str) -> std::io::Result<()> {
     write_current(dir, id)
 }
 
-/// 改形码方案的「键位映射参考」显示方式（只动这一行，保留 `unique_commit` 等形码选项）。
+/// 换分组里的子方案（声笔输入）：写分组目录的 `config.toml` 的 `scheme` 键。
+pub fn set_leaf_current(dir: &Path, id: &str) -> std::io::Result<()> {
+    set_config_value(dir, KEY_SCHEME, id.to_owned())
+}
+
+/// 改形码方案的「键位映射参考」显示方式（写方案目录 `config.toml`）。
 pub fn set_key_map_reference(dir: &Path, mode: super::KeyMapReference) -> std::io::Result<()> {
-    set_config_line(dir, "key_map_reference", mode.key())
+    set_config_value(dir, KEY_MAP_REFERENCE, mode.key())
 }
 
-/// 改形码方案的「键位映射参考组合键」（只动这一行）。
+/// 改形码方案的「键位映射参考组合键」（写方案目录 `config.toml`）。
 pub fn set_key_map_hotkey(dir: &Path, hotkey: super::KeyMapHotkey) -> std::io::Result<()> {
-    set_config_line(dir, "key_map_hotkey", &hotkey.value())
+    set_config_value(dir, KEY_MAP_HOTKEY, hotkey.value())
 }
 
-/// 定下当前方案：`.cfg` 里指得到的就用它；否则取**第一个读得出来的**方案并**重建** `.cfg`。
+/// 读方案目录 `config.toml` 的「键位映射参考」显示方式；没写就是关闭。
+pub fn read_key_map_reference(dir: &Path) -> super::KeyMapReference {
+    config_string(dir, KEY_MAP_REFERENCE).map_or(super::KeyMapReference::Off, |value| {
+        super::KeyMapReference::of(&value)
+    })
+}
+
+/// 读方案目录 `config.toml` 的「键位映射参考组合键」；没写就是 `Ctrl + F1`。
+pub fn read_key_map_hotkey(dir: &Path) -> super::KeyMapHotkey {
+    config_string(dir, KEY_MAP_HOTKEY).map_or_else(super::KeyMapHotkey::default, |value| {
+        super::KeyMapHotkey::of(&value)
+    })
+}
+
+/// 当前方案的「键位映射参考」显示方式（读顶层方案目录 `config.toml`；拿不到就是关闭）。
+pub fn current_key_map_reference() -> super::KeyMapReference {
+    current_paths().map_or(super::KeyMapReference::Off, |paths| {
+        read_key_map_reference(&paths.entry_dir)
+    })
+}
+
+/// 当前方案的「键位映射参考组合键」；拿不到就是 `Ctrl + F1`。
+pub fn current_key_map_hotkey() -> super::KeyMapHotkey {
+    current_paths().map_or_else(super::KeyMapHotkey::default, |paths| {
+        read_key_map_hotkey(&paths.entry_dir)
+    })
+}
+
+/// 定下当前顶层方案：`.cfg` 里指得到的就用它；否则取**第一个读得出来的**方案并**重建** `.cfg`。
 /// 一个方案都没有 → `None`。
 pub fn resolve_current(dir: &Path, entries: &[ShapeEntry]) -> Option<String> {
     let first = entries
         .iter()
-        .find(|entry| entry.scheme.is_ok())
+        .find(|entry| entry.is_usable())
         .or_else(|| entries.first())?;
     let wanted = super::read_current(dir).unwrap_or_default();
     match entries
@@ -1203,61 +1649,41 @@ pub fn resolve_current(dir: &Path, entries: &[ShapeEntry]) -> Option<String> {
     }
 }
 
-/// 把当前方案写进 `use_input_scheme.cfg`（`scheme` 那一行；别的行原样留着）。
+/// 定下分组方案里的子方案：`config.toml` 里指得到的就用它；否则取第一个可用的并写回配置。
+/// 独立方案直接返回它自己的 id；没有叶子方案 → `None`。
+pub fn resolve_leaf_current(dir: &Path, entry: &ShapeEntry) -> Option<String> {
+    let first = entry
+        .leaves
+        .iter()
+        .find(|leaf| leaf.scheme.is_ok())
+        .or_else(|| entry.leaves.first())?;
+    if !entry.grouped {
+        return Some(first.id.clone());
+    }
+    let wanted = config_string(dir, KEY_SCHEME).unwrap_or_default();
+    match entry
+        .leaves
+        .iter()
+        .find(|leaf| leaf.id.eq_ignore_ascii_case(wanted.trim()))
+    {
+        Some(leaf) => Some(leaf.id.clone()),
+        None => {
+            if let Err(error) = set_leaf_current(dir, &first.id) {
+                tracing::warn!(%error, "重建形码方案 config.toml 的 scheme 失败");
+            }
+            Some(first.id.clone())
+        }
+    }
+}
+
+/// 把当前顶层方案写进根目录 `use_input_scheme.cfg`：只保留说明与 `scheme` 一行。
 fn write_current(dir: &Path, id: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join(super::CURRENT_FILE);
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
-    let mut lines: Vec<String> = existing
-        .lines()
-        .filter(|line| {
-            let line = line.trim();
-            if line
-                .split_once('=')
-                .is_some_and(|(key, _)| key.trim().eq_ignore_ascii_case("scheme"))
-            {
-                return false;
-            }
-            // 自己加的说明行只留一份：以前每次写都往文件头叠一条，删掉旧的。
-            !(line.starts_with('#') && line.contains("当前使用的形码方案"))
-        })
-        .map(str::to_owned)
-        .collect();
-    lines.push(format!("scheme = {id}"));
-    let mut body = String::from(
-        "# 当前使用的形码方案：scheme = 方案目录名（wubi / cangjie / shengbi），改这一行即可换方案。\n",
+    let body = format!(
+        "# 当前使用的形码方案：scheme = 方案目录名（wubi / shengbi），改这一行即可换方案。\n\
+         scheme = {id}\n"
     );
-    body.push_str(&lines.join("\n"));
-    body.push('\n');
-    cloudime_core::storage::write_atomic_str(&path, &body)
-}
-
-/// 改 `use_input_scheme.cfg` 里的一行（同名行只留一行），别的行原样留着。
-fn set_config_line(dir: &Path, key: &str, value: &str) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let path = dir.join(super::CURRENT_FILE);
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
-    let mut lines: Vec<String> = Vec::new();
-    let mut replaced = false;
-    for line in existing.lines() {
-        let is_key = line
-            .trim()
-            .split_once('=')
-            .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case(key));
-        if is_key {
-            if !replaced {
-                lines.push(format!("{key} = {value}"));
-                replaced = true;
-            }
-        } else {
-            lines.push(line.to_owned());
-        }
-    }
-    if !replaced {
-        lines.push(format!("{key} = {value}"));
-    }
-    let mut body = lines.join("\n");
-    body.push('\n');
     cloudime_core::storage::write_atomic_str(&path, &body)
 }
 
@@ -1338,9 +1764,11 @@ mod tests {
         let entries = list(&root);
         assert_eq!(entries.len(), 1, "只有带 scheme.toml 的目录才算方案");
         assert_eq!(entries[0].id, "wubi");
+        assert!(!entries[0].grouped);
         assert_eq!(entries[0].label(), "五笔86");
-        assert_eq!(entries[0].problems(), "");
-        let scheme = entries[0].scheme.as_ref().unwrap();
+        assert_eq!(entries[0].leaves.len(), 1);
+        assert_eq!(entries[0].leaves[0].problems(), "");
+        let scheme = entries[0].leaves[0].scheme.as_ref().unwrap();
         assert_eq!(scheme.version, "1.0");
         assert_eq!(scheme.author, "测试");
         assert_eq!(scheme.max_code_length, 4);
@@ -1495,7 +1923,7 @@ mod tests {
     #[test]
     fn the_bundled_feitian_scheme_loads() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../InputSchemes/ShapeCode/shengbi-feitian");
+            .join("../../InputSchemes/ShapeCode/shengbi/shengbi-feitian");
         let scheme = load(&dir).unwrap();
         assert_eq!(scheme.name, "声笔飞天");
         assert_eq!(scheme.max_code_length, 10);
@@ -1520,7 +1948,7 @@ mod tests {
     #[test]
     fn the_bundled_shengbi_scheme_loads() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../InputSchemes/ShapeCode/shengbi-feidan");
+            .join("../../InputSchemes/ShapeCode/shengbi/shengbi-feidan");
         let scheme = load(&dir).unwrap();
         assert_eq!(scheme.name, "声笔飞单");
         assert_eq!(scheme.version, "11.0");
@@ -1554,6 +1982,30 @@ mod tests {
     }
 
     #[test]
+    fn the_bundled_shape_code_has_wubi_and_shengbi_group() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../InputSchemes/ShapeCode");
+        let entries = list(&root);
+        let ids: Vec<&str> = entries.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(ids, ["shengbi", "wubi"]);
+        let shengbi = &entries[0];
+        assert!(shengbi.grouped);
+        assert_eq!(shengbi.label(), "声笔输入");
+        let leaf_ids: Vec<&str> = shengbi.leaves.iter().map(|leaf| leaf.id.as_str()).collect();
+        assert_eq!(leaf_ids, ["shengbi-feidan", "shengbi-feitian"]);
+        assert_eq!(
+            config_string(&shengbi.dir, KEY_SCHEME).as_deref(),
+            Some("shengbi-feidan")
+        );
+        assert_eq!(entries[1].label(), "五笔86");
+        assert!(
+            read_key_map_reference(&entries[1].dir) == super::super::KeyMapReference::Always,
+            "wubi/config.toml 应带键位映射参考设置"
+        );
+        let cfg = std::fs::read_to_string(root.join(super::super::CURRENT_FILE)).unwrap();
+        assert!(cfg.contains("scheme = wubi"), "{cfg}");
+    }
+
+    #[test]
     fn the_current_file_points_at_a_scheme_and_is_rebuilt_when_missing() {
         let root = temp_dir("current");
         write_scheme(&root.join("wubi"), "五笔86");
@@ -1571,19 +2023,20 @@ mod tests {
     }
 
     #[test]
-    fn the_current_file_keeps_the_other_lines() {
+    fn the_current_file_only_keeps_the_scheme() {
         let root = temp_dir("keep");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(
             root.join(super::super::CURRENT_FILE),
-            "# 注释\nscheme = old\nother = 1\n",
+            "# 注释\nscheme = old\nother = 1\nmixture_input = on\n",
         )
         .unwrap();
         write_current(&root, "wubi").unwrap();
         let text = std::fs::read_to_string(root.join(super::super::CURRENT_FILE)).unwrap();
-        assert!(text.contains("other = 1"), "{text}");
-        assert!(text.contains("scheme = wubi"));
-        assert!(!text.contains("scheme = old"));
+        assert!(!text.contains("other = 1"), "{text}");
+        assert!(!text.contains("mixture_input"), "{text}");
+        assert!(text.contains("scheme = wubi"), "{text}");
+        assert!(!text.contains("scheme = old"), "{text}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1600,9 +2053,9 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].label(), "bad", "读不出来就用目录名兜底");
         assert!(
-            entries[0].problems().contains("Version"),
+            entries[0].leaves[0].problems().contains("Version"),
             "{}",
-            entries[0].problems()
+            entries[0].leaves[0].problems()
         );
 
         // 码表不在：也算读不出来
@@ -1616,9 +2069,9 @@ mod tests {
         .unwrap();
         let entries = list(&root);
         assert!(
-            entries[0].problems().contains("table.tsv"),
+            entries[0].leaves[0].problems().contains("table.tsv"),
             "{}",
-            entries[0].problems()
+            entries[0].leaves[0].problems()
         );
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1762,12 +2215,12 @@ mod tests {
     }
 
     #[test]
-    fn the_shape_options_round_trip_and_keep_other_lines() {
+    fn the_shape_options_round_trip_in_config_toml_and_keep_other_keys() {
         let dir = temp_dir("shape-options");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
-            dir.join(super::super::CURRENT_FILE),
-            "# 注释\nscheme = wubi\nother = 1\n",
+            dir.join(CONFIG_FILE),
+            "# 注释\nmixture_input = false\nother = 1\n",
         )
         .unwrap();
 
@@ -1775,19 +2228,130 @@ mod tests {
         assert!(!options.mixture_input, "英文混输缺省关");
         assert!(options.unique_commit, "四码唯一缺省开");
         assert!(options.fifth_key_commit, "第五码顶字缺省开");
+        assert!(options.remaining_codes, "剩余编码缺省开");
+        assert_eq!(options.z_auto_learn_weight, 2000);
 
         set_option(&dir, "mixture_input", true).unwrap();
         set_option(&dir, "fifth_key_commit", false).unwrap();
+        set_z_auto_learn_weight(&dir, 1234).unwrap();
+        set_key_map_reference(&dir, super::super::KeyMapReference::Always).unwrap();
+        let hotkey = super::super::KeyMapHotkey {
+            modifiers: super::super::KeyMapModifiers::CtrlAlt,
+            key: super::super::KeyMapKey::F9,
+        };
+        set_key_map_hotkey(&dir, hotkey).unwrap();
         let options = read_options(&dir);
         assert!(options.mixture_input);
         assert!(options.unique_commit);
         assert!(!options.fifth_key_commit);
+        assert_eq!(options.z_auto_learn_weight, 1234);
+        assert_eq!(
+            read_key_map_reference(&dir),
+            super::super::KeyMapReference::Always
+        );
+        assert_eq!(read_key_map_hotkey(&dir), hotkey);
 
-        let text = std::fs::read_to_string(dir.join(super::super::CURRENT_FILE)).unwrap();
+        let text = std::fs::read_to_string(dir.join(CONFIG_FILE)).unwrap();
         assert!(text.contains("other = 1"), "{text}");
-        assert!(text.contains("scheme = wubi"), "{text}");
-        assert!(text.contains("mixture_input = on"), "{text}");
-        assert!(text.contains("fifth_key_commit = off"), "{text}");
+        assert!(text.contains("mixture_input = true"), "{text}");
+        assert!(text.contains("fifth_key_commit = false"), "{text}");
+        assert!(text.contains("z_auto_learn_weight = 1234"), "{text}");
+        assert!(text.contains("key_map_reference = \"always\""), "{text}");
+        assert!(text.contains("key_map_hotkey = \"ctrl+alt+f9\""), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shengbi_children_are_grouped_under_one_entry() {
+        let root = temp_dir("group");
+        write_scheme(&root.join("wubi"), "五笔86");
+        let group = root.join("shengbi");
+        write_scheme(&group.join("shengbi-feidan"), "声笔飞单");
+        write_scheme(&group.join("shengbi-feitian"), "声笔飞天");
+        std::fs::write(
+            group.join(CONFIG_FILE),
+            "name = \"声笔输入\"\nscheme = \"shengbi-feidan\"\n",
+        )
+        .unwrap();
+
+        let entries = list(&root);
+        let ids: Vec<&str> = entries.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(ids, ["shengbi", "wubi"]);
+        let shengbi = &entries[0];
+        assert!(shengbi.grouped);
+        assert_eq!(shengbi.label(), "声笔输入");
+        let leaf_ids: Vec<&str> = shengbi.leaves.iter().map(|leaf| leaf.id.as_str()).collect();
+        assert_eq!(leaf_ids, ["shengbi-feidan", "shengbi-feitian"]);
+        assert_eq!(
+            resolve_leaf_current(&shengbi.dir, shengbi).as_deref(),
+            Some("shengbi-feidan")
+        );
+        assert_eq!(current_paths_in(&root).unwrap().leaf_id, "shengbi-feidan");
+
+        set_leaf_current(&shengbi.dir, "shengbi-feitian").unwrap();
+        assert_eq!(
+            config_string(&shengbi.dir, KEY_SCHEME).as_deref(),
+            Some("shengbi-feitian")
+        );
+        assert_eq!(current_paths_in(&root).unwrap().leaf_id, "shengbi-feitian");
+        let text = std::fs::read_to_string(group.join(CONFIG_FILE)).unwrap();
+        assert!(text.contains("name = \"声笔输入\""), "{text}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn legacy_layout_is_moved_and_old_options_are_moved_to_wubi_config() {
+        let root = temp_dir("legacy");
+        write_scheme(&root.join("wubi"), "五笔86");
+        write_scheme(&root.join("shengbi-feidan"), "声笔飞单");
+        write_scheme(&root.join("shengbi-feitian"), "声笔飞天");
+        std::fs::write(
+            root.join(super::super::CURRENT_FILE),
+            "scheme = shengbi-feidan\nmixture_input = on\nunique_commit = off\nfifth_key_commit = on\nkey_map_reference = hotkey\n",
+        )
+        .unwrap();
+
+        let entries = list(&root);
+        assert!(root.join("shengbi/shengbi-feidan").is_dir());
+        assert!(root.join("shengbi/shengbi-feitian").is_dir());
+        assert!(!root.join("shengbi-feidan").exists());
+        assert_eq!(entries.len(), 2);
+        assert_eq!(
+            super::super::read_current(&root).as_deref(),
+            Some("shengbi")
+        );
+        assert_eq!(
+            config_string(&root.join("shengbi"), KEY_SCHEME).as_deref(),
+            Some("shengbi-feidan")
+        );
+        let cfg = std::fs::read_to_string(root.join(super::super::CURRENT_FILE)).unwrap();
+        assert!(!cfg.contains("mixture_input"), "{cfg}");
+        assert!(cfg.contains("scheme = shengbi"), "{cfg}");
+
+        let options = read_options(&root.join("wubi"));
+        assert!(options.mixture_input);
+        assert!(!options.unique_commit);
+        assert_eq!(
+            read_key_map_reference(&root.join("wubi")),
+            super::super::KeyMapReference::Hotkey
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn legacy_banks_are_merged_when_the_new_directory_already_exists() {
+        let root = temp_dir("legacy-banks");
+        write_scheme(&root.join("shengbi/shengbi-feidan"), "声笔飞单");
+        write_scheme(&root.join("shengbi-feidan"), "声笔飞单");
+        let old_banks = banks_dir(&root.join("shengbi-feidan"));
+        std::fs::create_dir_all(&old_banks).unwrap();
+        std::fs::write(old_banks.join("导入.tsv"), "aa\t词\t10\n").unwrap();
+
+        let _ = list(&root);
+        assert!(
+            root.join("shengbi/shengbi-feidan/banks/导入.tsv").is_file(),
+            "升级安装后旧目录里的导入词库要搬进新目录"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
