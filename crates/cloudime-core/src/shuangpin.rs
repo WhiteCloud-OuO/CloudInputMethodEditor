@@ -147,11 +147,20 @@ impl Table {
         let chars: Vec<char> = keys.chars().map(|key| self.exchange_key(key)).collect();
         let mut out = Vec::new();
         let mut seen = HashSet::new();
-        for expansion in self.expand(keys) {
+        let strict = self.expand(keys);
+        let needs_fallback = strict.is_empty();
+        for expansion in strict {
             push_unique_expansion(&mut out, &mut seen, expansion);
         }
         let mut current = Vec::new();
         let mut lens = Vec::new();
+        // 严格两键一音节整串解不出来时（中间有一对拼不成合法音节），先把「这一键当简拼、
+        // 下一键重新当声母」的 fallback 解析放进读法池；它占的槽比普通混合读法靠前，不会被 32 条上限挤掉。
+        if needs_fallback {
+            self.walk_fallback(&chars, 0, &mut current, &mut lens, &mut out, &mut seen);
+            current.clear();
+            lens.clear();
+        }
         self.walk_first_complete(&chars, 0, &mut current, &mut lens, &mut out, &mut seen);
         current.clear();
         lens.clear();
@@ -362,6 +371,43 @@ impl Table {
             current.push(syllable);
             lens.push(consumed);
             self.walk_leading_initials(keys, next, current, lens, out, seen);
+            current.pop();
+            lens.pop();
+            if out.len() >= MAX_ABBREVIATION_ALTERNATIVES {
+                break;
+            }
+        }
+    }
+
+    /// 解析 fallback：能按两键解完整音节就继续完整解析；某对键拼不成合法音节（或只剩一个键）时，
+    /// 把当前键按方案声母 / 零声母组当简拼吃掉，下一键重新作为新音节开头，后续配对不再整体错位。
+    fn walk_fallback(
+        &self,
+        keys: &[char],
+        index: usize,
+        current: &mut Vec<Syllable>,
+        lens: &mut Vec<u8>,
+        out: &mut Vec<Expansion>,
+        seen: &mut HashSet<String>,
+    ) {
+        if out.len() >= MAX_ABBREVIATION_ALTERNATIVES {
+            return;
+        }
+        let index = Self::skip_apostrophes(keys, index);
+        if index >= keys.len() {
+            push_current(out, seen, current, lens);
+            return;
+        }
+        let complete = self.complete_steps(keys, index);
+        let steps = if complete.is_empty() {
+            self.abbreviation_steps(keys, index)
+        } else {
+            complete
+        };
+        for (syllable, next, consumed) in steps {
+            current.push(syllable);
+            lens.push(consumed);
+            self.walk_fallback(keys, next, current, lens, out, seen);
             current.pop();
             lens.pop();
             if out.len() >= MAX_ABBREVIATION_ALTERNATIVES {
@@ -1572,6 +1618,52 @@ mod tests {
         assert!(
             table.expand_with_abbreviations("ypdoypdoypdo", true).len()
                 <= MAX_ABBREVIATION_ALTERNATIVES
+        );
+    }
+
+    /// 严格两键解析失败时 fallback：拼不成的键当简拼，下一键重新起音节；手动 `'` 仍是硬边界。
+    /// 尾巴解不出声母 / 零声母时不再退回只读前半截的残码切分。
+    #[test]
+    fn fallback_shifts_past_an_illegal_pair_and_keeps_manual_boundaries() {
+        let table = natural();
+        assert!(table.expand("ypvmh").is_empty(), "中间 `vm` 拼不成音节");
+        let expansions = table.expand_with_abbreviations("ypvmh", true);
+        let pinyin: Vec<String> = expansions.iter().map(Expansion::to_pinyin).collect();
+        assert!(
+            pinyin.iter().any(|text| text == "yun'zh'mang"),
+            "{pinyin:?}"
+        );
+
+        let expansions = table.expand_with_abbreviations("k'ma", true);
+        assert!(
+            expansions.iter().any(|expansion| {
+                expansion.syllables.len() == 2
+                    && expansion.syllables[0].pinyin == "k"
+                    && expansion.syllables[0].partial
+                    && expansion.syllables[0].initial
+                    && expansion.syllables[1].pinyin == "ma"
+                    && !expansion.syllables[1].partial
+            }),
+            "{expansions:?}"
+        );
+
+        // 尾巴解不出声母 / 零声母时 `segmentations` 仍保留只读前半截的旧行为（前缀候选）；
+        // 引擎排序阶段按 spans 覆盖长度把它排到后面，不让它进完整双拼高优先级。
+        let mut without_zero_initials = natural();
+        without_zero_initials.zero_initials.clear();
+        let expansion = without_zero_initials
+            .expand("ypa")
+            .into_iter()
+            .next()
+            .unwrap();
+        assert_eq!(expansion.trailing, "a");
+        assert_eq!(
+            without_zero_initials
+                .segmentations(&expansion)
+                .iter()
+                .map(|segmentation| segmentation.joined("'"))
+                .collect::<Vec<_>>(),
+            vec!["yun".to_owned()]
         );
     }
 

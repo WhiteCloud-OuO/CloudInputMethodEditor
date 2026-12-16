@@ -86,12 +86,31 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 拼接走 `spelled()`：`j` / `q` / `x` / `y` 后的 `ü` 统一写 `v`（`j` + `ve` = `jve`），与词库一致；标准写法 `jue` 由 `canonical_syllable` 归一；
 `l` / `n` 后面的 `lve` / `nve` 本来就是词库写法，不动；
 **简拼与混合读法**（2026-12-16，`[input] use_jian_pin`；设置页双键拼音面板也有开关、与全键拼音共用）：
-`expand_with_abbreviations(keys, true)` 在原严格 `expand(keys)` 之外再给全简拼、首字全码 + 后续声母、前面声母 + 后续全码和任意混合读法（上限 `MAX_ABBREVIATION_ALTERNATIVES` = 32，先保留前几类再用任意混合填）。
+`expand_with_abbreviations(keys, true)` 在原严格 `expand(keys)` 之外再给全简拼、首字全码 + 后续声母、前面声母 + 后续全码和任意混合读法（上限 `MAX_ABBREVIATION_ALTERNATIVES` = 32，先保留前几类再用任意混合填）；
+严格两键整串解不出来时先跑 `walk_fallback`：能两键成音节就继续完整配对，拼不成（或只剩单键）时把当前键按方案声母 / 零声母组当简拼、下一键重新起音节，fallback 读法优先占位；
+手动 `'` 仍是 `walk` / `walk_fallback` 的硬边界。`segmentations` 对尾巴凑不出声母 / 零声母组的解仍保留只读前半截的旧行为（前缀候选），
+但 `Reading` 多带 `key_count`（参与断句的按键数，不含 `'`、含辅助码），`rank_reading_segmentations` 用各切分 `spans` 最后一位判断覆盖：
+有覆盖全串的读法时直接丢掉残码切分，只剩残码时才保留并扣 `READING_UNCOVERED_PENALTY`（4.0 nat / 键）。
 单键按方案 `initial(key)` 声母精确匹配（小鹤 `v=zh`、`i=ch`、`u=sh`；`z` 不匹配 `zh...`，靠 `SyllablePattern::initial` / `SyllablePattern::group`），
 零声母键按 `zero_initials` 首键相同的完整音节组（`SyllablePattern::group`，首道 `u` = `e/ei/eng`，首道 `e` 同时是 `sh` 和 `en/er`）；
 `Syllable` 增加 `initial` / `allowed` 字段传进 `parser::Syllable`，`fuzzy::Expanded` 保留这两种形状（不套模糊音），`SpanCache::key` / `pattern_key` 带标记避碰撞，
 `Dictionary::narrow` 对这两种模式走 `scan_range` 做精确过滤。`Expansion` 增加 `key_lens`（每音节 1/2 键 + 辅助码），
 `Reading.spans` 改成与 `segmentations` 一一对应的 `Vec<Vec<usize>>`（混合简拼下每个切分跨度不同）。
+**读法分层与静态词库评分**（`engine/query/reading.rs` + `sentence/lexicon.rs`）：`query_reading` 在 `strict`（双拼给定读法）时调用
+`Engine::rank_reading_segmentations`：完整双拼读法（除末尾未打完的前缀外全完整）为 A 层、保持原顺序在前；简拼 / 混合读法为 B 层，
+按 `sentence::lexicon_viterbi_score` 的每音节平均分降序，再扣每个不完整音节的 `READING_ABBREVIATION_PENALTY`（0.35 nat）。
+静态评分只用词库词频做一元 Viterbi（不接语言模型 / 个人数据），格子最多 `LEXICON_MAX_WORD_SYLLABLES`（4）个音节、
+`lookup_exact_alt_limited` 每键 `LEXICON_PER_KEY`（2）条、每格留 `LEXICON_SPAN_CANDIDATES`（8）条，格子缓存在 `SpanCache` 里带 `lex:` 前缀；
+`lexicon_syllable_score` 用同一 `lex:` 缓存做单音节 / 声母 / 零声母组粗排分（`reading_unigram_score`），B 层超过 `FULL_SCORE_READING_LIMIT`（8）种时先粗排取前 8 再跑完整 Viterbi；
+词级查词只跑排序前 `CANDIDATE_READING_LIMIT`（4）种切分（`query_reading` 的 `lookup_count`），其余只留在 `Query::segmentations` 不逐种查词 / 排候选；
+存在可出整句的 A 层读法（≥2 音节）时跳过 B 层评分，纯完整双拼延迟不受影响。`segmentations` 与 `spans` 一起重排；
+`representative_segmentation` 取第一个（全键拼音的 `sentence_segmentation` 保持旧结构键逻辑）。
+**双拼整句多读法**（2026-12-16，`push_shuangpin_sentences`）：整句执行前先取最多 `SENTENCE_READING_LIMIT`（3）种结构不同
+（音节形状序列：完整 / 末尾前缀 / 声母简拼 / 零声母组）的读法；有可出整句的完整读法时只取它（完整层隔离），
+完整读法 `plain_sentence` 为空且没有整段命中的词时才用 `fallback_sentence_readings` 给简拼读法补静态评分并取前三。
+各读法调用 `sentence_paths_with_rescore(..., false)` 只生成路径不单独重打分，路径带来源读法 / 路径名次，按该顺序去重、截断
+（选词模型且够长 16 条，有整句打分器 6 条，否则 6 条）后用 `rescore_paths` 合并重打分一次；单读法仍走原 `plain_sentence`。
+候选进池时结构键取首要读法的 `sentence_structure`，顺序取合并 / 重排后的名次；`sentence_paths_with` 保留旧行为（默认重打分）。
 简拼 / 混合读法也支持辅助码（含 `yH` / `yHd`、逐字 `nhcF`、半字 `nhcNH`）；逐字辅助码的筛选与候选项右侧显示不再按整段读法猜，
 而是用 `typed_auxiliary_for_syllables` 把**候选自己的音节序列**与原始按键对齐取辅助码及是否覆盖整个输入（`keeps_candidate` / `candidate_auxiliary`），
 避免多个读法的 `typed_auxiliary` 张冠李戴或前缀候选套到别的读法的码。`parser::Syllable` 增加 `auxiliary` 字段，
@@ -2938,6 +2957,9 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 - 2026-12-13 QuickColorBox 主按钮左侧加 30pt 实色预览框（连续曲率圆角 8、1 物理像素黑边，内部直接铺当前 RGB，不叠白底 / alpha）；外框与圆角先吸附到物理像素，直边和 1px 边框不发虚，内部不会出现透明色混出的杂色。按钮宽度收到 162，加上 8pt 间距正好占主题页 `color_box` 的 200pt 槽，不再被右侧滚动条压住。颜色绑定每帧同步，切主题 / 改色时预览框跟着变。
 - 2026-12-16 形码目录重构：顶层 `shengbi/` 合并声笔飞单 / 飞天为「声笔输入」，子方案放 `shengbi/shengbi-feidan/`、`shengbi/shengbi-feitian/`，`shengbi/config.toml` 记显示名与子方案选择；`wubi/config.toml` 承接原来根 `use_input_scheme.cfg` 的五笔选项（含键位映射参考），根 `use_input_scheme.cfg` 只保留当前顶层方案 `scheme`，旧布局与旧选项由 `migrate_legacy_layout` 自动迁移（升级安装时旧方案目录的 `banks\` 也会并入新目录）；设置页新增「声笔方案」`combo_box`，Server 键位映射从当前形码顶层目录 `config.toml` 读。
 - 2026-12-16 双键拼音新增简拼（`[input] use_jian_pin`，与全键拼音共用；设置页双键拼音面板加「使用简拼」开关 `dual-use-jian-pin`）：单键按方案映射声母精确匹配（`v=zh`、`i=ch`、`u=sh`，`z` 不匹配 `zh`），零声母键按 `zero_initials` 首键相同的完整音节组匹配；除原有完整双拼外给出全简拼、首字全码 + 后续声母、前面声母 + 后续全码和任意混合读法（上限 32 种），全部切分与各自按键跨度合进一次 `query_reading` 统一排序（完整读法优先、简拼候选随后），读法也参与整句；候选上屏按 `typed_span_for_syllables` 对齐吃键，选前缀候选剩余按键保留；`SyllablePattern` 增加 `initial` / `group` 精确匹配，字典收窄对这两种模式走精确扫描；带大写辅助码的按键仍走严格解析。
+- 2026-12-16 降低双拼简拼对神经模型的影响：整句 `push_sentences` 对双拼改走 `push_shuangpin_sentences`（按层次与静态词库评分排序后取最多 3 种结构不同的读法并行组句、合并去重后统一神经重打分；完整读法可出整句时只用完整层，完整读法组不出整句时才回退到简拼 / 混合读法；全键拼音仍走 `sentence_segmentation` 结构键），知意选词模型与显示用 `representative_segmentation`（取排好序的第一个读法，完整双拼优先、简拼按静态词库 Viterbi 选；见上面「读法分层与静态词库评分」与「双拼整句多读法」），`rerank_choices` 接收切分归一化拼音串（`choice_keys_for_segmentation`：完整音节拼全、简拼用前缀，不再拿方案原始按键按全拼前缀碰运气对齐），双拼送模型串不再随精确词命中频率切换；混合档整句打分门槛 `sentence_scorer_applies_patterns` 对双拼按实际按键两键一音节折算；双拼整句候选 `sentence_rank` 用代表切分的实际简拼数 / 末音节完整度，不再固定拿最佳结构键；`compose_key` 带 `initial` / `group` 标记、`char_emission` 对这两种模式改用 `SyllablePattern::accepts` 精确判定。前一份备份 tag：`backup-2026-12-16-double-pinyin-jianpin`（提交 72855610）。
+- 2026-12-16 双拼读法评分降成本：新增 `sentence::lexicon_syllable_score` 复用 `SpanCache` 的 `lex:` 前缀缓存给单音节 / 声母 / 零声母组粗排；B 层超过 8 种时先粗排取前 8 跑完整 Viterbi，其余只按粗排分排序；`query_reading` 的词级查词只遍历排序前 4 种切分（`CANDIDATE_READING_LIMIT`），其余读法不再逐种查词 / 进候选池。异步 Server 路径不变：同步查询只记录待打分文本，神经分回来后重查再排。
+- 2026-12-16 双拼解析补 fallback 与残码清理：`expand_with_abbreviations` 在严格 `expand` 整串为空时先跑 `walk_fallback`（两键合法就继续完整配对，拼不成 / 落单的键按声母或零声母组当简拼，下一键重新起音节，手动 `'` 不跨过）；`Reading` 带 `key_count`，`rank_reading_segmentations` 按 `spans` 覆盖率在有完整覆盖读法时丢掉 `ypa` 这类只读前半截的残码切分（只剩残码时保留并扣 `READING_UNCOVERED_PENALTY`）；候选上屏与辅助码对齐仍走 `typed_span_for_syllables` / `typed_auxiliary_for_syllables`。
 - 2026-12-16 修双拼辅助码两处：`show_raw_input=false` 展开拼音行漏掉大写辅助码（`parser::Syllable` 带 `auxiliary`、`join_marked` 拼上，`kai'faF` / `ni'haoNH`）；简拼 / 混合读法下逐字辅助码筛选与显示改用候选音节与原始按键对齐（`Table::typed_auxiliary_for_syllables`），简拼 + 辅助码（`nhcF` / `nhcNH`）也能对上，不再按整段读法套别的读法的大写码。
 - 2026-12-16 新增「英文单词之间智能插入空格」：`[input] smart_space_between_english_words`（缺省 `true`），全键拼音与双键拼音面板在「中英文混合输入」下方各一个开关、读写同一项。只在中文输入状态、当前方案的中英文混合输入开启时生效；`commit_index` 对 `CandidateKind::English` 且最终上屏文本全是 ASCII 字母的候选，若 `smart_text` 末字是 ASCII 字母，就在前面补一个半角空格（`hello|` 选 `world` → `hello world`）；回车原样上屏的待上屏文本全部是 ASCII 字母（如 `world` / `JsonFile`）也走同一规则，包含中文（如 `Json文件` / `电脑CPU`）跳过；中英混合整句 `Sentence`、英文模式、非纯英文候选、光标前非英文字母都不补。换输入框（`Surrounding.context` 变化）清掉旧 `smart_text`；协议 v30 新增 `CaretChanged`，TSF 在没被吃掉的编辑 / 导航 / 直通按键前通知 Server 清掉本地前文，新开记事本或清空文本后再次输入都不会误带前一个末尾的空格。
 - 2026-12-12 形码新增「在候选项显示剩余编码」：`wubi/config.toml` 的 `remaining_codes`（缺省 true），能力位 `[Options] RemainingCodes`。纯五笔候选的完整编码比已敲前缀长时，把剩余那一段填进 `Candidate::auxiliary`，候选窗按来源角标样式画成 `[ms]`。

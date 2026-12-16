@@ -318,6 +318,48 @@ fn altered_readings_get_a_fixed_cost_not_the_table() {
     );
 }
 
+#[test]
+fn altered_readings_follow_exact_initial_and_group_patterns() {
+    use cloudime_dictionary::SyllablePattern;
+
+    let index: HashMap<char, u32> = [('在', 0)].into_iter().collect();
+    let table = CharTable::new(Arc::new(index), vec![vec![0.0]]);
+    let reading = |s: &str| vec![s.to_owned()];
+
+    let initial = [SyllablePattern::initial("z")];
+    assert_eq!(
+        char_emission(&table, &initial, 0, "在", &reading("zai")),
+        0.0
+    );
+    assert_eq!(
+        char_emission(&table, &initial, 0, "在", &reading("zhai")),
+        ALTERED_EMISSION * EMISSION_WEIGHT,
+        "简拼 `z` 不匹配 `zh`"
+    );
+
+    let group_members = vec!["en".to_owned(), "er".to_owned()];
+    let group = [SyllablePattern::group("e", &group_members)];
+    assert_eq!(char_emission(&table, &group, 0, "在", &reading("en")), 0.0);
+    assert_eq!(
+        char_emission(&table, &group, 0, "在", &reading("eng")),
+        ALTERED_EMISSION * EMISSION_WEIGHT,
+        "零声母组只认组内音节（不含 eng）"
+    );
+}
+
+#[test]
+fn compose_key_distinguishes_jian_pin_shapes() {
+    use cloudime_dictionary::SyllablePattern;
+
+    let prefix = compose_key("", &[SyllablePattern::prefix("z")]);
+    let initial = compose_key("", &[SyllablePattern::initial("z")]);
+    assert_ne!(prefix, initial);
+    let group_members = vec!["en".to_owned(), "er".to_owned()];
+    let group = compose_key("", &[SyllablePattern::group("e", &group_members)]);
+    let plain = compose_key("", &[SyllablePattern::prefix("e")]);
+    assert_ne!(plain, group);
+}
+
 /// 记下每次送进模型的候选条数；全打 0 分，不改顺序。
 struct WindowProbe(Arc<Mutex<Vec<usize>>>);
 

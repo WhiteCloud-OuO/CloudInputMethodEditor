@@ -5,7 +5,10 @@ use super::*;
 mod english_tail;
 mod mixed;
 mod name;
+mod reading;
 mod result;
+
+use reading::CANDIDATE_READING_LIMIT;
 mod snapshot;
 mod spelling;
 
@@ -106,6 +109,9 @@ struct Reading {
     /// 与 `segmentations` 一一对应的按键跨度：`spans[i][n]` = 第 i 种切分前 n 个音节占几个键。
     /// 混合简拼下每个音节占 1 键或 2 键，不能按音节数乘二推。
     spans: Vec<Vec<usize>>,
+
+    /// 参与断句的按键总数（不含 `'`，含辅助码），用来识别覆盖不全的残码读法。
+    key_count: usize,
 }
 
 /// V 模式里 `@` 后面的省份拼音 + 字母；不是 `v@...` 就 `None`。
@@ -1167,9 +1173,14 @@ impl Engine {
             return self.shuangpin_display(table, keys, query);
         }
         let pinyin = primary_pinyin.unwrap_or_default();
+        let key_count = reading_keys
+            .chars()
+            .filter(|character| *character != '\'')
+            .count();
         let reading = Reading {
             segmentations,
             spans,
+            key_count,
         };
         let mut query = match self.query_reading(
             &pinyin,
@@ -1346,9 +1357,9 @@ impl Engine {
         let head_wins = english_tail
             .as_ref()
             .is_some_and(|t| !t.competes || self.mixed_beats_plain(keys, t));
-        let reading_spans = reading
+        let (mut reading_spans, key_count) = reading
             .as_ref()
-            .map(|reading| reading.spans.clone())
+            .map(|reading| (reading.spans.clone(), reading.key_count))
             .unwrap_or_default();
         let parsed = match &reading {
             Some(reading) => Ok((reading.segmentations.clone(), "")),
@@ -1384,6 +1395,9 @@ impl Engine {
                 return Ok(query);
             }
         };
+        if strict {
+            self.rank_reading_segmentations(&mut segmentations, &mut reading_spans, key_count);
+        }
         let unlikely = correction::unlikely_pinyin(segmentations.first(), tail)
             || correction::trailing_single_letter(segmentations.first());
         // 仅末尾落单字母时只试换位，省每键的变体枚举开销
@@ -1418,7 +1432,14 @@ impl Engine {
         let mut original_exact = false;
         // 每种切分里最强的“正好覆盖整个切分”的词；用来决定拼音行显示哪一种切分。
         let mut segmentation_quality: Vec<Option<(u32, usize)>> = vec![None; segmentations.len()];
-        for (segmentation_index, segmentation) in segmentations.iter().enumerate() {
+        let lookup_count = if strict {
+            segmentations.len().min(CANDIDATE_READING_LIMIT)
+        } else {
+            segmentations.len()
+        };
+        for (segmentation_index, segmentation) in
+            segmentations.iter().take(lookup_count).enumerate()
+        {
             let mut patterns = segmentation.patterns();
             let count = patterns.len();
             let last = &segmentation.syllables[count - 1];
@@ -1517,7 +1538,7 @@ impl Engine {
             segmentations = segmentations.len(),
             "候选池"
         );
-        if !strict || segmentations.len() > 1 {
+        if !strict {
             let mut order: Vec<usize> = (0..segmentations.len()).collect();
             order.sort_by(|&a, &b| {
                 let qa = segmentation_quality[a].unwrap_or((0, 0));
@@ -1726,7 +1747,15 @@ impl Engine {
             ranked.into_iter().map(|(candidate, _)| candidate).collect();
         let rank = start.elapsed();
         // 选词模型：把前几条里盖住整段输入的候选按前文重排（没分就记下，停顿后后台算）。
-        self.rerank_choices(&mut items);
+        // 双拼传代表切分展开后的拼音串（完整音节 / 简拼前缀），不要拿方案原始按键碰运气对齐。
+        let choice_keys = if self.shuangpin.is_some() && !self.english_mode {
+            representative_segmentation(&segmentations)
+                .map(choice_keys_for_segmentation)
+                .unwrap_or_default()
+        } else {
+            self.default_choice_keys()
+        };
+        self.rerank_choices(&mut items, &choice_keys);
 
         // 按头段算时英文尾段不参与拼音候选，显示上跟在切分后面：`wo'xiang'xue'hao'rust`
         let tail = english_tail
@@ -1928,7 +1957,8 @@ impl Engine {
             syllable_correction: None,
         })
         .collect();
-        self.rerank_choices(&mut items);
+        let keys = self.default_choice_keys();
+        self.rerank_choices(&mut items, &keys);
         Query {
             segmentations: Vec::new(),
             candidates: CandidateList { items },
@@ -1959,13 +1989,17 @@ impl Engine {
         english_tail: Option<&EnglishTail>,
         head_wins: bool,
     ) {
-        let Some(best) = segmentations.first() else {
-            return;
-        };
         // 停键延时没到：这次只出词级候选，壳到点再查一次补上整句
         if self.sentence_delay_pending() {
             return;
         }
+        if self.shuangpin.is_some() {
+            self.push_shuangpin_sentences(pool, segmentations);
+            return;
+        }
+        let Some(best) = sentence_segmentation(segmentations) else {
+            return;
+        };
         let scope = self.composition.scope();
         // z 模式是临时拼音：`z` 后面的字母才是读法，结构键别把模式键算进去
         let keys = if self.shape_z_mode() {
@@ -1974,15 +2008,16 @@ impl Engine {
             scope
         };
         let full = keys.chars().filter(|c| *c != '\'').count();
-        // 整句按整段读法算，结构键给它最好的一档：覆盖满、无简拼、末音节完整、命中精确。
+        // 全键拼音整句照旧给最好一档结构键；双拼整句在 `push_shuangpin_sentences` 里按首要读法算。
+        let (abbreviated, full_last) = (0, true);
         // 最后一位是整句名次：整句之间的顺序就是词图 viterbi 按语言模型排出来的顺序，不再让权重重排。
         // 名次从 2 起：中英混合的整句占 1（它切分更贴切，排在拼音读法的整句前面）。
         // 权重按末字是后缀 / 语气词再上调（见 [`sentence_weight_boost`]），与词候选比时更靠前。
         let sentence_rank = |order: usize, text: &str, weight: f64| {
             (
                 full,
-                0,
-                true,
+                abbreviated,
+                full_last,
                 true,
                 0,
                 weight * sentence_weight_boost(text),
@@ -2148,6 +2183,19 @@ impl Engine {
         want: usize,
         extra: Option<&Dictionary>,
     ) -> Vec<Conversion> {
+        self.sentence_paths_with_rescore(patterns, whole, want, extra, true)
+    }
+
+    /// 同上，`rescore` 为假时只生成词图路径、不调用整句神经重打分：
+    /// 双拼多读法组句先合并各读法路径、去重并截断，再统一重打分一次。
+    pub(super) fn sentence_paths_with_rescore(
+        &self,
+        patterns: &[cloudime_dictionary::SyllablePattern<'_>],
+        whole: bool,
+        want: usize,
+        extra: Option<&Dictionary>,
+        rescore: bool,
+    ) -> Vec<Conversion> {
         let mut dictionaries = self.all_dictionaries();
         if let Some(extra) = extra {
             dictionaries.insert(0, extra);
@@ -2156,7 +2204,7 @@ impl Engine {
         // 选词模型的按音节字分布：本次没有就先记下，后台算好后重查时再用。
         let table = self.char_table(patterns);
         // 混合档：短输入只走知意，不跑整句打分器。
-        let use_sentence_scorer = self.sentence_scorer_applies(patterns.len());
+        let use_sentence_scorer = self.sentence_scorer_applies_patterns(patterns);
         let rescored = use_sentence_scorer || table.is_some();
         let k = if want > 1 {
             want
@@ -2197,7 +2245,7 @@ impl Engine {
         if paths.len() > 1 {
             let floor = paths[0].score - self.neural_margin;
             paths.retain(|p| p.score >= floor);
-            if use_sentence_scorer {
+            if use_sentence_scorer && rescore {
                 self.rescore_paths(&mut paths);
             }
         }
@@ -2659,6 +2707,47 @@ fn push_sentence(pool: &mut Vec<(Candidate, PoolRank)>, candidate: Candidate, ra
     pool.push((candidate, rank));
 }
 
+/// 双拼多种读法里选代表切分：`segmentations` 已由 `rank_reading_segmentations` 排好
+/// （完整双拼读法在前，简拼 / 混合读法按静态词库分排序），取第一个即可。
+/// 神经重打分和双拼送选词模型的拼音串都按它来，避免简拼候选的频率反过来改写完整读法的结果。
+fn representative_segmentation(segmentations: &[Segmentation]) -> Option<&Segmentation> {
+    segmentations.first()
+}
+
+/// 全键拼音的整句切分：至少两个音节才能出整句；在能出整句的切分里按结构完整度选。
+fn sentence_segmentation(segmentations: &[Segmentation]) -> Option<&Segmentation> {
+    let (index, _) = segmentations
+        .iter()
+        .enumerate()
+        .filter(|(_, segmentation)| segmentation.syllables.len() >= 2)
+        .min_by_key(|(index, segmentation)| {
+            let (abbreviated, full_last) = sentence_structure(segmentation);
+            (abbreviated, !full_last, *index)
+        })?;
+    segmentations.get(index)
+}
+
+/// 双拼整句候选的结构键：实际非末尾简拼数、末音节是否完整。
+fn sentence_structure(segmentation: &Segmentation) -> (usize, bool) {
+    let patterns = segmentation.patterns();
+    (
+        abbreviated_count(&patterns),
+        segmentation
+            .syllables
+            .last()
+            .is_some_and(|syllable| syllable.complete),
+    )
+}
+
+/// 双拼送选词模型的字符串：把切分里的音节文本连起来（完整音节是完整拼音，简拼是前缀 / 声母）。
+fn choice_keys_for_segmentation(segmentation: &Segmentation) -> String {
+    segmentation
+        .syllables
+        .iter()
+        .map(|syllable| syllable.text.as_str())
+        .collect()
+}
+
 /// 一个切分的查询模式；最后一个音节即使打完了也可能还没打完（`xia` 是 `xiang` 的前缀），按前缀查。
 fn reading_positions(segmentation: &Segmentation) -> Vec<cloudime_dictionary::SyllablePattern<'_>> {
     let mut patterns = segmentation.patterns();
@@ -2713,6 +2802,56 @@ mod tests {
             auxiliary_typed: None,
             syllable_correction: None,
         }
+    }
+
+    /// 双拼排序后的代表切分直接取第一个；全键拼音的整句切分仍走结构键。
+    #[test]
+    fn ranked_segmentations_pick_the_first_representative() {
+        use crate::parser::Syllable;
+
+        let full = Segmentation {
+            syllables: vec![Syllable::complete("ni"), Syllable::complete("hao")],
+        };
+        let abbreviated = Segmentation {
+            syllables: vec![Syllable::initial("n"), Syllable::complete("hao")],
+        };
+        let ranked = vec![full.clone(), abbreviated.clone()];
+        assert_eq!(
+            representative_segmentation(&ranked),
+            Some(&full),
+            "排好序后取第一个读法"
+        );
+
+        let one_syllable = Segmentation {
+            syllables: vec![Syllable::complete("nang")],
+        };
+        assert_eq!(sentence_segmentation(&[one_syllable]), None);
+        assert_eq!(
+            sentence_segmentation(&[abbreviated.clone(), full.clone()]),
+            Some(&full),
+            "全键拼音仍按结构键选完整读法"
+        );
+    }
+
+    /// 简拼整句按实际结构键计：非末尾简拼数、末音节是否完整。
+    #[test]
+    fn sentence_structure_reports_abbreviations_and_last_completeness() {
+        use crate::parser::Syllable;
+
+        let full = Segmentation {
+            syllables: vec![Syllable::complete("ni"), Syllable::complete("hao")],
+        };
+        assert_eq!(sentence_structure(&full), (0, true));
+
+        let abbreviated = Segmentation {
+            syllables: vec![Syllable::initial("n"), Syllable::complete("hao")],
+        };
+        assert_eq!(sentence_structure(&abbreviated), (1, true));
+
+        let trailing_partial = Segmentation {
+            syllables: vec![Syllable::complete("ni"), Syllable::initial("h")],
+        };
+        assert_eq!(sentence_structure(&trailing_partial), (0, false));
     }
 
     /// 整句末字是后缀 / 语气词时权重上调 200%（×3），其它不变。

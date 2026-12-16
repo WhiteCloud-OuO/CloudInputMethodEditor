@@ -980,6 +980,45 @@ fn automatic_jian_pin_covers_pure_and_mixed_readings() {
     assert!(texts.iter().any(|text| text == "不知道"), "{texts:?}");
 }
 
+/// 简拼整句按静态词库证据选读法：`jttqhhc` 要读出「今天天气很好」，
+/// 不能因为 `j t t q hang c` 的非末尾简拼更少就选它。
+#[test]
+fn jian_pin_sentence_readings_use_lexicon_evidence() {
+    let dictionary = Dictionary::parse(
+        "今天\tjin tian\t9000\n\
+         天气\ttian qi\t9000\n\
+         很好\then hao\t9000\n\
+         今\tjin\t100\n\
+         天\ttian\t100\n\
+         气\tqi\t100\n\
+         很\then\t100\n\
+         航\thang\t10\n\
+         才\tcai\t10\n",
+    )
+    .unwrap();
+    let mut engine = Engine::new(dictionary);
+    engine.set_shuangpin(Some(mixed_table()));
+    let texts = candidates(&mut engine, "jttqhhc");
+    assert!(
+        texts.iter().any(|text| text == "今天天气很好"),
+        "词库证据应让目标读法胜出：{texts:?}"
+    );
+}
+
+/// 混合简拼整句：'我' '不' 简拼 + '知道' 完整双拼（`wbvdc` → `w + b + v + dc`）也能组出整句。
+#[test]
+fn jian_pin_mixed_reading_forms_a_sentence_without_neural_model() {
+    let dictionary =
+        Dictionary::parse("我\two\t9000\n不\tbu\t9000\n知道\tzhi dao\t9000\n").unwrap();
+    let mut engine = Engine::new(dictionary);
+    engine.set_shuangpin(Some(mixed_table()));
+    let texts = candidates(&mut engine, "wbvdc");
+    assert!(
+        texts.iter().any(|text| text == "我不知道"),
+        "简拼 + 全码混合读法应组出整句：{texts:?}"
+    );
+}
+
 /// 简拼读法也参与整句组句：词库里只有单字时，`nihm` / `bvd` 也能由语言模型拼成整句。
 #[test]
 fn jian_pin_readings_participate_in_sentence_generation() {
@@ -1100,6 +1139,210 @@ fn committing_jian_pin_candidates_consumes_their_keys() {
     assert_eq!(prefix.commit(&word), None, "还剩 ma");
     assert_eq!(prefix.composition().selected_text(), "你好");
     assert_eq!(prefix.composition().text(), "ma");
+}
+
+/// 记录选词模型收到的输入串：双拼应该收到展开 / 归一化后的拼音串，而不是方案按键。
+struct ChoiceKeyProbe(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl crate::ChoiceModel for ChoiceKeyProbe {
+    fn align(&self, keys: &str, syllables: &[String]) -> Option<Vec<u32>> {
+        self.0.lock().unwrap().push(keys.to_owned());
+        Some(vec![1; syllables.len()])
+    }
+
+    fn letter_units(&self, _keys: &str) -> Vec<u32> {
+        vec![1]
+    }
+
+    fn score(&self, _context: &str, _typed: &[u32], texts: &[&str]) -> Vec<f32> {
+        vec![0.0; texts.len()]
+    }
+}
+
+#[test]
+fn double_pinyin_choice_model_gets_normalized_pinyin_keys() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut engine = mixed_engine();
+    engine.set_choice_model(Some(std::sync::Arc::new(ChoiceKeyProbe(seen.clone()))));
+
+    // 完整双拼 `ni` + `hc`：选词模型看到完整拼音串 `nihao`，不是原始按键 `nihc`
+    engine.set_input("nihc");
+    engine.query().unwrap();
+    let keys = seen.lock().unwrap().clone();
+    assert!(keys.iter().any(|key| key == "nihao"), "{keys:?}");
+    assert!(!keys.iter().any(|key| key == "nihc"), "{keys:?}");
+
+    // 混合简拼 `n` + `hc` + `ma`：看到的是前缀 + 完整拼音归一化串 `nhaoma`
+    seen.lock().unwrap().clear();
+    engine.set_input("nhcma");
+    engine.query().unwrap();
+    let keys = seen.lock().unwrap().clone();
+    assert!(keys.iter().any(|key| key == "nhaoma"), "{keys:?}");
+    assert!(!keys.iter().any(|key| key == "nhcma"), "{keys:?}");
+}
+
+type SentenceCalls = std::sync::Arc<std::sync::Mutex<Vec<(String, Vec<String>)>>>;
+
+/// 记录整句打分器收到的前文与候选路径。
+struct SentenceProbe(SentenceCalls);
+
+impl crate::sentence::SentenceScorer for SentenceProbe {
+    fn score(&self, context: &str, texts: &[&str]) -> Vec<f64> {
+        self.0.lock().unwrap().push((
+            context.to_owned(),
+            texts.iter().map(|text| (*text).to_owned()).collect(),
+        ));
+        texts
+            .iter()
+            .map(|text| if *text == "你好吗" { -1.0 } else { -20.0 })
+            .collect()
+    }
+}
+
+#[test]
+fn double_pinyin_jian_pin_sentence_scorer_receives_normalized_paths() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let dictionary = Dictionary::parse(
+        "你\tni\t9000\n好\thao\t9000\n吗\tma\t9000\n\
+         尼\tni\t100\n号\thao\t100\n妈\tma\t100\n",
+    )
+    .unwrap();
+    let mut engine = Engine::new(dictionary);
+    engine.set_shuangpin(Some(mixed_table()));
+    let mut engine =
+        engine.with_sentence_scorer(Box::new(SentenceProbe(seen.clone())), None, None, None);
+    engine.set_rescoring_context(Some("前文".to_owned()));
+    engine.set_input("nihm");
+    let query = engine.query().unwrap();
+    assert!(
+        query
+            .candidates
+            .items
+            .iter()
+            .any(|candidate| candidate.text == "你好吗"),
+        "简拼整句应出 你好吗"
+    );
+    let seen = seen.lock().unwrap().clone();
+    assert!(!seen.is_empty(), "整句打分器应收到路径");
+    assert_eq!(seen[0].0, "前文");
+    assert!(
+        seen.iter()
+            .any(|(_, texts)| texts.iter().any(|text| text == "你好吗")),
+        "候选路径里应有 你好吗：{seen:?}"
+    );
+}
+
+#[test]
+fn double_pinyin_hybrid_sentence_threshold_counts_typed_keys() {
+    let dictionary = Dictionary::parse("你\tni\t9000\n好\thao\t9000\n吗\tma\t9000\n").unwrap();
+    let mut engine = Engine::new(dictionary);
+    engine.set_shuangpin(Some(mixed_table()));
+    let mut engine = engine.with_async_sentence_scorer(
+        Box::new(SentenceProbe(Default::default())),
+        None,
+        None,
+        None,
+    );
+    engine.set_sentence_scorer_min_syllables(9);
+    let patterns = vec![cloudime_dictionary::SyllablePattern::prefix("n"); 9];
+    // 9 个简拼键按两键一音节折算是 5 个音节，不应提前跨过混合档 9 音节门槛
+    engine.set_input("nhcmanhcm");
+    assert!(!engine.sentence_scorer_applies_patterns(&patterns));
+    // 20 个键折算 10 个音节，才触发
+    engine.set_input("nhcmanhcmanhchcmanhm");
+    assert!(engine.sentence_scorer_applies_patterns(&patterns));
+}
+
+type AlignCalls = std::sync::Arc<std::sync::Mutex<Vec<(String, Vec<String>, bool)>>>;
+
+/// 按全拼前缀对齐（与真实 ChoiceScorer 同口径）记录每次对齐的输入串与结果。
+struct AlignProbe(AlignCalls);
+
+impl crate::ChoiceModel for AlignProbe {
+    fn align(&self, keys: &str, syllables: &[String]) -> Option<Vec<u32>> {
+        let mut rest = keys;
+        for syllable in syllables {
+            if rest.is_empty() {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((keys.to_owned(), syllables.to_vec(), false));
+                return None;
+            }
+            if rest.starts_with(syllable.as_str()) {
+                rest = &rest[syllable.len()..];
+                continue;
+            }
+            let common = rest
+                .bytes()
+                .zip(syllable.bytes())
+                .take_while(|(a, b)| a == b)
+                .count();
+            if common == 0 {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((keys.to_owned(), syllables.to_vec(), false));
+                return None;
+            }
+            rest = &rest[common..];
+        }
+        let aligned = rest.is_empty();
+        self.0
+            .lock()
+            .unwrap()
+            .push((keys.to_owned(), syllables.to_vec(), aligned));
+        aligned.then(|| vec![1; syllables.len()])
+    }
+
+    fn letter_units(&self, _keys: &str) -> Vec<u32> {
+        vec![1]
+    }
+
+    fn score(&self, _context: &str, _typed: &[u32], texts: &[&str]) -> Vec<f32> {
+        vec![0.0; texts.len()]
+    }
+}
+
+#[test]
+fn double_pinyin_jian_pin_choice_alignment_uses_normalized_keys_consistently() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let dictionary = Dictionary::parse(
+        "你\tni\t9000\n好\thao\t9000\n吗\tma\t9000\n\
+         你好\tni hao\t9000\n你好吗\tni hao ma\t8000\n",
+    )
+    .unwrap();
+    let mut engine = Engine::new(dictionary);
+    engine.set_shuangpin(Some(mixed_table()));
+    engine.set_choice_model(Some(std::sync::Arc::new(AlignProbe(seen.clone()))));
+
+    engine.set_input("nihc");
+    engine.query().unwrap();
+    let seen_full = seen.lock().unwrap().clone();
+    assert!(
+        seen_full
+            .iter()
+            .any(|(keys, _, aligned)| keys == "nihao" && *aligned),
+        "{seen_full:?}"
+    );
+    assert!(!seen_full.iter().any(|(keys, _, _)| keys == "nihc"));
+
+    seen.lock().unwrap().clear();
+    engine.set_input("nhcma");
+    engine.query().unwrap();
+    let seen_jp = seen.lock().unwrap().clone();
+    assert!(
+        seen_jp.iter().any(|(keys, syllables, aligned)| {
+            keys == "nhaoma"
+                && syllables == &["ni".to_owned(), "hao".to_owned(), "ma".to_owned()]
+                && *aligned
+        }),
+        "简拼归一化串应能对齐 你好吗：{seen_jp:?}"
+    );
+    assert!(
+        !seen_jp.iter().any(|(keys, _, _)| keys == "nhcma"),
+        "不能拿方案原始按键去对齐：{seen_jp:?}"
+    );
 }
 
 fn query_texts(engine: &Engine) -> Vec<String> {

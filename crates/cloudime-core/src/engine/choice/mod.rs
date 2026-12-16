@@ -119,33 +119,35 @@ impl Engine {
             .is_some_and(|choice| choice.worker.latest() > self.choice_done.get())
     }
 
-    /// 查询的最后一步：这页有分就按模型重排，没分记下等壳来取。
-    pub(super) fn rerank_choices(&self, items: &mut Vec<Candidate>) {
-        let Some(choice) = &self.choice else {
-            return;
-        };
-        // z 模式是临时拼音：模型只看 `z` 后面的那串拼音（作用域还带着模式键）
+    /// 全键拼音 / 形码 / 英文模式的模型输入：原始按键去掉 `'`；形码 z 模式去掉引导 `z`。
+    pub(super) fn default_choice_keys(&self) -> String {
         let scope = self.composition.scope();
-        let keys: String = if self.shape_z_mode() {
+        if self.shape_z_mode() {
             scope.strip_prefix('z').unwrap_or(scope)
         } else {
             scope
         }
         .chars()
         .filter(|c| *c != '\'')
-        .collect();
+        .collect()
+    }
+
+    /// 查询的最后一步：这页有分就按模型重排，没分记下等壳来取。
+    /// `keys` 是送模型的输入串：双拼会传展开 / 归一化后的拼音串，其他方案传原始按键。
+    pub(super) fn rerank_choices(&self, items: &mut Vec<Candidate>, keys: &str) {
+        let Some(choice) = &self.choice else {
+            return;
+        };
         let english = self.english_mode;
         // 英文模式只比英文补全，和敲的一样的那个词留在原位；中文模式只比中文，夹在里面的英文词、快捷候选不动。
         let mut whole: Vec<(usize, Vec<u32>)> = Vec::new();
         for (index, candidate) in items.iter().enumerate().take(self.choice_tier.window()) {
             let units = match candidate.kind {
-                CandidateKind::English
-                    if english && !candidate.text.eq_ignore_ascii_case(&keys) =>
-                {
-                    Some(choice.model.letter_units(&keys))
+                CandidateKind::English if english && !candidate.text.eq_ignore_ascii_case(keys) => {
+                    Some(choice.model.letter_units(keys))
                 }
                 CandidateKind::Chinese | CandidateKind::Sentence if !english => {
-                    choice.model.align(&keys, &candidate.syllables)
+                    choice.model.align(keys, &candidate.syllables)
                 }
                 _ => None,
             };
@@ -163,13 +165,13 @@ impl Engine {
                 .find(|(index, candidate)| {
                     candidate.kind == CandidateKind::Chinese
                         && fallback_length(candidate.syllables.len())
-                        && cloudime_dictionary::syllables_match(&keys, &candidate.syllables)
+                        && cloudime_dictionary::syllables_match(keys, &candidate.syllables)
                         && !whole.iter().any(|(seen, _)| seen == index)
                 })
                 .and_then(|(index, candidate)| {
                     choice
                         .model
-                        .align(&keys, &candidate.syllables)
+                        .align(keys, &candidate.syllables)
                         .map(|units| (index, units))
                 })
         {
@@ -236,7 +238,7 @@ impl Engine {
                     .iter()
                     .find(|candidate| {
                         candidate.kind == CandidateKind::Chinese
-                            && cloudime_dictionary::syllables_match(&keys, &candidate.syllables)
+                            && cloudime_dictionary::syllables_match(keys, &candidate.syllables)
                     })
                     .map(|candidate| candidate.text.clone())
             })
@@ -361,7 +363,11 @@ pub(in crate::engine) fn char_emission(
             let slot = start + offset;
             let as_typed = match (patterns.get(slot), syllables.get(offset)) {
                 (Some(typed), Some(reading)) => {
-                    cloudime_dictionary::matches_syllable(typed.text, reading, typed.complete)
+                    if typed.initial || !typed.group.is_empty() {
+                        typed.accepts(reading)
+                    } else {
+                        cloudime_dictionary::matches_syllable(typed.text, reading, typed.complete)
+                    }
                 }
                 _ => false,
             };
@@ -383,6 +389,16 @@ fn compose_key(context: &str, patterns: &[cloudime_dictionary::SyllablePattern<'
     key.push_str(context);
     key.push('\x01');
     for pattern in patterns {
+        if pattern.initial {
+            key.push('^');
+        } else if !pattern.group.is_empty() {
+            key.push('#');
+            for member in pattern.group {
+                key.push_str(cloudime_dictionary::canonical_syllable(member));
+                key.push(',');
+            }
+            key.push(';');
+        }
         key.push_str(pattern.text);
         key.push(if pattern.complete { '|' } else { '~' });
     }

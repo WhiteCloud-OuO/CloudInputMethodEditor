@@ -35,6 +35,25 @@ impl Engine {
         self.has_sentence_scorer() && syllables >= self.sentence_scorer_min_syllables
     }
 
+    /// 双拼按**实际按键长度**折算音节数（两键一音节）：简拼一键一音节不应比完整双拼更早
+    /// 跨过混合档的门槛；全键拼音照旧按音节数。
+    pub(super) fn sentence_scorer_applies_patterns(
+        &self,
+        patterns: &[cloudime_dictionary::SyllablePattern<'_>],
+    ) -> bool {
+        let syllables = if self.shuangpin.is_some() {
+            let keys = self.composition.scope();
+            let count = keys
+                .chars()
+                .filter(|key| key.is_ascii_lowercase() || *key == ';')
+                .count();
+            count.div_ceil(2).max(1)
+        } else {
+            patterns.len()
+        };
+        self.sentence_scorer_applies(syllables)
+    }
+
     /// 整句后台线程还有任务没收回。
     fn sentence_in_flight(&self) -> bool {
         self.rescorer
