@@ -25,4 +25,5 @@
  - 具体特性请访问<a href="FEATURES.md">FEATURES.md</a>。
 
  <h3 align="center">云朵输入法的理念：所见即所得，排除一切干扰项</h3>
+ <h3 align="center">云朵输入法的目标：做仅次于青简的Windows输入法</h3>
  
