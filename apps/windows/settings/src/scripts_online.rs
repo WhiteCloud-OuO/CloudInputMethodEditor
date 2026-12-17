@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use cloud_ui::{
-    AppEvent, AppLayout, Application, Context, Dispatcher, LayoutEvent, View, WindowIcon, WindowId,
+    AppEvent, AppLayout, Application, Context, Dispatcher, LayoutEvent, MessageDialog, View,
+    WindowIcon, WindowId,
 };
 use cloud_ui_render::Document;
 use cloudime_script_store::{Catalog, InstallReport};
@@ -158,6 +159,30 @@ impl Online {
             return;
         };
         let name = script.name.clone();
+        let overwrite = self.dir.join(&script.id).exists();
+        if overwrite {
+            let mut dialog = MessageDialog::new(
+                "覆盖脚本",
+                format!(
+                    "本机已经存在脚本「{name}」（Scripts\\{}）。继续获取会覆盖同名脚本文件，是否覆盖？",
+                    script.id
+                ),
+                "query",
+                &["取消", "覆盖"],
+            );
+            crate::ui_theme::style_dialog(&mut dialog.style);
+            dialog.style.button_background = Some(crate::ui_theme::BUTTON_BACKGROUND_COLOR);
+            dialog.style.button_border = Some(crate::ui_theme::BUTTON_BORDER);
+            dialog.style.button_text_color = Some(crate::ui_theme::BUTTON_TEXT_COLOR);
+            dialog.style.button_background_hovered = Some(crate::ui_theme::ACCENT);
+            dialog.style.button_text_color_hovered =
+                Some(crate::ui_theme::BUTTON_TEXT_COLOR_HOVERED);
+            dialog.style.button_border_hovered = Some(crate::ui_theme::BUTTON_BORDER);
+            if dialog.show() != 1 {
+                self.status = format!("已取消获取{name}。");
+                return;
+            }
+        }
         self.busy = Some(script.id.clone());
         self.status = format!("正在获取{name}…");
         let dir = self.dir.clone();
@@ -165,8 +190,12 @@ impl Online {
         let changed = Arc::clone(&self.changed);
         let dispatcher = ctx.dispatcher();
         std::thread::spawn(move || {
-            let result = catalog
-                .install(&script, &dir)
+            let installed = if overwrite {
+                catalog.install_overwriting(&script, &dir)
+            } else {
+                catalog.install(&script, &dir)
+            };
+            let result = installed
                 .map(|report| (script.name.clone(), report))
                 .map_err(|error| format!("{} 获取失败：{error}", script.name));
             let result = match &result {

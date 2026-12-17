@@ -162,7 +162,7 @@ apps/*                     （组装：Engine::new(dict).with_learner(..).with_l
 
 ### 多词库
 
-Engine 查词的词库是一个列表，**按优先级从高到低**：用户词（Learner 持有）、主词库（随包 `WordBank\Dict.db`，按语言与稀有度拆成 7 张表；这里指普通中文组）、
+Engine 查词的词库是一个列表，**按优先级从高到低**：用户词（Learner 持有）、主词库（随包 `WordBank\Dict.db`，按语言与稀有度拆成 8 张表；这里指普通中文组，含 `words_mixed`）、
 稀有词库（同一份 `Dict.db` 的稀有组，缺省关）、附加词库（`Engine::set_extra_dictionaries`，用户导入的第三方词库，**按添加顺序**）。
 它们一起进词级查询和整句词图，且**跨词库按词文本去重、靠前优先**：同一个词在靠前的词库里命中后，后面的词库不再产出这条
 （同一本词库内部的重复照旧全收，交给排序按名次去重）。附加词库不带语言模型，它的词在路径上按词频兜底打分（`sentence::fallback_log_prob`），
@@ -201,7 +201,7 @@ CSR 偏移与后继）原样落盘，打开时 mmap 整个文件、校验一遍�
   悄悄改了算法（或换了默认种子）就会让用户机器上所有 `.qj` 失效，而这个函数总共 12 行、有测试钉死输出值，
   自己写风险最小。若以后碰撞或分布出问题，换成 xxh3 并把 `FORMAT_VERSION` 加一。
 - 写文件先写同目录 `.qj.tmp` 再改名；数据文件只整体替换，从不就地修改（mmap 的安全前提）。
-- 生成：`cargo run --release -p cloudime-dict-convert -- word-bank --name … --license … --source …` → `WordBank\Dict.db`（7 张表的 SQLite 存档，`meta.format = 3`），
+- 生成：`cargo run --release -p cloudime-dict-convert -- word-bank --name … --license … --source …` → `WordBank\Dict.db`（8 张表的 SQLite 存档，`meta.format = 4`；旧 `format` 3 的 7 表存档仍可读），
   `pack lm --name … --license …` → `data/generated/lm.qj`（`tools/release/data-bundle.sh` 打包时校验这些文件齐全、不自己重打）。`Dictionary::from_path` / `DictDb::from_path` 按文件头与表结构自动选
   SQLite / `.qj` / TSV 路径（SQLite 旧 `format` 1 / 2 也认），`BigramModel::from_path`（`.qj`）与 `from_paths`（TSV）分开；输入法与 CLI 优先用打包好的那份。
   英文词表已并入 `Dict.db` 的 `words_english`，不再单独分发。

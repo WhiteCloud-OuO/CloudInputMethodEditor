@@ -18,6 +18,9 @@ mod candidate;
 /// 配置读写：统一 `config.toml` 路径与失败日志。
 #[cfg(windows)]
 mod config;
+/// 配置备份：导出 / 导入用户数据 zip。
+#[cfg(windows)]
+mod config_backup;
 /// 调试页：输入统计、开关与日志 / 数据目录入口。
 #[cfg(windows)]
 mod debug;

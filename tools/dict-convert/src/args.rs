@@ -333,7 +333,7 @@ pub enum Command {
         per_code: usize,
     },
 
-    /// 合并中文 / 英文 / 品牌 / 中英混杂词源，写出 7 张表的 `WordBank\Dict.db`（引擎按语言与稀有度分流加载）；
+    /// 合并中文 / 英文 / 品牌 / 中英混杂词源，写出 8 张表的 `WordBank\Dict.db`（引擎按语言与稀有度分流加载）；
     /// 同一 `(词, 拼音, 语言)` 重复的先去重（权重大的胜出）再按判据归表
     WordBank {
         /// 中文词库源（`词\t拼音\t词频`，TSV / `.db` / `.qj` 都认），可给多个；缺省 `data/generated/dict.tsv`

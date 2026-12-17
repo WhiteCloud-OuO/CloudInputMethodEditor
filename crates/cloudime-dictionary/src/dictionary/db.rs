@@ -4,13 +4,15 @@
 //! （`中文` / `英文`）、`weight`（权重），外加 `meta`（名称 / 许可证 / 署名 / 来源 / 格式版本 / 条数）。
 //! `(text, pinyin, language)` 唯一，去重由数据库的 upsert 保证，越大的权重胜出。
 //!
-//! 中文行按 [`classify`] 的 first-match 判据拆成 6 张表，英文行进 `words_english`：
+//! 中文行按 [`classify`] 的 first-match 判据拆成 7 张表，英文行进 `words_english`：
 //! 生僻字 / 生僻词（`weight == 1`、`1 < weight < 100`）是**稀有组**，可整组跳过查询；其余是**普通组**。
+//! 含中文与英文字母的条目（`B站`、`C盘`、`T恤`）单独进 `words_mixed`，作为普通组加载。
 //! 读的时候按语言分流：中文还原成 `mod.rs` 里那套内存结构（两个 arena + 键索引 + 词目），英文还原成 [`WordList`]；
 //! 热路径不查库。
 //!
-//! 旧存档仍能读回来：`format` 2（单张 `words` 表带 `language`，中文行按判据拆两组）与
-//! `format` 1（`keys` + `words(key_id, text, frequency)`，只有中文、没有分流）；新写出去的一律是 `format` 3。
+//! 旧存档仍能读回来：`format` 3（7 张中文/英文表，没有 `words_mixed`）、
+//! `format` 2（单张 `words` 表带 `language`，中文行按判据拆两组）与
+//! `format` 1（`keys` + `words(key_id, text, frequency)`，只有中文、没有分流）；新写出去的一律是 `format` 4。
 
 use std::path::Path;
 
@@ -25,7 +27,10 @@ use crate::word_list::WordList;
 const MAGIC: &[u8; 16] = b"SQLite format 3\0";
 
 /// 当前存档格式版本。
-const FORMAT: &str = "3";
+const FORMAT: &str = "4";
+
+/// 7 张分类表、没有 `words_mixed` 的旧格式，只读兼容。
+const FORMAT_3: &str = "3";
 
 /// 单张 `words` 表 + `language` 的旧存档格式，只读兼容。
 const FORMAT_2: &str = "2";
@@ -42,8 +47,8 @@ const ENGLISH: &str = "英文";
 /// 英文表名（不在 `ChineseTable` 的分类里，单独处理）。
 const ENGLISH_TABLE: &str = "words_english";
 
-/// 7 张表的建表顺序（写出时也按它统计条数）。
-const ALL_TABLES: [&str; 7] = [
+/// 8 张表的建表顺序（写出时也按它统计条数）。
+const ALL_TABLES: [&str; 8] = [
     "words_rare_char",
     "words_hanzi",
     "words_english",
@@ -51,22 +56,30 @@ const ALL_TABLES: [&str; 7] = [
     "words_place",
     "words_long",
     "words_common",
+    "words_mixed",
 ];
 
 /// 普通组：中文里常见、整句词图也用的部分。
-const ORDINARY_TABLES: [&str; 4] = ["words_hanzi", "words_place", "words_long", "words_common"];
+const ORDINARY_TABLES: [&str; 5] = [
+    "words_hanzi",
+    "words_place",
+    "words_long",
+    "words_common",
+    "words_mixed",
+];
 
 /// 稀有组：可整体开关的部分。
 const RARE_TABLES: [&str; 2] = ["words_rare_char", "words_rare_word"];
 
-/// 中文全部 6 张表（读单份中文词库时全读）。
-const CHINESE_TABLES: [&str; 6] = [
+/// 中文全部 7 张表（读单份中文词库时全读）。
+const CHINESE_TABLES: [&str; 7] = [
     "words_rare_char",
     "words_hanzi",
     "words_rare_word",
     "words_place",
     "words_long",
     "words_common",
+    "words_mixed",
 ];
 
 /// 7 张表共用的列定义与主键（`WITHOUT ROWID` 让主键自己就是那棵 B 树）。
@@ -90,6 +103,9 @@ enum ChineseTable {
     /// `1 < weight < 100`：生僻词。
     RareWord,
 
+    /// 同时含中文与英文字母的混杂词（`B站` / `C盘` / `T恤`）。
+    Mixed,
+
     /// 末字是地名后缀。
     Place,
 
@@ -102,10 +118,11 @@ enum ChineseTable {
 
 impl ChineseTable {
     /// 分类判据的判定顺序（first-match）。
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::RareChar,
         Self::Hanzi,
         Self::RareWord,
+        Self::Mixed,
         Self::Place,
         Self::Long,
         Self::Common,
@@ -116,6 +133,7 @@ impl ChineseTable {
             Self::RareChar => "words_rare_char",
             Self::Hanzi => "words_hanzi",
             Self::RareWord => "words_rare_word",
+            Self::Mixed => "words_mixed",
             Self::Place => "words_place",
             Self::Long => "words_long",
             Self::Common => "words_common",
@@ -138,6 +156,33 @@ impl ChineseTable {
 /// 地名的常见末字（暂只按末字判，见 `docs/notes/crate-notes.md`）。
 const PLACE_SUFFIXES: &[char] = &['省', '县', '乡', '镇', '市', '区', '州', '府', '旗'];
 
+/// 条目是否同时含中文（汉字）与英文字母。
+pub(super) fn is_mixed(text: &str) -> bool {
+    let mut has_han = false;
+    let mut has_latin = false;
+    for character in text.chars() {
+        if is_han(character) {
+            has_han = true;
+        } else if character.is_ascii_alphabetic() {
+            has_latin = true;
+        }
+        if has_han && has_latin {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_han(character: char) -> bool {
+    matches!(
+        character,
+        '\u{3400}'..='\u{4DBF}'
+            | '\u{4E00}'..='\u{9FFF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{20000}'..='\u{2FA1F}'
+    )
+}
+
 /// 中文条目按固定的 first-match 顺序归类，保证每行只进一张表。
 fn classify(text: &str, weight: u32) -> ChineseTable {
     if weight == 1 {
@@ -149,6 +194,9 @@ fn classify(text: &str, weight: u32) -> ChineseTable {
     }
     if weight < 100 {
         return ChineseTable::RareWord;
+    }
+    if is_mixed(text) {
+        return ChineseTable::Mixed;
     }
     if text
         .chars()
@@ -200,7 +248,7 @@ pub(crate) fn open_word_bank(
 ) -> Result<(Dictionary, Dictionary, WordList, Metadata), DictionaryError> {
     let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let metadata = read_metadata(&connection)?;
-    // 格式 3：7 张表各读各的；关掉稀有项时连那一组表都不碰
+    // 格式 3 / 4：7 或 8 张表各读各的；关掉稀有项时连那一组表都不碰
     if has_table(&connection, "words_common")? {
         let chinese = read_tables(&connection, &ORDINARY_TABLES)?;
         let rare = if load_rare {
@@ -269,7 +317,7 @@ pub(crate) fn write(
     )
 }
 
-/// 写成 `.db`：7 张分类表一起落盘（覆盖已有文件）。
+/// 写成 `.db`：7 张中文分类表 + 英文表一起落盘（覆盖已有文件）。
 ///
 /// 中文行先按 `(text, pinyin, language)` 去重（权重大的胜出），再按 [`classify`] 归表，
 /// 所以同一 `(词, 拼音)` 不会因为权重跨判据而同时落在两张表里。
@@ -361,7 +409,7 @@ pub(crate) fn write_word_bank(
     Ok(())
 }
 
-/// 建 meta + 临时去重表 staging + 7 张分类表。
+/// 建 meta + 临时去重表 staging + 8 张分类表。
 fn create_tables(connection: &Connection) -> Result<(), DictionaryError> {
     let mut schema = String::from(
         "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;\n\
@@ -389,10 +437,13 @@ fn count(connection: &Connection, table: &str) -> Result<i64, DictionaryError> {
     )
 }
 
-/// 读一组表，拼成一份中文词库。
+/// 读一组表，拼成一份中文词库。旧格式 3 没有 `words_mixed`，跳过缺失的这张可选表。
 fn read_tables(connection: &Connection, tables: &[&str]) -> Result<Dictionary, DictionaryError> {
     let mut entries: Vec<(String, String, u32)> = Vec::new();
     for table in tables {
+        if *table == "words_mixed" && !has_table(connection, table)? {
+            continue;
+        }
         entries.extend(read_entries(connection, table)?);
     }
     Dictionary::from_entries(entries)
@@ -551,7 +602,11 @@ fn read_metadata(connection: &Connection) -> Result<Metadata, DictionaryError> {
         let value: String = row.get(1)?;
         match key.as_str() {
             "format" => {
-                if value != FORMAT && value != FORMAT_2 && value != LEGACY_FORMAT {
+                if value != FORMAT
+                    && value != FORMAT_3
+                    && value != FORMAT_2
+                    && value != LEGACY_FORMAT
+                {
                     return Err(DictionaryError::Corrupt(
                         "unsupported dictionary format version",
                     ));

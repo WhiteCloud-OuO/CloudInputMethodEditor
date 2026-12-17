@@ -7,16 +7,18 @@ BasicRules.md 只保留目录地图与规则，每个 crate / app / tool 的实�
 
 词库：随包只有一份 `WordBank\Dict.db`（SQLite，`dictionary/db.rs`），每张表都是 `(text, pinyin, language, weight)` 四列 +
 主键 `(text, pinyin, language)`（`WITHOUT ROWID`，即去重键），外加 `meta`（名称 / 许可证 / 署名 / 来源 / 格式版本 / 总条数与各表条数 `entries_words_*`）。
-中文行按固定 first-match 判据拆成 6 张表（命中即止、互不重叠）、英文行单独一张：
+中文行按固定 first-match 判据拆成 7 张表（命中即止、互不重叠）、英文行单独一张：
 - `words_rare_char`：`weight == 1`（生僻字 / 方言词）
 - `words_hanzi`：恰好 1 个字符（单字 / 一级二级汉字）
 - `words_rare_word`：`1 < weight < 100`（生僻词）
+- `words_mixed`：同时含汉字与英文字母（`B站` / `C盘` / `T恤` / `QQ空间`）
 - `words_place`：末字 ∈ `省 县 乡 镇 市 区 州 府 旗`（地名，暂按末字判）
 - `words_long`：字符数 ≥ 4（多字词）
 - `words_common`：其余常见词
 - `words_english`：`language == 英文`（只按语言，英文行不参与其它判据）
-前两张是**稀有组**（生僻字 + 生僻词），其余四张是**普通组**。写盘先去重（`(text, pinyin, language)` 权重大的胜出）再归类，
+前两张是**稀有组**（生僻字 + 生僻词），其余五张是**普通组**（`words_mixed` 随普通组加载）。写盘先去重（`(text, pinyin, language)` 权重大的胜出）再归类，
 所以同一条不会因权重跨判据落进两张表。
+`words_mixed` 的拼音键按「字母逐个 + 汉字拼音」写（`疯狂diss` → `feng kuang d i s s`、`UP主` → `u p zhu`），拼音切分器会把 `d i s s` 并成 `di s s` 或切不动 `u/i/v`：`Dictionary::lookup_mixed` 用原始输入把单字母键逐个对齐字母、其余音节按拼音比较（忽略 `'`，兼容 `u/v`），引擎查询候选时单独查它。
 装配：`DictDb::from_path` 把普通组装成 `DictDb::chinese`、稀有组装成 `DictDb::rare`、英文装成 `DictDb::english`；
 `DictDb::from_path_without_rare` 只装普通组与英文，`DictDb::rare_from_path` 之后单独补稀有组。
 `Dictionary::from_path`（单份中文旧入口）把普通组与稀有组合并读回。**查询仍是原来那套二分收窄**：SQLite 只当存档格式，热路径不查库，
@@ -29,8 +31,8 @@ BasicRules.md 只保留目录地图与规则，每个 crate / app / tool 的实�
 `dispatch/reload` 调 `rare_from_path` 补上；再关掉开关时 `Engine::clear_rare` 丢掉这一组释放内存，下次打开重新加载。
 `DictDb::rare` 交给 `Engine::with_rare` / `Engine::set_rare` 挂上，由 `Engine::set_rare_enabled` 开关；
 关掉后不参与词级查询与整句词图。英文仍由 `[input] mixture_input` 门控（`push_english` 里早退），从 `words_english` 装配，不再读 `english.tsv`。
-存档版本写在 `meta.format`（当前 `3`）；旧存档仍读得回来：`format` 2（单张 `words` 带 `language`，中文行按同一判据拆两组）、
-`format` 1（`keys` + `words(key_id, text, frequency)`，只有中文、没有分流）。
+存档版本写在 `meta.format`（当前 `4`，8 张表）；旧存档仍读得回来：`format` 3（7 张表，没有 `words_mixed`，读表时跳过缺失的这张可选表）、
+`format` 2（单张 `words` 带 `language`，中文行按同一判据拆两组）、`format` 1（`keys` + `words(key_id, text, frequency)`，只有中文、没有分流）。
 `Dictionary::from_path` 按文件头认格式：SQLite → `db::open`（按语言与稀有度分流），老的 `.qj`（mmap）→ `open_qj`，其余当 TSV 解析（样例词库与测试里的内联词库）；
 `write_db` / `DictDb::write` 按已排好的顺序整段落盘 + `VACUUM`；`tools/dict-convert word-bank` 用 `DictDb::write`。
 设置页「导入词库」的 `import::import` 收现成的 `.db`：读一遍校验后原样复制进目录（不重写，保住英文行与元数据）；
@@ -673,12 +675,12 @@ f/h 32、u/ü 64、uo/o 128、an/ang 256、en/eng 512、in/ing 1024、wang/huang
 `PUNCTUATION_MAPPING_BITS`，只做单键替换；老配置里的表与 `~=` 这类两键规则已下线，读到表退回缺省位图）、`punctuation_marks_pairwise_completion`（位图）、
 `use_half_wide_punctuation_marks_after_digital`；`[general]` 里 `Shift` + 字母那一项已删（固定进组句，见上），`page_keys` 也已删；`[candidate] candidate_brackets_page`（缺省 `false`：`[` / `]` 移输入光标、`-` / `=` 翻页；`true` 互换），
 `[shortcut]` 整节删除（表达式前缀固定 `v`，问字与删候选整体下线）；`[phrase]` 只有 `use_default_phrases`（缺省 `true`：软件自带短语是否参与；短语库固定在安装目录 `Phrases\Phrase.db`，不再有 `file`），
-短语读写走 `phrase.rs` 的 `PhraseStore`（SQLite：`user` / `cloudime_default` 两张同构表，字段 `id / code / text / title / position`；`load(use_default)` 先读 `user`、自带那份里 `code` 已被用户占了的丢掉，`save_user` 只覆盖 `user`——先把现有文件拷到同目录临时文件再在临时文件上重写，`cloudime_default` 原样保留——连接都设 busy timeout）；
+短语读写走 `phrase.rs` 的 `PhraseStore`（SQLite：`user` / `cloudime_default` 两张同构表，字段 `id / code / text / title / position`；`load(use_default)` 先读 `user`、自带那份里 `code` 已被用户占了的丢掉，`save_user` 只覆盖 `user`——先把现有文件拷到同目录临时文件再在临时文件上重写，`cloudime_default` 原样保留——连接都设 busy timeout；`import_file` 读外部 `.db` 时优先非空 `user` 表、为空时退回 `cloudime_default` 并校验内容，`export_user` 写新库时建同构的两张表、短语写进 `user`、`cloudime_default` 留空）；
 `[word_bank]` 分节有 `rare_items`（缺省 `false`：开启后候选与整句才从稀有组取词，关闭更快；第三方词库目录固定随包根的 `WordBank\`）
 与 `user_file`（用户自造词库位置，相对安装目录、缺省 `WordBank/UserWordBank.db`，也认绝对路径；`DEFAULT_USER_WORD_BANK_FILE`）；
 `word_bank.rs` 有 `locate` / `path` / `user_file` / `files` / `imported` / `is_builtin` / `describe` / `load_except` / `main` / `snapshot` / `snapshot_files`
 （`user_file` 就按 `[word_bank] user_file` 解析：绝对路径直接用，相对路径相对随包根，即 `WordBank\` 的父目录），
-随包主词库是 `WordBank\Dict.db`（7 张表：中文普通组 / 稀有组 + 英文；附加词库按 `Dictionary::from_path` 整份读，不拆稀有组），
+随包主词库是 `WordBank\Dict.db`（8 张表：中文普通组（含 `words_mixed`）/ 稀有组 + 英文；附加词库按 `Dictionary::from_path` 整份读，不拆稀有组），
 设置 → 词库页只列导入的第三方词库（`imported` 过滤掉内置 `Dict.db` / `UserWordBank.db`；两者没有开关、始终加载），
 `load_except` 也把这两个内置排除在外——自造词库挪进 `WordBank\` 后不能再当第三方词库装一遍（它由 learner 专门管）；
 用户导入的附加词库是同目录下另外的 `.db`（目录里有的全部加载，没有 List.dat 启用清单）；
@@ -1438,7 +1440,8 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 **清单**：每个脚本必须最先声明 `cloudime.script{…}`（字段见上面那份文档），`runtime.rs::parse_manifest`
 校验；缺 / 不合法 → 那个脚本不加载，注册过一半的处理函数也撤掉（`retract_handlers`）。`apps` 进 `dispatch`
 过滤（`None` = 不过滤，`startup` / HTTP 回调就是）、`priority` 决定派发顺序（大的在后，合并时盖住前面的）、
-`budget` / `timeout` 由 `Runtime::arm` 在**每次调用前**按该脚本的清单上紧、出错时先调清单里的 `on_error`；
+`budget` / `timeout` 由 `Runtime::arm` 在**每次调用前**按该脚本的清单上紧；运行期出错 / 超预算 / 超时先调清单里的 `on_error`，
+随后登记 `ScriptFailure` 并由 `Runtime::remove_script` 销毁该实例（撤回它的处理函数 / 定时器 / 挂起请求 / V 模式候选，其他脚本继续）；
 `cloudime` 表锁成**只读代理**（`__index` 指向本体、`__newindex` 报错），本体留在 `Runtime::host` 里
 给运行时自己写 `context`；`rawset` 能绕过这道锁，但只改到脚本自己看到的那份（运行时的函数本体不受影响）。
 `cloudime.on` 只在加载期允许（`loading` 标记）；`http_get` 的响应时间限制不能超过清单里的 `timeout`。
@@ -1452,9 +1455,10 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 子页面 JSON 的 `script` 实例脚本机制已随旧 v2 页面树删除。
 清单记下文件夹 `id` 与入口文件名：i 模式与 `[script] disabled` 用 `id`，日志用入口名。
 清单的 `description` 只是记下来进日志（设置页自己扫文件取它，见 `docs/design/script.md`）。
-**脚本运行实例**：`ScriptInstanceId(u64)` 由进程内 `AtomicU64` 单调递增分配、不复用；`Runtime::load` 里的每个
-脚本、每次后台运行各有一个，`Manifest` 与 `ScriptInfo` 都带 `instance_id`，`Runtime::current_instance_id()`
-可查当前处理函数 / 定时器 / 回调所属实例，`Runtime::dispatch_to_instance` 只派给指定实例。
+**脚本运行实例**：`ScriptInstanceId(u64)` 由进程内 `AtomicU64` 单调递增分配、不复用；每个脚本在运行时最多 1 个存活实例：
+`Runtime::manifests` 按加载顺序持有存活清单（`ScriptInfo` / V 模式 / 热键 / 上下文需求都从它动态派生），
+`Runtime::remove_script` 只摘掉出错的那个实例；`ScriptFailure { instance_id, id, name, event, message }` 由 `Runtime::take_failures()`
+交给 Server 弹提示。`Runtime::current_instance_id()` 可查当前处理函数 / 定时器 / 回调所属实例，`dispatch_to_instance` 只派给指定实例。
 主运行时的 Lua `Runtime` 跑在独立线程 `cloudime-script-main`（`apps/windows/server/src/dispatch/script_host.rs`）上：
 Router 只持 `MainScriptHost`（命令发送端 + 异步结果接收端 + 脚本静态元数据 + `pending_requests` / `queued` /
 `pending_outputs` 计数），不再直接持有 `Runtime` 或操作 `mlua::Table`。`MainScriptHost::spawn(scripts_dir, disabled,
@@ -1466,7 +1470,8 @@ install_dir, shared) -> (Self, Vec<ScriptEntry>)` 先在调用线程用 `cloudim
 派发并解析成可跨线程的 `ScriptActions` / `WindowRequest` / `MainScriptReply` / `MainScriptOutput`：
 `key`、`candidates`、i 模式 `manual`、`startup` 走同步请求-回信（`Router::script_sync_timeout`，缺省 2 秒；超时丢弃这一拍，
 迟到回信直接丢弃）；`focus`、`caret`、`window`、`time`、`cloudime.every`、HTTP / MCP 回调走异步队列，结果由
-`Router::tick` 的 `poll_main_script_outputs` 落地。`has_work()`（排队命令 / 挂起请求 / 未取结果）让 `next_tick` 在忙时保持 20ms。
+`Router::tick` 的 `poll_main_script_outputs` 落地。`MainScriptReply` / `MainScriptOutput` 还带 `failures` 与（有异常时重算的）
+`metadata`，Router 用 `settle_main_failures` 替换元数据、过滤出错脚本的新建窗请求并调 `fail_script`。`has_work()`（排队命令 / 挂起请求 / 未取结果）让 `next_tick` 在忙时保持 20ms。
 主脚本线程和后台 worker 共用 `ScriptRuntimeShared` 快照与服务（配置 / 主题 / 前台应用 / 文本 / 候选 / 量尺 / MCP / 剪贴板 /
 键盘 / 同步对话框 / 窗口 sink）；`set_script_window_sink` 原地替换同一份 `Arc<Mutex<…>>` 里的 sink。
 **自动触发脚本进池**：`cloudime-script` 新增 `probe_scripts(dir, disabled) -> Vec<ScriptEntry>`：在一次性 Lua 状态里
@@ -1485,7 +1490,9 @@ install_dir, shared) -> (Self, Vec<ScriptEntry>)` 先在调用线程用 `cloudim
 `open_windows` / `had_windows`。`AutoScriptManager` 按 `(priority, 加载顺序)` 合并各实例回信（`key` 只发给匹配的
 `modifiers == 0` + `wanted_keys` 实例，`candidates` 发给候选触发实例），`caret_instances` 并进
 `background_caret_waiters`；`Finished` 只标记该实例失活并继续跳过后续派发，`Router::poll_background_scripts` 统一走
-`forward_script_windows`。`ScriptWorkerPool` 增加 `resident` 计数：`desired = worker_threads + resident`，
+`forward_script_windows`。运行期异常由 worker 回 `WorkerReply.failures` 或 `ScriptWorkerOutput::Failed`；`AutoScriptManager::remove_failed`
+摘掉实例并 `rebuild_metadata`，`ScriptPool::remove_instance` 回收窗口归属（窗口统一发 `Close`），Router 经 `script_failed` 异步弹提示。
+`ScriptWorkerPool` 增加 `resident` 计数：`desired = worker_threads + resident`，
 `set_resident_count` / `reconfigure` 都按这个预算增 / 缩线程，自动触发常驻实例不挤占 `worker_threads` 的槽位。
 后台 / 手动实例跑在可伸缩 worker 线程池（`[script] worker_threads`，1–16、缺省 4，
 配置热加载会调 `ScriptWorkerPool::reconfigure` 增 / 缩线程）上、
@@ -1496,7 +1503,8 @@ install_dir, shared) -> (Self, Vec<ScriptEntry>)` 先在调用线程用 `cloudim
 再跑初始 `manual` / `key`（常驻自动触发实例无初始事件，改为把 startup 结果发给 `WorkerReady` 握手）；
 随后消费窗口事件 / caret / 按键 / 候选 / 焦点命令（收到每个命令前都刷新 `context` / 候选窗尺寸快照）、
 每轮刷新快照并轮询 `time_due` / `timers_due` / `has_pending_requests` / `poll_requests`，把动作和窗口请求
-经 `ScriptWorkerOutput::{Actions, Finished}` 回工人线程；动作里的 `ScriptActions` 装箱以压小结果枚举。
+经 `ScriptWorkerOutput::{Actions, Failed, Finished}` 回工人线程（`Failed` 携带 `ScriptFailure`；Rust panic 也会转成一条 `panic` 异常）；
+动作里的 `ScriptActions` 装箱以压小结果枚举。
 `ScriptWorkerPool` 是懒启动、可伸缩的线程池（`worker_threads` 来自 `[script] worker_threads`，`ScriptConfig::worker_count`
 夹到 1–16，缺省 4；线程名 `cloudime-script-pool-*`，共享 job 通道）：一条线程结束
 一个持久实例后继续领下一个，超出并发上限的 `WorkerStart` 在通道里排队；线程预算是
@@ -1530,12 +1538,16 @@ worker 的通用能力通过 `ScriptRuntimeShared`（`Arc<Mutex<…>>` 快照 + 
 
 **脚本窗口**（`window.rs`，`cloudime.window.*`）：脚本能建独立窗口 / 辅助窗口（规则见 `docs/design/script.md`
 「脚本窗口」）。窗口内容统一走 CloudUI AppLayout：`create{ layout, data }` 只产出 `Request::Create` +
-`Request::LoadLayout(LayoutSpec { path, data })`，后续 `load_layout` / `set_data` / `set_scroll` /
+`Request::LoadLayout(LayoutSpec { path, data })`；`create` 显式给的 `width` / `height` 覆盖布局 `window.size`
+（不写才取布局尺寸，用来恢复上次窗口大小）。后续 `load_layout` / `set_data` / `set_scroll` /
 `set_text` / `set_list_items` / `set_selected_index` / `show` / `hide` / `close` / `focus` 等排进
 `Runtime::window_requests`，Server 每次派发后 `take_window_requests` 取走；窗口句柄是普通表 + 闭包，
 `id` 由可替换的窗口编号分配器（`window_ids`；主运行时从 1 递增，后台 worker 共用 `0x4000_0000` 起的高号段计数器）
 分配；`window` 事件载荷在 `event_payload` 里拼。`WindowSpec` / `AuxiliarySpec` 与
 `ScriptWindowEvent` 都带 `script_instance`（建窗脚本实例），`window` 事件载荷带 `script_instance` 字段。
+脚本窗口宿主在 `AppEvent::Moved` / `Resized`（非最大化）时派 `WindowAction::Moved` / `Resized`，载荷多
+`window_x` / `window_y`（内容区左上角屏幕坐标，点）与 `width` / `height`（内容区尺寸，点），供脚本
+持久化窗口几何（云朵记事本的 `saved/window.json` 就靠这两个事件记位置和尺寸）。
 `layout_file::app_size` 只读 AppLayout
 顶层 `window.size`，非 AppLayout 布局（旧 v1 / v2）明确报错。2026-12-14 兼容残留清理后，旧 v1 元素表 /
 `set_content` / `Document` 解析 / `cloudime.image.load`、旧 `text_list` / 区域编辑 / 按钮底色 / `create_dialog` /
@@ -1668,9 +1680,15 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
 - 调试页（`src/debug.rs`）：统计读数据目录的 `usage.tsv` / `user-vocab.tsv`；7 个开关分别写
   `[debugging]` / `[status_bar]` / `[general]`，线程数写 `[candidate] zhiyi_threads`；日志打包写临时
   PowerShell 脚本调 `Compress-Archive`，zip 放桌面并在资源管理器里选中；帮助 / 致谢用 `AssocQueryStringW`
-  判断默认打开方式，没有就退回记事本。
+  判断默认打开方式，没有就退回记事本。数据目录按钮右侧有「导入配置」「导出配置」（`src/config_backup.rs`）：
+  走 `IFileOpenDialog` / `IFileSaveDialog`（`file_dialog.rs`）选无密码 `.zip`；包内有 `manifest.json`
+  （`app = CloudIME`、`version = 1`），以及 `user-words/UserWordBank.db`、`phrases/user-phrases.db`
+  （只含 `user` 表）、`scripts/…`、`word-banks/…`、`settings/{config.toml,intelligent-symbol.json,ids.toml}`、
+  `themes/…`、`dictionaries/…`；导出用 `zip` crate deflate 压缩写临时文件再改名，导入先解到临时目录校验
+  manifest、短语库、自造词库、`config.toml` 和主题 JSON（拒绝带密码条目、不安全路径及与内置词库同名的文件）
+  再覆盖写入，导入前先 `flush_learning` 让 Server 落盘旧自造词，成功后重启输入法服务并重读设置页缓存；导出 / 导入成功后都清空调试页状态并用带 `success` 图标的 `MessageDialog` 提示（导出显示文件数与保存位置，导入显示文件数与服务重启结果）。
 - 短语页（`src/phrase.rs`）：读 / 写 `PhraseStore`（`Phrases\Phrase.db` 的 `user` 表），每页 50 条；
-  增删改都调 `save_user`，失败在页面状态栏显示；`启用软件自带短语` 写 `[phrase] use_default_phrases`；
+  列表上方有查找编辑框（`phrase-query`）、「查找短语」「重置查找」与「添加短语」：查找按短语内容或候选显示内容做不区分大小写的子串匹配，`visible` 缓存命中的原始下标，分页、编辑、删除都经它映射回 `phrases`；增删改都调 `save_user`，失败在页面状态栏显示；列表下方「导入短语」「导出短语」走 `.db` 交换文件（结构同 `Phrases\Phrase.db`：导出写全部用户短语到 `user` 表、`cloudime_default` 为空；导入优先读非空 `user`、否则读 `cloudime_default`，按 `(code, text)` 去重后合并进用户短语）；`启用软件自带短语` 写 `[phrase] use_default_phrases`；
   「添加短语」与每行「编辑」都打开 `src/phrase_editor.rs` 的独立辅助窗口（`Context::open_window` + `AppLayout`，
   标题栏只留标题、不显示最小化 / 最大化 / 关闭）：设置窗口 `Context::set_mask(dim)` 变暗并用 `EnableWindow` 禁用，
   窗口里的 ✕ / ✓ 是 `Images/SVG/打叉|打勾.svg` 图标按钮；确认后把 `PhraseForm` 放进 `Arc<Mutex<..>>`，
@@ -1706,14 +1724,15 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
   编辑用记事本打开入口。全局热键写 `[script] global_hotkeys`。
 - 「在线脚本」辅助窗口（`src/scripts_online.rs` + `pages/scripts-online.json`）：标题栏只留关闭按钮，
   设置窗口遮罩 `dim(0.35)` 并 `EnableWindow(false)`；打开后自动 `fetch_catalog`，右上角「刷新」重新拉取，
-  每行「获取」走 `Catalog::install`。`fetch_catalog` / `Catalog::install` 都在后台线程，结果用 `Dispatcher`
+  每行「获取」走 `Catalog::install`；若 `Scripts\<id>\` 已存在（重名脚本），先弹 `MessageDialog`
+  询问是否覆盖，确认后改走 `Catalog::install_overwriting`（只替换索引文件、保留 `saved\`）。`fetch_catalog` / `Catalog::install*` 都在后台线程，结果用 `Dispatcher`
   投回窗口的 `Context::take_user_events`；窗口关闭时 `Drop` 发 `Closed`，设置页收到后解遮罩、恢复窗口，
   装过脚本才刷新本地列表。出现 / 消失与「下载其他词典」窗口同一套：`WindowOptions.opacity = 0` 起、
   `ctx.set_opacity` 做 220 ms 淡入，`ctx.set_close_fade(true)` 交给窗口壳淡出，不用高度动画。
 - 单实例仍按窗口标题「云朵输入法 设置」找已开窗口。
 
 配置是这些页面背后的唯一通路：设置程序与 Server 都只读写 `config.toml`，Server 激活期间每秒看一次 mtime，变了就 `apply_config` 热加载。
-词库在随包根的 `WordBank\` 下，主词库是 `Dict.db`（7 张表：中文普通组 / 稀有组 + 英文，`DictDb` 按语言与稀有度分流；稀有组由 `[word_bank] rare_items` 控制、缺省关闭），用户导入的附加词库也在同目录、都加载。
+词库在随包根的 `WordBank\` 下，主词库是 `Dict.db`（8 张表：中文普通组（含 `words_mixed`）/ 稀有组 + 英文，`DictDb` 按语言与稀有度分流；稀有组由 `[word_bank] rare_items` 控制、缺省关闭），用户导入的附加词库也在同目录、都加载。
 
 **输入方案**（`[input] input_schemes`）：Server 启动与配置热加载时按当前双键拼音方案挂 `Engine::set_shuangpin` / `set_auxiliary_codes`
 （`input_schemes::current_table()` / `current_auxiliary_boxed()`），并挂 `.cfg` 里那份中英混合输入
@@ -1960,7 +1979,7 @@ Chromium 把「物理键还按着时注入的同名键」当自动重复，宿�
 （`script_files_snapshot`：一级脚本文件夹根部的 `.lua` 与 `shared\*.lua` 的路径 / mtime / 长度，`saved\` 不算）。
 任一变化（包括 `[script] disabled` 改变）都走 `Router::reload_scripts_from_disk` → `Router::install_scripts(dir, disabled)`：
 停掉旧 `AutoScriptManager` 与 `MainScriptHost`（等主线程收尾）、用 `ScriptPool::take_script_windows` 取走主运行时 / 自动
-实例名下的旧窗口并发 `WindowRequest::Close`（i 模式 Background 实例保持），重新走 `MainScriptHost::spawn`（在脚本线程里
+实例名下的旧窗口并发 `WindowRequest::Close`，重新走 `MainScriptHost::spawn`（在脚本线程里
 探针 / 加载并交回 `auto_entries`）/ `register_main` / `AutoScriptManager::start`，刷新 `engine.set_script_v_mode`、
 `main_caret_wanted` / `background_caret_waiters`（只留仍在跑的
 后台实例）、`last_script_focus_app` 并重新 `dispatch_focus_scripts`、`apply_auto_startup`、`dispatch_startup_to_scripts`；
@@ -2488,10 +2507,11 @@ u 模式复用同一件资产，但走 `CandidateSink::set_symbol_aux(Option<Key
 `display = 清单 name`，`CandidateKind::Shortcut`，候选角标在 `candidate_badges` 里特判成空），超过一个字母且开了
 中英混输时改调 `Engine::query_english_words()` 只出英文词。按键在 `i_mode_key`：空格运行高亮脚本、Enter
 `take_raw()` 上屏 `i`、Esc 清组句，数字按页内下标直接运行；`Ctrl+数字` 把 `description` 写进候选窗的 `online`
-那一行，`Alt+数字` 用记事本打开 Lua 和源码里引用的 JSON，`Shift+数字` 起独立线程。运行走
+那一行，`Alt+数字` 用记事本打开 Lua 和源码里引用的 JSON，`Shift+数字` 同样运行脚本。运行走
 `Runtime::dispatch_to_script(file, "manual", …)`（`ScriptInfo` / `Manifest.file` 记住文件名）；无论有没有
 `commit`，`finish_i_mode` 都清组句并收起候选窗口（只清输入法组句，脚本自己的独立窗口不动）。
-`Shift+数字` 起持久 worker：`spawn_manual_script` 先在工人线程分配实例、登记命令通道，再提交到
+**单实例规则**：`spawn_manual_script` 先查 `ScriptPool::has_running_folder(id)`；已有主实例时直接调 `run_manual_script` 复用它，
+不再多开。只有找不到任何运行实例时才走下面的后台 worker 兜底路径：先在工人线程分配实例、登记命令通道，再提交到
 `ScriptWorkerPool`（线程数按 `[script] worker_threads`、忙时排队、空闲复用）；worker 线程用 `Runtime::load_file_instance` 建独立 Lua 状态，
 窗口编号通过 `Runtime::set_window_id_allocator` 接进程级高号段计数器（从 `0x4000_0000` 起逐个递增，所有后台实例共用，不和主运行时从 1 起的
 编号相撞，也不按实例分固定块）。worker 跑完初始事件后持续循环：建过窗口的实例在最后一个窗口关闭时结束（即使登记了
@@ -2509,6 +2529,9 @@ u 模式复用同一件资产，但走 `CandidateSink::set_symbol_aux(Option<Key
 worker 已退出 / 通道断开时 `start_background_key` 返回 `None`，或等待 `WorkerReply` 超时 / 断开时，主运行时里同文件夹的副本
 会再派发一次这一键（`with_script_actions_for`）接手。后台实例的 `Finished` 才让登记表回收
 （`finish_background`；Auto 来源同规则；窗口还开着时只标记停止并保留归属，最后一个窗口关闭后回收）。
+运行期异常走 `fail_script`：先 `AutoScriptManager::remove_failed` / `ScriptPool::remove_instance` 并把实例名下窗口发 `Close`，
+再经 `ScriptWindowSink::script_failed` 异步弹提示（脚本窗口宿主线程有开着的窗口时用 CloudUI `MessageDialog`，否则 `MessageBoxW`；
+`Router` 在 sink 装好前先攒进 `pending_script_failures`），最后刷新引擎 V 模式；其他脚本继续运行。
 `caret` 请求：worker 的 `collect_responses` 把 `runtime.take_caret_request()` 放进 `ScriptActions.caret`（`is_empty` 认它），
 随 `ScriptWorkerOutput::Actions` / `WorkerReply` 回工人线程；工人线程记 `background_caret_wanted` 并在下一次 `KeyResult`
 带上 `want_caret`，同时把发请求的实例记入 `background_caret_waiters`。`ClientMessage::Caret` 回来后，
@@ -2765,7 +2788,7 @@ u 模式符号窗口的键位映射也并了进来：`Frame.symbol_aux` 带当�
   `assets/lexicon/phrases.tsv`；词库已并入过短语时重跑加 `--refresh`）。
 - `pack dict|lm|model`：`dict` 写单份中文 `.db`，`lm` 写 `.qj`，`model` 写 `.qjm`。
 - `word-bank`：合并中文（`data/generated/dict.tsv`）+ 英文（`data/generated/english.tsv`）+ 品牌 / 中英混杂（`assets/lexicon/{brand,mixed_words}.tsv`），
-  按上面的判据写出一份 7 张表的 `WordBank\Dict.db`（`--chinese` / `--english` / `--extra` 可换源，`--name` / `--license` / `--source` 给元数据）。
+  按上面的判据写出一份 8 张表的 `WordBank\Dict.db`（`--chinese` / `--english` / `--extra` 可换源，`--name` / `--license` / `--source` 给元数据）。
   中文行 `language` = `中文`、`pinyin` 是音节空格分隔；英文行 `language` = `英文`、`text` 是小写编码、`pinyin` 是原样写法、进 `words_english`。
   同一 `(text, pinyin, language)` 先去重（权重大的胜出、相同则先到先得）再归表。命令：
   `cargo run --release -p cloudime-dict-convert -- word-bank --name 云朵基础词库 --license "MIT AND Unicode-3.0" --source assets/lexicon`。
@@ -2778,7 +2801,7 @@ u 模式符号窗口的键位映射也并了进来：`Frame.symbol_aux` 带当�
 - `rehead dict|lm|model <输入…>`：把改名前的 `.qj`（魔数 `QINGJIAN`）就地改成当前魔数 `CLOUDIME`，只改头 8 字节。
   改之前按容器完整校验一遍（版本、分节表、`META`）、改完再开一遍，坏文件原样报错不碰，已是新魔数的跳过；
   `tools/release/data-bundle.sh` 发包前拿同一套魔数当门禁，用法见 `docs/notes/release.md`「产品数据从哪来」。
-- `import <输入> [--out <db>] [--weight 1000] [--lookup WordBank/Dict.db]`：第三方词库 → 云朵 `.db`（7 张分类表）。
+- `import <输入> [--out <db>] [--weight 1000] [--lookup WordBank/Dict.db]`：第三方词库 → 云朵 `.db`（8 张分类表）。
   格式按扩展名认：`.qj`（交给 `Dictionary::from_path`）、`.tsv` / `.txt`（制表符或空格分隔的「词 + 拼音 + 权重」，文本编码认 UTF-8 / UTF-16 BOM / GBK）、
   Rime `.dict.yaml`（跳过 YAML 头，`name:` 记作词库名，拼音去声调数字）、搜狗 `.scel`（0x1540 拼音表 + 0x2628 码表，索引超出表长的是英文字母）、
   百度 `.bcd` / `.bdict`（0x350 起的声母 / 韵母索引表三种排布，英文行跳过）。只收中文词条；

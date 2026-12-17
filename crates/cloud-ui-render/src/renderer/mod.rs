@@ -164,6 +164,12 @@ impl Metrics<'_> {
         points * self.scale
     }
 
+    /// 阴影留白按整数物理像素取整：窗口壳按整数物理像素分配留白，
+    /// 两边圆整不一致会让 `UpdateLayeredWindow` 每帧把窗口缩/放大 1 像素并形成循环。
+    pub(super) fn shadow_margin(&self, shadow: Option<&Shadow>) -> f32 {
+        shadow.map_or(0.0, |shadow| self.px(shadow.margin()).round())
+    }
+
     pub(super) fn padding(&self) -> f32 {
         self.px(self.theme.padding)
     }
@@ -324,7 +330,7 @@ impl Renderer {
 
         let metrics = Metrics { theme, scale };
         let (content_width, content_height) = self.preferred_size(&base_frame, layout, &metrics);
-        let margin = shadow.map_or(0.0, |s| metrics.px(s.margin()));
+        let margin = metrics.shadow_margin(shadow);
         let mut recorder = record::DrawRecorder::new(self.text.clone(), scale, (margin, margin));
         recorder.round_rect(
             margin,
@@ -446,7 +452,7 @@ impl Renderer {
     ) -> Result<Rendered, RenderError> {
         let metrics = Metrics { theme, scale };
         let (content_width, content_height) = self.preferred_size(frame, layout, &metrics);
-        let margin = shadow.map_or(0.0, |s| metrics.px(s.margin()));
+        let margin = metrics.shadow_margin(shadow);
         let width = (content_width + margin * 2.0).ceil();
         let height = (content_height + margin * 2.0).ceil();
         let mut render = Render::new(width as u32, height as u32, self.text.clone())?;
@@ -553,8 +559,8 @@ impl Renderer {
         shadow: Option<&Shadow>,
         background: bool,
     ) -> Result<RenderedDocument, RenderError> {
-        let width = (document.width * scale).max(1.0);
-        let height = (document.height * scale).max(1.0);
+        let width = physical_pixels(document.width, scale);
+        let height = physical_pixels(document.height, scale);
         let (mut render, margin) =
             self.panel_canvas(width, height, theme, scale, shadow, background)?;
         let metrics = Metrics { theme, scale };
@@ -627,7 +633,7 @@ impl Renderer {
         background: bool,
     ) -> Result<(Render, f32), RenderError> {
         let metrics = Metrics { theme, scale };
-        let margin = shadow.map_or(0.0, |s| metrics.px(s.margin()));
+        let margin = metrics.shadow_margin(shadow);
         let width = (content_width + margin * 2.0).ceil();
         let height = (content_height + margin * 2.0).ceil();
         let mut render = Render::new(width as u32, height as u32, self.text.clone())?;
@@ -1845,6 +1851,18 @@ fn highlight_rect(frame: &Frame, rects: &[HighlightRect]) -> Option<HighlightRec
         target,
         animation.progress,
     ))
+}
+
+/// 逻辑点到物理像素：接近整数的（窗口壳用「物理像素 ÷ scale」反推的点数）吸回整数，
+/// 避免浮点误差让 `ceil` 多出 1 像素；其余仍按原值交给 `ceil`，不裁掉半像素内容。
+fn physical_pixels(points: f32, scale: f32) -> f32 {
+    let value = (points * scale).max(1.0);
+    let rounded = value.round();
+    if (value - rounded).abs() <= 0.001 {
+        rounded
+    } else {
+        value
+    }
 }
 
 #[cfg(test)]
@@ -3585,5 +3603,41 @@ mod tests {
             (255, 0, 0),
             "内容不能画到阴影留白里"
         );
+    }
+
+    #[test]
+    fn shadowed_document_keeps_the_window_size_at_fractional_scales() {
+        let Some(renderer) = FontLibrary::system("zh-CN").ok().map(Renderer::new) else {
+            return;
+        };
+        let shadow = Shadow::panel();
+        for dpi in [96, 120, 144, 168, 192, 216, 240, 288] {
+            let scale = dpi as f32 / 96.0;
+            let margin = (shadow.margin() * scale).round() as i32;
+            for width in [600, 901, 960, 981, 1002, 1276, 1600] {
+                let height = 500 + width % 37;
+                let document = Document::empty(
+                    (width - margin * 2) as f32 / scale,
+                    (height - margin * 2) as f32 / scale,
+                );
+                let rendered = renderer
+                    .render_document(&document, &Theme::new(), scale, Some(&shadow), false)
+                    .expect("能渲染文档");
+                assert_eq!(
+                    rendered.rendered.content_x as i32, margin,
+                    "阴影留白要按整数物理像素取整 dpi={dpi}"
+                );
+                assert_eq!(
+                    rendered.rendered.pixmap.width(),
+                    width as u32,
+                    "125%/175%/225% 等缩放不能每帧缩 1 像素 dpi={dpi} width={width}"
+                );
+                assert_eq!(
+                    rendered.rendered.pixmap.height(),
+                    height as u32,
+                    "125%/175%/225% 等缩放不能每帧缩 1 像素 dpi={dpi} height={height}"
+                );
+            }
+        }
     }
 }

@@ -48,6 +48,7 @@ use cloudime_platform::Config;
 use cloudime_platform::protocol::{
     InputMode, KeyEvent, KeyModifiers, OnlineLine, OnlineState, ScreenRect,
 };
+use cloudime_script::ScriptFailure;
 use cloudime_script::ScriptInstanceId;
 use cloudime_script::SizeRequest;
 use cloudime_script::TriggerCondition;
@@ -63,8 +64,8 @@ use super::composed::Composed;
 use super::script_auto::AutoScriptManager;
 use super::script_host::{MainScriptEvent, MainScriptHost};
 use super::script_worker::{
-    ScriptCandidatesSnapshot, ScriptRuntimeShared, ScriptWorkerCommand, ScriptWorkerOutput,
-    WorkerReply, WorkerStart, WorkerTrigger,
+    RuntimeMetadata, ScriptCandidatesSnapshot, ScriptRuntimeShared, ScriptWorkerCommand,
+    ScriptWorkerOutput, WorkerReply, WorkerStart, WorkerTrigger,
 };
 
 /// 脚本窗口的输出端（UI 线程）：Router 把 `cloudime.window.*` 产出的请求交出去，窗口在那边建。
@@ -83,6 +84,9 @@ pub trait ScriptWindowSink: Send {
     fn text_input_dialog(&self, _request: &cloudime_script::TextInputDialogRequest) -> String {
         String::new()
     }
+
+    /// 异步提示一次脚本运行期异常（不阻塞工人线程；脚本本身已经销毁）。
+    fn script_failed(&self, _failure: &cloudime_script::ScriptFailure) {}
 }
 
 /// 什么都不做的窗口输出端（测试 / UI 没起来）。
@@ -486,12 +490,83 @@ impl Router {
         self.sync_script_snapshot();
         let timeout = self.script_sync_timeout;
         // `startup` 的返回值还没有约定，读了也没处用，丢掉；窗口请求照常转给 UI。
-        if let Some(reply) = self.scripts.request(MainScriptEvent::Startup, timeout) {
+        if let Some(mut reply) = self.scripts.request(MainScriptEvent::Startup, timeout) {
+            self.settle_main_failures(reply.metadata, reply.failures, &mut reply.windows);
             if reply.actions.caret {
                 self.main_caret_wanted = true;
             }
             self.forward_script_windows(reply.windows);
         }
+    }
+
+    /// 运行期异常：弹提示框、关闭这个实例的窗口、把它从脚本池与元数据里移除，
+    /// 同一进程里的其他脚本照常运行。
+    fn fail_script(&mut self, failure: ScriptFailure) {
+        tracing::error!(
+            script = %failure.name,
+            folder = %failure.id,
+            instance = failure.instance_id.raw(),
+            event = %failure.event,
+            message = %failure.message,
+            "脚本运行异常，从脚本池销毁"
+        );
+        self.auto_scripts.remove_failed(failure.instance_id);
+        let windows = self.script_pool.remove_instance(failure.instance_id);
+        self.background_caret_waiters.remove(&failure.instance_id);
+        if self.background_caret_waiters.is_empty() {
+            self.background_caret_wanted = false;
+        }
+        if let Some((window, _)) = &self.focused_script_window
+            && windows.contains(window)
+        {
+            self.focused_script_window = None;
+        }
+        let close_requests = windows
+            .into_iter()
+            .map(cloudime_script::WindowRequest::Close)
+            .collect();
+        self.forward_script_windows(close_requests);
+        if self.script_windows_ready {
+            self.script_windows
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .script_failed(&failure);
+        } else {
+            self.pending_script_failures.push(failure);
+        }
+        self.refresh_script_v_mode();
+    }
+
+    fn settle_main_failures(
+        &mut self,
+        metadata: Option<RuntimeMetadata>,
+        failures: Vec<ScriptFailure>,
+        windows: &mut Vec<cloudime_script::WindowRequest>,
+    ) {
+        if let Some(metadata) = metadata {
+            self.scripts.apply_metadata(metadata);
+        }
+        if failures.is_empty() {
+            return;
+        }
+        windows.retain(|request| match request {
+            cloudime_script::WindowRequest::Create(_, spec) => !failures
+                .iter()
+                .any(|failure| failure.instance_id == spec.script_instance),
+            cloudime_script::WindowRequest::CreateAuxiliary(_, spec) => !failures
+                .iter()
+                .any(|failure| failure.instance_id == spec.script_instance),
+            _ => true,
+        });
+        for failure in failures {
+            self.fail_script(failure);
+        }
+    }
+
+    fn refresh_script_v_mode(&mut self) {
+        let mut v_mode = self.scripts.v_mode().to_vec();
+        v_mode.extend_from_slice(self.auto_scripts.v_mode());
+        self.engine.set_script_v_mode(v_mode);
     }
 
     /// 后台副本自己的窗口拿到焦点时，找它的实例和脚本身份。
@@ -585,7 +660,8 @@ impl Router {
             self.sync_script_snapshot();
             let excluded = background.as_ref().map(|(_, folder, _)| folder.clone());
             let timeout = self.script_sync_timeout;
-            if let Some(reply) = self.scripts.request(main_event(excluded, None), timeout) {
+            if let Some(mut reply) = self.scripts.request(main_event(excluded, None), timeout) {
+                self.settle_main_failures(reply.metadata, reply.failures, &mut reply.windows);
                 actions.merge_actions(reply.actions);
                 windows.extend(reply.windows);
             }
@@ -602,6 +678,9 @@ impl Router {
             },
             timeout,
         );
+        for failure in auto.failures {
+            self.fail_script(failure);
+        }
         if !auto.caret_instances.is_empty() {
             self.background_caret_wanted = true;
             self.background_caret_waiters.extend(auto.caret_instances);
@@ -610,19 +689,26 @@ impl Router {
         windows.extend(auto.windows);
         if let Some((instance, folder, response)) = background {
             if let Some(reply) = self.wait_background_key(instance, response) {
-                if reply.actions.caret {
-                    self.background_caret_waiters.insert(instance);
+                if !reply.failures.is_empty() {
+                    for failure in reply.failures {
+                        self.fail_script(failure);
+                    }
+                } else {
+                    if reply.actions.caret {
+                        self.background_caret_waiters.insert(instance);
+                    }
+                    actions.merge_actions(reply.actions);
+                    windows.extend(reply.windows);
                 }
-                actions.merge_actions(reply.actions);
-                windows.extend(reply.windows);
             } else if self.scripts.has_handlers("key") {
                 // 超时 / worker 在按键处理中途退出：主运行时里同文件夹的副本接手这一键。
                 self.sync_script_snapshot();
                 let timeout = self.script_sync_timeout;
-                if let Some(reply) = self
+                if let Some(mut reply) = self
                     .scripts
                     .request(main_event(None, Some(folder)), timeout)
                 {
+                    self.settle_main_failures(reply.metadata, reply.failures, &mut reply.windows);
                     actions.merge_actions(reply.actions);
                     windows.extend(reply.windows);
                 }
@@ -724,7 +810,8 @@ impl Router {
         };
         self.sync_script_snapshot();
         let timeout = self.script_sync_timeout;
-        let reply = self.scripts.request(event, timeout)?;
+        let mut reply = self.scripts.request(event, timeout)?;
+        self.settle_main_failures(reply.metadata, reply.failures, &mut reply.windows);
         if reply.actions.caret {
             self.main_caret_wanted = true;
         }
@@ -737,10 +824,14 @@ impl Router {
         reply.actions.commit
     }
 
-    /// Shift+数字：在新的线程里用新的脚本运行时跑这个脚本，允许多开。
-    ///
-    /// 独立线程起一个新的 Lua 运行时；跑完把动作和窗口请求送回工人线程，窗口编号抬到高位。
+    /// Shift+数字：每个脚本最多只有一个运行实例；已有实例（主运行时里的那份）就直接复用它，
+    /// 不再新开 Lua 状态 / 窗口。只有找不到任何运行实例时才走后台 worker 兜底。
     pub(super) fn spawn_manual_script(&mut self, id: &str) {
+        if self.script_pool.has_running_folder(id) {
+            tracing::debug!(id, "脚本已有运行实例，单实例规则下复用该实例");
+            let _ = self.run_manual_script(id);
+            return;
+        }
         let Some(dir) = &self.config.scripts_dir else {
             tracing::warn!(id, "没有脚本目录，i 模式无法后台运行");
             return;
@@ -864,7 +955,8 @@ impl Router {
                 candidates: candidates.clone(),
                 weights: weights.clone(),
             };
-            if let Some(reply) = self.scripts.request(event, timeout) {
+            if let Some(mut reply) = self.scripts.request(event, timeout) {
+                self.settle_main_failures(reply.metadata, reply.failures, &mut reply.windows);
                 if reply.actions.caret {
                     self.main_caret_wanted = true;
                 }
@@ -879,6 +971,9 @@ impl Router {
             &weights,
             timeout,
         );
+        for failure in auto.failures {
+            self.fail_script(failure);
+        }
         if !auto.caret_instances.is_empty() {
             self.background_caret_wanted = true;
             self.background_caret_waiters.extend(auto.caret_instances);
@@ -1208,7 +1303,12 @@ impl Router {
     /// 收主脚本线程异步回传的结果（focus / caret / window / 定时器 / HTTP / MCP 回调），
     /// 与后台 worker 结果走同一套无按键动作落地路径。
     pub(super) fn poll_main_script_outputs(&mut self) {
-        while let Some(output) = self.scripts.try_recv_output() {
+        while let Some(mut output) = self.scripts.try_recv_output() {
+            self.settle_main_failures(
+                output.metadata.take(),
+                std::mem::take(&mut output.failures),
+                &mut output.windows,
+            );
             if output.actions.caret {
                 self.main_caret_wanted = true;
             }
@@ -1266,6 +1366,12 @@ impl Router {
                     }
                     self.auto_scripts.on_finished(instance);
                     self.script_pool.finish_background(instance);
+                }
+                ScriptWorkerOutput::Failed { instance, failures } => {
+                    tracing::warn!(instance = instance.raw(), "后台脚本运行异常，销毁实例");
+                    for failure in failures {
+                        self.fail_script(failure);
+                    }
                 }
             }
         }

@@ -1288,6 +1288,12 @@ pub enum WindowAction {
     /// 窗口已经从 UI 侧销毁；Runtime 用它清理按窗口保存的虚拟列表状态。
     Closed,
 
+    /// 窗口在屏幕上移动了；载荷带 `window_x` / `window_y` / `width` / `height`。
+    Moved,
+
+    /// 窗口尺寸变了；载荷带 `window_x` / `window_y` / `width` / `height`。
+    Resized,
+
     /// 鼠标进入扁平按钮区域。
     MouseEnter,
 
@@ -1355,6 +1361,8 @@ impl WindowAction {
             Self::Focus => "focus",
             Self::Blur => "blur",
             Self::Closed => "closed",
+            Self::Moved => "moved",
+            Self::Resized => "resized",
             Self::MouseEnter => "mouse_enter",
             Self::MouseLeave => "mouse_leave",
             Self::MousePressed => "mouse_pressed",
@@ -1386,6 +1394,8 @@ impl WindowAction {
             "focus" => Self::Focus,
             "blur" => Self::Blur,
             "closed" => Self::Closed,
+            "moved" => Self::Moved,
+            "resized" => Self::Resized,
             "mouse_enter" => Self::MouseEnter,
             "mouse_leave" => Self::MouseLeave,
             "mouse_pressed" => Self::MousePressed,
@@ -1436,6 +1446,18 @@ pub struct ScriptWindowEvent {
 
     /// 内容区坐标（点）。
     pub y: f32,
+
+    /// `moved` / `resized` 时内容区左上角的屏幕坐标（点）；其它事件是 `None`。
+    pub window_x: Option<f32>,
+
+    /// `moved` / `resized` 时内容区左上角的屏幕坐标（点）；其它事件是 `None`。
+    pub window_y: Option<f32>,
+
+    /// `moved` / `resized` 时内容区尺寸（点）；其它事件是 `None`。
+    pub width: Option<f32>,
+
+    /// `moved` / `resized` 时内容区尺寸（点）；其它事件是 `None`。
+    pub height: Option<f32>,
 
     /// 命中的元素（内容是 1 起的数组，这里也是 1 起）；`Leave` / 没命中时是 `None`。
     pub element: Option<usize>,
@@ -1500,6 +1522,10 @@ pub fn event_payload(lua: &mlua::Lua, event: &ScriptWindowEvent) -> mlua::Result
     payload.set("action", event.action.as_str())?;
     payload.set("x", event.x)?;
     payload.set("y", event.y)?;
+    payload.set("window_x", event.window_x)?;
+    payload.set("window_y", event.window_y)?;
+    payload.set("width", event.width)?;
+    payload.set("height", event.height)?;
     payload.set("element", event.element)?;
     payload.set("region", event.region.clone())?;
     payload.set("control", event.control.clone())?;
@@ -1601,6 +1627,10 @@ mod tests {
             action: WindowAction::Wheel,
             x: 12.5,
             y: 8.0,
+            window_x: Some(120.0),
+            window_y: Some(80.0),
+            width: Some(640.0),
+            height: Some(480.0),
             element: Some(2),
             region: Some("plus".to_owned()),
             control: Some("title".to_owned()),
@@ -1635,6 +1665,10 @@ mod tests {
         assert!(payload.get::<bool>("shift").unwrap());
         assert_eq!(payload.get::<String>("window").unwrap(), "面板");
         assert_eq!(payload.get::<u64>("script_instance").unwrap(), 7);
+        assert_eq!(payload.get::<f32>("window_x").unwrap(), 120.0);
+        assert_eq!(payload.get::<f32>("window_y").unwrap(), 80.0);
+        assert_eq!(payload.get::<f32>("width").unwrap(), 640.0);
+        assert_eq!(payload.get::<f32>("height").unwrap(), 480.0);
         assert_eq!(payload.get::<String>("region").unwrap(), "plus");
         assert_eq!(payload.get::<String>("control").unwrap(), "title");
         assert_eq!(payload.get::<String>("subpage").unwrap(), "rows");

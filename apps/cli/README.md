@@ -17,7 +17,7 @@ cargo run --release -p cloudime-cli                     # 交互模式
 
 | 参数 | 作用 |
 |---|---|
-| `--dict <路径>` | 主词库；`.qj` / TSV / SQLite `.db` 都认。输入法的随包主词库是 `WordBank\Dict.db`（7 张表：中文普通组 / 稀有组 + 英文，按语言与稀有度分流） |
+| `--dict <路径>` | 主词库；`.qj` / TSV / SQLite `.db` 都认。输入法的随包主词库是 `WordBank\Dict.db`（8 张表：中文普通组（含 `words_mixed`）/ 稀有组 + 英文，按语言与稀有度分流） |
 | `--extra-dict <路径>` | 附加词库，可给多个，与主词库一起查 |
 | `--english <路径>` | 英文词表（中英混输的英文候选与补全）；随包英文已在 `WordBank\Dict.db` 里，单独给这份只给 CLI 用 |
 | `--user-dict <路径>` | 用户词频文件（`user.tsv`，同目录的 `user-words.tsv` / `UserWordBank.db` / `user-choices.tsv` / `user-ngram.tsv` / `user-english.tsv` 一起读）；给了就在退出时写回，不给则只在本次会话内学习 |

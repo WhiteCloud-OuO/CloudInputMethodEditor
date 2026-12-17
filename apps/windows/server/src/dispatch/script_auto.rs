@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use cloudime_core::Candidate;
 use cloudime_platform::protocol::{InputMode, KeyEvent};
 use cloudime_script::{
-    ScriptEntry, ScriptInfo, ScriptInstanceId, TriggerCondition, WindowId, WindowRequest,
+    ScriptEntry, ScriptFailure, ScriptInfo, ScriptInstanceId, TriggerCondition, WindowId,
+    WindowRequest,
 };
 
 use super::script::ScriptActions;
@@ -30,6 +31,7 @@ struct AutoScriptInstance {
     order: usize,
     command: Sender<ScriptWorkerCommand>,
     events: HashSet<String>,
+    metadata: RuntimeMetadata,
     alive: bool,
 }
 
@@ -50,6 +52,8 @@ pub(super) struct AutoSyncResult {
     pub windows: Vec<WindowRequest>,
     /// 这一拍里调过 `cloudime.caret()` 的实例：下一次 DLL 量完光标要回派给它们。
     pub caret_instances: Vec<ScriptInstanceId>,
+    /// 这一拍里发生运行期异常、已从 worker 销毁的脚本。
+    pub failures: Vec<ScriptFailure>,
 }
 
 /// 工人线程上的自动触发脚本后台实例表。
@@ -73,6 +77,14 @@ impl AutoScriptManager {
         pool.set_resident_count(entries.len());
         let mut manager = Self::default();
         for (order, entry) in entries.iter().enumerate() {
+            if script_pool.has_running_folder(&entry.info.id) {
+                tracing::warn!(
+                    script = %entry.info.name,
+                    folder = %entry.info.id,
+                    "脚本已有运行实例，单实例规则下跳过重复启动"
+                );
+                continue;
+            }
             let (command_sender, command_receiver) = mpsc::channel();
             let instance =
                 script_pool.start_auto(&entry.info.id, &entry.info.name, command_sender.clone());
@@ -147,12 +159,16 @@ impl AutoScriptManager {
                 continue;
             };
             info.instance_id = instance;
+            let mut instance_metadata = metadata;
+            if let Some(first) = instance_metadata.infos.first_mut() {
+                first.instance_id = instance;
+            }
             if startup_actions.caret {
                 manager.startup_caret_instances.push(instance);
             }
             manager.startup_windows.extend(startup_windows);
-            manager.metadata.merge_from(&metadata);
-            let events = metadata.handler_events;
+            manager.metadata.merge_from(&instance_metadata);
+            let events = instance_metadata.handler_events.clone();
             tracing::info!(
                 script = %info.name,
                 folder = %info.id,
@@ -166,6 +182,7 @@ impl AutoScriptManager {
                 order,
                 command: command_sender,
                 events,
+                metadata: instance_metadata,
                 alive: true,
             });
         }
@@ -336,6 +353,7 @@ impl AutoScriptManager {
 
     /// 后台 worker 发回 `Finished`：只标记实例已退出，后续派发会跳过它。
     pub(super) fn on_finished(&mut self, instance: ScriptInstanceId) {
+        let mut changed = false;
         if let Some(entry) = self
             .instances
             .iter_mut()
@@ -343,11 +361,39 @@ impl AutoScriptManager {
             && entry.alive
         {
             entry.alive = false;
+            changed = true;
             tracing::warn!(
                 instance = instance.raw(),
                 script = %entry.info.name,
                 "自动触发脚本后台实例退出"
             );
+        }
+        if changed {
+            self.rebuild_metadata();
+        }
+    }
+
+    /// 运行期异常：把出错实例从常驻表里摘掉并刷新合并元数据，后续不再派发。
+    pub(super) fn remove_failed(&mut self, instance: ScriptInstanceId) -> bool {
+        let Some(index) = self
+            .instances
+            .iter()
+            .position(|entry| entry.instance == instance)
+        else {
+            return false;
+        };
+        let entry = self.instances.remove(index);
+        let _ = entry.command.send(ScriptWorkerCommand::Shutdown);
+        self.rebuild_metadata();
+        true
+    }
+
+    fn rebuild_metadata(&mut self) {
+        self.metadata = RuntimeMetadata::default();
+        for entry in &self.instances {
+            if entry.alive {
+                self.metadata.merge_from(&entry.metadata);
+            }
         }
     }
 
@@ -367,6 +413,10 @@ impl AutoScriptManager {
             match response.recv_timeout(remaining) {
                 Ok(reply) => {
                     let instance = &self.instances[index];
+                    if !reply.failures.is_empty() {
+                        result.failures.extend(reply.failures);
+                        continue;
+                    }
                     if reply.actions.caret {
                         result.caret_instances.push(instance.instance);
                     }

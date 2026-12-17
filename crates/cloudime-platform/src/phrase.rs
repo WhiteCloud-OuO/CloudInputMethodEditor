@@ -123,6 +123,75 @@ impl PhraseStore {
         self.save_table(DEFAULT_TABLE, &phrases)
     }
 
+    /// 读一份外部短语库（结构同 `Phrases\Phrase.db`）：优先读非空 `user` 表，
+    /// 没有用户短语时退回 `cloudime_default` 表；内容不合法时报错。
+    pub fn import_file(path: &Path) -> Result<Vec<CustomPhrase>, PhraseError> {
+        if !is_database(path) {
+            return Err(PhraseError::Invalid("不是 SQLite 短语库（.db）".to_owned()));
+        }
+        let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        connection.busy_timeout(BUSY_TIMEOUT)?;
+        let has_user = table_exists(&connection, USER_TABLE)?;
+        let has_default = table_exists(&connection, DEFAULT_TABLE)?;
+        if !has_user && !has_default {
+            return Err(PhraseError::Invalid(
+                "短语库里没有 user 或 cloudime_default 表".to_owned(),
+            ));
+        }
+        let mut phrases = if has_user {
+            read_table(&connection, USER_TABLE)?
+        } else {
+            Vec::new()
+        };
+        if phrases.is_empty() && has_default {
+            phrases = read_table(&connection, DEFAULT_TABLE)?;
+        }
+        custom_phrase::normalize_phrases(&mut phrases);
+        custom_phrase::validate_phrases(&phrases).map_err(PhraseError::Invalid)?;
+        Ok(phrases)
+    }
+
+    /// 导出用户短语到一份新的 `.db`：结构与 `Phrases\Phrase.db` 一致（`user` / `cloudime_default` 两张表），
+    /// 导出内容放在 `user` 表，`cloudime_default` 为空；先写同目录临时文件再原子改名。
+    pub fn export_user(path: &Path, phrases: &[CustomPhrase]) -> Result<(), PhraseError> {
+        let mut phrases = phrases.to_vec();
+        custom_phrase::normalize_phrases(&mut phrases);
+        custom_phrase::validate_phrases(&phrases).map_err(PhraseError::Invalid)?;
+        if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir)?;
+        }
+        let temporary = temporary_path(path);
+        let result = (|| -> Result<(), PhraseError> {
+            let _ = std::fs::remove_file(&temporary);
+            {
+                let mut connection = Connection::open(&temporary)?;
+                connection.busy_timeout(BUSY_TIMEOUT)?;
+                connection.execute_batch(SCHEMA)?;
+                let transaction = connection.transaction()?;
+                {
+                    let mut statement = transaction.prepare(
+                        "INSERT INTO user (code, text, title, position) VALUES (?1, ?2, ?3, ?4)",
+                    )?;
+                    for phrase in &phrases {
+                        statement.execute(params![
+                            phrase.code,
+                            phrase.text,
+                            phrase.title,
+                            phrase.position
+                        ])?;
+                    }
+                }
+                transaction.commit()?;
+            }
+            std::fs::rename(&temporary, path)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&temporary);
+        }
+        result
+    }
+
     /// 按随包的同步源（`{安装根}\data\phrase-default.db` 的 `cloudime_default` 表）刷新内置短语：
     /// 与当前不同才整表替换（`user` 不动）并返回 `true`；相同、或源文件不在，返回 `false`。
     ///
@@ -554,6 +623,68 @@ mod tests {
         let error = store.save_user(&[phrase("AA", "大写", 1)]).unwrap_err();
         assert!(matches!(error, PhraseError::Invalid(_)));
         assert!(!store.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_and_import_round_trip_user_phrases() {
+        let dir = scratch("exchange");
+        let phrases = vec![
+            titled("ee", "；", Some("分号"), 1),
+            phrase("omw", "On my way!", 9),
+        ];
+        let exported = dir.join("export.db");
+        PhraseStore::export_user(&exported, &phrases).unwrap();
+        assert!(is_database(&exported));
+        assert_eq!(PhraseStore::import_file(&exported).unwrap(), phrases);
+
+        // 导出文件的结构与随包短语库一致：两张表都在，user 有内容、cloudime_default 为空。
+        let connection = Connection::open(&exported).unwrap();
+        assert!(table_exists(&connection, USER_TABLE).unwrap());
+        assert!(table_exists(&connection, DEFAULT_TABLE).unwrap());
+        let default_count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM cloudime_default", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(default_count, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn importing_a_builtin_style_file_falls_back_to_defaults() {
+        let dir = scratch("import-default");
+        let path = dir.join("builtin.db");
+        create_empty(&path).unwrap();
+        PhraseStore { path: path.clone() }
+            .save_default(&[titled("zuo", "←", Some("左箭头"), 5)])
+            .unwrap();
+        assert_eq!(
+            PhraseStore::import_file(&path).unwrap(),
+            [titled("zuo", "←", Some("左箭头"), 5)]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn importing_rejects_non_databases_and_missing_tables() {
+        let dir = scratch("import-invalid");
+        let not_db = dir.join("notes.db");
+        std::fs::write(&not_db, "not sqlite").unwrap();
+        assert!(matches!(
+            PhraseStore::import_file(&not_db),
+            Err(PhraseError::Invalid(_))
+        ));
+        let wrong = dir.join("wrong.db");
+        let connection = Connection::open(&wrong).unwrap();
+        connection
+            .execute_batch("CREATE TABLE phrases (id INTEGER PRIMARY KEY, text TEXT NOT NULL);")
+            .unwrap();
+        drop(connection);
+        assert!(matches!(
+            PhraseStore::import_file(&wrong),
+            Err(PhraseError::Invalid(_))
+        ));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

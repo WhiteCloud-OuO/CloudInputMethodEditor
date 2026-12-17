@@ -42,7 +42,7 @@ impl Renderer {
         let between = cells.len().saturating_sub(1) as f32;
         let content_width = (buttons * size + (between + 2.0) * gap).ceil();
         let content_height = (size + gap * 2.0).ceil();
-        let margin = shadow.map_or(0.0, |s| metrics.px(s.margin()));
+        let margin = metrics.shadow_margin(shadow);
         let width = (content_width + margin * 2.0).ceil();
         let height = (content_height + margin * 2.0).ceil();
         let mut render = Render::new(width as u32, height as u32, self.text.clone())?;

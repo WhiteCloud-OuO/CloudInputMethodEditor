@@ -15,8 +15,8 @@ use std::time::Duration;
 use cloudime_core::Candidate;
 use cloudime_platform::protocol::{InputMode, KeyEvent, ScreenRect};
 use cloudime_script::{
-    Runtime, ScriptEntry, ScriptInfo, ScriptInstanceId, ScriptWindowEvent, WindowId, WindowRequest,
-    has_scripts, has_scripts_excluding, mlua,
+    Runtime, ScriptEntry, ScriptFailure, ScriptInfo, ScriptInstanceId, ScriptWindowEvent, WindowId,
+    WindowRequest, has_scripts, has_scripts_excluding, mlua,
 };
 
 use super::script::{ScriptActions, ThemeCommand, candidates_payload, caret_payload, key_payload};
@@ -76,12 +76,16 @@ pub(super) enum MainScriptEvent {
 pub(super) struct MainScriptReply {
     pub actions: ScriptActions,
     pub windows: Vec<WindowRequest>,
+    pub metadata: Option<RuntimeMetadata>,
+    pub failures: Vec<ScriptFailure>,
 }
 
 /// 异步事件 / 定时器 / 回调回给 Router 的结果。
 pub(super) struct MainScriptOutput {
     pub actions: ScriptActions,
     pub windows: Vec<WindowRequest>,
+    pub metadata: Option<RuntimeMetadata>,
+    pub failures: Vec<ScriptFailure>,
 }
 
 enum MainScriptCommand {
@@ -324,6 +328,11 @@ impl MainScriptHost {
         &self.metadata.infos
     }
 
+    /// 运行期有脚本被销毁后，用脚本线程重新算好的元数据替换当前快照。
+    pub(super) fn apply_metadata(&mut self, metadata: RuntimeMetadata) {
+        self.metadata = metadata;
+    }
+
     pub(super) fn v_mode(&self) -> &[cloudime_core::shortcut::ScriptVMode] {
         &self.metadata.v_mode
     }
@@ -418,6 +427,12 @@ fn refresh_snapshots(runtime: &Runtime, shared: &ScriptRuntimeShared) {
     runtime.set_viewport(shared.viewport());
 }
 
+fn script_runtime_update(runtime: &Runtime) -> (Option<RuntimeMetadata>, Vec<ScriptFailure>) {
+    let failures = runtime.take_failures();
+    let metadata = (!failures.is_empty()).then(|| RuntimeMetadata::from_runtime(runtime));
+    (metadata, failures)
+}
+
 fn main_script_loop(
     runtime: Runtime,
     commands: Receiver<MainScriptCommand>,
@@ -434,13 +449,33 @@ fn main_script_loop(
                 app: shared.focused_app(),
             };
             let (actions, windows) = run_event(&runtime, event);
-            emit_output(&output, &pending_outputs, actions, windows);
+            let (metadata, failures) = script_runtime_update(&runtime);
+            emit_output(
+                &output,
+                &pending_outputs,
+                MainScriptOutput {
+                    actions,
+                    windows,
+                    metadata,
+                    failures,
+                },
+            );
         }
         if runtime.timers_due() {
             let responses = runtime.run_due_timers();
             let (actions, windows) = collect_actions(&runtime, responses);
             runtime.finish_mcp_scopes();
-            emit_output(&output, &pending_outputs, actions, windows);
+            let (metadata, failures) = script_runtime_update(&runtime);
+            emit_output(
+                &output,
+                &pending_outputs,
+                MainScriptOutput {
+                    actions,
+                    windows,
+                    metadata,
+                    failures,
+                },
+            );
         }
         if runtime.has_pending_requests() {
             let candidates = match callback_candidates_payload(&runtime, &shared) {
@@ -453,7 +488,17 @@ fn main_script_loop(
             };
             let responses = runtime.poll_requests(candidates);
             let (actions, windows) = collect_actions(&runtime, responses);
-            emit_output(&output, &pending_outputs, actions, windows);
+            let (metadata, failures) = script_runtime_update(&runtime);
+            emit_output(
+                &output,
+                &pending_outputs,
+                MainScriptOutput {
+                    actions,
+                    windows,
+                    metadata,
+                    failures,
+                },
+            );
         }
         runtime.finish_mcp_scopes();
         pending_requests.store(runtime.has_pending_requests(), Ordering::Relaxed);
@@ -469,7 +514,16 @@ fn main_script_loop(
                 refresh_snapshots(&runtime, &shared);
                 let (actions, windows) = run_event(&runtime, event);
                 runtime.finish_mcp_scopes();
-                if reply.send(MainScriptReply { actions, windows }).is_err() {
+                let (metadata, failures) = script_runtime_update(&runtime);
+                if reply
+                    .send(MainScriptReply {
+                        actions,
+                        windows,
+                        metadata,
+                        failures,
+                    })
+                    .is_err()
+                {
                     tracing::trace!("主脚本回信超时，丢弃这一拍结果");
                 }
                 queued.fetch_sub(1, Ordering::Relaxed);
@@ -478,7 +532,17 @@ fn main_script_loop(
                 refresh_snapshots(&runtime, &shared);
                 let (actions, windows) = run_event(&runtime, event);
                 runtime.finish_mcp_scopes();
-                emit_output(&output, &pending_outputs, actions, windows);
+                let (metadata, failures) = script_runtime_update(&runtime);
+                emit_output(
+                    &output,
+                    &pending_outputs,
+                    MainScriptOutput {
+                        actions,
+                        windows,
+                        metadata,
+                        failures,
+                    },
+                );
                 queued.fetch_sub(1, Ordering::Relaxed);
             }
             MainScriptCommand::ForgetWindow(window) => {
@@ -655,12 +719,14 @@ fn collect_actions(
 fn emit_output(
     output: &Sender<MainScriptOutput>,
     pending_outputs: &Arc<AtomicUsize>,
-    actions: ScriptActions,
-    windows: Vec<WindowRequest>,
+    output_message: MainScriptOutput,
 ) {
-    if !actions.is_empty() || !windows.is_empty() {
+    if !output_message.actions.is_empty()
+        || !output_message.windows.is_empty()
+        || !output_message.failures.is_empty()
+    {
         pending_outputs.fetch_add(1, Ordering::Relaxed);
-        if output.send(MainScriptOutput { actions, windows }).is_err() {
+        if output.send(output_message).is_err() {
             pending_outputs.fetch_sub(1, Ordering::Relaxed);
         }
     }

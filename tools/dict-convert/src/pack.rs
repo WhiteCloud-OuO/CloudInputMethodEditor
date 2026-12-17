@@ -81,7 +81,7 @@ pub fn pack(
 ///
 /// 中文与英文各拼一份 TSV 解析：中文源是 `词\t拼音\t词频`，品牌 / 混杂源是 `词\t次数\t拼音`（列序不同，转一下）；
 /// 英文源是 `词\t编码\t词频`。同一 `(词, 拼音, 语言)` 先去重（权重大的胜出、相同则先到先得），
-/// 再按 `dictionary/db.rs` 的判据归进 7 张表。
+/// 再按 `dictionary/db.rs` 的判据归进 8 张表。
 pub fn word_bank(
     chinese: &[PathBuf],
     english: &[PathBuf],

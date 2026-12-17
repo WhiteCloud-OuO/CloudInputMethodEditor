@@ -816,7 +816,7 @@ dependencies = [
 
 [[package]]
 name = "cloudime-windows-server"
-version = "0.2.1-dev"
+version = "0.2.1-alpha"
 dependencies = [
  "cloud-ui",
  "cloud-ui-render",
@@ -848,7 +848,7 @@ dependencies = [
 
 [[package]]
 name = "cloudime-windows-settings"
-version = "0.2.1-dev"
+version = "0.2.1-alpha"
 dependencies = [
  "cloud-ui",
  "cloud-ui-render",
@@ -865,6 +865,7 @@ dependencies = [
  "toml_edit",
  "windows",
  "winresource",
+ "zip 9.4.2",
 ]
 
 [[package]]
@@ -883,7 +884,7 @@ dependencies = [
 
 [[package]]
 name = "cloudime-windows-tsf"
-version = "0.2.1-dev"
+version = "0.2.1-alpha"
 dependencies = [
  "cloudime-core",
  "cloudime-platform",

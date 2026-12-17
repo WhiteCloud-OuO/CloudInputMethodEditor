@@ -23,8 +23,8 @@
 //!
 //! 事件名与载荷由派发方（Server）定，本 crate 不认识它们 —— 加一种事件只要在 Server 那边多派发一次。
 //!
-//! **脚本出错不影响输入法**：加载期出错 = 整个脚本无效；运行期出错 / 超预算 / 超时 = 只中止这一次
-//!（先调脚本清单里的 `on_error`，再跳过），按键照旧走引擎。
+//! **脚本出错不影响输入法**：加载期出错 = 整个脚本无效；运行期出错 / 超预算 / 超时 = 先调清单里的
+//! `on_error`，再登记一条 [`ScriptFailure`] 并把该脚本从运行时移除，其他脚本与按键照旧。
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
@@ -443,8 +443,8 @@ fn parse_time_range(range: &Table) -> mlua::Result<TimeRange> {
 
 /// 进程内不重复的脚本运行实例编号。
 ///
-/// 文件夹名 `id` 表示「哪个脚本」，这个编号表示「哪一次运行」；复制 / 后台多开同一
-/// 文件夹时也会得到不同编号。由启动该脚本的线程分配（Server 是工人线程），进程内单调递增不复用。
+/// 文件夹名 `id` 表示「哪个脚本」，这个编号表示「哪一次运行」；每个脚本文件夹在运行时最多一个存活实例，
+/// 异常销毁后重新加载会得到新编号。由启动该脚本的线程分配（Server 是工人线程），进程内单调递增不复用。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ScriptInstanceId(u64);
 
@@ -476,7 +476,7 @@ impl fmt::Display for ScriptInstanceId {
 /// 一个已加载脚本的公开信息：i 模式按文件夹顺序列脚本、显示名称与介绍。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScriptInfo {
-    /// 这一次运行的实例编号（与 [`Self::id`] 不同：同一个文件夹可以同时跑多份）。
+    /// 这一次运行的实例编号（每个脚本文件夹在运行时最多只有一个存活实例）。
     pub instance_id: ScriptInstanceId,
 
     /// 脚本文件夹名（`Scripts\<id>\`），i 模式与启用 / 禁用用它定位。
@@ -520,6 +520,25 @@ impl ScriptInfo {
             TriggerCondition::Manual => false,
         }
     }
+}
+
+/// 一次脚本运行期异常：Server 用它弹出提示框，并把对应脚本从脚本池销毁。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptFailure {
+    /// 出错的运行实例编号。
+    pub instance_id: ScriptInstanceId,
+
+    /// 脚本文件夹名（`Scripts\<id>\`）。
+    pub id: String,
+
+    /// 清单里的脚本名。
+    pub name: String,
+
+    /// 出错的事件 / 回调名（`key` / `timer` / `http` / `mcp` 等）。
+    pub event: String,
+
+    /// 异常内容（Lua 错误 / 预算或超时中止的说明）。
+    pub message: String,
 }
 
 /// 一个脚本的清单（`cloudime.script{…}`）：每个脚本必须**最先**声明一次。
@@ -967,27 +986,14 @@ pub struct Runtime {
     /// `cloudime` 表本体：脚本只拿到只读代理，运行时自己写 `context` 这类刷新值。
     host: Rc<RefCell<Option<Table>>>,
 
-    /// 加载成功的脚本名（清单里的 `name`，按加载顺序）。
-    scripts: Vec<String>,
+    /// 已加载脚本的清单（按加载顺序）；运行期异常时只移除出错的那个实例。
+    manifests: RefCell<Vec<Rc<Manifest>>>,
 
-    /// 与 [`Self::scripts`] 一一对应的公开信息（名字 / 介绍 / 文件名）。
-    script_infos: Vec<ScriptInfo>,
+    /// V 模式前缀 / 候选与所属脚本实例一一对应（移除脚本时一起撤回）。
+    v_mode_owners: Rc<RefCell<Vec<ScriptInstanceId>>>,
 
-    /// 各脚本清单里的 `trigger_condition`（与 `scripts` 一一对应）：Server 据此决定
-    /// 「要不要让 DLL 在没有组句时也送 Ctrl 组合」「要不要跑定时检查」。
-    triggers: Vec<TriggerCondition>,
-
-    /// 各 `combination_key` 脚本要的修饰键位图（清单 `combination_modifiers`）。
-    combination_modifiers: Vec<u8>,
-
-    /// 各 `combination_key` 脚本的「修饰键 + 键」配对；给 DLL 注册 TSF 全局热键用。
-    combination_hotkeys: Vec<(u8, u32)>,
-
-    /// 各 `combination_key` 脚本声明的键（虚拟键码，清单 `keys`）。
-    wanted_keys: Vec<u32>,
-
-    /// 有没有脚本要求每次派发前刷新 `cloudime.context`（清单 `needs_context`）。
-    needs_context: bool,
+    /// 运行期异常队列：由脚本线程 / worker 在派发后取走并交给 Server。
+    failures: RefCell<Vec<ScriptFailure>>,
 
     /// 脚本要建的窗口 / 对窗口的操作（`cloudime.window.*`）：派发 / 回调结束后 Server 取一次。
     window_requests: Rc<RefCell<Vec<window::Request>>>,
@@ -1016,6 +1022,9 @@ impl Runtime {
             seq: Rc::new(Cell::new(0)),
             timers: Rc::new(RefCell::new(Vec::new())),
             v_mode_entries: Rc::new(RefCell::new(Vec::new())),
+            v_mode_owners: Rc::new(RefCell::new(Vec::new())),
+            failures: RefCell::new(Vec::new()),
+            manifests: RefCell::new(Vec::new()),
             requests: Rc::new(Requests::new()),
             mcp_servers: Rc::new(RefCell::new(Vec::new())),
             mcp_requests: Rc::new(RefCell::new(None)),
@@ -1038,13 +1047,6 @@ impl Runtime {
             message_dialog_hook: Rc::new(RefCell::new(None)),
             text_input_dialog_hook: Rc::new(RefCell::new(None)),
             host: Rc::new(RefCell::new(None)),
-            scripts: Vec::new(),
-            script_infos: Vec::new(),
-            triggers: Vec::new(),
-            combination_modifiers: Vec::new(),
-            combination_hotkeys: Vec::new(),
-            wanted_keys: Vec::new(),
-            needs_context: false,
             window_requests: Rc::new(RefCell::new(Vec::new())),
             window_ids: Rc::new(RefCell::new(Box::new({
                 let seq = Rc::new(Cell::new(0u32));
@@ -1155,7 +1157,7 @@ impl Runtime {
         }
         tracing::info!(
             dir = %dir.display(),
-            scripts = runtime.scripts.len(),
+            scripts = runtime.manifests.borrow().len(),
             handlers = runtime.handler_count(),
             "脚本已加载"
         );
@@ -1244,6 +1246,7 @@ impl Runtime {
             }
             self.retract_handlers(first_new_seq);
             self.v_mode_entries.borrow_mut().truncate(first_new_v_mode);
+            self.v_mode_owners.borrow_mut().truncate(first_new_v_mode);
             self.timers.borrow_mut().truncate(first_new_timer);
             return;
         };
@@ -1263,36 +1266,38 @@ impl Runtime {
                 "自动触发脚本的 show_in_i_mode 已忽略（不会出现在 i 模式）"
             );
         }
-        let i_mode = match manifest.trigger {
-            TriggerCondition::Manual => true,
-            TriggerCondition::CombinationKey => !auto && manifest.show_in_i_mode,
-            _ => false,
-        };
-        self.scripts.push(manifest.name.clone());
-        self.script_infos.push(ScriptInfo {
-            instance_id: manifest.instance_id,
-            id: manifest.id.clone(),
-            name: manifest.name.clone(),
-            description: manifest.description.clone(),
-            file: manifest.file.clone(),
-            trigger: manifest.trigger,
-            combination_modifiers: manifest.combination_modifiers,
-            wanted_keys: manifest.wanted_keys.clone(),
-            i_mode,
-            priority: manifest.priority,
-        });
-        self.triggers.push(manifest.trigger);
-        self.needs_context |= manifest.needs_context;
-        if manifest.trigger == TriggerCondition::CombinationKey {
-            self.wanted_keys
-                .extend(manifest.wanted_keys.iter().copied());
-            self.combination_modifiers
-                .push(manifest.combination_modifiers);
-            for key in &manifest.wanted_keys {
-                self.combination_hotkeys
-                    .push((manifest.combination_modifiers, *key));
-            }
-        }
+        self.manifests.borrow_mut().push(manifest);
+    }
+
+    fn script_infos_in(manifests: &[Rc<Manifest>]) -> Vec<ScriptInfo> {
+        manifests
+            .iter()
+            .map(|manifest| ScriptInfo {
+                instance_id: manifest.instance_id,
+                id: manifest.id.clone(),
+                name: manifest.name.clone(),
+                description: manifest.description.clone(),
+                file: manifest.file.clone(),
+                trigger: manifest.trigger,
+                combination_modifiers: manifest.combination_modifiers,
+                wanted_keys: manifest.wanted_keys.clone(),
+                i_mode: match manifest.trigger {
+                    TriggerCondition::Manual => true,
+                    TriggerCondition::CombinationKey => {
+                        !manifest.auto_trigger() && manifest.show_in_i_mode
+                    }
+                    _ => false,
+                },
+                priority: manifest.priority,
+            })
+            .collect()
+    }
+
+    fn is_alive(&self, instance_id: ScriptInstanceId) -> bool {
+        self.manifests
+            .borrow()
+            .iter()
+            .any(|manifest| manifest.instance_id == instance_id)
     }
 
     /// 撤掉这次加载里登记的处理函数（序号 `>= first_new_seq` 的），别的脚本的原样留着。
@@ -1408,6 +1413,9 @@ impl Runtime {
             .unwrap_or_default();
         let mut responses = Vec::new();
         for (manifest, function) in &handlers {
+            if !self.is_alive(manifest.instance_id) {
+                continue;
+            }
             // 让脚本里的 `log` / `http_get` / `*_path` 认得出「现在跑的是哪个脚本」
             //（限额与出错回调也按它）
             *self.current.borrow_mut() = manifest.name.clone();
@@ -1419,15 +1427,7 @@ impl Runtime {
                 Ok(mlua::Value::Table(table)) => responses.push(table),
                 // 返回 nil / 数字 / 字符串…：当它没说话
                 Ok(_) => {}
-                Err(error) => {
-                    tracing::warn!(
-                        %error,
-                        event,
-                        script = %manifest.name,
-                        "脚本处理事件出错，中止这一次"
-                    );
-                    self.report_error(manifest, event, &error.to_string());
-                }
+                Err(error) => self.handle_call_error(manifest, event, &error),
             }
         }
         self.finish_mcp_scopes();
@@ -1435,17 +1435,44 @@ impl Runtime {
         responses
     }
 
+    /// 处理一次运行期异常：记日志、调清单的 `on_error`，登记异常并把这个脚本从运行时移除。
+    /// 同一 Lua 状态里其余脚本不受影响。
+    fn handle_call_error(&self, manifest: &Rc<Manifest>, event: &str, error: &mlua::Error) {
+        let mut message = error.to_string();
+        tracing::warn!(
+            %error,
+            event,
+            script = %manifest.name,
+            folder = %manifest.id,
+            instance = manifest.instance_id.raw(),
+            "脚本运行异常，从脚本池销毁"
+        );
+        if let Err(on_error_error) = self.report_error(manifest, event, &message) {
+            message.push_str(&format!("\non_error 回调也出错：{on_error_error}"));
+        }
+        self.failures.borrow_mut().push(ScriptFailure {
+            instance_id: manifest.instance_id,
+            id: manifest.id.clone(),
+            name: manifest.name.clone(),
+            event: event.to_owned(),
+            message,
+        });
+        self.remove_script(manifest.instance_id);
+    }
+
     /// 出错时先调脚本清单里的 `on_error(event, message)`（它自己也按同一个清单限额）；
-    /// 脚本写的是 `false`（不处理）或回调又出错，就只记日志。
-    fn report_error(&self, manifest: &Manifest, event: &str, message: &str) {
+    /// 脚本写的是 `false`（不处理）时什么都不做。
+    fn report_error(&self, manifest: &Manifest, event: &str, message: &str) -> Result<(), String> {
         let Some(on_error) = &manifest.on_error else {
-            return;
+            return Ok(());
         };
         *self.script_dir.borrow_mut() = Some(manifest.dir.clone());
         self.arm(manifest);
         if let Err(error) = on_error.call::<()>((event, message)) {
             tracing::warn!(%error, script = %manifest.name, "脚本的 on_error 回调也出错，忽略");
+            return Err(error.to_string());
         }
+        Ok(())
     }
 
     /// Lua 状态：派发方拿它拼事件载荷，以后要加宿主能力也从这里进。
@@ -1453,9 +1480,13 @@ impl Runtime {
         &self.lua
     }
 
-    /// 加载成功的脚本名（清单里的 `name`；日志 / 设置页显示用）。
-    pub fn scripts(&self) -> &[String] {
-        &self.scripts
+    /// 加载成功且仍存活的脚本名（清单里的 `name`；日志 / 设置页显示用）。
+    pub fn scripts(&self) -> Vec<String> {
+        self.manifests
+            .borrow()
+            .iter()
+            .map(|manifest| manifest.name.clone())
+            .collect()
     }
 
     /// 加载期登记的 V 模式前缀与候选（纯数据快照；查询期不再碰 Lua）。
@@ -1463,9 +1494,55 @@ impl Runtime {
         self.v_mode_entries.borrow().clone()
     }
 
-    /// 加载成功的脚本信息，顺序与 [`Self::scripts`] 一致（按脚本文件夹名排序）。
-    pub fn script_infos(&self) -> &[ScriptInfo] {
-        &self.script_infos
+    /// 加载成功且仍存活的脚本信息，顺序与 [`Self::scripts`] 一致（按脚本文件夹名排序）。
+    pub fn script_infos(&self) -> Vec<ScriptInfo> {
+        Self::script_infos_in(&self.manifests.borrow())
+    }
+
+    /// 取走运行期异常记录（每记录一条，就有一个脚本已从运行时移除）。
+    pub fn take_failures(&self) -> Vec<ScriptFailure> {
+        std::mem::take(&mut *self.failures.borrow_mut())
+    }
+
+    /// 从运行时移除一个脚本实例：撤掉它的处理函数、定时器、挂起请求与 V 模式候选，
+    /// 让同一 Lua 状态里其余脚本继续运行。
+    pub fn remove_script(&self, instance_id: ScriptInstanceId) -> bool {
+        let removed = {
+            let mut manifests = self.manifests.borrow_mut();
+            let before = manifests.len();
+            manifests.retain(|manifest| manifest.instance_id != instance_id);
+            manifests.len() != before
+        };
+        if !removed {
+            return false;
+        }
+        {
+            let mut handlers = self.handlers.borrow_mut();
+            for list in handlers.values_mut() {
+                list.retain(|handler| handler.manifest.instance_id != instance_id);
+            }
+            handlers.retain(|_, list| !list.is_empty());
+        }
+        self.timers
+            .borrow_mut()
+            .retain(|timer| timer.manifest.instance_id != instance_id);
+        self.requests
+            .pending
+            .borrow_mut()
+            .retain(|_, pending| pending.manifest.instance_id != instance_id);
+        let mut entries = self.v_mode_entries.borrow_mut();
+        let mut owners = self.v_mode_owners.borrow_mut();
+        let mut index = 0usize;
+        entries.retain(|_| {
+            let keep = owners.get(index).is_none_or(|owner| *owner != instance_id);
+            index += 1;
+            keep
+        });
+        owners.retain(|owner| *owner != instance_id);
+        drop(owners);
+        drop(entries);
+        self.finish_mcp_scopes();
+        true
     }
 
     /// 当前正在执行的脚本实例编号（处理函数 / 定时器 / 回调里）；不在脚本里调用时为 `None`。
@@ -1549,24 +1626,35 @@ impl Runtime {
         !self.window_requests.borrow().is_empty()
     }
 
-    /// 有没有清单声明的触发条件是 `trigger` 的脚本：Server 据此决定要不要让 DLL 在没有组句时
+    /// 有没有清单声明的触发条件是 `trigger` 的存活脚本：Server 据此决定要不要让 DLL 在没有组句时
     /// 也送 Ctrl 组合（`CombinationKey`）、要不要每次 tick 检查到点（`SysTime`）。
     pub fn uses_trigger(&self, trigger: TriggerCondition) -> bool {
-        self.triggers.contains(&trigger)
+        self.manifests
+            .borrow()
+            .iter()
+            .any(|manifest| manifest.trigger == trigger)
     }
 
-    /// 有没有脚本要「按键那一刻的光标前文」（清单 `needs_context = true`）：
+    /// 有没有存活脚本要「按键那一刻的光标前文」（清单 `needs_context = true`）：
     /// Server 据此让 DLL 在每个按键**之前**现读一份光标前文送上来（`cloudime.text.*` 读到的就是它）。
     /// 没有这类脚本时为 `false`，按键路径上一分钱不花。
     pub fn wants_surrounding_text(&self) -> bool {
-        self.needs_context
+        self.manifests
+            .borrow()
+            .iter()
+            .any(|manifest| manifest.needs_context)
     }
 
     /// 脚本声明的那些键（清单 `keys`）的并集（虚拟键码，去重升序）：DLL 据此在没组句时也把这些键
     /// 送来问一趟（脚本不吃就重放回应用）。组合键的键也在这里 —— 修饰键那一条由
     /// [`Self::combination_key_masks`] 另外送。
     pub fn wanted_keys(&self) -> Vec<u32> {
-        let mut keys = self.wanted_keys.clone();
+        let mut keys = Vec::new();
+        for manifest in self.manifests.borrow().iter() {
+            if manifest.trigger == TriggerCondition::CombinationKey {
+                keys.extend(manifest.wanted_keys.iter().copied());
+            }
+        }
         keys.sort_unstable();
         keys.dedup();
         keys
@@ -1575,8 +1663,17 @@ impl Runtime {
     /// 脚本声明的「修饰键 + 键」配对（只含带修饰键的组合键），给 DLL 注册 TSF 保留键。
     /// `combination_modifiers = "none"` 的单键仍走 `script_keys` / 按键 sink，不在这里抢占。
     pub fn combination_hotkeys(&self) -> Vec<(u8, u32)> {
-        let mut hotkeys = self.combination_hotkeys.clone();
-        hotkeys.retain(|(modifiers, _)| *modifiers != 0);
+        let mut hotkeys = Vec::new();
+        for manifest in self.manifests.borrow().iter() {
+            if manifest.trigger != TriggerCondition::CombinationKey
+                || manifest.combination_modifiers == 0
+            {
+                continue;
+            }
+            for key in &manifest.wanted_keys {
+                hotkeys.push((manifest.combination_modifiers, *key));
+            }
+        }
         hotkeys.sort_unstable();
         hotkeys.dedup();
         hotkeys
@@ -1586,14 +1683,18 @@ impl Runtime {
     /// 返回值的第 N 位置位 = 「修饰键位图 N」这套组合键要送上来（bit0 ctrl / bit1 alt / bit2 shift / bit3 win）。
     /// `0` = 一个带修饰键的组合键脚本都没有，DLL 那边按键路径与以前逐字节一致。
     pub fn combination_key_masks(&self) -> u16 {
-        self.combination_modifiers.iter().fold(0u16, |masks, mask| {
-            if *mask == 0 {
-                // `combination_modifiers = "none"`：单键走 `script_keys`，不占修饰键位
-                masks
-            } else {
-                masks | (1u16 << *mask)
-            }
-        })
+        self.manifests
+            .borrow()
+            .iter()
+            .fold(0u16, |masks, manifest| {
+                if manifest.trigger != TriggerCondition::CombinationKey
+                    || manifest.combination_modifiers == 0
+                {
+                    masks
+                } else {
+                    masks | (1u16 << manifest.combination_modifiers)
+                }
+            })
     }
 
     /// 有没有脚本在时间段里到点了（**每个时间段窗口每个脚本只算一次**）。
@@ -1661,6 +1762,9 @@ impl Runtime {
         };
         let mut responses = Vec::new();
         for (manifest, function) in due {
+            if !self.is_alive(manifest.instance_id) {
+                continue;
+            }
             *self.current.borrow_mut() = manifest.name.clone();
             *self.script_dir.borrow_mut() = Some(manifest.dir.clone());
             *self.manifest.borrow_mut() = Some(manifest.clone());
@@ -1668,14 +1772,7 @@ impl Runtime {
             match function.call::<mlua::Value>(()) {
                 Ok(mlua::Value::Table(table)) => responses.push(table),
                 Ok(_) => {}
-                Err(error) => {
-                    tracing::warn!(
-                        %error,
-                        script = %manifest.name,
-                        "脚本周期回调出错，中止这一次"
-                    );
-                    self.report_error(&manifest, "timer", &error.to_string());
-                }
+                Err(error) => self.handle_call_error(&manifest, "timer", &error),
             }
         }
         self.finish_mcp_scopes();
@@ -1874,6 +1971,9 @@ impl Runtime {
         }
         let mut responses = Vec::new();
         for (request, reply) in ready {
+            if !self.is_alive(request.manifest.instance_id) {
+                continue;
+            }
             if Instant::now() > request.deadline {
                 tracing::warn!(label = %request.label, "脚本的异步结果超过了它给的时限，丢掉");
                 continue;
@@ -1905,17 +2005,11 @@ impl Runtime {
                 Ok(mlua::Value::Table(table)) => responses.push(table),
                 Ok(_) => {}
                 Err(error) => {
-                    tracing::warn!(
-                        %error,
-                        label = %request.label,
-                        script = %request.manifest.name,
-                        "脚本的异步回调出错，中止这一次"
-                    );
                     let tool = match &request.kind {
                         PendingKind::Http { .. } => "http",
                         PendingKind::Mcp { .. } => "mcp",
                     };
-                    self.report_error(&request.manifest, tool, &error.to_string());
+                    self.handle_call_error(&request.manifest, tool, &error);
                 }
             }
         }
@@ -2010,6 +2104,8 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
     let app_hook = &runtime.app_hook;
     let host = &runtime.host;
     let v_mode_entries = &runtime.v_mode_entries;
+    let v_mode_owners = runtime.v_mode_owners.clone();
+    let v_mode_current_instance = runtime.current_instance.clone();
     let table = lua.create_table()?;
     // 光标前文：第一次派发前也能读到（空串），不用先判断 nil
     table.set("context", "")?;
@@ -2223,6 +2319,13 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 "脚本登记了 V 模式候选"
             );
             entries.push(entry);
+            if let Some(owner) = v_mode_current_instance.get() {
+                v_mode_owners.borrow_mut().push(owner);
+            } else {
+                v_mode_owners
+                    .borrow_mut()
+                    .push(ScriptInstanceId::from_raw(0));
+            }
             Ok(true)
         })?,
     )?;
@@ -2391,6 +2494,8 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 .map(|manifest| manifest.instance_id)
                 .ok_or_else(|| mlua::Error::RuntimeError("脚本实例编号还没准备好".to_owned()))?;
             let mut spec = window::parse_window(&options, script_instance)?;
+            let explicit_width = options.get::<Option<f32>>("width")?.is_some();
+            let explicit_height = options.get::<Option<f32>>("height")?.is_some();
             let layout = options
                 .get::<Option<String>>("layout")?
                 .filter(|path| !path.trim().is_empty());
@@ -2401,8 +2506,12 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 .unwrap_or(serde_json::Value::Null);
             let app_layout = if let Some(path) = layout.as_deref() {
                 if let Some((width, height)) = crate::layout_file::app_size(Path::new(path))? {
-                    spec.width = width;
-                    spec.height = height;
+                    if !explicit_width {
+                        spec.width = width;
+                    }
+                    if !explicit_height {
+                        spec.height = height;
+                    }
                 }
                 Some(window::LayoutSpec {
                     path: PathBuf::from(path),
@@ -2447,6 +2556,8 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 .ok_or_else(|| mlua::Error::RuntimeError("脚本实例编号还没准备好".to_owned()))?;
             let id = (auxiliary_ids.borrow())();
             let mut spec = window::parse_auxiliary(&options, id, script_instance)?;
+            let explicit_width = options.get::<Option<f32>>("width")?.is_some();
+            let explicit_height = options.get::<Option<f32>>("height")?.is_some();
             let layout = options
                 .get::<Option<String>>("layout")?
                 .filter(|path| !path.trim().is_empty());
@@ -2457,8 +2568,12 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 .unwrap_or(serde_json::Value::Null);
             let app_layout = if let Some(path) = layout.as_deref() {
                 if let Some((width, height)) = crate::layout_file::app_size(Path::new(path))? {
-                    spec.width = Some(width);
-                    spec.height = Some(height);
+                    if !explicit_width {
+                        spec.width = Some(width);
+                    }
+                    if !explicit_height {
+                        spec.height = Some(height);
+                    }
                 }
                 Some(window::LayoutSpec {
                     path: PathBuf::from(path),
@@ -4350,13 +4465,29 @@ error('boom')\n"
             "cloudime.on('key', function() seen = (seen or 0) + 1 return {} end)\n",
         );
         let runtime = Runtime::load(&dir, &[]);
-        // 只收到一张返回的表：炸的那个报错跳过了，后面的照收
+        // 炸掉的脚本从运行时移除，同一 Lua 状态里后面的脚本照常返回动作
         assert_eq!(
             runtime.dispatch("key", payload(&runtime, None), None).len(),
             1
         );
-        // 炸的那个跳过，后面的照收
+        let failures = runtime.take_failures();
+        assert_eq!(failures.len(), 1, "应记录一条运行期异常");
+        assert_eq!(failures[0].id, "boom");
+        assert_eq!(failures[0].event, "key");
+        assert!(
+            failures[0].message.contains("派发期炸"),
+            "{}",
+            failures[0].message
+        );
+        assert_eq!(runtime.scripts().to_vec(), ["fine"]);
         assert_eq!(runtime.lua().globals().get::<i64>("seen").unwrap(), 1);
+        // 下一次只在 surviving 的脚本上派发，异常脚本不再参与
+        assert_eq!(
+            runtime.dispatch("key", payload(&runtime, None), None).len(),
+            1
+        );
+        assert_eq!(runtime.lua().globals().get::<i64>("seen").unwrap(), 2);
+        assert!(runtime.take_failures().is_empty());
     }
 
     #[test]
@@ -5290,7 +5421,7 @@ error('boom')\n"
         );
     }
 
-    /// 指令预算：处理函数里死循环被中止，其余照常、状态还能接着用。
+    /// 指令预算：处理函数里死循环被中止，脚本整体销毁并登记异常，其他脚本照常。
     /// 这一道闸防的是「脚本把整条工人线程堵死 → 所有应用都打不了字」。
     #[test]
     fn a_runaway_handler_is_aborted() {
@@ -5301,11 +5432,28 @@ error('boom')\n"
             "cloudime.on('key', function() while true do end end)\n\
              cloudime.on('key', function() fine = 'ok' return {} end)\n",
         );
+        write_script(
+            &dir,
+            "other.lua",
+            "cloudime.on('key', function() return { notice = 'other' } end)\n",
+        );
         let runtime = Runtime::load(&dir, &[]);
-        // 死循环被中止（记日志），下一个处理函数照常返回
         let responses = runtime.dispatch("key", payload(&runtime, None), None);
+        // 出错的脚本被销毁，它后面的处理函数不再执行；另一个脚本照常返回
         assert_eq!(responses.len(), 1);
-        assert_eq!(runtime.lua().globals().get::<String>("fine").unwrap(), "ok");
+        assert_eq!(responses[0].get::<String>("notice").unwrap(), "other");
+        assert_eq!(
+            runtime
+                .lua()
+                .globals()
+                .get::<Option<String>>("fine")
+                .unwrap(),
+            None
+        );
+        assert_eq!(runtime.scripts().to_vec(), ["other"]);
+        let failures = runtime.take_failures();
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].id, "loop");
     }
 
     /// 会退掉 Server 或堵死线程的那几样被换掉了：`os.exit` 不退、`os.execute` 只启动、
@@ -5464,6 +5612,50 @@ error('boom')\n"
         let seen = runtime.lua().globals().get::<String>("seen").unwrap();
         assert!(seen.starts_with("key/"), "{seen}");
         assert!(seen.contains("故意炸"), "{seen}");
+        let failures = runtime.take_failures();
+        assert_eq!(failures.len(), 1);
+        assert!(failures[0].message.contains("故意炸"));
+        assert!(
+            runtime.scripts().is_empty(),
+            "运行期异常后脚本应从运行时销毁"
+        );
+    }
+
+    /// 运行期异常销毁脚本时，它的 V 模式候选、定时器与元数据一起撤回，别的脚本保留。
+    #[test]
+    fn a_failed_script_is_removed_with_its_v_mode_and_timers() {
+        let dir = script_dir("failure-cleanup");
+        write_raw_script(
+            &dir,
+            "bad.lua",
+            "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'none', keys = { 'a' }, \
+             needs_context = true, timeout = 100, sync = true, handover = 'return', on_error = false }\n\
+             cloudime.v_mode.register('bad', { { text = '坏' } })\n\
+             cloudime.every(1, function() return {} end)\n\
+             cloudime.on('key', function() error('清理我') end)\n",
+        );
+        write_raw_script(
+            &dir,
+            "fine.lua",
+            "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'none', keys = { 'a' }, \
+             timeout = 100, sync = true, handover = 'return', on_error = false }\n\
+             cloudime.v_mode.register('fine', { { text = '好' } })\n\
+             cloudime.on('key', function() return { notice = 'fine' } end)\n",
+        );
+        let runtime = Runtime::load(&dir, &[]);
+        assert!(runtime.wants_surrounding_text());
+        assert_eq!(runtime.v_mode_entries().len(), 2);
+        let responses = runtime.dispatch("key", payload(&runtime, None), None);
+        assert_eq!(responses.len(), 1);
+        assert_eq!(responses[0].get::<String>("notice").unwrap(), "fine");
+        assert_eq!(runtime.scripts().to_vec(), ["fine"]);
+        assert!(!runtime.wants_surrounding_text());
+        assert!(!runtime.has_timers());
+        assert!(!runtime.has_pending_requests());
+        let entries = runtime.v_mode_entries();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].prefix, "fine");
+        assert_eq!(runtime.take_failures().len(), 1);
     }
 
     /// 清单里的 `budget` 把限额收窄：小预算的脚本照样会被中止（全局上限拦不住它）。
@@ -5479,8 +5671,12 @@ error('boom')\n"
         );
         let runtime = Runtime::load(&dir, &[]);
         let responses = runtime.dispatch("key", payload(&runtime, None), None);
-        // 第一个被中止，第二个照常（每次调用都重新上紧限额）
-        assert_eq!(responses.len(), 1);
+        // 预算超限触发运行期异常：脚本整体销毁，第二个处理函数不再执行
+        assert!(responses.is_empty());
+        let failures = runtime.take_failures();
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].id, "greedy");
+        assert!(runtime.scripts().is_empty());
     }
 
     /// 模板与禁用的脚本都不加载：`template.lua` 按文件名跳过，`disabled` 里的按**文件夹名**跳过
@@ -6077,6 +6273,48 @@ error('boom')\n"
             &requests[2],
             window::Request::Show(1, Some((1.0, 2.0)))
         ));
+    }
+
+    /// `create{ layout = path, width = …, height = … }`：显式尺寸覆盖布局文件里的默认 `window.size`。
+    #[test]
+    fn explicit_window_size_overrides_layout_default() {
+        let dir = script_dir("window-layout-size");
+        let layout = dir.join("ui.json");
+        std::fs::write(
+            &layout,
+            r##"{
+                "version": 2,
+                "window": { "title": "布局", "size": [260, 90] },
+                "page": {
+                    "layout": { "direction": "column" },
+                    "children": [ { "type": "label", "text": "内容" } ]
+                }
+            }"##,
+        )
+        .unwrap();
+        let path = layout.to_string_lossy();
+        write_script(
+            &dir,
+            "layout-size.lua",
+            &format!(
+                "local win = cloudime.window.create{{\n\
+                     name = \"布局\", layout = [[{path}]], width = 720, height = 480,\n\
+                 }}\n\
+                 got_width = win.width\n\
+                 got_height = win.height\n"
+            ),
+        );
+        let runtime = Runtime::load(&dir, &[]);
+        let requests = runtime.take_window_requests();
+        match &requests[0] {
+            window::Request::Create(_, spec) => {
+                assert_eq!((spec.width, spec.height), (720.0, 480.0));
+            }
+            other => panic!("第一条该是建独立窗口：{other:?}"),
+        }
+        let globals = runtime.lua().globals();
+        assert_eq!(globals.get::<f32>("got_width").unwrap(), 720.0);
+        assert_eq!(globals.get::<f32>("got_height").unwrap(), 480.0);
     }
 
     /// AppLayout 窗口：`create` 只送布局路径 + 数据，解析与 `{{...}}` 绑定在宿主线程。

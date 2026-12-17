@@ -43,7 +43,9 @@
   **必须正好有一个** `target = script`；`id` 同时是文件夹名，不能带路径分隔符 / `..` / Windows 保留名。
   写盘时**只取文件名**（目录结构只用于仓库里组织源码），同一脚本里两个文件落到同一位置按索引错误处理。
 - 下载先全部收进内存再写盘：索引 1 MB、单文件 4 MB、单个脚本合计 16 MB 封顶。
-  写盘前查冲突：**目标已存在且内容相同的跳过，内容不同的整份不装**，提示用户先删掉旧文件；
+  普通安装写盘前查冲突：**目标已存在且内容相同的跳过，内容不同的整份不装**，提示用户先删掉旧文件；
+  获取时发现 `Scripts\<id>\` 已存在（重名脚本）会先弹 `MessageDialog` 询问是否覆盖，用户确认后走
+  `Catalog::install_overwriting` 替换索引里列出的同名文件（内容相同的仍跳过，`saved\` 等额外文件保留）；
   写文件先写 `*.part` 再改名，装到一半失败不会留下半个文件。
 - 信任边界：索引与文件都从 `raw.githubusercontent.com` 走 HTTPS，**没有单独的签名**，官方仓库就是信任根。
   装脚本等于获得远程 Lua 的执行能力，所以这里只从官方仓库取；页面顶上的风险声明同样适用。
@@ -101,7 +103,7 @@ cloudime.script{
     show_in_i_mode = false,         -- 可选：手动触发脚本也列进 i 模式；自动触发脚本写了会忽略并警告
     sync     = true,                -- 必写：处理函数当场算完就返回（false = 只用异步回调）
     handover = "return",            -- 必写：必须与 sync 一致（true↔return、false↔callback）
-    on_error = function(event, message) end,  -- 必写：错误处理回调；写 false = 不处理
+    on_error = function(event, message) end,  -- 必写：运行期出错时先调它；随后弹窗提示异常并销毁该脚本（false = 不调它，仍提示并销毁）
     priority = 10,                  -- 多个脚本都改同一项时大的盖小的；缺省 0、同值按加载顺序（文件夹名）
 }
 ```
@@ -115,14 +117,14 @@ cloudime.script{
 | `candidate_pinyin` | `candidate_context` 时**是** | 候选窗口出现且拼音串等于它才触发；比较时去掉 `'` 与空白、忽略大小写（`Ni'Hao` 与 `nihao` 相同） |
 | `name` | 否 | 日志（以后还有设置页）里点名；缺省 = 文件夹名 |
 | `api` | **是** | 脚本面向的 API 版本，现在只有 `2`。不认识 → 无效（`1` 是触发条件改版前的旧版，已不再接受） |
-| `budget` | 否 | 单次调用允许的**指令数**上限；缺省 = 全局 1 亿。**只能收窄不能放宽**。超了中止这一次 —— 这一次当没做（脚本的全局变量可能只改了一半，脚本自己要能接受） |
-| `timeout` | **是** | 单次调用允许的**墙钟**上限（毫秒）：同步处理函数与异步回调都按它算，到点中止这一次 |
+| `budget` | 否 | 单次调用允许的**指令数**上限；缺省 = 全局 1 亿。**只能收窄不能放宽**。超了按运行期异常处理，该脚本从脚本池销毁 |
+| `timeout` | **是** | 单次调用允许的**墙钟**上限（毫秒）：同步处理函数与异步回调都按它算，到点按运行期异常处理，该脚本从脚本池销毁 |
 | `needs_context` | 否 | `true` = 每次派发前刷新 `cloudime.context`（DLL 会在按键前多读一次光标前文）。读前文的脚本（自动序号之类）要写它 |
 | `show_in_i_mode` | 否 | 手动触发脚本要不要同时列进 **i 模式**；缺省 `false`，不写不报错。只对带修饰键的组合键脚本有意义（`manual` 脚本本来就在 i 模式里）；自动触发脚本写了会**忽略并记一条警告** |
 | `apps` | 否（`focus_app` 时**是**） | 只在哪些应用里跑（**exe 文件名，大小写不敏感**，与「不显示候选框的程序名单」同一套口径）。空 / 不写 = 所有应用。**`startup` 与异步回调不按它过滤**：前者早于任何应用，后者在请求发出时已经判过 |
 | `sync` | **是** | `true` = 同步：处理函数当场算完就返回；`false` = 只用 `cloudime.http_get` 的异步回调 |
 | `handover` | **是** | `"return"` = 算完返回就交回控制权；`"callback"` = 回调返回时交回。**必须与 `sync` 一致**，对不上判无效 |
-| `on_error` | **是** | 形式为 `function(event, message)` 的函数：这个脚本的处理函数出错时调它（`event` 是事件名、`message` 是错误）。写 `false` = 不处理，运行时**直接中止这一次**、把控制权交回 Server |
+| `on_error` | **是** | 形式为 `function(event, message)` 的函数：这个脚本运行期出错时先调它（`event` 是事件名、`message` 是错误）。之后仍会弹 message dialog 提示异常并把脚本从脚本池销毁；写 `false` = 不调它，同样提示并销毁 |
 | `priority` | 否 | 多个脚本都要改同一项时的合并顺序：大的盖小的；同值按加载顺序（文件夹名） |
 
 **铁律**：Server **从不等待脚本** —— 处理函数返回（或被中止）的那一刻，控制权就回到 Server。
@@ -144,6 +146,11 @@ i 模式运行带修饰键的组合键脚本时，会按清单里**第一个** `
   `rawset` 能绕过这道锁，但那只**改到脚本自己看到的那一份** —— 运行时手里握着函数本体，脚本怎么改都影响不到它。
 - **持久状态写当前脚本文件夹的 `saved\`**（用 `cloudime.saved_path` 拿路径，自动建子目录）；
   **别写安装目录其它位置**：卸载会删整棵目录。
+- **单实例**：每个脚本文件夹在运行时最多只有 1 个存活实例（例如只会存在一个云朵记事本窗口）；i 模式运行（含 `Shift+数字`）
+  复用主运行时里的同一个实例，不再多开；自动触发脚本各自是后台脚本池里的一份常驻实例。
+- **运行期异常 = 提示 + 销毁该脚本**：处理函数 / 定时器 / 异步回调出错（含超预算 / 超时）时，先调 `on_error`，
+  再用 `MessageDialog` 提示异常内容（脚本名、文件夹、事件与错误），并把该脚本从脚本池销毁：撤回处理函数 / 定时器 /
+  挂起请求 / V 模式候选、关闭它名下窗口、移出实例表；同一进程里的其他脚本继续运行。
 - **不许长时间占住工人线程**：允许的「等」只有异步 API —— `cloudime.http_get`、`cloudime.http_post`
   与 `cloudime.mcp.tools` / `cloudime.mcp.call`（HTTP 在自己的线程上跑，MCP 走独立 sidecar；时限必给）；
   同步处理函数里自己等 = 卡住所有应用。
@@ -156,7 +163,7 @@ Server 是一个进程、一条工人线程服务所有应用，所以脚本卡�
 
 | 闸 | 做法 | 防住什么 |
 |---|---|---|
-| **指令预算 + 墙钟** | 每次调用前按**该脚本清单**里的 `budget`（缺省 = 全局 1 亿条，只能收窄）与 `timeout`（必写，毫秒）上紧限额（加载期用全局上限与 5 秒）；mlua 的钩子每 1 万条指令醒一次，超了就从钩子里报错中止这一次 | 写错的死循环（`while true do end`）与跑太久的脚本。中止只毁这一次：记一条日志、调它的 `on_error`，按键照旧走引擎 |
+| **指令预算 + 墙钟** | 每次调用前按**该脚本清单**里的 `budget`（缺省 = 全局 1 亿条，只能收窄）与 `timeout`（必写，毫秒）上紧限额（加载期用全局上限与 5 秒）；mlua 的钩子每 1 万条指令醒一次，超了就从钩子里报错 | 写错的死循环（`while true do end`）与跑太久的脚本。按运行期异常处理：提示异常并销毁该脚本；同进程其他脚本与按键照旧 |
 | **脚本的 JIT 关掉** | LuaJIT 编成 trace 之后就**不再检查调试钩子**（实测 `while true do end` 会真的跑飞），所以 `jit.off()`、并把 `jit.on` 收掉 | 「热循环被 JIT 编走、预算钩子失效」 |
 | **没有 `debug` 库** | mlua 的 `Lua::new()` 只开**安全子集**：脚本连 `debug.sethook` 都没有 | 脚本主动 / 无意摘掉预算钩子 |
 | **不给协程** | `coroutine.create` / `coroutine.wrap` 直接报错（Lua 的钩子每个线程一份，协程里的循环预算拦不住） | 「把死循环藏在协程里绕过预算」 |
@@ -318,7 +325,7 @@ Server 是一个进程、一条工人线程服务所有应用，所以脚本卡�
 - **脚本热加载**：Server 的配置热加载每秒检查 `[script] disabled` 与脚本目录快照（各脚本根部的入口 `.lua` + `shared\*.lua`
   的路径 / mtime / 长度，`saved\` 不算）；变化后走同一条 `Router::install_scripts` 重装路径：停掉旧主脚本线程与自动触发
   实例、关掉它们名下的旧脚本窗口（发 `WindowRequest::Close`），在新主脚本线程里重新探针 / 加载并刷新 V 模式、热键与前文需求，重置
-  `focus` 分发并重新派 `startup`；i 模式起的后台实例与窗口保持不动。`RouterConfig::from` 不解析 `scripts_dir`，
+  `focus` 分发并重新派 `startup`。`RouterConfig::from` 不解析 `scripts_dir`，
   配置热加载会保留启动时那份目录。
 
 ## MCP Client（2026-10-28）
@@ -368,38 +375,30 @@ Lua 只负责交互、数据、位置和少量属性更新。旧 v2 页面树、
 里的 `poll_main_script_outputs` 落地。脚本线程只产出 `WindowRequest`，由宿主线程的 `ScriptWindowApp` 消费；
 窗口事件反向经 `ScriptWindowEvents` 回到 Router 再投给脚本线程派发 `window` 事件。
 
-**运行实例**：每次加载脚本、每次 i 模式后台运行、每个自动触发脚本实例都会分配一个进程内唯一、单调递增不复用的
-`ScriptInstanceId`（文件夹名仍是脚本身份）。窗口请求带建窗实例归属，`window` 事件载荷带
-`script_instance`，工人线程维护实例登记表与 `window -> 实例` 归属，并只把事件回派给拥有该窗口的实例。
-**自动触发脚本**（`time_range` / `candidate_context` / `focus_app` / 不带修饰键的单键）不再进主运行时：启动扫描清单后
-每个脚本在后台脚本池里各占一个**常驻 worker**（独立 Lua 状态、自己的全局变量；列表 / 特例由 `dispatch/script_auto.rs`
-的 `AutoScriptManager` 管理），worker 自己轮询 `time` / `cloudime.every` / HTTP / MCP 回调；`key` / `candidates` 由
-Router 同步发命令等回信（同拍生效，超时丢弃这一拍结果），`focus` 异步投递。多个自动触发实例的回信按
-`(priority, 加载顺序)` 合并，和主运行时一致。
-i 模式的 `Shift+数字` 后台 / 手动实例跑在可伸缩 worker 线程池上（`[script] worker_threads`，1–16、缺省 4，懒启动、空闲复用，
-配置热加载时增 / 缩线程；缩容等忙着的实例结束当前 job 后退出）：
-每条 worker 线程在执行实例时创建并持有该实例自己的 Lua `Runtime`，持续处理窗口事件、`caret` 事件、`cloudime.every`
-定时器和 HTTP / MCP 异步回调；量尺、配置、主题、前台应用、整篇文本、当前一屏候选、剪贴板、键盘、同步对话框与 MCP
-由线程安全快照 / 共享服务桥接提供给 worker（量尺与 MCP 都是进程级共享一份，后台 HTTP / MCP 回调第二参数拿到的
-就是同步过去的当前候选表）。自动触发脚本的常驻实例各占一个额外池线程，不占 `[script] worker_threads` 留给
-后台 / 手动实例的槽位；超过并发上限的 i 模式实例排队等空闲 worker。建过窗口的 i 模式实例在最后一个窗口关闭后
-退出并回收（即使还登记了 `cloudime.every`），从不建窗口的纯后台实例由定时器 / 挂起请求维持，二者都结束后回收；
-worker 线程继续接下一个。每个后台实例也是独立 Lua 状态：加载完先派一次 `startup`，再跑触发它的 `manual` / `key`。
-后台实例调用 `cloudime.caret()` 时请求回传工人线程，下一次按键的 `KeyResult.want_caret` 请 DLL 量位置，
-DLL 回来的 `caret` 事件只派给请求过它的后台实例。
-后台副本自己的窗口拿到焦点时，组合键 `key` 事件会同步转给该实例的 worker，
-主运行时里同一文件夹的副本跳过（其他脚本仍按原规则过滤、合并）；worker 已退出 / 命令通道断开时
-主运行时副本不跳过；worker 处理按键超时或回信断开时，也由主运行时里同文件夹的副本接手这一键。
-主运行时里的脚本在独立主脚本线程上仍共用同一个 Lua 状态串行执行；
-实例退出后线程复用，但不迁移 / 共享 Lua 状态。
+**运行实例与单实例规则**：每份脚本实例分配一个进程内唯一、单调递增不复用的 `ScriptInstanceId`（文件夹名仍是脚本身份）。
+**每个脚本文件夹在运行时最多只有一个存活实例**：手动 / 组合键脚本加载进主运行时，各有一份实例；i 模式运行（含
+`Shift+数字`）复用主运行时的同一实例（`Router::spawn_manual_script` 检测到已有实例时直接调 `run_manual_script`），
+不再新起 Lua 状态或第二个窗口。自动触发脚本（`time_range` / `candidate_context` / `focus_app` / 不带修饰键的单键）
+不进主运行时：启动扫描清单后每个脚本在后台脚本池里各占一个**常驻 worker**（独立 Lua 状态、自己的全局变量；
+列表 / 特例由 `dispatch/script_auto.rs` 的 `AutoScriptManager` 管理），worker 自己轮询 `time` / `cloudime.every` /
+HTTP / MCP 回调；`key` / `candidates` 由 Router 同步发命令等回信（同拍生效，超时丢弃这一拍结果），`focus` 异步投递。
+多个自动触发实例的回信按 `(priority, 加载顺序)` 合并，和主运行时一致。worker 通过线程安全快照 / 共享服务拿到量尺、
+配置、主题、前台应用、整篇文本、当前一屏候选、剪贴板、键盘、同步对话框与 MCP；每个后台实例加载后先派一次 `startup`。
+`cloudime.caret()` 的请求回传工人线程，DLL 回来的 `caret` 事件只派给请求过它的实例。窗口请求带建窗实例归属，
+`window` 事件载荷带 `script_instance`，工人线程维护实例登记表与 `window -> 实例` 归属，并只把事件回派给拥有该窗口的实例。
+主运行时里的脚本在独立主脚本线程上共用同一个 Lua 状态串行执行；实例退出后 worker 线程复用，但不迁移 / 共享 Lua 状态。
+**运行期异常**：脚本出错（含超预算 / 超时）时先调 `on_error`，再通过 `ScriptWindowSink::script_failed` 异步弹
+message dialog（有脚本窗口时用 CloudUI `MessageDialog`，否则退回系统 `MessageBoxW`；不阻塞脚本线程）提示异常内容；
+该实例被从 `ScriptPool` / 对应运行时里移除并关闭名下窗口，主运行时同一 Lua 状态里的其他脚本继续执行，自动触发脚本里
+其余 worker 继续运行。后台 worker 线程池的兜底路径保留，但单实例规则下 i 模式不再派生新实例。
 
 ### 建窗口
 
 ```lua
 local win = cloudime.window.create{
     name = "统计",        -- 日志与 window 事件里点名；缺省「脚本窗口」
-    width = 240,          -- 布局缺省内容区宽（点，8..2048）；加载 AppLayout 后以 window.size 为准
-    height = 120,         -- 布局缺省内容区高（点）
+    width = 240,          -- 显式写了就覆盖布局默认内容区宽（点，8..2048）；不写才用 window.size
+    height = 120,         -- 显式写了就覆盖布局默认内容区高（点）；不写才用 window.size
     interactive = true,   -- 接不接鼠标（缺省 false = 鼠标穿透，纯展示）
     layout = cloudime.layout_path("main.json"), -- AppLayout 文件；不写时先建空窗，之后再 load_layout
     data = { total = 12 }, -- AppLayout 的 {{...}} 绑定数据
@@ -491,8 +490,11 @@ AppLayout 控件可以写 `"events": { "action": "handler" }`，CloudUI 把处�
 cloudime.on("window", function(event)
     -- event.window / event.id / event.script_instance  哪块窗口（名字 / 编号 / 所属运行实例）
     -- event.action                 clicked / text_changed / key_pressed / focused / unfocused /
-    --                              selected_index_changed / value_changed / focus / blur / closed
+    --                              selected_index_changed / value_changed / focus / blur / closed /
+    --                              moved / resized
     -- event.x / event.y            内容区坐标（点）
+    -- event.window_x / window_y    moved / resized：内容区左上角屏幕坐标（点）
+    -- event.width / height         moved / resized：内容区尺寸（点）
     -- event.control               命中的控件名（布局里的 name）
     -- event.handler               布局 events 里声明的处理器名（没声明是 nil）
     -- event.text                  text_changed 时的完整文本
@@ -507,6 +509,7 @@ end)
 - 独立窗口是普通顶层窗口（不置顶，可正常接收系统焦点；`interactive = false` 时不抢焦点且整块鼠标穿透）；
   窗口图标取 Server exe 内嵌的图标资源（资源 ID 1），与设置窗口一致，任务栏缩略图左上角也显示 16px 小图标。
   辅助窗口置顶并随宿主关闭。候选窗口始终在脚本窗口上面，编辑文字时不会被脚本窗口遮住。
+- `moved` / `resized` 在窗口拖动 / 缩放后派发（最大化期间不发），载荷多 `window_x` / `window_y`（内容区左上角屏幕坐标，点）与 `width` / `height`（内容区尺寸，点）；脚本可把它们写进自己的 `saved/`，下次 `create{ width, height }` + `win:show{ x, y }` 恢复（云朵记事本写 `saved/window.json`）。
 - 建窗 / 换布局 / 换数据 / 更新文本列表都只是记一个请求：脚本不等待 CloudUI 宿主线程，宿主按顺序执行。
 - `key` 事件在脚本窗口拿到焦点时多带 `window` / `window_id`；能收到哪些键由清单的组合键配置决定。
 - `window` 事件不看清单的 `trigger_condition`。
@@ -563,8 +566,8 @@ Lua 状态 → 装 `cloudime` 表与几处补丁 / 共享能力钩子 → 装预
 
 **线程与共用**：输入消息、引擎与候选状态在 **Server 工人线程（Router）** 上（DLL 每条连接只把消息投进通道，UI 线程的
 鼠标 / 点击也投回同一条通道）；主运行时 Lua 在独立的 `cloudime-script-main` 脚本线程（启动 / 热重载时的清单探针与
-`Runtime::load` 也都在该线程上，Router / 输入线程不执行 Lua），自动触发脚本与 i 模式后台实例
-各有后台脚本池 worker 线程上的独立 Lua 状态 —— 每个 Lua 状态仍只在创建它的那条线程上执行，没有并发竞态。HTTP 请求在
+`Runtime::load` 也都在该线程上，Router / 输入线程不执行 Lua），自动触发脚本在后台脚本池 worker 线程上各有独立 Lua 状态
+—— 每个 Lua 状态仍只在创建它的那条线程上执行，没有并发竞态。HTTP 请求在
 一次性线程里跑，只把结果字节经通道递回，**回调仍在各自的脚本线程**上执行。`adjust`、`notice` 等动作落在 Router 的
 当前状态里、跨应用共用；`cloudime.context` 是当前聚焦应用的前文；`key` / `candidates` 载荷都带 `app`，脚本据此分支。
 

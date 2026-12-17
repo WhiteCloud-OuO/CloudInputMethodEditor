@@ -1,6 +1,6 @@
 [package]
 name = "cloudime-windows-settings"
-version = "0.2.1-dev"
+version = "0.2.1-alpha"
 description = "Windows 输入法的设置界面：CloudUI 自绘窗口 + JSON 页面，读写 %APPDATA%\\CloudIME\\config.toml"
 edition.workspace = true
 license.workspace = true
@@ -17,6 +17,7 @@ serde.workspace = true
 serde_json.workspace = true
 toml_edit.workspace = true
 jiff.workspace = true
+zip.workspace = true
 
 # 逐页迁移阶段会重新用到；先保留依赖，避免每页都改 Cargo.toml。
 cloudime-dictionary.workspace = true

@@ -20,13 +20,16 @@ use cloud_ui::{
 };
 use cloud_ui_render::{Document, Shadow};
 use cloudime_script::{
-    LayoutSpec, MessageDialogRequest, ScriptInstanceId, ScriptWindowEvent, ScriptWindowEvents,
-    TextInputDialogRequest, WindowAction, WindowId, WindowRequest, WindowSpec,
+    LayoutSpec, MessageDialogRequest, ScriptFailure, ScriptInstanceId, ScriptWindowEvent,
+    ScriptWindowEvents, TextInputDialogRequest, WindowAction, WindowId, WindowRequest, WindowSpec,
 };
 use serde_json::json;
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_LWIN, VK_MENU, VK_RWIN};
-use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowRect, MB_ICONERROR, MB_OK, MB_TOPMOST, MessageBoxW,
+};
+use windows::core::HSTRING;
 
 use self::model::{ClosePlan, CreatePlan, ScriptWindowTable, ShowPlan};
 use crate::dispatch::ScriptWindowSink;
@@ -44,6 +47,9 @@ enum HostCommand {
         owner: WindowId,
         request: TextInputDialogRequest,
         reply: Sender<String>,
+    },
+    ScriptFailed {
+        failure: ScriptFailure,
     },
     Shutdown,
 }
@@ -185,6 +191,12 @@ impl ScriptWindowSink for ScriptHostHandle {
             .recv()
             .unwrap_or_else(|_| request.default_text.clone())
     }
+
+    fn script_failed(&self, failure: &ScriptFailure) {
+        self.post(HostCommand::ScriptFailed {
+            failure: failure.clone(),
+        });
+    }
 }
 
 /// 宿主线程每次被唤醒：先回收已经被用户关掉的窗口，再按顺序执行命令。
@@ -232,6 +244,19 @@ fn host_tick(
                     window.send(WindowUpdate::TextInputDialog { request, reply });
                 } else {
                     let _ = reply.send(fallback);
+                }
+            }
+            Ok(HostCommand::ScriptFailed { failure }) => {
+                let request = script_failure_request(&failure);
+                if let Some(window) = open.values().next() {
+                    let (reply, _receiver) = mpsc::channel();
+                    window.send(WindowUpdate::MessageDialog { request, reply });
+                } else {
+                    let title = HSTRING::from(request.title);
+                    let text = HSTRING::from(request.text);
+                    unsafe {
+                        MessageBoxW(None, &text, &title, MB_OK | MB_ICONERROR | MB_TOPMOST);
+                    }
                 }
             }
             Ok(HostCommand::Shutdown) => {
@@ -778,6 +803,29 @@ impl Application for ScriptWindowApp {
             match event {
                 AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
                 AppEvent::MouseLeft => self.pointer = None,
+                AppEvent::Moved => {
+                    if !ctx.is_maximized() {
+                        let mut event =
+                            window_event(self.id, &self.name, WindowAction::Moved, self.instance);
+                        fill_window_geometry(&mut event, ctx);
+                        emit(&self.events, event);
+                    }
+                }
+                AppEvent::Resized { .. } => {
+                    if !ctx.is_maximized() {
+                        let (width, height) = ctx.size();
+                        if width > 0.0 && height > 0.0 {
+                            let mut event = window_event(
+                                self.id,
+                                &self.name,
+                                WindowAction::Resized,
+                                self.instance,
+                            );
+                            fill_window_geometry(&mut event, ctx);
+                            emit(&self.events, event);
+                        }
+                    }
+                }
                 AppEvent::Focused(focused) => {
                     let action = if *focused {
                         WindowAction::Focus
@@ -1036,6 +1084,20 @@ impl Drop for ScriptWindowApp {
     }
 }
 
+fn script_failure_request(failure: &ScriptFailure) -> MessageDialogRequest {
+    MessageDialogRequest {
+        owner: 0,
+        title: "脚本运行异常".to_owned(),
+        text: format!(
+            "脚本「{}」运行异常，已从脚本池销毁。\n文件夹：{}\n事件：{}\n\n{}",
+            failure.name, failure.id, failure.event, failure.message
+        ),
+        icon: "failure".to_owned(),
+        buttons: vec!["确定".to_owned()],
+        style: cloudime_script::DialogStyle::default(),
+    }
+}
+
 fn show_message_dialog(request: &MessageDialogRequest) -> u8 {
     let buttons = request
         .buttons
@@ -1098,6 +1160,10 @@ fn window_event(
         action,
         x: 0.0,
         y: 0.0,
+        window_x: None,
+        window_y: None,
+        width: None,
+        height: None,
         element: None,
         region: None,
         control: None,
@@ -1117,6 +1183,18 @@ fn window_event(
         ctrl: false,
         alt: false,
         shift: false,
+    }
+}
+
+/// 把当前窗口的内容区左上角（逻辑点）与尺寸写进移动 / 缩放事件。
+fn fill_window_geometry(event: &mut ScriptWindowEvent, ctx: &Context) {
+    let (width, height) = ctx.size();
+    event.width = Some(width);
+    event.height = Some(height);
+    if let Some((x, y)) = ctx.position() {
+        let scale = ctx.dpi().max(1) as f32 / 96.0;
+        event.window_x = Some(x as f32 / scale);
+        event.window_y = Some(y as f32 / scale);
     }
 }
 
@@ -1494,6 +1572,24 @@ mod tests {
         assert_eq!(event.handler.as_deref(), Some("on_save"));
         assert_eq!((event.x, event.y), (12.0, 34.0));
         app.closed = true;
+    }
+
+    #[test]
+    fn script_failure_dialog_carries_the_exception_content() {
+        let failure = ScriptFailure {
+            instance_id: ScriptInstanceId::from_raw(7),
+            id: "demo".to_owned(),
+            name: "演示脚本".to_owned(),
+            event: "key".to_owned(),
+            message: "boom: 细节".to_owned(),
+        };
+        let request = script_failure_request(&failure);
+        assert_eq!(request.icon, "failure");
+        assert_eq!(request.buttons, ["确定"]);
+        assert!(request.text.contains("演示脚本"));
+        assert!(request.text.contains("demo"));
+        assert!(request.text.contains("key"));
+        assert!(request.text.contains("boom: 细节"));
     }
 
     #[test]

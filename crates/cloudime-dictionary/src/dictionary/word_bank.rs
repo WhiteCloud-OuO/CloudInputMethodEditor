@@ -144,11 +144,11 @@ mod tests {
     fn classify_boundaries_pick_the_first_matching_table() {
         let path = temp("classify");
         // 权重 1：不管字数、不管末字，一律生僻字；单字权重够大归汉字；4 字地名归地名不进多字词；
-        // 1 < 权重 < 100 归生僻词；权重够大且 4 字以上归多字词。
+        // 1 < 权重 < 100 归生僻词；中英文混杂归 words_mixed；权重够大且 4 字以上归多字词。
         let value = db(
             "某市\tmou shi\t1\n龘\tda\t1\n好\thao\t500\n\
              石家庄市\tshi jia zhuang shi\t500\n词汇量\tci hui liang\t30\n\
-             词语测试\tci yu ce shi\t500\n常见\tchang jian\t500\n",
+             B站\tb zhan\t500\n词语测试\tci yu ce shi\t500\n常见\tchang jian\t500\n",
             "github\tgithub\t700\n",
         );
         value.write(&path, &Metadata::default()).unwrap();
@@ -160,6 +160,7 @@ mod tests {
         assert_eq!(rows(&path, "words_hanzi"), [("好".to_owned(), 500)]);
         assert_eq!(rows(&path, "words_rare_word"), [("词汇量".to_owned(), 30)]);
         assert_eq!(rows(&path, "words_place"), [("石家庄市".to_owned(), 500)]);
+        assert_eq!(rows(&path, "words_mixed"), [("B站".to_owned(), 500)]);
         assert!(
             !rows(&path, "words_long")
                 .iter()
@@ -170,11 +171,12 @@ mod tests {
         assert_eq!(rows(&path, "words_common"), [("常见".to_owned(), 500)]);
         assert_eq!(rows(&path, "words_english"), [("github".to_owned(), 700)]);
 
-        assert_eq!(meta(&path, "entries"), "8");
+        assert_eq!(meta(&path, "entries"), "9");
         assert_eq!(meta(&path, "entries_words_rare_char"), "2");
         assert_eq!(meta(&path, "entries_words_place"), "1");
+        assert_eq!(meta(&path, "entries_words_mixed"), "1");
         assert_eq!(meta(&path, "entries_words_english"), "1");
-        assert_eq!(meta(&path, "format"), "3");
+        assert_eq!(meta(&path, "format"), "4");
         let _ = std::fs::remove_file(&path);
     }
 
@@ -182,7 +184,7 @@ mod tests {
     fn round_trips_ordinary_rare_and_english() {
         let path = temp("roundtrip");
         let value = db(
-            "开发\tkai fa\t9000\n龘\tda\t1\n生僻词\tcuo ci\t30\n",
+            "开发\tkai fa\t9000\n龘\tda\t1\n生僻词\tcuo ci\t30\nB站\tb zhan\t500\n",
             "GitHub\tgithub\t700\nhello\thello\t1000\n",
         );
         let metadata = Metadata {
@@ -194,18 +196,48 @@ mod tests {
 
         let loaded = DictDb::from_path(&path).unwrap();
         assert_eq!(loaded.chinese.lookup(&["kai", "fa"], false)[0].text, "开发");
+        assert_eq!(loaded.chinese.lookup(&["b", "zhan"], false)[0].text, "B站");
         assert_eq!(loaded.rare.lookup(&["da"], false)[0].text, "龘");
         assert_eq!(loaded.rare.lookup(&["cuo", "ci"], false)[0].text, "生僻词");
         assert!(loaded.chinese.lookup(&["da"], false).is_empty());
         assert_eq!(loaded.english.get("github"), Some("GitHub"));
         assert_eq!(loaded.english.frequency("hello"), Some(1000));
         assert_eq!(loaded.metadata.as_ref().unwrap().name, "测试词库");
-        assert_eq!(loaded.metadata.as_ref().unwrap().entries, 5);
+        assert_eq!(loaded.metadata.as_ref().unwrap().entries, 6);
 
         // 只走中文的旧入口把普通组与稀有组合并读回来
         let dictionary = Dictionary::from_path(&path).unwrap();
         assert_eq!(dictionary.lookup(&["cuo", "ci"], false)[0].text, "生僻词");
-        assert_eq!(dictionary.len(), 3);
+        assert_eq!(dictionary.lookup(&["b", "zhan"], false)[0].text, "B站");
+        assert_eq!(dictionary.len(), 4);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn format3_without_words_mixed_still_loads() {
+        let path = temp("format3-without-mixed");
+        let value = db(
+            "开发\tkai fa\t9000\n常见\tchang jian\t500\n",
+            "hello\thello\t1000\n",
+        );
+        value.write(&path, &Metadata::default()).unwrap();
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "DROP TABLE words_mixed;
+                     UPDATE meta SET value = '3' WHERE key = 'format';
+                     DELETE FROM meta WHERE key = 'entries_words_mixed';",
+                )
+                .unwrap();
+        }
+        let loaded = DictDb::from_path(&path).unwrap();
+        assert_eq!(loaded.chinese.lookup(&["kai", "fa"], false)[0].text, "开发");
+        assert_eq!(
+            loaded.chinese.lookup(&["chang", "jian"], false)[0].text,
+            "常见"
+        );
+        assert_eq!(loaded.english.get("hello"), Some("hello"));
         let _ = std::fs::remove_file(&path);
     }
 

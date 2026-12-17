@@ -16,7 +16,7 @@
 --   5. 唯一允许的「等」是 cloudime.http_get 与 cloudime.http_post（异步；时限必给，且不能超过清单里的 timeout）。
 --   6. 建脚本窗口时默认把控件布局写进 JSON 布局文件（放当前脚本文件夹的 layouts\，用 cloudime.layout_path）；
 --      独立窗口只支持 Cloud UI AppLayout（顶层 window + page，{{...}} 绑定数据）；
---      每个脚本窗口与 window 事件都带 script_instance（这一次运行的实例编号，多开时不同）；
+--      每个脚本窗口与 window 事件都带 script_instance（这一次运行的实例编号；每个脚本最多只有 1 个运行实例）；
 --      旧 v1 元素表 / set_content 已退役（窗口内容只写 AppLayout JSON）。
 --
 -- 目录约定（都在安装目录 \Scripts\ 下；一个脚本一个文件夹，文件夹名就是脚本名）：
@@ -65,7 +65,7 @@ cloudime.script{
     show_in_i_mode = false,             -- true = 手动触发脚本也列进 i 模式（自动触发脚本写了会忽略并警告）
     sync          = true,               -- 同步：处理函数算完就返回
     handover      = "return",           -- 必须与 sync 一致：true 配 "return"、false 配 "callback"
-    on_error      = function(event, message)  -- 处理函数出错时调它；写 false = 不处理（直接中止这一次）
+    on_error      = function(event, message)  -- 运行期出错时先调它；随后会弹窗提示异常并销毁该脚本（写 false = 不调它，仍弹窗销毁）
         cloudime.log("出错：" .. event .. " → " .. message)
     end,
     priority      = 0,                  -- 多个脚本都要改同一项时，大的盖小的（同值按文件夹名）

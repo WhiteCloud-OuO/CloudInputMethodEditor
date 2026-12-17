@@ -1348,6 +1348,16 @@ impl Engine {
     ) -> Result<Query, ParseError> {
         let strict = reading.is_some();
         let scope: &str = keys;
+        // 中英混杂词（`feng kuang d i s s` / `u p zhu`）按原始按键逐字母对齐；解析器的音节切分
+        // 会把 `d i s s` 并成 `di s s` 或切不动 `u/i/v`，所以单独查一遍。全拼里有大写字母时
+        // 它是独立的英文字面量（`Cweichudao` 的 `C` 不在缓冲区），要用带字面量的原样作用域查。
+        let mixed_scope = if keys == self.composition.scope() {
+            self.composition.typed_scope()
+        } else {
+            keys.to_owned()
+        };
+        let mixed_letters = mixed_scope.chars().filter(|c| *c != '\'').count();
+        let mixed_hits = self.lookup_mixed_all(&mixed_scope);
         // 末尾是英文词（`woxiangxuehaorust`）：拼音候选与整句只按头段算，尾段整个跟在整句后面。
         // 整段也能读成拼音时（`database`、`…rust` 当简拼）两种读法比分，英文赢了才按头段算，
         // 输了整段按拼音读、英文读法排在拼音整句后面
@@ -1385,14 +1395,22 @@ impl Engine {
         let (mut segmentations, tail) = match parsed {
             Ok(parsed) => parsed,
             Err(error) => {
-                if !english {
-                    return Err(error);
+                if let Some(first) = mixed_hits.first() {
+                    let syllables = first
+                        .syllables()
+                        .map(crate::parser::Syllable::complete)
+                        .collect();
+                    (vec![Segmentation { syllables }], "")
+                } else {
+                    if !english {
+                        return Err(error);
+                    }
+                    let query = self.english_only_query(keys, rest, start);
+                    if query.candidates.items.is_empty() {
+                        return Err(error);
+                    }
+                    return Ok(query);
                 }
-                let query = self.english_only_query(keys, rest, start);
-                if query.candidates.items.is_empty() {
-                    return Err(error);
-                }
-                return Ok(query);
             }
         };
         if strict {
@@ -1529,6 +1547,22 @@ impl Engine {
                         proofreading: None,
                     });
                 }
+            }
+        }
+        if !mixed_hits.is_empty() {
+            original_exact = true;
+            for hit in mixed_hits {
+                scored.push(Scored {
+                    coverage: mixed_letters,
+                    full_last: true,
+                    abbreviated: 0,
+                    reading_syllables: hit.syllable_count(),
+                    tier: 0,
+                    correction: 1.0,
+                    weight: self.learned_weight(hit.text),
+                    proofreading: None,
+                    hit,
+                });
             }
         }
         // 词库能证明某种切分更像一个词时，把它挪到最前：`shangou` 的 `shan gou`（山沟）
@@ -2295,6 +2329,20 @@ impl Engine {
             }
         }
         expanded
+    }
+
+    /// 中英混杂词按原始按键直接匹配，按 [`Self::all_dictionaries`] 的顺序跨词库去重。
+    pub(super) fn lookup_mixed_all(&self, keys: &str) -> Vec<Match<'_>> {
+        let mut hits = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
+        for dictionary in self.all_dictionaries() {
+            for hit in dictionary.lookup_mixed(keys) {
+                if seen.insert(hit.text) {
+                    hits.push(hit);
+                }
+            }
+        }
+        hits
     }
 
     /// 主词库与用户词一起查（每个位置多种写法），按 [`Self::all_dictionaries`] 的顺序跨词库去重。

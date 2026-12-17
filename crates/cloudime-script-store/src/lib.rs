@@ -2,7 +2,8 @@
 //!
 //! 一个脚本就是一个文件夹：入口 `.lua` 放在文件夹根部，`shared\`（共享 Lua）、`layouts\`（布局 JSON）、
 //! `dlls\`（动态库）是它的子目录。安装前先把所有文件下载到内存并检查冲突，再一次性写入；
-//! **已存在且内容不同的文件不会被覆盖**，由调用方提示用户先删掉。
+//! 普通安装**已存在且内容不同的文件不会被覆盖**，由调用方提示用户先删掉；用户确认覆盖时走
+//! [`Catalog::install_overwriting`]，只替换索引里列出的文件（`saved\` 等用户数据原样保留）。
 //!
 //! 索引地址可以用 `CLOUDIME_SCRIPT_INDEX` 覆盖（调试 / 镜像用）。
 
@@ -194,6 +195,24 @@ impl Catalog {
         script: &RemoteScript,
         scripts_root: &Path,
     ) -> Result<InstallReport, Error> {
+        self.install_inner(script, scripts_root, false)
+    }
+
+    /// 安装一个脚本，允许覆盖 `Scripts\<脚本 id>\` 里已存在的同名文件（`saved\` 等额外文件不动）。
+    pub fn install_overwriting(
+        &self,
+        script: &RemoteScript,
+        scripts_root: &Path,
+    ) -> Result<InstallReport, Error> {
+        self.install_inner(script, scripts_root, true)
+    }
+
+    fn install_inner(
+        &self,
+        script: &RemoteScript,
+        scripts_root: &Path,
+        overwrite: bool,
+    ) -> Result<InstallReport, Error> {
         validate_id(&script.id)?;
         let client = client(Duration::from_secs(30))?;
         let mut downloads = Vec::with_capacity(script.files.len());
@@ -227,49 +246,7 @@ impl Catalog {
             }
             downloads.push((file.clone(), target, bytes));
         }
-
-        // 先查冲突：有一个不同就整份不装，避免装一半。
-        for (file, target, bytes) in &downloads {
-            if target.is_file() {
-                let existing = std::fs::read(target)?;
-                if existing != *bytes {
-                    return Err(Error::Invalid(format!(
-                        "{} 已存在且内容不同；先删除它再获取",
-                        file.path
-                    )));
-                }
-            }
-        }
-
-        let mut report = InstallReport::default();
-        for (file, target, bytes) in downloads {
-            let relative = target
-                .strip_prefix(scripts_root)
-                .unwrap_or(&target)
-                .to_string_lossy()
-                .replace('\\', "/");
-            if target.is_file() {
-                report.skipped.push(relative);
-                continue;
-            }
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            let temp = target.with_file_name(format!(
-                "{}.part",
-                target
-                    .file_name()
-                    .map(|name| name.to_string_lossy())
-                    .unwrap_or_default()
-            ));
-            std::fs::write(&temp, &bytes)?;
-            std::fs::rename(&temp, &target).inspect_err(|_| {
-                let _ = std::fs::remove_file(&temp);
-            })?;
-            tracing::info!(file = %file.path, target = %target.display(), "在线脚本文件已安装");
-            report.written.push(relative);
-        }
-        Ok(report)
+        write_downloads(scripts_root, &downloads, overwrite)
     }
 
     /// 相对索引地址解析一个文件 URL。
@@ -309,6 +286,58 @@ impl Catalog {
         };
         Ok(base.join(name))
     }
+}
+
+/// 把已经下载好的文件写到 `Scripts\<id>\`：`overwrite` 为假时先检查所有冲突再整份写盘；
+/// 为真时只替换内容不同的同名文件，其他文件（如 `saved\`）不动。
+fn write_downloads(
+    scripts_root: &Path,
+    downloads: &[(RemoteFile, PathBuf, Vec<u8>)],
+    overwrite: bool,
+) -> Result<InstallReport, Error> {
+    if !overwrite {
+        for (file, target, bytes) in downloads {
+            if target.is_file() {
+                let existing = std::fs::read(target)?;
+                if existing != *bytes {
+                    return Err(Error::Invalid(format!(
+                        "{} 已存在且内容不同；先删除它再获取",
+                        file.path
+                    )));
+                }
+            }
+        }
+    }
+
+    let mut report = InstallReport::default();
+    for (file, target, bytes) in downloads {
+        let relative = target
+            .strip_prefix(scripts_root)
+            .unwrap_or(target)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if target.is_file() && std::fs::read(target)? == *bytes {
+            report.skipped.push(relative);
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let temp = target.with_file_name(format!(
+            "{}.part",
+            target
+                .file_name()
+                .map(|name| name.to_string_lossy())
+                .unwrap_or_default()
+        ));
+        std::fs::write(&temp, bytes)?;
+        std::fs::rename(&temp, target).inspect_err(|_| {
+            let _ = std::fs::remove_file(&temp);
+        })?;
+        tracing::info!(file = %file.path, target = %target.display(), "在线脚本文件已安装");
+        report.written.push(relative);
+    }
+    Ok(report)
 }
 
 /// 脚本 id 同时是安装后的文件夹名：挡掉路径分隔符、Windows 保留名与结尾的点 / 空格。
@@ -531,5 +560,63 @@ mod tests {
         )
         .expect_err("parent path");
         assert!(error.to_string().contains("相对路径"), "{error}");
+    }
+
+    #[test]
+    fn overwriting_replaces_script_files_and_keeps_saved_data() {
+        let root = std::env::temp_dir().join(format!(
+            "cloudime-script-store-overwrite-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let scripts = root.join("Scripts");
+        let folder = scripts.join("demo");
+        std::fs::create_dir_all(folder.join("saved")).unwrap();
+        std::fs::write(folder.join("demo.lua"), "old").unwrap();
+        std::fs::write(folder.join("saved").join("data.txt"), "keep").unwrap();
+        let main = RemoteFile {
+            path: "src/demo/demo.lua".to_owned(),
+            target: Target::Script,
+        };
+        let layout = RemoteFile {
+            path: "src/demo/layout.json".to_owned(),
+            target: Target::Layout,
+        };
+        let downloads = vec![
+            (main, folder.join("demo.lua"), b"new script".to_vec()),
+            (
+                layout,
+                folder.join("layouts").join("layout.json"),
+                b"new layout".to_vec(),
+            ),
+        ];
+
+        let error = write_downloads(&scripts, &downloads, false).unwrap_err();
+        assert!(error.to_string().contains("已存在且内容不同"), "{error}");
+        assert_eq!(
+            std::fs::read_to_string(folder.join("demo.lua")).unwrap(),
+            "old"
+        );
+
+        let report = write_downloads(&scripts, &downloads, true).unwrap();
+        assert_eq!(report.written.len(), 2);
+        assert!(report.skipped.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(folder.join("demo.lua")).unwrap(),
+            "new script"
+        );
+        assert_eq!(
+            std::fs::read_to_string(folder.join("layouts").join("layout.json")).unwrap(),
+            "new layout"
+        );
+        assert_eq!(
+            std::fs::read_to_string(folder.join("saved").join("data.txt")).unwrap(),
+            "keep"
+        );
+
+        let report = write_downloads(&scripts, &downloads, true).unwrap();
+        assert!(report.written.is_empty());
+        assert_eq!(report.skipped.len(), 2);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

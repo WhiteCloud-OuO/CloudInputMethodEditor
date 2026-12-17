@@ -92,7 +92,7 @@ impl Renderer {
         }
         let metrics = Metrics { theme, scale };
         let candidate = self.candidate_layout(view, layout_mode, &metrics)?;
-        let margin = shadow.map_or(0.0, |s| metrics.px(s.margin()));
+        let margin = metrics.shadow_margin(shadow);
         let mut recorder = DrawRecorder::new(self.text.clone(), scale, (margin, margin));
         recorder.round_rect(
             margin,
@@ -794,7 +794,7 @@ impl Renderer {
     ) -> Result<crate::renderer::Rendered, RenderError> {
         let m = Metrics { theme, scale };
         let laid = self.candidate_horizontal_layout(view, &m);
-        let margin = shadow.map_or(0.0, |s| m.px(s.margin()));
+        let margin = m.shadow_margin(shadow);
         let mut recorder = DrawRecorder::new(self.text.clone(), scale, (margin, margin));
         recorder.round_rect(
             margin,
@@ -1122,7 +1122,7 @@ impl Renderer {
         }
         tree.set_children(tree.root, children);
         let result = layout(&tree, Constraints::loose(), &mut cloud_ui_core::NoopMeasure);
-        let margin = shadow.map_or(0.0, |s| m.px(s.margin()));
+        let margin = m.shadow_margin(shadow);
         let mut recorder = DrawRecorder::new(self.text.clone(), scale, (margin, margin));
         recorder.round_rect(
             margin,

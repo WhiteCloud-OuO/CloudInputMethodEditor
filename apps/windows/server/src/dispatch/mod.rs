@@ -139,6 +139,9 @@ pub struct Router {
     /// 输出端装好之前攒下的窗口操作。
     pending_script_windows: Vec<cloudime_script::WindowRequest>,
 
+    /// 输出端装好之前发生的脚本运行期异常（`startup` 早于 `set_script_window_sink`）。
+    pending_script_failures: Vec<cloudime_script::ScriptFailure>,
+
     /// 现在拿着**键盘焦点**的脚本窗口（`id` + 名字）：`key` 载荷据此带上 `window` / `window_id`。
     /// 由 UI 线程的 `focus` / `blur` 事件维护（点窗口、`win:focus()`、收起 / 关掉）。
     focused_script_window: Option<(cloudime_script::WindowId, String)>,
@@ -414,6 +417,7 @@ impl Router {
             script_windows,
             script_windows_ready: false,
             pending_script_windows: Vec::new(),
+            pending_script_failures: Vec::new(),
             focused_script_window: None,
             main_caret_wanted: false,
             background_caret_wanted: false,
@@ -628,6 +632,12 @@ impl Router {
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .script_window(request);
+        }
+        for failure in std::mem::take(&mut self.pending_script_failures) {
+            self.script_windows
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .script_failed(&failure);
         }
     }
 

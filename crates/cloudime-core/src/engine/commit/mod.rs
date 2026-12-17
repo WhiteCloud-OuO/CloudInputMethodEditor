@@ -95,6 +95,9 @@ impl Engine {
         // 音节纠错候选：临时权重已经按 90% 算过，上屏不学词频 / 选择次数，免得更正过的错误拼音
         // 反过来抬高正确词。
         let proofread = candidate.syllable_correction.is_some();
+        let mixed_literal_input = (candidate.kind == CandidateKind::Chinese)
+            .then(|| self.mixed_literal_input(candidate))
+            .flatten();
         let (consumed, input) = match candidate.kind {
             CandidateKind::Chinese => {
                 if !proofread {
@@ -115,10 +118,18 @@ impl Engine {
                 if !proofread && self.z_session.get() && self.shape_z_auto_learn {
                     self.learn_z_mode_word(&candidate.text);
                 }
-                let (consumed, input) = self.consumed_by(candidate);
+                let (consumed, input) = match &mixed_literal_input {
+                    Some(typed) => (
+                        self.composition.scope().len(),
+                        choice_key(typed, typed.len()),
+                    ),
+                    None => self.consumed_by(candidate),
+                };
                 if !proofread {
                     self.learner.record_choice(&input, &candidate.text);
-                    typos = self.accepted_typos(candidate);
+                    if mixed_literal_input.is_none() {
+                        typos = self.accepted_typos(candidate);
+                    }
                 }
                 (consumed, input)
             }
@@ -150,7 +161,12 @@ impl Engine {
             self.vocabulary.record_commit(&candidate.text);
         }
         // 选中：拼音移出缓冲区、并进已选段；`buffer_left` 看的是还没转换的未选拼音。
-        self.composition.select_prefix(text, consumed);
+        if mixed_literal_input.is_some() {
+            self.composition
+                .select_prefix_dropping_literals(text, consumed);
+        } else {
+            self.composition.select_prefix(text, consumed);
+        }
         if self.composition.text().is_empty() {
             // 组句结束：z 模式会话也结束（下一次按键重新判断）
             self.z_session.set(false);
@@ -425,6 +441,22 @@ impl Engine {
             placeholder: false,
         });
         Some(conversion.words)
+    }
+
+    /// 全拼里带大写英文字面量的中英混杂候选（`Cweichudao` → `C位出道`）：
+    /// 字面量字母本来就该由候选文本给出，不能按普通英文字符再拼一遍；返回小写后的原文串。
+    fn mixed_literal_input(&self, candidate: &Candidate) -> Option<String> {
+        if !self.composition.has_literals() {
+            return None;
+        }
+        let typed: String = self
+            .composition
+            .typed_scope()
+            .chars()
+            .filter(|character| *character != '\'')
+            .map(|character| character.to_ascii_lowercase())
+            .collect();
+        cloudime_dictionary::syllables_match(&typed, &candidate.syllables).then_some(typed)
     }
 
     /// 候选消耗多少作用域字节，以及按输入串记学习用的键（候选覆盖的那段全拼字母）。

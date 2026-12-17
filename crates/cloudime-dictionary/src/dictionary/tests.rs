@@ -244,6 +244,7 @@ fn legacy_qj_umlaut_keys_remain_queryable() {
                 reserved: 0,
             },
         ]),
+        mixed: Vec::new(),
         slots: Table::Owned(vec![
             Slot {
                 text_start: 0,
@@ -282,4 +283,21 @@ fn legacy_qj_umlaut_keys_remain_queryable() {
     assert_eq!(texts(&dictionary.lookup(&["lve"], false)), ["略"]);
     assert_eq!(texts(&dictionary.lookup(&["nue"], false)), ["虐"]);
     assert_eq!(texts(&dictionary.lookup(&["nve"], false)), ["虐"]);
+}
+
+#[test]
+fn mixed_lookup_aligns_letters_and_pinyin() {
+    let dictionary = Dictionary::parse(
+        "疯狂diss\tfeng kuang d i s s\t10000\nUP主\tu p zhu\t12000\nT恤\tt xv\t7000\n",
+    )
+    .unwrap();
+    assert_eq!(
+        texts(&dictionary.lookup_mixed("fengkuangdiss")),
+        ["疯狂diss"]
+    );
+    assert_eq!(texts(&dictionary.lookup_mixed("UPZHU")), ["UP主"]);
+    assert_eq!(texts(&dictionary.lookup_mixed("txu")), ["T恤"]);
+    assert_eq!(texts(&dictionary.lookup_mixed("t'xu")), ["T恤"]);
+    assert!(dictionary.lookup_mixed("fengkuangdis").is_empty());
+    assert!(dictionary.lookup_mixed("upzhux").is_empty());
 }

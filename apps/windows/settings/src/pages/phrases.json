@@ -26,10 +26,20 @@
         ]
       },
       {
-        "type": "panel",
-        "background": "#00000000",
-        "border_width": 0,
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
         "children": [
+          {
+            "type": "text_edit",
+            "name": "phrase-query",
+            "text": "{{phrase_query}}",
+            "placeholder": "按短语内容或候选内容查找",
+            "width": 260
+          },
+          { "type": "text_button", "name": "phrase-search", "text": "查找短语" },
+          { "type": "text_button", "name": "phrase-reset-search", "text": "重置查找" },
+          { "type": "flex_spacer" },
           { "type": "text_button", "name": "phrase-add", "text": "添加短语" }
         ]
       },
@@ -70,6 +80,16 @@
           { "type": "custom", "name": "phrase-next-icon" },
           { "type": "custom", "name": "phrase-prev-icon" },
           { "type": "label", "text": "{{phrase_page_label}}" },
+          { "type": "flex_spacer" }
+        ]
+      },
+      {
+        "type": "stem",
+        "width": "100%",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "text_button", "name": "phrase-import", "text": "导入短语" },
+          { "type": "text_button", "name": "phrase-export", "text": "导出短语" },
           { "type": "flex_spacer" }
         ]
       },

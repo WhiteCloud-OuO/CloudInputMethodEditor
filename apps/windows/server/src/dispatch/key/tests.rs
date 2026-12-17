@@ -3346,7 +3346,7 @@ fn i_mode_with_mixture_matches_english_words_only() {
 
 /// Shift+数字 在独立线程跑；产生的窗口请求经 mpsc 回到工人线程再交给 UI。
 #[test]
-fn i_mode_shift_digit_runs_in_background_and_forwards_windows() {
+fn i_mode_shift_digit_forwards_windows_from_the_single_instance() {
     struct RequestSink(std::sync::mpsc::Sender<cloudime_script::WindowRequest>);
     impl crate::dispatch::ScriptWindowSink for RequestSink {
         fn script_window(&self, request: cloudime_script::WindowRequest) {
@@ -3395,7 +3395,7 @@ fn i_mode_shift_digit_runs_in_background_and_forwards_windows() {
         requests
             .iter()
             .any(|request| matches!(request, cloudime_script::WindowRequest::Create(_, _))),
-        "后台脚本的建窗请求应回到 UI：{requests:?}"
+        "脚本的建窗请求应回到 UI：{requests:?}"
     );
 }
 
@@ -3435,6 +3435,10 @@ fn script_window_event(
         action,
         x: 0.0,
         y: 0.0,
+        window_x: None,
+        window_y: None,
+        width: None,
+        height: None,
         element: None,
         region: None,
         control: None,
@@ -3457,9 +3461,9 @@ fn script_window_event(
     }
 }
 
-/// 后台脚本的窗口事件回到它自己的持久 worker；worker 退出后登记表回收实例。
+/// 单实例脚本的窗口事件回到同一实例；关掉窗口后实例仍然保留，窗口归属释放。
 #[test]
-fn background_worker_handles_window_events_and_recycles_after_close() {
+fn single_instance_handles_window_events_and_keeps_the_instance_after_close() {
     struct RequestSink(std::sync::mpsc::Sender<cloudime_script::WindowRequest>);
     impl crate::dispatch::ScriptWindowSink for RequestSink {
         fn script_window(&self, request: cloudime_script::WindowRequest) {
@@ -3645,24 +3649,30 @@ fn background_worker_handles_window_events_and_recycles_after_close() {
     ));
     for _ in 0..100 {
         r.tick();
-        if r.script_pool.instance(instance).is_none() {
+        if r.script_pool.owner_of_window(window).is_none() {
             break;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert!(
-        r.script_pool.instance(instance).is_none(),
-        "建过窗口的后台实例在最后窗口关闭后即使还有定时器也应退出并回收"
+    assert_eq!(
+        r.script_pool.owner_of_window(window),
+        None,
+        "窗口关闭后释放窗口归属"
     );
+    assert!(
+        r.script_pool.instance(instance).is_some(),
+        "每个脚本只有主实例这一份，关窗后实例继续保留"
+    );
+    assert_eq!(r.script_pool.running_count(), 1, "单实例规则下只有一个实例");
     assert!(
         r.focused_script_window.is_none(),
         "关掉聚焦中的脚本窗口后应清掉焦点记录"
     );
 }
 
-/// 后台 worker 在自己的循环里持续跑 `cloudime.every`，不依赖主运行时 tick。
+/// 单实例脚本在初始事件后持续跑 `cloudime.every`。
 #[test]
-fn background_worker_runs_timers_after_initial_dispatch() {
+fn single_instance_runs_timers_after_initial_dispatch() {
     struct RequestSink(std::sync::mpsc::Sender<cloudime_script::WindowRequest>);
     impl crate::dispatch::ScriptWindowSink for RequestSink {
         fn script_window(&self, request: cloudime_script::WindowRequest) {
@@ -3733,12 +3743,12 @@ fn background_worker_runs_timers_after_initial_dispatch() {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert!(timed, "后台 worker 的周期回调应持续产生窗口更新");
+    assert!(timed, "脚本的周期回调应持续产生窗口更新");
 }
 
-/// 后台定时器 / 异步回调里的候选窗动作（重画、尺寸、排序、显示、提示）在主运行时落地。
+/// 定时器 / 异步回调里的候选窗动作（重画、尺寸、排序、显示、提示）在主运行时落地。
 #[test]
-fn background_worker_actions_apply_to_the_candidate_window() {
+fn timer_actions_apply_to_the_candidate_window() {
     let root = std::env::temp_dir().join("cloudime-key-tests-background-actions");
     let _ = std::fs::remove_dir_all(&root);
     let dir = root.join("Scripts");
@@ -3793,7 +3803,7 @@ fn background_worker_actions_apply_to_the_candidate_window() {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert!(applied, "后台 worker 的定时回调结果应落到主运行时的状态");
+    assert!(applied, "定时回调结果应落到主运行时的状态");
 
     let frame = r.self_drawn_frame();
     assert_eq!(frame.notice.as_deref(), Some("后台回调"));
@@ -3807,9 +3817,9 @@ fn background_worker_actions_apply_to_the_candidate_window() {
     );
 }
 
-/// 后台副本自己的窗口拿到焦点时，按键回到它的实例；主运行时里同文件夹的副本不再重复处理。
+/// 单实例：脚本窗口拿到焦点后，组合键仍派回同一个脚本实例；重复运行不会多出第二份。
 #[test]
-fn background_window_focused_key_routes_to_that_instance() {
+fn single_instance_routes_focused_window_key_to_the_same_script() {
     struct RequestSink(std::sync::mpsc::Sender<cloudime_script::WindowRequest>);
     impl crate::dispatch::ScriptWindowSink for RequestSink {
         fn script_window(&self, request: cloudime_script::WindowRequest) {
@@ -3883,83 +3893,77 @@ fn background_window_focused_key_routes_to_that_instance() {
     key(&mut r, 0x4E, Some('n'), ctrl_alt);
     assert_eq!(r.notice.as_deref(), Some("count:2:按键后台"));
     let main_count = r.main_script_global_i64("count");
-    assert_eq!(main_count, 0, "主运行时里的同文件夹副本不应再处理这一键");
+    assert_eq!(main_count, 2, "窗口焦点上的组合键仍由同一个主实例处理");
+    assert_eq!(r.script_pool.running_count(), 1, "脚本只能有一个运行实例");
 
-    // worker 退出后窗口仍登记着：按键不能继续排除主副本，应回退主运行时。
-    r.script_pool.finish_background(instance);
+    r.handle_script_window_event(script_window_event(
+        instance,
+        window,
+        cloudime_script::WindowAction::Closed,
+    ));
     key(&mut r, 0x4E, Some('n'), ctrl_alt);
     let main_count = r.main_script_global_i64("count");
-    assert_eq!(main_count, 1, "后台 worker 退出后按键应回退主运行时");
+    assert_eq!(main_count, 3, "窗口关闭后同一个脚本实例仍然存在");
 }
 
-/// 后台 worker 处理按键超时 / 断开时，这一键也回退主运行时。
+/// 运行期异常：弹 message dialog、关闭该脚本的窗口并只销毁它，同一运行时里其他脚本照常跑。
 #[test]
-fn background_key_timeout_falls_back_to_main_runtime() {
-    struct RequestSink(std::sync::mpsc::Sender<cloudime_script::WindowRequest>);
-    impl crate::dispatch::ScriptWindowSink for RequestSink {
+fn main_script_failure_shows_dialog_closes_windows_and_keeps_other_scripts() {
+    struct FailureSink {
+        requests: std::sync::mpsc::Sender<cloudime_script::WindowRequest>,
+        failures: std::sync::mpsc::Sender<cloudime_script::ScriptFailure>,
+    }
+    impl crate::dispatch::ScriptWindowSink for FailureSink {
         fn script_window(&self, request: cloudime_script::WindowRequest) {
-            let _ = self.0.send(request);
+            let _ = self.requests.send(request);
+        }
+
+        fn script_failed(&self, failure: &cloudime_script::ScriptFailure) {
+            let _ = self.failures.send(failure.clone());
         }
     }
 
-    let root = std::env::temp_dir().join("cloudime-key-tests-background-key-timeout");
+    let root = std::env::temp_dir().join("cloudime-key-tests-main-script-failure");
     let _ = std::fs::remove_dir_all(&root);
     let dir = root.join("Scripts");
     std::fs::create_dir_all(&dir).unwrap();
     write_script(
         &dir,
-        "bgtimeout.lua",
+        "a-boom.lua",
         "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'ctrl+alt', \
-         keys = { 'n' }, show_in_i_mode = true, name = '按键超时', budget = 100000000, timeout = 300, \
+         keys = { 'n' }, show_in_i_mode = true, name = '炸脚本', budget = 1000000, timeout = 10000, \
          sync = true, handover = 'return', on_error = false }\n\
-         count = 0\n\
+         calls = 0\n\
          local win\n\
-         cloudime.on('key', function(event)\n\
-             count = count + 1\n\
-             if not win then\n\
-                 win = cloudime.window.create{ name = '按键超时', width = 120, height = 60, interactive = true }\n\
+         cloudime.on('key', function()\n\
+             calls = calls + 1\n\
+             if calls == 1 then\n\
+                 win = cloudime.window.create{ name = '炸脚本窗口', width = 120, height = 60, interactive = true }\n\
                  win:show()\n\
                  return {}\n\
              end\n\
-             while true do cloudime.get_time() end\n\
+             error('主脚本炸了')\n\
          end)\n",
+    )
+    .unwrap();
+    write_script(
+        &dir,
+        "b-good.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'ctrl+alt', \
+         keys = { 'n' }, show_in_i_mode = true, name = '好脚本', budget = 1000000, timeout = 10000, \
+         sync = true, handover = 'return', on_error = false }\n\
+         cloudime.on('key', function() return { notice = 'still-here' } end)\n",
     )
     .unwrap();
 
     let mut r = router(9);
-    r.config.scripts_dir = Some(dir);
-    {
-        let dir = r.config.scripts_dir.clone().unwrap();
-        r.set_scripts_for_tests(&dir, &[]);
-    }
-    r.script_sync_timeout = Duration::from_millis(50);
-    let (sender, receiver) = std::sync::mpsc::channel();
-    r.set_script_window_sink(Box::new(RequestSink(sender)));
-
-    let normal = KeyModifiers::default();
-    let shift = KeyModifiers {
-        shift: true,
-        ..KeyModifiers::default()
-    };
-    key(&mut r, 0x49, Some('i'), normal);
-    key(&mut r, 0x31, Some('!'), shift);
-    let mut created = None;
-    for _ in 0..100 {
-        r.tick();
-        for request in receiver.try_iter() {
-            if let cloudime_script::WindowRequest::Create(id, spec) = request {
-                created = Some((id, spec.script_instance));
-            }
-        }
-        if created.is_some() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let (window, instance) = created.expect("后台副本应建窗口");
-    let mut focus = script_window_event(instance, window, cloudime_script::WindowAction::Focus);
-    focus.name = "按键超时".to_owned();
-    r.handle_script_window_event(focus);
+    r.set_scripts_for_tests(&dir, &[]);
+    let (request_sender, requests) = std::sync::mpsc::channel();
+    let (failure_sender, failures) = std::sync::mpsc::channel();
+    r.set_script_window_sink(Box::new(FailureSink {
+        requests: request_sender,
+        failures: failure_sender,
+    }));
 
     let ctrl_alt = KeyModifiers {
         ctrl: true,
@@ -3967,17 +3971,204 @@ fn background_key_timeout_falls_back_to_main_runtime() {
         ..KeyModifiers::default()
     };
     key(&mut r, 0x4E, Some('n'), ctrl_alt);
-    let main_count = r.main_script_global_i64("count");
+    let window = requests
+        .try_iter()
+        .find_map(|request| match request {
+            cloudime_script::WindowRequest::Create(id, _) => Some(id),
+            _ => None,
+        })
+        .expect("第一次按键应建窗口");
+    assert_eq!(r.script_pool.running_count(), 2);
+
+    key(&mut r, 0x4E, Some('n'), ctrl_alt);
     assert_eq!(
-        main_count, 1,
-        "后台 worker 回信超时后应由主运行时接手这一键"
+        r.notice.as_deref(),
+        Some("still-here"),
+        "炸掉的脚本被隔离，另一个脚本同一拍照常返回动作"
     );
+    let failure = failures
+        .try_recv()
+        .expect("应通过 message dialog 提示异常内容");
+    assert_eq!(failure.id, "a-boom");
+    assert_eq!(failure.name, "炸脚本");
+    assert_eq!(failure.event, "key");
+    assert!(
+        failure.message.contains("主脚本炸了"),
+        "{}",
+        failure.message
+    );
+    let closed = requests.try_iter().any(
+        |request| matches!(request, cloudime_script::WindowRequest::Close(id) if id == window),
+    );
+    assert!(closed, "销毁脚本时应关闭它名下的窗口");
+    assert_eq!(
+        r.script_pool.running_count(),
+        1,
+        "只从脚本池移除出错的那个脚本"
+    );
+    assert_eq!(r.scripts.script_infos().len(), 1);
+    assert_eq!(r.scripts.script_infos()[0].id, "b-good");
+    assert_eq!(r.script_pool.owner_of_window(window), None);
+
+    key(&mut r, 0x4E, Some('n'), ctrl_alt);
+    assert_eq!(r.notice.as_deref(), Some("still-here"));
+    assert!(failures.try_recv().is_err(), "已销毁的脚本不应再次报错弹窗");
 }
 
-/// 后台实例调用 `cloudime.caret()` 后，下一次按键带 `want_caret`，
-/// DLL 回来的光标位置只派给请求过它的后台实例。
+/// startup 早于脚本窗口输出端装好时发生的异常也不能丢：装好 sink 后补弹提示。
 #[test]
-fn background_caret_request_round_trips_to_the_instance() {
+fn startup_script_failure_is_delivered_after_the_sink_is_installed() {
+    struct FailureSink(std::sync::mpsc::Sender<cloudime_script::ScriptFailure>);
+    impl crate::dispatch::ScriptWindowSink for FailureSink {
+        fn script_window(&self, _request: cloudime_script::WindowRequest) {}
+
+        fn script_failed(&self, failure: &cloudime_script::ScriptFailure) {
+            let _ = self.0.send(failure.clone());
+        }
+    }
+
+    let root = std::env::temp_dir().join("cloudime-key-tests-startup-failure");
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("Scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_script(
+        &dir,
+        "bad.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'manual', name = '启动炸脚本', budget = 1000000, \
+         timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+         cloudime.on('startup', function() error('启动就炸') end)\n",
+    )
+    .unwrap();
+
+    let engine = Engine::new(Dictionary::parse("你\tni\t100\n").unwrap());
+    let mut r = Router::new(
+        engine,
+        RouterConfig {
+            page_size: 9,
+            scripts_dir: Some(dir),
+            ..Default::default()
+        },
+    );
+    assert!(
+        r.scripts.script_infos().is_empty(),
+        "启动失败的脚本也应被销毁"
+    );
+    let (sender, failures) = std::sync::mpsc::channel();
+    r.set_script_window_sink(Box::new(FailureSink(sender)));
+    let failure = failures
+        .try_recv()
+        .expect("sink 装好后应补发启动期异常提示");
+    assert_eq!(failure.id, "bad");
+    assert!(failure.message.contains("启动就炸"), "{}", failure.message);
+}
+
+/// 自动触发脚本运行期异常：worker 销毁该脚本并通知工人线程弹提示，其余自动脚本继续处理按键。
+#[test]
+fn auto_script_failure_shows_dialog_and_other_auto_script_keeps_running() {
+    struct FailureSink(std::sync::mpsc::Sender<cloudime_script::ScriptFailure>);
+    impl crate::dispatch::ScriptWindowSink for FailureSink {
+        fn script_window(&self, _request: cloudime_script::WindowRequest) {}
+
+        fn script_failed(&self, failure: &cloudime_script::ScriptFailure) {
+            let _ = self.0.send(failure.clone());
+        }
+    }
+
+    let root = std::env::temp_dir().join("cloudime-key-tests-auto-script-failure");
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("Scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_script(
+        &dir,
+        "a-boom.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'none', \
+         keys = { 'w' }, name = '自动炸脚本', budget = 1000000, timeout = 10000, \
+         sync = true, handover = 'return', on_error = false }\n\
+         cloudime.on('key', function() error('自动脚本炸了') end)\n",
+    )
+    .unwrap();
+    write_script(
+        &dir,
+        "b-good.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'none', \
+         keys = { 'w' }, name = '自动好脚本', budget = 1000000, timeout = 10000, \
+         sync = true, handover = 'return', on_error = false }\n\
+         count = 0\n\
+         cloudime.on('key', function() count = count + 1 return { notice = 'good:' .. count } end)\n",
+    )
+    .unwrap();
+
+    let mut r = router(9);
+    r.set_scripts_for_tests(&dir, &[]);
+    let (failure_sender, failures) = std::sync::mpsc::channel();
+    r.set_script_window_sink(Box::new(FailureSink(failure_sender)));
+
+    let normal = KeyModifiers::default();
+    let (_, _, frame) = key(&mut r, 0x57, Some('w'), normal);
+    assert_eq!(frame.notice.as_deref(), Some("good:1"));
+    let failure = failures.try_recv().expect("自动脚本异常应弹提示");
+    assert_eq!(failure.id, "a-boom");
+    assert!(
+        failure.message.contains("自动脚本炸了"),
+        "{}",
+        failure.message
+    );
+    assert_eq!(r.script_pool.running_count(), 1, "只销毁出错的自动脚本");
+
+    let (_, _, frame) = key(&mut r, 0x57, Some('w'), normal);
+    assert_eq!(
+        frame.notice.as_deref(),
+        Some("good:2"),
+        "其他自动脚本的 Lua 状态应继续保留"
+    );
+    assert!(failures.try_recv().is_err());
+}
+
+/// 单实例规则：i 模式里 Shift+数字 重复运行同一个脚本时复用已有实例，不再多开。
+#[test]
+fn i_mode_shift_digit_reuses_the_single_script_instance() {
+    let root = std::env::temp_dir().join("cloudime-key-tests-single-instance-shift");
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = root.join("Scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_script(
+        &dir,
+        "inst.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'manual', name = '单实例', budget = 1000000, \
+         timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+         runs = 0\n\
+         cloudime.on('manual', function() runs = runs + 1 return {} end)\n",
+    )
+    .unwrap();
+
+    let mut r = router(9);
+    r.set_scripts_for_tests(&dir, &[]);
+    let normal = KeyModifiers::default();
+    let shift = KeyModifiers {
+        shift: true,
+        ..KeyModifiers::default()
+    };
+
+    key(&mut r, 0x49, Some('i'), normal);
+    key(&mut r, 0x31, Some('!'), shift);
+    assert_eq!(r.main_script_global_i64("runs"), 1);
+    assert_eq!(r.script_pool.running_count(), 1);
+    assert!(!r.script_pool.has_running_background());
+
+    key(&mut r, 0x49, Some('i'), normal);
+    key(&mut r, 0x31, Some('!'), shift);
+    assert_eq!(
+        r.main_script_global_i64("runs"),
+        2,
+        "重复运行走同一个 Lua 状态 / 同一个实例"
+    );
+    assert_eq!(r.script_pool.running_count(), 1, "脚本实例数始终为 1");
+    assert!(!r.script_pool.has_running_background());
+}
+
+/// 单实例脚本调用 `cloudime.caret()` 后，按键带 `want_caret`，DLL 回来的光标位置回到同一个实例。
+#[test]
+fn single_instance_caret_request_round_trips_to_the_script() {
     struct RequestSink(std::sync::mpsc::Sender<cloudime_script::WindowRequest>);
     impl crate::dispatch::ScriptWindowSink for RequestSink {
         fn script_window(&self, request: cloudime_script::WindowRequest) {
@@ -4027,7 +4218,20 @@ fn background_caret_request_round_trips_to_the_instance() {
         ..KeyModifiers::default()
     };
     key(&mut r, 0x49, Some('i'), normal);
-    key(&mut r, 0x31, Some('!'), shift);
+    let message = r
+        .handle(ClientMessage::Key {
+            session: SessionId(1),
+            event: KeyEvent::new(0x31, Some('!'), shift),
+        })
+        .unwrap();
+    let want_caret = match message {
+        ServerMessage::KeyResult { want_caret, .. } => want_caret,
+        other => panic!("应回 KeyResult：{other:?}"),
+    };
+    assert!(
+        want_caret,
+        "脚本在本次按键里请求过光标位置，KeyResult 应带 want_caret"
+    );
 
     let mut created = None;
     for _ in 0..100 {
@@ -4042,22 +4246,7 @@ fn background_caret_request_round_trips_to_the_instance() {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    let window = created.expect("后台脚本应建窗口");
-
-    let message = r
-        .handle(ClientMessage::Key {
-            session: SessionId(1),
-            event: KeyEvent::new(0x41, Some('a'), normal),
-        })
-        .unwrap();
-    let want_caret = match message {
-        ServerMessage::KeyResult { want_caret, .. } => want_caret,
-        other => panic!("应回 KeyResult：{other:?}"),
-    };
-    assert!(
-        want_caret,
-        "后台实例请求过光标位置，下一次按键应带 want_caret"
-    );
+    let window = created.expect("脚本应建窗口");
 
     r.handle(ClientMessage::Caret {
         session: SessionId(1),
@@ -4084,7 +4273,7 @@ fn background_caret_request_round_trips_to_the_instance() {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert!(caret_ok, "caret 事件应回派给请求过它的后台实例");
+    assert!(caret_ok, "caret 事件应回派给请求过它的脚本实例");
 }
 
 /// `key` 处理函数返回的 `order` / `display` 在按键这一拍立刻生效（主运行时和后台副本共用）。

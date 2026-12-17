@@ -26,7 +26,7 @@
       },
       {
         "type": "text_block",
-        "text": "列表来自官方脚本仓库，每个脚本装进 Scripts\\<脚本文件夹>\\（入口 .lua 与 shared、layouts、dlls 子目录）。已存在且内容不同的文件不会被覆盖；获取后回脚本页点「重启输入法服务」生效。",
+        "text": "列表来自官方脚本仓库，每个脚本装进 Scripts\\<脚本文件夹>\\（入口 .lua 与 shared、layouts、dlls 子目录）。本机已有同名脚本时会先询问是否覆盖，覆盖不会删除脚本的 saved 数据；获取后回脚本页点「重启输入法服务」生效。",
         "style": "muted",
         "auto_wrap": true
       },

@@ -66,6 +66,13 @@ fn user_word_on(name: &str, text: &str, weight: Option<f64>) -> Result<(), UserW
     }
 }
 
+/// 让正在跑的 Server 先把学习数据（尤其是 `UserWordBank.db`）落盘再导入配置，
+/// 免得它稍后退出时把内存里的旧自造词又写回去。服务没在跑就忽略。
+pub(crate) fn flush_learning() {
+    // 发一条不存在的删除请求：Server 处理完一定会 flush_learning，不管这条请求成功与否。
+    let _ = user_word_on(DEFAULT_PIPE_NAME, "", None);
+}
+
 /// 请正在跑的输入法服务重启（与任务栏右键「重启输入法服务」同一条路）。
 /// 服务没在跑 / 连不上时返回一句给用户看的原因。
 pub(crate) fn restart() -> Result<(), String> {

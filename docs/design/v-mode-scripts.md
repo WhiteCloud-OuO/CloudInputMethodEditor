@@ -116,9 +116,10 @@ query_expression()
   登记脚本名、全局序号。
 - `cloudime.v_mode.register` 只允许在 `loading` 为真时写；写入前做 §2.2 的全部校验。
 - 注册表只在 `Runtime::load` / `Runtime::load_file` 期间累积；运行期不再变化。
-- 暴露 `Runtime::v_mode_entries(&self) -> &[VModeEntry]`，不做 Lua 调用。
-- i 模式 `Shift+数字` 起的后台运行时（`Runtime::load_file`）自己的注册表**不注入**主引擎：
-  它是一次性脚本，不影响候选查询。
+- 暴露 `Runtime::v_mode_entries(&self) -> Vec<VModeEntry>`，不做 Lua 调用；每个条目记录所属脚本实例，
+  运行期异常销毁脚本时一起撤回。
+- i 模式运行脚本复用主运行时里的同一实例（每个脚本最多 1 个实例），不再另起后台运行时；`Runtime::load_file`
+  仍保留给后台 worker 兜底路径，其注册表不注入主引擎。
 
 ### 3.2 Core 层
 

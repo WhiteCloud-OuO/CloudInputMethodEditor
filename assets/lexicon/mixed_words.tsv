@@ -1,5 +1,5 @@
-# 中英混杂词：字母 + 汉字的固定说法，输入码为「字母音节 + 汉字拼音」（搜狗 / 微软同款）。
-# c pan → 敲 cpan 出 C盘。u 是问字前缀，U盘 走 youpan（与 优盘 同读音，候选并列）。
+# 中英混杂词：字母 + 汉字的固定说法，输入码为「逐个字母 + 汉字拼音」。
+# 字母原样保留并逐个以半角空格隔开，汉字写拼音，例如 c pan → 敲 cpan 出 C盘，u pan → U盘。
 # 由 cloudime-dict-convert lexicon --extra-words 并入基础词库；次数与 domain_words 同一尺度。
 # 词	次数	拼音
 C盘	8000	c pan
@@ -9,11 +9,60 @@ F盘	300	f pan
 G盘	300	g pan
 B站	40000	b zhan
 A站	1500	a zhan
-U盘	9000	you pan
-T恤	7000	t xu
+U盘	9000	u pan
+T恤	7000	t xv
 A股	5000	a gu
 B股	300	b gu
 H股	300	h gu
 X光	800	x guang
 X射线	2000	x she xian
 T台	1500	t tai
+# 中英混合网络流行词（网页公开资料整理）：产品名、缩略字母 + 汉字、中英混搭短语
+QQ空间	12500	q q kong jian
+QQ农场	12000	q q nong chang
+YY语音	10000	y y yv yin
+QQ音乐	20000	q q yin yve
+QQ飞车	8000	q q fei che
+QQ炫舞	6000	q q xvan wu
+QQ邮箱	12000	q q you xiang
+QQ阅读	6000	q q yve du
+QQ浏览器	8000	q q liu lan qi
+QQ游戏	8000	q q you xi
+QQ糖	3000	q q tang
+YY直播	6000	y y zhi bo
+UC浏览器	6000	u c liu lan qi
+C位	15000	c wei
+C位出道	8000	c wei chu dao
+P图	15000	p tu
+K歌	8000	k ge
+打call	12000	da c a l l
+hold住	5000	h o l d zhu
+立flag	8000	li f l a g
+心机boy	3000	xin ji b o y
+栓Q	10000	shuan q
+大V	12000	da v
+大IP	6000	da i p
+UP主	12000	u p zhu
+Z世代	7000	z shi dai
+B超	6000	b chao
+A货	4000	a huo
+Q弹	6000	q tan
+Q版	7000	q ban
+e人	9000	e ren
+i人	9000	i ren
+J人	5000	j ren
+P人	5000	p ren
+City不City	8000	c i t y bu c i t y
+APEC蓝	2000	a p e c lan
+被PUA	8000	bei p u a
+职场PUA	5000	zhi chang p u a
+恋爱PUA	3000	lian ai p u a
+AI换脸	6000	a i huan lian
+AI绘画	6000	a i hui hua
+AI写作	5000	a i xie zuo
+AI手机	4000	a i shou ji
+AI伴侣	4000	a i ban lv
+emo了	10000	e m o le
+out了	6000	o u t le
+太out了	5000	tai o u t le
+cos圈	3000	c o s qvan

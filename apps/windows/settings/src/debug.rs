@@ -5,12 +5,15 @@
 
 use std::path::{Path, PathBuf};
 
+use cloud_ui::MessageDialog;
 use cloudime_core::{UsageSummary, VocabularySummary};
 use cloudime_learning::{UsageStats, VocabularyBook};
 use cloudime_platform::{LogLevel, PhraseStore, WordBank};
 use jiff::Zoned;
+use windows::Win32::Foundation::HWND;
 
 use crate::config;
+use crate::file_dialog::{OpenFile, Outcome, SaveFile};
 
 const VERSION: &str = env!("CLOUDIME_VERSION");
 const BUILD: &str = match option_env!("CLOUDIME_BUILD") {
@@ -119,6 +122,86 @@ impl DebugPage {
         self.notice = "已打开日志目录。".to_owned();
     }
 
+    /// 导出配置备份：用户自造词、短语、脚本及数据、词库、设置、主题与词典。
+    pub(crate) fn export_config(&mut self, owner: HWND) {
+        let path = match SaveFile::new("导出配置")
+            .filter("云朵配置备份（.zip）", &["zip"])
+            .default_name(format!(
+                "cloudime-config-{}.zip",
+                Zoned::now().strftime("%Y-%m-%d")
+            ))
+            .default_extension("zip")
+            .show(owner)
+        {
+            Outcome::Selected(paths) if !paths.is_empty() => paths[0].clone(),
+            Outcome::Selected(_) => {
+                self.notice = "导出配置：没有选择文件。".to_owned();
+                return;
+            }
+            Outcome::Cancelled => {
+                self.notice = "导出配置：已取消。".to_owned();
+                return;
+            }
+            Outcome::Failed(error) => {
+                self.notice = format!("导出配置：{error}");
+                return;
+            }
+        };
+        match crate::config_backup::export(&path) {
+            Ok(summary) => {
+                self.notice.clear();
+                export_done_dialog(summary.files, &path).show();
+            }
+            Err(error) => self.notice = format!("导出配置失败：{error}"),
+        }
+    }
+
+    /// 导入配置备份：先确认，再覆盖本机用户数据并重启输入法服务。
+    pub(crate) fn import_config(&mut self, owner: HWND) -> bool {
+        let path = match OpenFile::new("导入配置")
+            .filter("云朵配置备份（.zip）", &["zip"])
+            .show(owner)
+        {
+            Outcome::Selected(paths) if !paths.is_empty() => paths[0].clone(),
+            Outcome::Selected(_) => {
+                self.notice = "导入配置：没有选择文件。".to_owned();
+                return false;
+            }
+            Outcome::Cancelled => {
+                self.notice = "导入配置：已取消。".to_owned();
+                return false;
+            }
+            Outcome::Failed(error) => {
+                self.notice = format!("导入配置：{error}");
+                return false;
+            }
+        };
+        let mut dialog = MessageDialog::new(
+            "导入配置",
+            "导入配置会覆盖现有的用户自造词、用户短语、用户脚本及数据、用户词库、软件设置、用户主题和用户词典，确定继续吗？",
+            "query",
+            &["取消", "导入"],
+        );
+        style_dialog(&mut dialog);
+        if dialog.show() != 1 {
+            self.notice = "已取消导入配置。".to_owned();
+            return false;
+        }
+        crate::server::flush_learning();
+        match crate::config_backup::import(&path) {
+            Ok(summary) => {
+                self.notice.clear();
+                let restart = crate::server::restart();
+                import_done_dialog(summary.files, restart).show();
+                true
+            }
+            Err(error) => {
+                self.notice = format!("导入配置失败：{error}");
+                false
+            }
+        }
+    }
+
     /// 把日志目录与 `config.toml` 打成 zip 放到桌面，并在资源管理器里选中。
     pub(crate) fn export_logs(&mut self) {
         let Some(logs) = log_dir() else {
@@ -184,6 +267,39 @@ impl DebugPage {
     pub(crate) fn open_thanks(&mut self) {
         self.notice = open_document("thanks.md", "致谢清单");
     }
+}
+
+fn style_dialog(dialog: &mut MessageDialog) {
+    crate::ui_theme::style_dialog(&mut dialog.style);
+    dialog.style.button_background = Some(crate::ui_theme::BUTTON_BACKGROUND_COLOR);
+    dialog.style.button_border = Some(crate::ui_theme::BUTTON_BORDER);
+    dialog.style.button_text_color = Some(crate::ui_theme::BUTTON_TEXT_COLOR);
+    dialog.style.button_background_hovered = Some(crate::ui_theme::ACCENT);
+    dialog.style.button_text_color_hovered = Some(crate::ui_theme::BUTTON_TEXT_COLOR_HOVERED);
+    dialog.style.button_border_hovered = Some(crate::ui_theme::BUTTON_BORDER);
+}
+
+fn success_dialog(title: &str, text: String) -> MessageDialog {
+    let mut dialog = MessageDialog::new(title, text, "success", &["确定"]);
+    style_dialog(&mut dialog);
+    dialog
+}
+
+/// 导出配置成功提示：绿色打勾图标 + 一个「确定」按钮。
+fn export_done_dialog(files: usize, path: &Path) -> MessageDialog {
+    success_dialog(
+        "导出配置",
+        format!("已导出 {files} 个文件到 {}。", path.display()),
+    )
+}
+
+/// 导入配置成功提示：绿色打勾图标 + 一个「确定」按钮。
+fn import_done_dialog(files: usize, restart: Result<(), String>) -> MessageDialog {
+    let text = match restart {
+        Ok(()) => format!("已导入 {files} 个文件，输入法服务正在重启以应用新配置。"),
+        Err(error) => format!("已导入 {files} 个文件，但重启输入法服务失败：{error}"),
+    };
+    success_dialog("导入配置", text)
 }
 
 /// `%APPDATA%\CloudIME`（配置文件所在目录）。
@@ -339,6 +455,30 @@ mod tests {
         assert_eq!(group_digits(999), "999");
         assert_eq!(group_digits(1000), "1,000");
         assert_eq!(group_digits(82_431), "82,431");
+    }
+
+    #[test]
+    fn export_done_dialog_shows_success_icon_and_path() {
+        let dialog = export_done_dialog(7, Path::new(r"D:\backup\cloudime.zip"));
+        assert_eq!(dialog.title, "导出配置");
+        assert_eq!(dialog.icon, "success");
+        assert_eq!(dialog.buttons, ["确定"]);
+        assert!(dialog.text.contains("7 个文件"));
+        assert!(dialog.text.contains(r"D:\backup\cloudime.zip"));
+    }
+
+    #[test]
+    fn import_done_dialog_shows_success_icon_and_counts() {
+        let dialog = import_done_dialog(5, Ok(()));
+        assert_eq!(dialog.title, "导入配置");
+        assert_eq!(dialog.icon, "success");
+        assert_eq!(dialog.buttons, ["确定"]);
+        assert!(dialog.text.contains("5 个文件"));
+        assert!(dialog.text.contains("重启"));
+
+        let failed = import_done_dialog(5, Err("管道不存在".to_owned()));
+        assert_eq!(failed.icon, "success");
+        assert!(failed.text.contains("管道不存在"));
     }
 
     #[test]

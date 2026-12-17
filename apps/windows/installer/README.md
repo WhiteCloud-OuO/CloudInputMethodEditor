@@ -37,7 +37,7 @@ C:\Program Files\CloudIME\
       laya-zhen-long-l12-int8g\  知意（增强/混合档）模型：laya.int8g.onnx、tokenizer.json、unified_vocab.json、许可证；
                                  随安装包提供，不需要用户下载（约 120 MB）
     onnxruntime.dll           知意使用的 ONNX Runtime（CPU，动态加载）
-    WordBank\                 Dict.db（7 张表：中文普通组 / 稀有组 + 英文）与用户导入的附加词库（本目录对普通用户可写，导入 / 删除词库走它）；
+    WordBank\                 Dict.db（8 张表：中文普通组（含 `words_mixed`）/ 稀有组 + 英文）与用户导入的附加词库（本目录对普通用户可写，导入 / 删除词库走它）；
                               ShapeCode\<方案>\user-words.tsv 是各形码方案自己学的用户词（运行时生成，按方案分家）；
                               WANXIANG.md / LICENSE-CC-BY-4.0.txt 是中文词库（万象拼音 CC BY 4.0）的说明与许可证，跟 Dict.db 一起装
     Phrases\Phrase.db         自定义短语库（user 与 cloudime_default 两张表；本目录对普通用户可写，「设置 → 短语」页走它；

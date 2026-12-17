@@ -60,7 +60,7 @@
 
 > 云朵输入法提供lua脚本的执行，但不对lua脚本安全性负责。一切由lua运行导致的负面后果由用户个人自行承担。
 
-输入法只保证两件事：脚本出错**不影响打字**（那一次跳过、按键照旧走引擎），以及下面那几道闸门。
+输入法只保证两件事：脚本出错**不影响打字**（出错的那只脚本会被销毁并弹出 message dialog 提示，其他脚本与按键照旧），以及下面那几道闸门。
 
 ## 2. 五分钟上手
 
@@ -71,7 +71,7 @@
 2. **怎么建**：设置 → 脚本 → 「打开脚本目录」，在 `Scripts\` 下建一个文件夹（文件夹名就是脚本 id），
    把 UTF-8 的入口 `.lua` 放进去；`Scripts\template.lua` 可以拷一份当清单骨架。
 3. **什么时候生效**：保存后约 1 秒**自动热加载**（入口 `.lua` 清单 / 正文与 `shared\*.lua` 变化、`[script] disabled` 改动都会被
-   Server 的配置热加载发现；旧脚本窗口会关掉，i 模式起的后台实例保留）。也可以随时用任务栏「中 / 英」图标右键或
+   Server 的配置热加载发现；旧脚本窗口会关掉，随后重新加载）。每个脚本在运行时最多只有 1 个实例。也可以随时用任务栏「中 / 英」图标右键或
    「设置 → 脚本」页的「重启输入法服务」手动立刻重启。
 4. **只加载一级脚本文件夹**：`Scripts\` 根部的 `template.lua` 是模板，**不执行**；根部其它旧版平铺
    `.lua` 不再加载；子目录里的 `.lua` 也不参与启动加载；在 `[script] disabled` 名单里的文件夹跳过
@@ -125,8 +125,8 @@ end)
 | `show_in_i_mode` | 否 | 布尔 | 手动触发脚本要不要也列进 **i 模式**；缺省 `false`，不写不报错。只对带修饰键的组合键脚本有意义（`manual` 本来就在 i 模式里）；自动触发脚本写了会忽略并记警告 |
 | `sync` | **是** | 布尔 | `true` = 同步（处理函数算完就返回）；`false` = 只用异步回调（配 `http_get` / `http_post`） |
 | `handover` | **是** | 字符串 | `"return"` / `"callback"`，**必须与 `sync` 一致**（`true`↔`"return"`、`false`↔`"callback"`） |
-| `timeout` | **是** | 整数 | 单次调用的**墙钟上限**（毫秒，`1`–`60000`）：同步处理函数与异步回调都按它算，到点中止这一次 |
-| `on_error` | **是** | 函数 / `false` | 形式 `function(event, message)`：这个脚本出错时调它。写 `false` = 不处理，直接中止这一次 |
+| `timeout` | **是** | 整数 | 单次调用的**墙钟上限**（毫秒，`1`–`60000`）：同步处理函数与异步回调都按它算，到点视作运行期异常（该脚本被销毁） |
+| `on_error` | **是** | 函数 / `false` | 形式 `function(event, message)`：这个脚本运行期出错时先调它，随后提示异常并销毁脚本。写 `false` = 不调它，仍提示异常并销毁脚本 |
 | `budget` | 否 | 整数 | 单次调用的**指令数**上限；缺省用全局 `100000000`（一亿）。**只能收窄不能放宽**（写大了按全局走并记一条日志） |
 | `apps` | `focus_app` 时**是**；其余可选 | 字符串数组 | 光标在哪些程序里触发（`focus_app`）；其它触发条件下是「只在哪些应用里跑」（**exe 文件名**，大小写不敏感，如 `"notepad.exe"`）。空 / 不写 = 所有应用 / 不触发 |
 | `name` | 否 | 字符串 | 日志与设置页里点名用；缺省 = 文件夹名 |
@@ -186,7 +186,7 @@ end)
 | `candidates` | **引擎排完之后**（只有 `candidate_context` 脚本收；拼音串要对得上清单的 `candidate_pinyin`） | `order` / `display` / `notice` / `adjust` / `online` / `theme`；`passthrough` / `commit` 给了只记日志 |
 | `focus` | 焦点**切进**清单 `apps` 里的程序（前台程序报 `SyncMode` / 第一次按键时更新；同一程序里换输入框不重复派） | `order` / `display` / `notice` / `adjust` / `online` / `theme`；载荷 `{ app }` |
 | `time` | 本地时间第一次进入清单 `time_range` 那个时间段（只有 `time_range` 脚本收；**每段只触发一次**） | `order` / `display` / `notice` / `adjust` / `online` / `theme`；`passthrough` / `commit` 给了只记日志。载荷同 `cloudime.get_time()`，另加 `app`（那一刻前台程序） |
-| `window` | 脚本窗口上的鼠标 / 滚轮 / 焦点动作（`click` / `right_click` / `hover` / `leave` / `wheel` / `focus` / `blur`） | 同 `candidates`：`order` / `display` / `notice` / `adjust` / `online` / `theme`；窗口要 `interactive`（辅助窗口还要 `aux:focus(true)`）才接鼠标 |
+| `window` | 脚本窗口上的鼠标 / 滚轮 / 焦点动作（`click` / `right_click` / `hover` / `leave` / `wheel` / `focus` / `blur`）与窗口几何动作（`moved` / `resized`） | 同 `candidates`：`order` / `display` / `notice` / `adjust` / `online` / `theme`；窗口要 `interactive`（辅助窗口还要 `aux:focus(true)`）才接鼠标 |
 | `caret` | 脚本调过 `cloudime.caret()`，DLL 量到插入点之后（见下面「光标位置与安装目录」） | 同 `candidates`；载荷是插入点的屏幕矩形 + 所在显示器工作区（屏幕坐标 / 点） |
 | 异步回调 | HTTP 结果回来那一拍（**所有脚本**） | 同 `candidates`；`passthrough` / `commit` 给了只记日志 |
 
@@ -533,21 +533,15 @@ local box = cloudime.ui.truncate(文本, 行宽 [, 选项])   -- → { text, lin
 
 脚本可以自己建窗口：**独立窗口**（自己的生命周期）与**辅助窗口**（挂在某块脚本窗口旁边的小面板）。
 两类窗口都由输入法在专用 CloudUI 宿主线程上建，和候选窗互不阻塞。
-每个窗口与 `window` 事件都带 `script_instance`（这一次运行的实例编号；同一脚本多开时不同，进程内不复用），
+每个窗口与 `window` 事件都带 `script_instance`（这一次运行的实例编号，进程内不复用），
 窗口事件只派给拥有该窗口的脚本实例。
+**单实例规则**：每个脚本文件夹在运行时最多只有 1 个存活实例（例如只会存在一个云朵记事本窗口）。
+手动 / 组合键脚本加载进主运行时；i 模式运行（含 `Shift+数字`）复用这一个实例，重复运行不会再开第二份。
 自动触发脚本各自是后台脚本池里的**常驻实例**（独立 Lua 状态，监听自己的时间段 / 候选 / 焦点 / 单键事件并持续保留
-自己的状态与窗口），不会随一次事件结束；后台脚本池为每个常驻自动触发实例各预留一个 worker 线程。
-通过 i 模式 `Shift+数字` 启动的后台实例会一直保持自己的运行时：窗口事件、`cloudime.every` 定时器和
-HTTP / MCP 异步回调都继续交给同一个实例。建过窗口的实例在最后一个窗口关闭后退出（即使还登记了定时器）；
-从不建窗口的纯后台实例由定时器 / 挂起请求维持，全部结束且没有挂起请求后退出。
-i 模式的临时后台实例共用可配置数量的 worker 线程（默认 4 个，配置 `[script] worker_threads` 可改 1–16，
-热加载改配置会立刻增 / 缩线程；缩容时正忙的实例做完再退出），同时运行的实例超过上限时会排队，等空闲线程接手。
-后台副本自己的脚本窗口拿到焦点时，组合键 `key` 事件会派回该后台实例；主运行时里同一文件夹的副本会跳过，
-避免同一个脚本的两份实例同时响应；worker 已退出、处理按键超时或回信断开时这一键回退主运行时。每个后台实例加载后也会先收到一次
-`startup`，再收到触发它的 `manual` / `key` 事件。
-后台实例里调用 `cloudime.caret()` 也会生效：下一次按键会带 `want_caret` 请 DLL 量位置，DLL 回来的 `caret`
-事件只派给请求过它的后台实例。后台定时器 / 异步回调返回的候选动作（`notice` / `adjust` / `online` / `theme` /
-`order` / `display`）以及 `cloudime.candidate.redraw()` / `set_*` 也和主运行时一样落到当前候选状态；
+自己的状态与窗口），不会随一次事件结束；窗口事件、`cloudime.every` 定时器和 HTTP / MCP 异步回调都继续交给同一个实例。
+后台脚本池为每个常驻自动触发实例各预留一个 worker 线程（池的线程预算受 `[script] worker_threads` 配置约束）。
+后台实例调用 `cloudime.caret()` 的请求、定时器 / 异步回调返回的候选动作（`notice` / `adjust` / `online` / `theme` /
+`order` / `display`）以及 `cloudime.candidate.redraw()` / `set_*` 都和主运行时一样落到当前候选状态；
 后台 HTTP / MCP 回调的第二个参数同样拿到主运行时当前这一屏候选（候选表 + `app` / `pinyin`）。
 
 > **布局格式（2026-12-14 起）**：窗口内容只支持 **Cloud UI AppLayout**（顶层 `version: 2` + `window` + `page`，
@@ -605,8 +599,7 @@ aux:show()
 }
 ```
 
-- `create{ name, width?, height?, interactive?, shadow?, layout?, data? }`：`width` / `height` 是布局缺省尺寸，
-  加载 AppLayout 后以 `window.size` 为准；不写 `layout` 时先建空窗，之后再 `load_layout`。
+- `create{ name, width?, height?, interactive?, shadow?, layout?, data? }`：`width` / `height` 没写时加载 AppLayout 后以 `window.size` 为准；显式写了则覆盖布局的默认尺寸（恢复上次窗口大小用）；不写 `layout` 时先建空窗，之后再 `load_layout`。
 - `create_auxiliary{ owner, name?, width?, height?, gap?, interactive?, shadow?, layout?, data? }`：
   `owner` 必给（脚本建过的独立窗口句柄）；忽略布局里的标题栏字段，自动贴在宿主右侧（放不下改左侧），
   保持置顶并随宿主关闭。
@@ -654,9 +647,10 @@ aux:show()
 - `interactive = true` 的窗口才接鼠标 / 焦点；辅助窗口默认鼠标穿透，要 `aux:focus(true)` 才真正接输入。
 - 独立窗口是普通顶层窗口（不置顶，可正常接收系统焦点；`interactive = false` 时不抢焦点且整块鼠标穿透）；
   辅助窗口置顶并随宿主关闭。候选窗口始终在脚本窗口上面，编辑文字时不会被脚本窗口遮住。
-- `window` 事件载荷字段保持：`window` / `id` / `script_instance` / `action` / `x` / `y` / `element` / `region` / `control` /
-  `subpage` / `instance` / `item_index` / `item_key` / `control_path` / `handler` / `text` / `index` /
+- `window` 事件载荷字段保持：`window` / `id` / `script_instance` / `action` / `x` / `y` / `window_x` / `window_y` / `width` / `height` /
+  `element` / `region` / `control` / `subpage` / `instance` / `item_index` / `item_key` / `control_path` / `handler` / `text` / `index` /
   `child_action` / `key` / `modifier` / `value` / `date` / `color` / `font` / `delta` / `ctrl` / `alt` / `shift`。
+- `moved` / `resized` 在窗口拖动 / 缩放后派发（最大化期间不发），载荷带 `window_x` / `window_y`（内容区左上角屏幕坐标，点）与 `width` / `height`（内容区尺寸，点）；配合 `create{ width, height }` 与 `win:show{ x, y }` 可恢复上次的位置和尺寸（云朵记事本写在脚本 `saved/window.json`）。
 - `key` 载荷在脚本窗口拿到焦点时多带 `window` / `window_id`；能收到哪些键仍由清单的组合键配置决定。
 - `cloudime.image.load`、`set_content`、`text_list`、`update_content`、`combine_region` / `prune_region`、
   `set_button_background` / `set_selection_background` 等旧元素表接口已移除。
@@ -684,10 +678,14 @@ aux:show()
 
 | 闸 | 做法 | 防住什么 |
 |---|---|---|
-| 指令预算 + 墙钟 | 每次调用按**该脚本清单**里的 `budget`（缺省一亿条，只能收窄）与 `timeout`（必写）上紧限额；超了从钩子里报错中断**这一次** | 死循环、跑太久的脚本。中断只毁这一次：记日志、调它的 `on_error`，按键照旧走引擎 |
+| 指令预算 + 墙钟 | 每次调用按**该脚本清单**里的 `budget`（缺省一亿条，只能收窄）与 `timeout`（必写）上紧限额；超了从钩子里报错，按运行期异常处理 | 死循环、跑太久的脚本。运行期异常会弹 message dialog 提示异常内容，并把该脚本从脚本池销毁；其他脚本与按键照旧 |
 | 脚本的 JIT 关掉 | `jit.off()`，并把 `jit.on` 收掉 | 「热循环被 JIT 编走、预算钩子失效」 |
 | 没有 `debug` 库 | mlua 的 `Lua::new()` 只开安全子集 | 脚本主动 / 无意摘掉预算钩子 |
 | 不给协程 | `coroutine.create` / `wrap` 报错 | 「把死循环藏在协程里」 |
+
+**运行期异常**：处理函数 / 定时器 / 异步回调出错（含超预算 / 超时）时，先调清单里的 `on_error`，
+然后用 message dialog 提示异常内容，并把这只脚本从脚本池销毁（关闭它名下的窗口、撤回它的处理函数 / 定时器 / V 模式候选）；
+同一进程里的其他脚本继续运行。
 
 **允许的「等」只有 `cloudime.http_get`、`cloudime.http_post` 与 `cloudime.mcp.tools` / `cloudime.mcp.call`**
 （都在自己的线程或 sidecar 进程里跑、时限必给）。在同步处理函数里自己等 = 卡住所有应用。
@@ -745,7 +743,7 @@ end
 
 - `脚本已加载 dir=… scripts=N handlers=M`：加载了几个脚本、登记了几个处理函数（`scripts=0` 说明一个都没加载）。
 - `脚本执行出错，判无效，跳过` / `脚本读不了，跳过`：哪一条为什么没生效，都带 `script=` 文件名。
-- `脚本处理事件出错，中止这一次`：某次调用出错（同时会调它的 `on_error`）。
+- `脚本运行异常，从脚本池销毁`：某次调用出错（先调它的 `on_error`，再弹 message dialog 并把脚本从池里移除）。
 - `脚本的 HTTP 结果超过了它给的时限，丢掉`：结果回来太晚。
 
 常见坑：

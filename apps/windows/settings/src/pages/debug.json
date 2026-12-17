@@ -206,6 +206,8 @@
         "layout": { "direction": "row", "gap": 8 },
         "children": [
           { "type": "text_button", "name": "open-data-dir", "text": "数据目录" },
+          { "type": "text_button", "name": "import-config", "text": "导入配置" },
+          { "type": "text_button", "name": "export-config", "text": "导出配置" },
           { "type": "text_button", "name": "open-log-dir", "text": "日志目录" },
           { "type": "text_button", "name": "export-logs", "text": "打包日志到桌面" },
           { "type": "text_button", "name": "clear-log", "text": "清空日志" },

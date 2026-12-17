@@ -20,7 +20,7 @@ use crate::file_dialog::{OpenFile, Outcome};
 use crate::geometry::Geometry;
 use crate::input::InputPage;
 use crate::log;
-use crate::phrase::{PAGE_SIZE as PHRASE_PAGE_SIZE, PhraseForm, PhrasePage};
+use crate::phrase::{PhraseForm, PhrasePage};
 use crate::scripts::{PAGE_SIZE as SCRIPT_PAGE_SIZE, ScriptsPage};
 use crate::theme::{ThemePage, preview_images};
 use crate::translate::TranslatePage;
@@ -296,6 +296,7 @@ impl SettingsApp {
             "debug_data_text": self.debug.data_text,
             "debug_status": self.debug.notice,
             "use_default_phrases": self.phrase.use_default_phrases,
+            "phrase_query": self.phrase.query,
             "phrase_rows": phrase_rows,
             "phrase_page_label": self.phrase.page_label(),
             "phrase_pages": self.phrase.page_count(),
@@ -603,6 +604,7 @@ impl SettingsApp {
                 "candidate-item-max-width" => self.candidate.set_item_max_width(text),
                 "candidate-program-query" => self.candidate.program_query = text,
                 "candidate-in-process-query" => self.candidate.in_process_query = text,
+                "phrase-query" => self.phrase.query = text,
                 "shape-z-auto-weight" => self.input.set_shape_z_auto_weight(text),
                 _ if row_action(&name, "user-weight").is_some() => {
                     if let Some(index) = row_action(&name, "user-weight") {
@@ -689,15 +691,15 @@ impl SettingsApp {
                     return;
                 }
                 if let Some(index) = row_action(&name, "phrase-edit") {
-                    self.open_phrase_editor(
-                        ctx,
-                        Some(self.phrase.current_page() * PHRASE_PAGE_SIZE + index),
-                    );
+                    if let Some(index) = self.phrase.absolute_index(index) {
+                        self.open_phrase_editor(ctx, Some(index));
+                    }
                     return;
                 }
                 if let Some(index) = row_action(&name, "phrase-remove") {
-                    self.phrase
-                        .remove(self.phrase.page * PHRASE_PAGE_SIZE + index);
+                    if let Some(index) = self.phrase.absolute_index(index) {
+                        self.phrase.remove(index);
+                    }
                     return;
                 }
                 if let Some(index) = row_action(&name, "remove") {
@@ -710,7 +712,11 @@ impl SettingsApp {
                     "translate-reset" => self.translate.reset_learning(),
                     "phrase-prev-icon" => self.phrase.prev(),
                     "phrase-next-icon" => self.phrase.next(),
+                    "phrase-search" => self.phrase.search(),
+                    "phrase-reset-search" => self.phrase.reset_search(),
                     "phrase-add" => self.open_phrase_editor(ctx, None),
+                    "phrase-import" => self.phrase.import(ctx.hwnd()),
+                    "phrase-export" => self.phrase.export(ctx.hwnd()),
                     "candidate-program-add" => self.candidate.add_program(),
                     "candidate-in-process-add" => self.candidate.add_in_process_program(),
                     "smart-symbols-open" => self.input.open_smart_symbols(),
@@ -799,6 +805,12 @@ impl SettingsApp {
                     "script-open-dir" => self.scripts.open_dir(),
                     "script-restart" => self.scripts.restart(),
                     "open-data-dir" => self.debug.open_data_dir(),
+                    "import-config" => {
+                        if self.debug.import_config(ctx.hwnd()) {
+                            self.reload_after_config_import();
+                        }
+                    }
+                    "export-config" => self.debug.export_config(ctx.hwnd()),
                     "open-log-dir" => self.debug.open_log_dir(),
                     "export-logs" => self.debug.export_logs(),
                     "clear-log" => self.debug.clear_input_log(),
@@ -1059,6 +1071,29 @@ impl SettingsApp {
             self.translate.reload_keep_selection();
             self.translate_combo_seeded = false;
         }
+    }
+
+    /// 导入配置后本机数据都换了：各页重新从盘上读一遍，状态栏提示保留。
+    fn reload_after_config_import(&mut self) {
+        let notice = self.debug.notice.clone();
+        self.rare_items = config::load().word_bank.rare_items;
+        self.word_banks = bank::rows(&bank::bank());
+        self.user_words = bank::user_word_rows();
+        self.user_page = 0;
+        self.user_weight_edits.clear();
+        self.user_word_notice.clear();
+        self.translate = TranslatePage::load();
+        self.translate_combo_seeded = false;
+        self.debug = DebugPage::load();
+        self.debug.notice = notice;
+        self.phrase = PhrasePage::load();
+        self.candidate = CandidatePage::load();
+        self.candidate_combo_seeded = false;
+        self.input = InputPage::load();
+        self.input_seeded.clear();
+        self.theme = ThemePage::load();
+        self.theme_combo_seeded = false;
+        self.scripts = ScriptsPage::load();
     }
 
     /// 打开「在线脚本」辅助窗口：设置窗口加遮罩并禁用，关闭后刷新本地脚本列表。

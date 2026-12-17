@@ -15,7 +15,8 @@ use cloudime_platform::Config;
 use cloudime_platform::protocol::{InputMode, KeyEvent, ScreenRect};
 use cloudime_script::mlua;
 use cloudime_script::{
-    Runtime, ScriptInfo, ScriptInstanceId, ScriptWindowEvent, WindowAction, WindowId, WindowRequest,
+    Runtime, ScriptFailure, ScriptInfo, ScriptInstanceId, ScriptWindowEvent, WindowAction,
+    WindowId, WindowRequest,
 };
 
 use crate::ui::MeasureService;
@@ -163,6 +164,7 @@ impl RuntimeMetadata {
 pub(super) struct WorkerReply {
     pub actions: ScriptActions,
     pub windows: Vec<WindowRequest>,
+    pub failures: Vec<ScriptFailure>,
 }
 
 /// 常驻自动触发脚本加载完（含 startup）后的握手：元数据与 startup 产生的动作 / 窗口。
@@ -219,6 +221,12 @@ pub(super) enum ScriptWorkerOutput {
 
     /// worker 生命周期结束（正常空闲退出或异常退出）。
     Finished { instance: ScriptInstanceId },
+
+    /// 脚本运行期异常：worker 已销毁该脚本，等工人线程弹提示并清理脚本池。
+    Failed {
+        instance: ScriptInstanceId,
+        failures: Vec<ScriptFailure>,
+    },
 }
 
 /// 后台 / 手动实例的初始事件。
@@ -480,6 +488,16 @@ fn worker_loop(shared: Arc<PoolShared>) {
                 folder = %folder,
                 "后台脚本 worker 异常退出"
             );
+            let _ = output.send(ScriptWorkerOutput::Failed {
+                instance,
+                failures: vec![ScriptFailure {
+                    instance_id: instance,
+                    id: folder.clone(),
+                    name: folder,
+                    event: "panic".to_owned(),
+                    message: "脚本运行线程发生内部异常".to_owned(),
+                }],
+            });
         }
         let _ = output.send(ScriptWorkerOutput::Finished { instance });
     }
@@ -520,16 +538,36 @@ fn run_worker(
     let mut open_windows = HashSet::new();
     let mut had_windows = false;
     // 每个后台实例也是独立 Lua 状态：加载完先像主运行时一样派一次 `startup`，再跑触发它的事件。
-    let (startup_actions, startup_windows) = match runtime.lua().create_table() {
-        Ok(payload) => {
-            let responses = runtime.dispatch_to_instance(instance, "startup", payload, None);
-            collect_responses(&runtime, responses, &mut open_windows, &mut had_windows)
-        }
+    let startup_responses = match runtime.lua().create_table() {
+        Ok(payload) => runtime.dispatch_to_instance(instance, "startup", payload, None),
         Err(error) => {
             tracing::warn!(%error, instance = instance.raw(), "后台脚本 startup 载荷创建失败");
-            (ScriptActions::default(), Vec::new())
+            Vec::new()
         }
     };
+    let startup_failures = runtime.take_failures();
+    if !startup_failures.is_empty() {
+        if persistent && let Some(ready_sender) = ready.as_ref() {
+            // 先交空元数据让 AutoScriptManager 立刻放弃这个实例，异常提示走 output 通道。
+            let _ = ready_sender.send(WorkerReady {
+                instance,
+                metadata: RuntimeMetadata::default(),
+                startup_actions: ScriptActions::default(),
+                startup_windows: Vec::new(),
+            });
+        }
+        let _ = output.send(ScriptWorkerOutput::Failed {
+            instance,
+            failures: startup_failures,
+        });
+        return;
+    }
+    let (startup_actions, startup_windows) = collect_responses(
+        &runtime,
+        startup_responses,
+        &mut open_windows,
+        &mut had_windows,
+    );
     if persistent {
         if let Some(ready_sender) = ready {
             let _ = ready_sender.send(WorkerReady {
@@ -582,6 +620,11 @@ fn run_worker(
             },
             WorkerTrigger::Resident => Vec::new(),
         };
+        let failures = runtime.take_failures();
+        if !failures.is_empty() {
+            let _ = output.send(ScriptWorkerOutput::Failed { instance, failures });
+            return;
+        }
         emit_responses(
             &runtime,
             instance,
@@ -606,25 +649,29 @@ fn run_worker(
                     Vec::new()
                 }
             };
-            emit_responses(
+            if emit_or_fail(
                 &runtime,
                 instance,
                 responses,
                 &mut open_windows,
                 &mut had_windows,
                 &output,
-            );
+            ) {
+                return;
+            }
         }
         if runtime.timers_due() {
             let responses = runtime.run_due_timers();
-            emit_responses(
+            if emit_or_fail(
                 &runtime,
                 instance,
                 responses,
                 &mut open_windows,
                 &mut had_windows,
                 &output,
-            );
+            ) {
+                return;
+            }
         }
         if runtime.has_pending_requests() {
             let candidates = match callback_candidates_payload(&runtime, &shared) {
@@ -635,14 +682,16 @@ fn run_worker(
                 }
             };
             let responses = runtime.poll_requests(candidates);
-            emit_responses(
+            if emit_or_fail(
                 &runtime,
                 instance,
                 responses,
                 &mut open_windows,
                 &mut had_windows,
                 &output,
-            );
+            ) {
+                return;
+            }
         }
         // 建过窗口的实例（记事本这类）以最后一个窗口关闭为结束点，即使它还登记了周期回调 —
         // 否则关窗后后台副本会一直占着 worker。从不建窗口的纯后台实例由定时器 / 挂起请求维持。
@@ -675,14 +724,16 @@ fn run_worker(
                 let app = shared.focused_app();
                 let responses =
                     runtime.dispatch_to_instance(instance, "window", payload, app.as_deref());
-                emit_responses(
+                if emit_or_fail(
                     &runtime,
                     instance,
                     responses,
                     &mut open_windows,
                     &mut had_windows,
                     &output,
-                );
+                ) {
+                    return;
+                }
             }
             Ok(ScriptWorkerCommand::Caret { rect }) => {
                 runtime.set_context(&shared.surrounding());
@@ -697,14 +748,16 @@ fn run_worker(
                         Vec::new()
                     }
                 };
-                emit_responses(
+                if emit_or_fail(
                     &runtime,
                     instance,
                     responses,
                     &mut open_windows,
                     &mut had_windows,
                     &output,
-                );
+                ) {
+                    return;
+                }
             }
             Ok(ScriptWorkerCommand::KeyEvent {
                 event,
@@ -734,7 +787,7 @@ fn run_worker(
                         Vec::new()
                     }
                 };
-                reply_with_responses(
+                if reply_or_fail(
                     &runtime,
                     instance,
                     responses,
@@ -742,7 +795,10 @@ fn run_worker(
                     &mut had_windows,
                     reply,
                     "按键",
-                );
+                    &output,
+                ) {
+                    return;
+                }
             }
             Ok(ScriptWorkerCommand::Candidates {
                 app,
@@ -771,7 +827,7 @@ fn run_worker(
                         Vec::new()
                     }
                 };
-                reply_with_responses(
+                if reply_or_fail(
                     &runtime,
                     instance,
                     responses,
@@ -779,7 +835,10 @@ fn run_worker(
                     &mut had_windows,
                     reply,
                     "候选",
-                );
+                    &output,
+                ) {
+                    return;
+                }
             }
             Ok(ScriptWorkerCommand::Focus { app }) => {
                 runtime.set_context(&shared.surrounding());
@@ -794,14 +853,16 @@ fn run_worker(
                         Vec::new()
                     }
                 };
-                emit_responses(
+                if emit_or_fail(
                     &runtime,
                     instance,
                     responses,
                     &mut open_windows,
                     &mut had_windows,
                     &output,
-                );
+                ) {
+                    return;
+                }
             }
             Ok(ScriptWorkerCommand::Shutdown) => break,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
@@ -809,6 +870,70 @@ fn run_worker(
         }
     }
     tracing::debug!(instance = instance.raw(), folder = %folder, "后台脚本 worker 退出");
+}
+
+/// 异步事件 / 定时器 / 回调的结果：有运行期异常时把异常发回工人线程并结束 worker，
+/// 否则正常发出动作与窗口请求。返回 `true` 表示 worker 应立即退出。
+fn emit_or_fail(
+    runtime: &Runtime,
+    instance: ScriptInstanceId,
+    responses: Vec<mlua::Table>,
+    open_windows: &mut HashSet<WindowId>,
+    had_windows: &mut bool,
+    output: &Sender<ScriptWorkerOutput>,
+) -> bool {
+    let failures = runtime.take_failures();
+    if !failures.is_empty() {
+        let _ = output.send(ScriptWorkerOutput::Failed { instance, failures });
+        return true;
+    }
+    emit_responses(
+        runtime,
+        instance,
+        responses,
+        open_windows,
+        had_windows,
+        output,
+    );
+    false
+}
+
+/// 同步命令的回信：有运行期异常时把异常随回信带回工人线程；回信已超时则改走异步异常通道。
+#[allow(clippy::too_many_arguments)]
+fn reply_or_fail(
+    runtime: &Runtime,
+    instance: ScriptInstanceId,
+    responses: Vec<mlua::Table>,
+    open_windows: &mut HashSet<WindowId>,
+    had_windows: &mut bool,
+    reply: Sender<WorkerReply>,
+    event: &str,
+    output: &Sender<ScriptWorkerOutput>,
+) -> bool {
+    let failures = runtime.take_failures();
+    if !failures.is_empty() {
+        if reply
+            .send(WorkerReply {
+                actions: ScriptActions::default(),
+                windows: Vec::new(),
+                failures: failures.clone(),
+            })
+            .is_err()
+        {
+            let _ = output.send(ScriptWorkerOutput::Failed { instance, failures });
+        }
+        return true;
+    }
+    reply_with_responses(
+        runtime,
+        instance,
+        responses,
+        open_windows,
+        had_windows,
+        reply,
+        event,
+    );
+    false
 }
 
 fn reply_with_responses(
@@ -823,7 +948,14 @@ fn reply_with_responses(
     let open_before = open_windows.clone();
     let had_before = *had_windows;
     let (actions, windows) = collect_responses(runtime, responses, open_windows, had_windows);
-    if reply.send(WorkerReply { actions, windows }).is_err() {
+    if reply
+        .send(WorkerReply {
+            actions,
+            windows,
+            failures: Vec::new(),
+        })
+        .is_err()
+    {
         // 等回信的工人线程已经超时：丢弃这一拍结果并回滚新建窗口记录，
         // 避免和主运行时 / 其他实例重复落地或建窗，也避免 worker 永远等不到丢失窗口的 Closed。
         *open_windows = open_before;

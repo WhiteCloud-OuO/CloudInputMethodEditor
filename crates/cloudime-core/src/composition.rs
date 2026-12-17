@@ -502,6 +502,39 @@ impl Composition {
         });
     }
 
+    /// 选中作用域前 `consumed` 字节，并把夹在这段里的英文字面量一起吃掉、不并进已选文本：
+    /// 中英混杂词（`Cweichudao` 候选 `C位出道`）里的大写字母本来就在候选文本中，不能重复拼一遍。
+    /// 被吃掉的字母字面量仍记进 `Selected`，退格撤回时能还原到拼音串里。
+    pub fn select_prefix_dropping_literals(&mut self, text: &str, consumed: usize) {
+        let mut len = self.floor_char_boundary(consumed.min(self.buffer.len()));
+        if consumed > 0 && self.buffer[len..].starts_with('\'') {
+            len += 1;
+        }
+        let removed = self.char_index(len);
+        let pinyin = self.buffer[..len].to_owned();
+        let shifted: Vec<bool> = self.shifted.drain(..removed).collect();
+        let mut literals = Vec::new();
+        self.literals.retain(|literal| {
+            if literal.at <= len {
+                literals.push(literal.clone());
+                false
+            } else {
+                true
+            }
+        });
+        for literal in &mut self.literals {
+            literal.at -= len;
+        }
+        self.buffer.drain(..len);
+        self.cursor = self.cursor.saturating_sub(len).min(self.buffer.len());
+        self.selected.push(Selected {
+            text: text.to_owned(),
+            pinyin,
+            shifted,
+            literals,
+        });
+    }
+
     /// 撤回最后一次选择：把它的拼音还原回缓冲区开头，光标落在还原段之后。没有已选段返回 `false`。
     pub fn unselect_last(&mut self) -> bool {
         let Some(segment) = self.selected.pop() else {

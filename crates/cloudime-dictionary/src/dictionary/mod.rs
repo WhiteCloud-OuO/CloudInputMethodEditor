@@ -111,6 +111,10 @@ pub struct Dictionary {
     /// 按键的字节序升序排列。
     index: Table<KeyIndex>,
 
+    /// 中英混杂词（键里含逐字母拆开的单个字母，如 `疯狂diss` 的 `feng kuang d i s s`）；
+    /// 这些键不按拼音音节切分，查询时按原始输入逐字母直接对齐（见 [`Self::lookup_mixed`]）。
+    mixed: Vec<KeyIndex>,
+
     /// 与 `index` 同序；同一个键下按词频降序。
     slots: Table<Slot>,
 
@@ -266,14 +270,22 @@ impl Dictionary {
         }
         let total_frequency = slots.iter().map(|s| u64::from(s.frequency)).sum();
         tracing::debug!(entries = slots.len(), keys = index.len(), "词库加载完成");
-        Self {
+        let mut dictionary = Self {
             texts: Text::Owned(texts),
             keys: Text::Owned(keys),
             index: Table::Owned(index),
+            mixed: Vec::new(),
             slots: Table::Owned(slots),
             total_frequency,
             metadata: None,
-        }
+        };
+        dictionary.mixed = collect_mixed_keys(
+            &dictionary.texts,
+            &dictionary.keys,
+            &dictionary.index,
+            &dictionary.slots,
+        );
+        dictionary
     }
 
     /// 按文件内容选加载方式：SQLite 词库（`.db`）读进内存，`.qj` 容器直接映射，否则当 TSV 解析。
@@ -377,14 +389,22 @@ impl Dictionary {
             name = %container.metadata().name,
             "词库已映射"
         );
-        Ok(Self {
+        let mut dictionary = Self {
             texts,
             keys,
             index,
+            mixed: Vec::new(),
             slots,
             total_frequency,
             metadata: Some(container.metadata().clone()),
-        })
+        };
+        dictionary.mixed = collect_mixed_keys(
+            &dictionary.texts,
+            &dictionary.keys,
+            &dictionary.index,
+            &dictionary.slots,
+        );
+        Ok(dictionary)
     }
 
     /// 写成 `.qj`：内存里的四段原样落盘（老容器，读得比 SQLite 快，暂留给对比 / 回滚）。`metadata.entries` 会填成词条数。
@@ -434,6 +454,42 @@ impl Dictionary {
                 exact: true,
             })
         })
+    }
+
+    /// 中英混杂词按原始输入直接匹配：键里每个单字母逐个对齐输入字母，多字母音节按拼音比较
+    /// （`j/q/x/y + u` 与 `v` 写法等价），忽略 `'`。只收正好覆盖整段输入的键。
+    ///
+    /// 混杂词的键按数据规范是「字母逐个 + 汉字拼音」（`feng kuang d i s s`），输入是连续字母
+    /// （`fengkuangdiss`），拼音切分器会把 `d i s s` 切成 `di s s` 或切不动 `u/i/v`，所以这里单独对齐。
+    pub fn lookup_mixed(&self, input: &str) -> Vec<Match<'_>> {
+        let letters: String = input
+            .chars()
+            .filter(|character| *character != '\'')
+            .map(|character| character.to_ascii_lowercase())
+            .collect();
+        if letters.is_empty() {
+            return Vec::new();
+        }
+        let mut matches = Vec::new();
+        for entry in &self.mixed {
+            let key_start = entry.key_start as usize;
+            let key_end = key_start + entry.key_len as usize;
+            let key = &self.keys[key_start..key_end];
+            if !mixed_key_matches(key, &letters) {
+                continue;
+            }
+            let first = entry.first_slot as usize;
+            let last = first + entry.slot_count as usize;
+            for slot in &self.slots[first..last] {
+                matches.push(Match {
+                    text: self.text(slot),
+                    pinyin: key,
+                    frequency: slot.frequency,
+                    exact: true,
+                });
+            }
+        }
+        matches
     }
 
     /// 只查音节数与模式长度**恰好相等**的词：整句转换的词图每个格子只要正好覆盖这几个音节的词，
@@ -770,6 +826,54 @@ impl Dictionary {
         }
         matches
     }
+}
+
+/// 找出中英混杂词（文本同时含汉字与拉丁字母）的键；只有这些键需要按原始字母直接匹配。
+fn collect_mixed_keys(
+    texts: &Text,
+    keys: &Text,
+    index: &Table<KeyIndex>,
+    slots: &Table<Slot>,
+) -> Vec<KeyIndex> {
+    index
+        .iter()
+        .copied()
+        .filter(|entry| {
+            let start = entry.key_start as usize;
+            let end = start + entry.key_len as usize;
+            let key = &keys[start..end];
+            if !key.split(' ').any(|token| token.len() == 1) {
+                return false;
+            }
+            let first = entry.first_slot as usize;
+            let last = first + entry.slot_count as usize;
+            slots[first..last].iter().any(|slot| {
+                let start = slot.text_start as usize;
+                let end = start + slot.text_len as usize;
+                db::is_mixed(&texts[start..end])
+            })
+        })
+        .collect()
+}
+
+/// 输入的连续字母是否正好对齐 `key` 的各个词：单字母键逐个对字母，其余按拼音音节比较。
+fn mixed_key_matches(key: &str, input: &str) -> bool {
+    let mut rest = input;
+    for token in key.split(' ') {
+        let length = token.len();
+        let Some(chunk) = rest.get(..length) else {
+            return false;
+        };
+        if length == 1 {
+            if chunk != token {
+                return false;
+            }
+        } else if canonical_syllable(chunk) != token {
+            return false;
+        }
+        rest = &rest[length..];
+    }
+    rest.is_empty()
 }
 
 #[cfg(test)]

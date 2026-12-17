@@ -143,6 +143,25 @@ impl ScriptPool {
         windows
     }
 
+    /// 这个文件夹当前有没有正在运行的实例（任意来源）：每个脚本最多只允许一个实例。
+    pub(super) fn has_running_folder(&self, folder: &str) -> bool {
+        self.instances
+            .values()
+            .any(|instance| instance.running && instance.folder.eq_ignore_ascii_case(folder))
+    }
+
+    /// 运行期异常销毁实例：移走登记并返回它名下的窗口编号（由工人线程统一关闭）。
+    pub(super) fn remove_instance(&mut self, instance_id: ScriptInstanceId) -> Vec<WindowId> {
+        let Some(instance) = self.instances.remove(&instance_id) else {
+            return Vec::new();
+        };
+        let mut windows: Vec<WindowId> = instance.windows.into_iter().collect();
+        self.window_owner.retain(|_, owner| *owner != instance_id);
+        windows.sort_unstable();
+        windows.dedup();
+        windows
+    }
+
     /// 还有没有正在跑的后台 worker（工人循环据此保持较短的 tick 间隔，及时收 worker 结果）。
     pub(super) fn has_running_background(&self) -> bool {
         self.instances

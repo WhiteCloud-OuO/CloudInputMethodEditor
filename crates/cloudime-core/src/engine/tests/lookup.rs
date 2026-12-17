@@ -642,19 +642,44 @@ fn v_mode_offers_calendar_shortcuts() {
 
 #[test]
 fn uppercase_letters_are_english_literals_not_pinyin() {
-    let dictionary =
-        Dictionary::parse("C盘\tc pan\t8000\n盘\tpan\t1000\n磁盘\tci pan\t249\n").unwrap();
-    let mut engine = Engine::new(dictionary);
-    // 全拼里大写 C 不参与拼音匹配：只有 pan 查候选（出「盘」），C 作为英文字面量保留在组句里。
+    let sample = "C盘\tc pan\t8000\n盘\tpan\t1000\n磁盘\tci pan\t249\n";
+    let mut engine = Engine::new(Dictionary::parse(sample).unwrap());
+    // 全拼里大写 C 仍不参与普通拼音匹配（pan 照出 盘），但能作为中英混杂词的字母一起匹配 C盘。
     engine.push('C');
     for c in "pan".chars() {
         engine.push(c);
     }
     let query = engine.query().unwrap();
-    assert_eq!(query.candidates.items[0].text, "盘");
+    assert_eq!(query.candidates.items[0].text, "C盘");
+    assert!(query.candidates.items.iter().any(|c| c.text == "盘"));
     assert_eq!(query.marked_text(), "Cpan");
-    assert_eq!(engine.take_raw(), "Cpan");
+    let candidate = query.candidates.items[0].clone();
+    assert_eq!(engine.commit(&candidate).as_deref(), Some("C盘"));
     assert!(engine.composition().is_empty());
+
+    let mut raw_engine = Engine::new(Dictionary::parse(sample).unwrap());
+    raw_engine.set_input("Cpan");
+    assert_eq!(raw_engine.query().unwrap().marked_text(), "Cpan");
+    assert_eq!(raw_engine.take_raw(), "Cpan");
+    assert!(raw_engine.composition().is_empty());
+}
+
+/// 开头或中间含大写字母的中英混杂词（`Cweichudao` / `Citybucity`）都要能匹配并正确上屏。
+#[test]
+fn uppercase_leading_letters_match_mixed_words() {
+    let dictionary =
+        Dictionary::parse("C位出道\tc wei chu dao\t8000\nCity不City\tci t y bu ci t y\t8000\n")
+            .unwrap();
+    let mut engine = Engine::new(dictionary);
+    for (input, text) in [("Cweichudao", "C位出道"), ("Citybucity", "City不City")] {
+        engine.set_input(input);
+        let query = engine.query().unwrap();
+        assert_eq!(query.candidates.items[0].text, text);
+        assert_eq!(query.marked_text(), input);
+        let candidate = query.candidates.items[0].clone();
+        assert_eq!(engine.commit(&candidate).as_deref(), Some(text));
+        assert!(engine.composition().is_empty(), "{input} 上屏后应清空组合");
+    }
 }
 
 #[test]
@@ -923,4 +948,32 @@ fn rare_syllables_reach_dictionary_entries() {
             "{input} 应能打到 {text}"
         );
     }
+}
+
+/// 中英混杂词的拼音键把字母逐个拆开，输入要能按连续字母 + 拼音直接打出候选。
+#[test]
+fn mixed_words_match_letters_and_pinyin_by_raw_input() {
+    let mut engine = Engine::new(
+        Dictionary::parse(
+            "疯狂diss\tfeng kuang d i s s\t10000\nUP主\tu p zhu\t12000\nout了\to u t le\t6000\nT恤\tt xv\t7000\n",
+        )
+        .unwrap(),
+    );
+    for (input, text) in [
+        ("fengkuangdiss", "疯狂diss"),
+        ("upzhu", "UP主"),
+        ("outle", "out了"),
+        ("txu", "T恤"),
+        ("t'xu", "T恤"),
+    ] {
+        engine.set_input(input);
+        let query = engine.query().unwrap();
+        assert!(
+            query.candidates.items.iter().any(|c| c.text == text),
+            "{input} 应能打到 {text}"
+        );
+    }
+    engine.set_input("fengkuangdiss");
+    let query = engine.query().unwrap();
+    assert_eq!(query.candidates.items[0].text, "疯狂diss");
 }
