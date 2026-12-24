@@ -44,7 +44,7 @@ BasicRules.md 只保留目录地图与规则，每个 crate / app / tool 的实�
 ## crates/cloudime-core
 
 模块：`composition`（未选拼音缓冲区、已选文本段与光标；中文模式下 Shift+字母按小写进 `buffer` 参与匹配、大写记在 `shifted`，`typed_text` 还原后用于原样上屏；选中一个候选不立刻落文档，`select_prefix` 把「显示文本 + 它消耗的原样拼音」并进 `selected`，`unselect_last` 供退格撤回）/ `parser` / `correction`（拼写纠错：一处编辑的换位 / 相邻键替换读法进候选池按权重打折，`typo` 音节级变体的多敲 / 少敲写法还进整句词图，见下）/
-`candidate` / `ranking`（候选排序：结构键 + 权重，见下） / `shortcut` / `name`（V 模式取名的姓氏 / 名字 TSV 解析） / `sentence` / `fuzzy` /
+`candidate` / `ranking`（候选排序：结构键 + 权重，见下） / `shortcut` / `chaizi`（`u@` 拆字查询，见下） / `name`（V 模式取名的姓氏 / 名字 TSV 解析） / `sentence` / `fuzzy` /
 `english`（英文候选：中文模式里的中英混输与前缀补全）/ `engine`（`query::EnglishTail`：句末英文词并入整句，`woxiangxuehaorust` → 我想学好rust，尾段也像拼音时按分数与拼音读法比）。
 
 切分展示：解析器先按音节数 / 残缺数 / 长音节给出候选切分；`query_reading` 查完词库后再按“有没有正好覆盖整个切分的词”重排一次，词库能证明更像词的切分排到最前（`shangou` 的 `shan gou` / 山沟 压过 `shang ou`），拼音行和整句都用这份顺序。单字候选不乘按字累计的全局用户权重，只保留当前输入串的 `choice_weight`，避免常选 `de` 的「的」把罕见读音 `di` 一起抬高。表达式：`shortcut::v_mode_candidates` 以固定前缀 `v`（`EXPRESSION_PREFIX`）认 V 模式，算四则运算与中文数字，并出 `vrq` / `vsj` / `vxq` / `vxz` 的日期 / 时间 / 星期 / 现在候选（`[input] v_mode_time_seconds` 控制秒数）；形码方案改由 `shape_time_kind` 把「时间 / 日期 / 星期 / 现在」在码表里的全码（`jfuj` / `jjad` / `jtad` / `gmdh`）映射到同一套候选，不再认拼音缩写。候选是 `CandidateKind::Shortcut`，上屏吃掉整段作用域。普通输入不再插这些日期 / 时间快捷候选。`Engine::expression_mode` 决定组句中数字与运算符进缓冲区还是选词。
@@ -76,6 +76,15 @@ V 模式本身只允许基础运算（`+ * / % ^ !` 与括号 / 一元正负号�
 **进制转换**（`shortcut::radix`）：`=>` + `0b` / `0o` / `0x` / 无前缀整数，解析成 `u128` 后给其余三种进制
 （2 / 8 / 10 / 16；非十进制带小写前缀）。`=` / `>` 只在高级面板里由「所有可打印 ASCII 都进算式」接收；
 V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通算式里的 `0x` 不按十六进制解析。
+
+**拆字与码点**（2026-12-21，`chaizi` + `shortcut::unicode`）：
+`chaizi::lookup(body, limit)` 读 `include_str!` 编进 Core 的三张表 `data/chaizi/chaizi.tsv` / `stroke.tsv` / `parts.tsv`（来源、许可与 SHA-256 见 `data/chaizi/README.md`）。
+`table.rs` 解析表、别名与笔顺，`align.rs` 把输入串与每种拆法对齐：每个部件要么吃一个读音（含 `parts.tsv` 俗名别名），要么吃笔顺前几笔（`h` 横 / `s` 竖 / `p` 撇 / `n` 点捺 / `z` 折），可停在任意位置（敲一半也出候选）；
+读完一个部件后查询串若还有余字，余字必须是下一个部件某个读音 / 笔顺的开头（最后一个部件后不能再有残字），否则丢掉这次对齐 —— 如 `u@mumuxing` 不会拿 `梦` 的 `xi` 或 `愳` 的 `xin` 去硬对 `xing`，而 `u@mumux` / `u@mumuxi` 仍能按前缀出 `梦`；
+纯笔画键再走整字笔顺表（正序、倒序、错一笔容错）；`ü` 接受 `u` / `v` 两种写法；`'` 是硬隔断。排序按吃得最多 → 切得最省 → 完全匹配，`Tier` 区分 `Reading` / `Stroke` / `Mixed` / `Fuzzy`，全部半读的弱匹配丢弃；另有 `strokes_of` 与 `has_match` 查询接口。
+`shortcut::unicode_decimal(body)` 解析 `u#` 的 1–8 位十进制码点（允许前导零，拒绝空串、非数字、`0`、代理区与 `> U+10FFFF`）。
+`Candidate::display_and_hint()` 把 `display` 末尾的 `" " + reading` 拆成正文与提示（普通候选原样返回）；Server `u@` / `u#` 候选因此在 `display` 里带提示、`reading` 同步填提示，渲染端按角标样式画。
+`Engine::commit_without_retraction` 给 `u@` / `u#` 上屏用：仍消耗整段作用域、记历史 / 输入日志并做简繁映射，但跳过 `apply_retraction`；这些候选是 `Shortcut` 且 `syllables` 为空，不记词频 / 选择学习 / 转移 / 自动造词，也不被撤回。
 
 **双键拼音**（`shuangpin.rs`，2026-10-10；方案文件与规范见 `docs/design/input-schemes.md`）：`Table`（`zero_initials` / `remapping` / `exchange` / `auxiliary` / `raw_input`）把按键还原成完整拼音。
 `expand(keys)` 两键一个音节、`'` 强制分词（不上屏）、开了辅助码时**小写是拼音键、大写是辅助码**
@@ -392,7 +401,12 @@ v 模式（`Ctrl+Alt+V` 的 `forced_expression`）与 u / i 面板下返回 `Non
   上屏对齐（`commit` 的 `syllable_steps`、`correction_reading_for`、`Correction::typo_pair`）一律按写法归一后再比：
   词库音节是 `v` 写法（`yvn` / `jve`），键盘敲的是 `yun` / `jue`（`standard_syllable` / `canonical_syllable`）。
   不归一的话 `yunnduo` 选 云朵 只吃掉 `yun`、剩下 `nduo` 留在拼音串里（2026-12-13）。
-  `Query::correction` 恒为 `None`、拼音行不再画删除线；上屏按那处编辑或音节级敲错换算消耗与敲错对。`engine/correcting.rs` 已删；
+  `Query::correction` 恒为 `None`、缺省拼音行不画删除线；`Scored.correction_id` 记录每条候选来自哪一条一处编辑纠错读法，
+  查询结果 `Query::display_correction` 取排得最靠前的纠错读法对应的 `Correction`。`[candidate] correction_display`（设置
+  「输入字母串纠错显示」，缺省关）打开时 `marked_segments_with(true)` 用 `Correction::marked_segments()` 输出纠正后拼写和
+  `MarkedKind::Corrected` 原错误字母，`marked_segments_with(false)` 保持敲的字母原样。渲染端 `PreeditStyle::Struck`
+  在 CloudUI（顶层行 / 候选窗）和 TSF 内绘窗都用 `extra`（额外内容色）画删除线，不改 `Tone::Online` 等其它用途。
+  上屏按那处编辑或音节级敲错换算消耗与敲错对。`engine/correcting.rs` 已删；
   `TypoCosts::correction_penalty` / `correction_transpose_discount` 已无路径调用（类型保留，CLI `--tune` 的 `correction` / `correction-transpose` 已移除）。
 - 中文音节纠错（`correction::proofreading`）：随包 `data/proofreading/中文音节纠错.tsv`（`词\t正确读音\t错误读音`）。Server 启动时读入 `SyllableCorrections`，
   `Engine::set_syllable_corrections` 挂上；`query_reading` 在整段输入正好等于错误读音时，按正确读音查词库，把命中的词以 `correction = 0.9`（原权重 90%）加进候选池，
@@ -404,9 +418,10 @@ v 模式（`Ctrl+Alt+V` 的 `forced_expression`）与 u / i 面板下返回 `Non
 
 `EngineSession` 保存可挂起的组句、标点、历史与学习链，`Engine::swap_session` 在同一个引擎里交换输入状态，共用词库与落盘服务。切换上下文时清除查询及异步重排缓存，并由平台恢复各自私密状态。
 
-特殊输入模式（`Engine::set_special_input`）：查询生成完候选后只留**第一个音节的单字**（`keep_single_characters`；按第一切分的音节文本匹配，残缺音节按前缀），选一个字后 `Composition::select_prefix` 把该音节连同后面的 `'` 一起吃掉，剩余拼音进入下一个音节。拼音行由 `marked_parts(..., special)` 把最后一段拼音按第一音节切开：当前音节 `Typed`，剩余音节 `Rest`；renderer 把 `Rest` 画成角标色（`theme.colors.badge`）。回车是「这个字母不当拼音」：`Engine::commit_literal_letter` 把最前面那个**字母**原样并进已选文本（`dian'nao'cpu` 选完 电、脑 后剩 `cpu`，回车输出 `c`，再按输出 `p`，再按输出 `u`；`pu` 这种完整音节也只吃一个字母），还剩字母时返回 `None`、整段选完才交给应用；按 Shift 敲的字母按 `shifted` 位还原成大写。拼音行在提交过字母之后整段画角标色（`Composition::last_selected_is_letters` → `marked_parts(..., rest_from_start)` 让 `split_special_rest` 以 0 切分）：剩下的不再是「当前音节」，接着按回车输出的仍是字母。主键盘 `/`（`VK_OEM_2` + 字符 `/`，不带 Ctrl / Alt / Win / Shift；小键盘除号不算）只在候选窗口显示（组句中）的中文状态、且当前方案是全拼 / 双拼时由 TSF `would_eat` 吃掉、送 Server 的 `special_input_key` 切换；`/` 在组句外走普通标点。形码等方案不切换；热加载换到不支持的方案时 Server 会 `set_special_input(false)`。右 Alt / AltGr 不再被输入法占用，原样交给应用。候选窗口销毁（`Composed` 变 `None` / `reset_composition`）时自动 `set_special_input(false)`。
+特殊输入模式（`Engine::set_special_input`）：查询生成完候选后只留**第一个音节的单字**（`keep_single_characters`；按第一切分的音节文本匹配，残缺音节按前缀），选一个字后 `Composition::select_prefix` 把该音节连同后面的 `'` 一起吃掉，剩余拼音进入下一个音节。拼音行由 `marked_parts(..., special)` 把最后一段拼音按第一音节切开：当前音节 `Typed`，剩余音节 `Rest`；renderer 把 `Rest` 画成角标色（`theme.colors.badge`）。回车是「这个字母不当拼音」：`Engine::commit_literal_letter` 把最前面那个**字母**原样并进已选文本（`dian'nao'cpu` 选完 电、脑 后剩 `cpu`，回车输出 `c`，再按输出 `p`，再按输出 `u`；`pu` 这种完整音节也只吃一个字母），还剩字母时返回 `None`、整段选完才交给应用；按 Shift 敲的字母按 `shifted` 位还原成大写。拼音行在提交过字母之后整段画角标色（`Composition::last_selected_is_letters` → `marked_parts(..., rest_from_start)` 让 `split_special_rest` 以 0 切分）：剩下的不再是「当前音节」，接着按回车输出的仍是字母。主键盘 `/`（`VK_OEM_2` + 字符 `/`，不带 Ctrl / Alt / Win / Shift；小键盘除号不算）只在候选窗口显示（组句中）的中文状态、且当前方案支持时由 TSF `would_eat` 吃掉、送 Server 的 `special_input_key` 切换；`/` 在组句外走普通标点。全拼 / 双拼逐音节；形码里五笔（`Table::supports_special_input()`，固定 4 码、关闭数字编码、开 z / 通配）逐字，声笔不支持（`Router::special_input_supported()` 按当前表挡掉）；热加载换到不支持的方案时 Server 会 `set_special_input(false)`。右 Alt / AltGr 不再被输入法占用，原样交给应用。候选窗口销毁（`Composed` 变 `None` / `reset_composition`）时自动 `set_special_input(false)`。
+五笔特殊输入模式：`shape_special_segment`（`engine/mod.rs`）从作用域开头切第一个单字码段，每字最多 4 个码位（字母或 `;` 空码），满 4 自动分段、`'` 手动分段；`query_shape` 只用当前码段查表并过滤多字词 / 禁用一级简码 / 跳过 user_hits、extended、英文混输与提示；`consumed_by` 只消费当前码段（`select_prefix` 顺带吃掉后面的 `'`），空格走正常 `commit_index` 选当前高亮候选；`marked_parts` 按码段切出当前 `Typed` 与后续 `Rest`（`split_shape_special_rest`）。Server 在 `apply_chinese` 里让字母 / `;` / `'` 直接 `engine.push`，绕过四码唯一 / 第五码顶字 / 组合变换；`special_input_supported` 用当前表判断而不是只看方案枚举。
 
-特殊输入模式时造词（`Engine::set_special_input_word`，缺省关）：`commit_with` 在特殊模式下选中中文时置 `special_selected`；整段正常上屏前若置位，`create_special_word` 把 `Composition::selected_text()` 整段当用户词：`knows_word` 为真只 `record` / `record_choice` 加重，否则 `learn_word` 初始权重 2000。`Esc` / `Enter` / `Insert` 不走这条路径；按 `/` 开关本身不改标记。
+特殊输入模式时造词（`Engine::set_special_input_word`，缺省关）：`commit_with` 在特殊模式下选中中文时置 `special_selected`；整段正常上屏前若置位，`create_special_word` 把 `Composition::selected_text()` 整段当用户词：拼音方案 `knows_word` 为真只 `record` / `record_choice` 加重，否则 `learn_word` 初始权重 2000；五笔方案按五笔词组规则算码（`Table::word_code`），静态码表里已有该文字就不重复造，否则 `learn_shape_word` 初始权重取 `shape_z_auto_learn_weight`（「Z 模式自动造词权重」，缺省 2000，不看 `z_auto_learn` 是否开启）收进形码用户词库。`Esc` / `Enter` / `Insert` / `Shift+Enter` 不走这条路径；按 `/` 开关本身不改标记。
 
 V 模式人名输入造词（`Engine::set_v_mode_name_word`，缺省开，`[input] v_mode_name_word`）：`commit_with` 在 `v#` 取名模式下、且这一项不是「还留在组句里的姓氏 / 名字字」（`name_selection_keeps_composing` 为假）时记下人名；整段上屏前 `create_name_word` 按姓氏表（最长匹配，复姓优先）与名字表逐字还原读音（`name_pinyin`，`segment_longest_prefix` 切分复姓如 `ou yang`），表里查不到的字不造（宁可不记也不写错读音），`learn_word` 的初始权重取 `initial_user_weight`。
 
@@ -666,7 +681,7 @@ Core 侧 `engine/choice/`：`ChoiceTier`（流畅 5 条 / 32 字、均衡 9 / 64
 配置按「输入 / 候选 / 词库 / 短语」四节重排完成：`[input]`（原来散在 `[general] traditional`、整个 `[fuzzy]`
 与写死在 Core 里的标点规则）：`input_schemes`（`InputScheme`：`full_pinyin` 全拼（缺省）/ `dual_key_pinyin` 双键拼音 /
 `shape_code` 形码输入；**双键拼音与形码输入都已实现**（双键的方案文件与解码器见 `docs/design/input-schemes.md`，
-形码的方案目录与码表见 `docs/design/shape-code.md`；使用简拼在全键拼音与双键拼音面板都有（读写同一项；双键的简拼 / 混合读法见 `shuangpin.rs` 那段），中英文混合输入两份各管各的，模糊音在全键拼音与形码两块面板都生成——形码的 z 模式共用这套设置）、`show_raw_input`（双键拼音下显示原始输入按键，**缺省开**；见 `Engine::show_raw_input`）、`use_jian_pin`、`mo_hu_yin_list`（位图，**一位一条规则**共十二位：zh/z 1、ch/c 2、sh/s 4、r/l 8、n/l 16、
+形码的方案目录与码表见 `docs/design/shape-code.md`；使用简拼在全键拼音与双键拼音面板都有（读写同一项；双键的简拼 / 混合读法见 `shuangpin.rs` 那段），中英文混合输入两份各管各的，模糊音只在全键拼音面板生成——双键拼音与形码的 z 模式共用这套设置）、`show_raw_input`（双键拼音下显示原始输入按键，**缺省开**；见 `Engine::show_raw_input`）、`use_jian_pin`、`mo_hu_yin_list`（位图，**一位一条规则**共十二位：zh/z 1、ch/c 2、sh/s 4、r/l 8、n/l 16、
 f/h 32、u/ü 64、uo/o 128、an/ang 256、en/eng 512、in/ing 1024、wang/huang 2048，`MO_HU_YIN_BITS`；0.0.3 起从「五组合并位」改成一位一条，
 老配置同一数值的含义会变，用户重勾一遍即可。Core 侧的规则见 `FuzzyRules`：`uo_o` 走 `luo`↔`lo` 这类合法音节对，
 `wang_huang` 是 `wang`↔`huang` 整音节成对互换，只对完整音节生效）、`simp_trad_chinese_chars_toggle`、`mixture_input`、`smart_space_between_english_words`（英文单词之间智能插入空格，缺省 `true`；全键拼音和双键拼音面板各有一个开关、读写同一项）、`full_half_punctuation_marks_toggle`、
@@ -863,9 +878,9 @@ Server 对低于 `PROTOCOL_VERSION` 的会话仍照常服务（老 DLL 忽略新
 `auxiliary.rs` 读辅助码表（两列 `词 \t 码`，`AuxiliaryCodes` 那张 `词 → 若干码` 的表）：
 **读进来把码统一 `to_uppercase`**（用户拿到的表常是小写，组句里敲的那一份必须大写），
 一个词多个码就写多行（去重）、码最长 `MAX_AUXILIARY` 位；格式不对的行跳过并记一条 `warn`（数据文件按「坏行跳过」处理）。
-`ensure_sample` 顺手把**随包**的辅助码表（`assets\auxiliary\*.tsv` → `seed_auxiliary`）播种进 `AuxiliaryCodes\`：
-开发布局（仓库根）与装机布局（`{app}`）同一套，**同名已有就不动**（用户改过的 / 自己放的不覆盖，升级也不会冲掉），
-随包目录不存在就什么都不做 —— 装完设置页的下拉里直接有那两张首右辅助码（`cloudime.iss` 把它们装到 `{app}\assets\auxiliary`）。
+`ensure_sample` 在发现辅助码表（`assets\auxiliary\*.tsv` → `seed_auxiliary`）时把它们播种进 `AuxiliaryCodes\`：
+开发布局（仓库根）可用；**同名已有就不动**（用户改过的 / 自己放的不覆盖，升级也不会冲掉），目录不存在就什么都不做。
+安装包只装 `assets\auxiliary\README.md`、不随附默认辅助码表（首右码表授权未确认），装完辅助码下拉为空，需用户自行把 `.tsv` / `.txt` 放进 `AuxiliaryCodes\`。
 `current_table` 转给 Core 解码器；`current_auxiliary[_boxed]` 按 `auxiliary` 行到 `AuxiliaryCodes\` 取表
 （方案没开辅助码 / 没选表就不装）。
 `set_using_auxiliary_codes`（+ 纯文本的 `rewrite_auxiliary_flag`）给设置页那个「使用辅助码」开关用：
@@ -1056,7 +1071,7 @@ cosmic-text 打了 `opsz` 光学字号补丁（qingjian-team/cosmic-text 分支 
 ## crates/cloud-ui-core
 
 页面树与布局核心（2026-10-21 建立）：放几何 / 约束 / 页面树节点 / measure-arrange 布局引擎，
-不依赖 Windows、脚本运行时或渲染器；`cloud-ui` / `cloudime-ui` 的 view 层（标题栏、文本列表、滚动页等）
+不依赖 Windows、脚本运行时或渲染器；`cloud-ui` 的 view 层（标题栏、文本列表、滚动页等）
 继续用它排版。
 
 **2026-12-14**：`cloudime-script` 的旧 v2 页面树解析器（`page_layout.rs`）、子页面脚本、列表虚拟化与
@@ -1110,7 +1125,7 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   含内置 dialog）、`mask`（共享蒙版窗口，原先在 `app/mask.rs`；`app` 与脚本窗口共用）、
   `layered`（预乘 RGBA → BGRA → `UpdateLayeredWindow`）、`monitor` / `window_class` / `window`（工作区、窗口类、模块句柄与鼠标穿透）。
 - **资产模型**：`auxiliary` 的 `Asset` / `Assets` / `Bridge` / `Host` / `Focus` / `DesignatedAssetToGetFocus`。
-  候选窗口的键位映射参考 `KeyMapWindow` 仍是候选专属，留在 `apps/windows/server/src/ui/key_map/`；V 模式说明窗口 `VModeHelpWindow` 在 `ui/v_mode/`（静态 `Document`，标签用候选项色、正文用额外内容色；V 模式文案按当前输入方案选 `HELP_PINYIN` / `HELP_DOUBLE` / `HELP_SHAPE`，双拼说明不用手动加 `'`，形码里 `@` / `#` 写五笔编码示例）；脚本辅助窗口已迁到 Server 的 `ui/script_host/`，不在本 crate。
+  候选窗口的键位映射参考 `KeyMapWindow` 仍是候选专属，留在 `apps/windows/server/src/ui/key_map/`；说明窗口 `VModeHelpWindow` 在 `ui/v_mode/`（静态 `Document`，标签用候选项色、正文用额外内容色；V 模式文案按当前输入方案选 `HELP_PINYIN` / `HELP_DOUBLE` / `HELP_SHAPE`，双拼说明不用手动加 `'`，形码里 `@` / `#` 写五笔编码示例；同一扇窗还承载高级计算说明和 u 模式提示 `HELP_U_LETTER` / `HELP_U_CHAIZI` / `HELP_U_UNICODE`，标题都是「U模式」）；脚本辅助窗口已迁到 Server 的 `ui/script_host/`，不在本 crate。
   **模态**：`AssetKind`（`Auxiliary` / `Dialog`）+ `Asset::set_modal` + `Assets::set_modal(name, modal)`。
   普通模态同时只允许一件（已有模态时再设另一件返回 `false`）；`Assets::modal` 是 `Vec<ModalEntry>` 栈，
   dialog（`AssetKind::Dialog`）由 `Assets::add` 自动压栈，并先把原栈顶 `set_modal(false)` 挂起，dialog 销毁时
@@ -1642,11 +1657,11 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
 ## apps/windows
 
 一个产品两个 package：`server`（Server 进程：IPC 分派 + Engine + 命名管道 + 自绘候选窗与悬浮状态条）与 `tsf`（TSF 文本服务 DLL，lib 名固定 `cloudime_tsf`），
-外加 `settings`（设置程序：正在从 WinUI 3 迁到 CloudUI）与 `installer`（Inno Setup）。
+外加 `settings`（设置程序：Cloud UI 自绘窗口）与 `installer`（Inno Setup）。
 
-**设置程序正在迁到 CloudUI（2026-12-09 起）**：入口已换成 `cloud_ui::run_native` + `app.json` / `pages/*.json`，
-顶部横向 `button_slide_rail` 导航（文字 + emoji），页面逐页迁移。当前 8 页里只有词库页接了真实数据，
-其余仍是占位页；下面关于面板 / WinUI 的段落描述的是迁移前的实现，逐页迁移完成后会陆续替换。
+**设置程序已迁到 CloudUI（2026-12-09 起，0.2.0 起 8 页全部完成）**：入口是 `cloud_ui::run_native` + `app.json` / `pages/*.json`，
+顶部横向 `button_slide_rail` 导航（文字 + emoji），页面行为在 `src/*.rs` 里按 JSON 控件状态读写配置；不再依赖
+`windows-reactor` / WinUI 3，也不再部署 Windows App Runtime。下面关于旧面板 / WinUI 的段落仅作历史记录保留。
 
 - 窗口图标：`build.rs` 把 `tsf/resources/cloudime.ico` 嵌成资源 ID 1，`WindowOptions::icon = Resource(1)`；
   不再部署 Windows App Runtime，也不再往 manifest 补 comctl32 v6（启动失败提示 `MessageBoxW` 用系统默认外观）。
@@ -1661,9 +1676,11 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
   `button_text_color_hovered`（#FFFFFF，悬停填充用 `accent`），其余颜色、圆角仍用共享主题；
   调设置页字号 / 行高 / 按钮只改这个文件，单个控件仍可用页面 JSON 的 `size` 覆盖。
   脚本删除确认框用同一套按钮色（`MessageDialog` 的 `DialogStyle` 支持 `button_border`）。
-- 词库页（`src/bank.rs`）：`[word_bank] rare_items` 用 `Config::set_value` 写回（保留注释），列表来自
-  `WordBank::imported()`；移除把文件挪进 `WordBank\removed\`，导入走 `cloudime_core::dictionary::import`，
-  跳过非 `.db` 与内置同名文件。内置 `Dict.db` / `UserWordBank.db` 不列。
+- 词库页（`src/bank.rs`）：`[word_bank] rare_items` 用 `Config::set_value` 写回（保留注释）；页面分用户自造词表
+  （`UserWordBank.db`，支持分页、刷新列表、逐行修改权重并保存、删除）与第三方导入词库表（来自 `WordBank::imported()`，
+  可移除：挪进 `WordBank\removed\`）。导入 `.db` 直接校验导入，非 `.db`（`.qj` / `.tsv` / `.txt` / Rime `.dict.yaml` /
+  搜狗 `.scel` / 百度 `.bcd`）先调随包 `cloudime-dict-convert import` 转临时 `.db`；内置 `Dict.db` / `UserWordBank.db`
+  不列在第三方列表。
 - 翻译页（`src/translate.rs`）：开关 / 词典 / 学习次数写 `[translate]`；词典下拉来自
   `Manifest::load_layered`（用户 `%LOCALAPPDATA%\CloudIME\LocalDictionary` 优先，其次 `<root>/LocalDictionary`；显示名 → 文件名）；
   「重置学习内容」只把 `reset_counter` 加 1，Server 看到值变了才清学习记录。`combo_box.selected` 只能写常量，
@@ -1677,8 +1694,8 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
   关闭时 `ctx.set_close_fade(true)` 让窗口壳做同长度的透明淡出（标题栏 × / Esc / Alt+F4 同一条路），
   不用高度动画；关闭后设置页把遮罩 0.35→0 淡出再恢复窗口。列表来自 `cloudime-glossary-store`，下载成功只写文件、边车与用户
   `dictionaries.list`，**不自动切换**；关闭时若有变化才刷新翻译页下拉。关闭窗口会置取消标记，下载线程清理 `.part`。
-- 调试页（`src/debug.rs`）：统计读数据目录的 `usage.tsv` / `user-vocab.tsv`；7 个开关分别写
-  `[debugging]` / `[status_bar]` / `[general]`，线程数写 `[candidate] zhiyi_threads`；日志打包写临时
+- 调试页（`src/debug.rs`）：统计读数据目录的 `usage.tsv` / `user-vocab.tsv`；6 个开关分别写
+  `[debugging]` / `[status_bar]` / `[general]`；日志打包写临时
   PowerShell 脚本调 `Compress-Archive`，zip 放桌面并在资源管理器里选中；帮助 / 致谢用 `AssocQueryStringW`
   判断默认打开方式，没有就退回记事本。数据目录按钮右侧有「导入配置」「导出配置」（`src/config_backup.rs`）：
   走 `IFileOpenDialog` / `IFileSaveDialog`（`file_dialog.rs`）选无密码 `.zip`；包内有 `manifest.json`
@@ -1703,7 +1720,8 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
   测试用临时目录跑完整的保存 / 删除回环与非法输入码拒绝，并校验编辑窗口底部图标画在可视区内。
 - 候选页（`src/candidate.rs`）：主字体写 `[candidate] pinyin_font` / `candidate_font` /
   `item_number_font` / `translate_font` 的 `family` + `size`，补充字体只写 `symbol_font` / `japanese_font`；
-  程序名单写 `program_list_of_hiding_candidate`（不区分大小写去重）；本地模型模式与文件缺失提示沿用旧逻辑。
+  程序名单写 `program_list_of_hiding_candidate`（不区分大小写去重）；本地模型模式与文件缺失提示沿用旧逻辑；
+  知意模型最大允许线程数写 `[candidate] zhiyi_threads`（选项 2 / 4 / 8 / 16）。
   非全键拼音时「展示更多候选项 / 鼠标选词 / 展开宽度」由 `candidate_full_pinyin` 置灰。
 - 输入页（`src/input.rs`）：全键拼音与公共项写 `[input]`；模糊音 / 符号映射 / 成对补全按位掩码读写；
   双键的方案、辅助码、键位映射写 `InputSchemes\DoubleKeysPinyin\use_input_scheme.cfg`；
@@ -1895,7 +1913,10 @@ Server 用 `apply_size_request` 落到 `RouterConfig` 的 `script_min_width` / `
 窗口 `effective_dpi` 用它覆盖 `Ctrl + 滚轮` 的级数，用户一滚就清掉自己那份让滚轮接管），一页候选数进
 `Router::page_size()` 所以要 `recompose` 才看得见。三项**只在本次组句内有效**：`handle_key` 末尾的
 「不在组句了」那一处与 `reset_composition` 都调 `clear_script_size()` 回配置值；配置热加载时也特意保留
-（与三个全角 / 半角字段同样处理）。
+（与三个全角 / 半角字段同样处理）。其中 `RouterConfig.full_half_punctuation` 记住 `[input] full_half_punctuation_marks_toggle`：
+热加载时若设置页改了这项，`apply_config` 按新选项重置 `full_width_punctuation` / `english_full_width_punctuation` 两份会话内状态，
+`reconcile_status()` 刷新悬浮状态条图标，并调 `check_status_tip()`（开着状态切换提示时照常弹出标点那一格）；
+没改这项时仍保留状态条切过的会话内值、也不额外弹提示。
 
 **主题**（三个窗口换配色）：`RouterConfig.curr_theme`（`[theme] curr_theme` 的文件名）折进 `RenderSettings.theme`（一个 `cloudime_platform::ThemeFile`），
 `RouterConfig::render_settings()` 里由 `load_theme(name)` 读出来 —— 先 `find_theme` 定文件（用户目录优先），再按「路径 + mtime」缓存内容，命中就跳过读盘 + JSON 解析
@@ -1906,8 +1927,9 @@ Server 用 `apply_size_request` 落到 `RouterConfig` 的 `script_min_width` / `
 `apply_config` **不再**用 `settings != previous` 当门：那种 `previous` 是拿**磁盘上刚改过的**主题文件读出来的，两边会相等，
 「重新应用同一个主题」就被吞掉（只有换主题名才生效）——现在每次热加载都推给 `Painter::configure`，由它跟**当前真正生效的**设置比对。
 
-**输入法自己的组合键优先**：`Ctrl+数字`（主键盘 / 小键盘）、`Ctrl+Enter`、`Ctrl+反引号`、`Shift+反引号`
-这四类**不派发给脚本**（`handle_key` 开头用 `input::reserved_combo` 判一下，命中的那几拍脚本完全看不到），
+**输入法自己的组合键优先**：`Ctrl+数字`（主键盘 / 小键盘）、`Ctrl+Enter`、`Ctrl+反引号`、`Shift+反引号`、
+`Ctrl+主键盘 /`（以词定字模式）
+这五类**不派发给脚本**（`handle_key` 开头用 `input::reserved_combo` 判一下，命中的那几拍脚本完全看不到），
 Server 只按自己的语义处理 —— 谁先定义谁优先，脚本抢不走输入法的核心操作。别的 `Ctrl` 组合与不带修饰键的键
 照旧派发（脚本能 `passthrough` / `commit`）。
 
@@ -1934,6 +1956,25 @@ Server 只按自己的语义处理 —— 谁先定义谁优先，脚本抢不�
 `Runtime::wanted_keys()` 汇总所有组合键（`InputSettings.script_keys` 位图），
 `combination_key_masks()` 折出带修饰键的那几套（`InputSettings.script_key_modifiers`；`none` 不占位），
 `wants_surrounding_text()` 改看清单的 `needs_context`（不再由触发条件推）。
+清单可选 `system_hotkey`（布尔，缺省 false，严格只认布尔值）：为 true 时必须 `trigger_condition = "combination_key"`
+且 `combination_modifiers` 不能是 `"none"`（裸键不全局抢占），否则脚本判无效；`ScriptInfo.system_hotkey`
+带出这项，`Runtime::system_hotkeys()` 汇总（修饰键位图, 虚拟键码）。这类脚本**不进** TSF 那三条
+（`wanted_keys` / `combination_hotkeys` / `combination_key_masks` 都跳过 `system_hotkey`），改走 Windows
+`RegisterHotKey`：`RuntimeMetadata.system_hotkeys` 随主运行时 / 自动实例元数据合并，Worker 的
+`Router::sync_system_hotkeys()` 在 `install_scripts`、`settle_main_failures` / `fail_script` 后比对列表，
+变了才发 `UiCommand::SyncSystemHotkeys` 给 UI 线程；`set_system_hotkey_sink` 装上时强制同步一次。
+UI 线程（`ui/system_hotkey.rs`）：`SystemHotkeys::sync` 先注销旧的再用 `RegisterHotKey(None, id, MOD_NOREPEAT | 修饰键, vk)`
+逐个注册（id 1–0xBFFF 自增；冲突只 warn 并跳过该键），`WM_HOTKEY` 按 wParam id 找回组合键回调
+`Work::SystemHotkey` 回工人线程；`Router::handle_system_hotkey` 合成 `KeyEvent` 交给 `script_actions_for`
+（`app` 取 `dispatch::foreground::foreground_app()`，自己进程的窗口返回 `None`，再退回聚焦会话；
+`composing` / `highlight` 按当前状态）。
+有 `commit` 时：正在组句（`composed` 与 `focused` 都在）走 `reset_composition` + `pending_commit`
+（组句期间 DLL 每 80ms `Poll` 一次，会把它写进文档）；未组句时走 `SystemHotkeySink::type_text`
+（默认 `dispatch::keyboard::type_unicode` 用 `SendInput` Unicode 直接写前台窗口；`Noop` 空实现，测试可记录）。
+没 `commit` 时走 `SystemHotkeySink::replay_system_hotkey`，UI 线程先临时
+`UnregisterHotKey` 该热键再 `keyboard::replay_hotkey`（没按着的修饰键补按，避免用户已松手），120ms
+`WM_TIMER`（`RESTORE_TIMER_ID`）到点 `restore()` 补登记。测试用 `RecordingSink` 记录同步 / 重放；没 UI 时
+`NoopSystemHotkeySink` 空实现。协议不变（没有新字段 / 枚举）。
 主脚本线程循环用 `Runtime::time_due()`（结果异步回 Router）：遍历 `time` 处理函数、按
 `Manifest::mark_time_due`（本地时间 → 窗口开始那天，`Cell` 记住触发过没有）―― 一个窗口只派一次。
 `focus` 事件由 `ensure_focus` 里 `dispatch_focus_scripts` 派：前台程序**变了**才派（同一程序里换输入框不算），
@@ -1943,7 +1984,7 @@ Server 只按自己的语义处理 —— 谁先定义谁优先，脚本抢不�
 （真机：资源管理器里重命名文件夹，每按一键候选窗闪一下就没）。切程序之后不用等按键就能派 `focus`。
 `cloudime.foreground_app()` 与载荷里的 `app` 读的都是
 `Router::sync_focused_app` 维护的快照。**输入法自己占用的组合键**（`Ctrl+Enter` / `Ctrl+反引号` /
-`Ctrl+数字` / `Shift+反引号` / `Ctrl+Alt+空格` / `Ctrl+Alt+,` `.`，以及预留给 v/u/i 模式的
+`Ctrl+主键盘 /` / `Ctrl+数字` / `Shift+反引号` / `Ctrl+Alt+空格` / `Ctrl+Alt+,` `.`，以及预留给 v/u/i 模式的
 `Ctrl+Alt+V/U/I`）由 `cloudime_script::is_reserved_combination` 一处定义：清单解析时直接把绑定它们的脚本
 判无效（带 `combination_name` 的人话错误），Server 的 `reserved_combo` 也调它；「键位映射参考」那套
 组合键（按配置）由 `is_key_map_hotkey` 在 `handle_key` 派发脚本之前挡掉。DLL 那边：`would_eat` 命中声明的修饰键集合（`wants_script_key`；
@@ -2023,7 +2064,8 @@ Chromium 把「物理键还按着时注入的同名键」当自动重复，宿�
 `Ctrl + Alt + .` 简繁与 `Ctrl + Alt + ,` 标点（两个 TSF 保留键，发 `ToggleSimpTrad` / `TogglePunctuation`，Server 都走 `handle_status_event` 那条路）。
 这两个固定保留键现在在 `Activate` 里**明确登记一次**（`sync_preserved_hotkeys`，停用时撤销），不再等按键设置下发。
 「为脚本提供全局热键」（`[script] global_hotkeys`，缺省关）打开后，Server 把脚本清单里的「修饰键 + 键」
-配成 `InputSettings::script_hotkeys`（最多 32 个）下发；DLL 在 `sync_script_hotkeys` 里用
+配成 `InputSettings::script_hotkeys`（最多 32 个）下发；`system_hotkey = true` 的脚本不进这份列表，
+由 Server UI 线程的 Windows `RegisterHotKey` 接管（见上面「用户脚本」一节）。DLL 在 `sync_script_hotkeys` 里用
 `ITfKeystrokeMgr::PreserveKey` 逐个登记（每个槽位一个 GUID）。`OnPreservedKey` 命中脚本 GUID 时，
 只在中文状态调用 `handle_key` 把键送 Server；英文 / 禁用 / 键盘禁用时返回 `FALSE` 放行。
 `combination_modifiers = "none"` 的单键不注册，仍走原来的 `script_keys` 按键 sink。
@@ -2035,7 +2077,12 @@ Chromium 把「物理键还按着时注入的同名键」当自动重复，宿�
 被 test / preserved 两条路各送一次；英文 / 禁用 / 键盘禁用时返回 `FALSE`，Server 再从空组句进入对应模式。
 状态全局一份、存在 Server（`Router.mode: InputMode`），DLL 激活 / 得到焦点 / 轮询时 `SyncMode` 取回，用户切了 `ModeChanged` 报上去。会话号用线程 id（`com::session_id`）——TSF 的 client id
 各进程都是同样那几个值，拿它当会话号会在 Server 那边撞号。四条切换入口都汇到
-`service/mode.rs::switch_mode` 一处拦住（内置英文模式下发为关时才拦英文，协议值现在恒开）；状态条点击在 Server 侧（`dispatch/status/mod.rs`）走同一条路，
+`service/mode.rs::switch_mode` 一处拦住（内置英文模式下发为关时才拦英文，协议值现在恒开）；状态条点击在 Server 侧（`dispatch/status/mod.rs`）走同一条路。
+
+### 旧 WinUI 设置面板（历史记录，2026-12-09 前）
+
+> 0.2.0 起设置程序已全部改用 Cloud UI；下面保留的是迁移前 WinUI 面板的实现记录，目录 `panel/` 与 `windows-reactor` 依赖已删除。
+
 「输入」页在 `settings/src/panel/pages/input.rs`，
 对应 `[input]` 那九项（最前面是「输入方案」下拉 `ComboBox`（**全键拼音**（缺省；界面名，配置值仍是 `full_pinyin`）/ 双键拼音 / 形码输入，落 `input_schemes`；形码输入那块是顶层方案下拉（`shape-scheme`，五笔86 / 声笔输入）+ 选中声笔输入才出现的「声笔方案」下拉（`shape-sub-scheme`，列 `shengbi` 的子方案并写 `shengbi/config.toml`）+ 按叶子方案能力显示的「英文混输」「四码唯一时自动上屏」「第五码顶字上屏」「剩余编码」「Z 自动造词」「键位映射参考」等开关与 `[刷新方案] [应用方案] [打开方案目录]`（`select_shape` / `select_shape_sub` / `set_shape_option` / `apply_shape` / `open_shape_dir`，方案选项都写顶层目录的 `config.toml`；英文混输开着时第五码顶字置灰））；选中的方案会在下拉**紧跟后面**生成它自己的那块面板（`scheme_body`：粗体标题 + 若干行，套 `scheme_card` 的卡片外观 —— `Border` 的卡片底色 / 圆角 / 1 DIP 边框 / 内边距）—— 使用简拼、模糊音、中英文混合输入、英文单词之间智能插入空格就放在「全键拼音」那一块里，双键拼音那块是方案下拉 + 「使用简拼」开关（`dual-use-jian-pin`，写 `[input] use_jian_pin`，与全键拼音开关同一项）+ 「显示原始输入按键」开关（`show_raw_input`，配置项）+ 「中英文混合输入」开关（`set_scheme_mixture_input` 写 `use_input_scheme.cfg` 的 `mixture_input`，`[input] mixture_input` 那份只管全键拼音）+ 「英文单词之间智能插入空格」开关（`dual-smart-english-space`，写 `[input] smart_space_between_english_words`，与全键拼音开关同一项）+ 「使用辅助码」开关（`set_auxiliary_codes` 改写方案文件的 `[Auxiliary] UsingAuxiliaryCodes`）+「辅助码方案」下拉 + 「在候选项显示辅助码」开关（`set_candidate_auxiliary` 写 `candidate_auxiliary`，开了辅助码且表读得出来时才可点）（`pick_auxiliary_scheme` 写 `use_input_scheme.cfg` 的 `auxiliary` 行；下拉只列辅助码表，是否使用由「使用辅助码」开关控制，打开开关但还没选表时自动选第一份）**紧挨着右边再加一个下拉**选「辅助码怎么对」（`AuxiliaryMode` 四种，`panel::pick_auxiliary_mode` 写 `auxiliary_mode` 行；两个下拉都在「使用辅助码」开着、且表读得出来时可点）+「启用键位映射参考」下拉（`set_key_map_reference` 写 `key_map_reference`：关闭 / 按下组合键时 / 始终跟随候选窗口）+「键位映射参考组合键」两个下拉夹一个 `+` 的 `TextBlock`（`set_key_map_hotkey` 写 `key_map_hotkey`，`ctrl+f1` 这样；下面那行注说明组合键可能被系统 / 应用占用）+ `[刷新方案] [应用方案] [打开方案目录]`（`apply_dual_key_scheme` 写 `input_schemes` 并 `crate::server::restart`，让方案 `WordBank` 的词库重新装配；无效方案红字列原因），别的方案下**压根不生成**，所以不用 `is_enabled` 置灰（早先那版置灰的写法已删）；框架**没导出 `Visibility`**（整个 crate 搜 `visibility` 一处都没有，也没有 `Popup` / `Flyout` 元素、没有「拿到底层 XAML 对象」的公开口子；`LayoutControl` 只给 `opacity` / 对齐 / `margin` / `exit_transition`，`CanvasChildExt` 给 `canvas_left` / `canvas_top`），所以「隐藏」就是不把它放进 children（`controls::feedback` 同一条路）。面板会改变子项个数，而 `children` 是**按位置认身份**的，插进来会让后面每一项换身份被重建（丢焦点 / 选中态）—— 所以这一页改用 `keyed_children` 并给每项一个 key。模糊音、符号映射、符号成对补全三组勾选都用 `ListView`，每项是一份 `ListViewItem`、内容就是一个自带文本的 `CheckBox`（`CheckBox` 是 `ContentControl`，文本直接 `.content(label)`，不用再套 `TextBlock`）；列表共用 `controls::scroll_list`——`selection_mode(None)` 不要选中高亮，`max_height` 卡在 5 行（`LIST_ROW_HEIGHT × LIST_VISIBLE_ROWS`），超出的组（符号成对补全 10 项）由列表自己出滚动条；简繁单选与候选页的排布单选走 `controls::radio_row`——**独立 `RadioButton`** 横排（同一个 `group_name` 互斥），**不用框架的 `RadioButtons` 容器**：容器一行内容的「期望高度」比实际渲染矮（渲染 32、期望 25），渲染出来的选项比自己盒子低 3.5px，左边的标签按盒子居中后看着总差一点，从外面（`min_height` / 套一层面板）也调不动；独立控件和开关 / 下拉一样是单控件，居中对得上；标点全半角下拉等）；标签与控件默认**垂直居中**（`controls::labeled`，标签不设对齐会被拉伸到整行高、文字却画在自己顶部，40 高的开关行里就偏上约 10px）；一行很高的控件（`ListView`、单选）改用 `controls::labeled_top` / `field_top`，标签顶对齐、与第一行内容对齐；「候选」页在 `pages/candidates.rs`，
 对应 `[candidate]`（本地模型下拉四档：关闭 / 基本（含章）/ 增强（知意）/ 混合（含章+知意），写 `local_model` 并同步旧布尔键、排布单选、个数滑轨（右侧跟一个当前值数字）、联想候选项目上限滑轨 0–4、四个「字体…」按钮弹系统字体对话框 `font_dialog.rs`、
@@ -2086,7 +2133,7 @@ DLL 只把选中的命令发给 Server（`com/service/menu.rs::show_indicator_me
 组句里敲标点（`,` `.` `?` 等可打印 ASCII 标点）先选上当前高亮候选、把剩余拼音原样补完整体上屏，再按「没在组句」处理这一键（走符号映射 / 全角标点 / 成对补全），
 见 `dispatch/key/input.rs::{is_commit_punctuation, finish_composition}`：`-` `=` 缺省是翻页键（`[candidate] candidate_brackets_page = true` 时改成移拼音光标，`[` `]` 改成翻页），它们上档的 `_` `+`（标识符里常见）与拼音分隔符 `'` 排除在外、仍进英文直输段。
 候选与标点由 `with_prefix` 合成一次 `Changed`，否则应用会先插标点再插词（Windows 放行是同步的、上屏走异步编辑会话）。
-组句里按 `Insert`（`codes::INSERT`，DLL 的 `is_edit` 把它算进「组句中要吃的功能键」）：`Engine::take_selected` 只把**已选**的中文交出去、未选的拼音直接丢掉（`云朵shurufa` → 上屏 `云朵`），一段都没选时就只是丢拼音、不往文档里写东西；已选段在选中时已各自记过上屏记录，这里不再补记。
+组句里按 `Insert`（`codes::INSERT`）或 `Shift+Enter`（`codes::RETURN` + `shift`，DLL 的 `is_edit` 把 Enter 算进「组句中要吃的功能键」，TSF 在组句中会把 Shift+Enter 送来 Server）：两者都走 `Engine::take_selected`，只把**已选**的中文交出去、未选的拼音直接丢掉（`云朵shurufa` → 上屏 `云朵`），一段都没选时就只是丢拼音、不往文档里写东西；已选段在选中时已各自记过上屏记录，这里不再补记。没组句时 Shift+Enter 仍归应用换行。
 组句中的 `Ctrl + 数字`：用户短语直接上屏、整句候选记录一次再上屏（同一整句记够两次由 `Engine::remember_sentence` 收进
 `UserWordBank.db`，与逐词拼共用阈值 2 与初始权重）、其余中文 / 英文候选是**杀词**——
 DLL 的 `eats_key` 只为这一种命令键组合放行（其余 Ctrl / Alt / Win 一律归应用），
@@ -2094,6 +2141,7 @@ Server `dispatch/key/input.rs::ctrl_digit` 按键码认数字（按住 Ctrl 时 
 短语 / 整句直接 `commit`（整句先记一次），其余调 `Engine::forget`（自造词从 `UserWordBank.db` 整个删掉、本地不再出；词库已有的词清掉选择次数 /
 同输入串选择 / 相关 n-gram，权重回到词库原始词频），写一条候选窗提示并返回 `Changed(None)` 触发重排；
 没这一格、或这一格既不是短语 / 整句也不是中文 / 英文候选时回 `Passthrough`，应用照常收到这一键。
+声笔输入（`Table::digits_as_code() == true`，固定码表无杀词）是例外：`Ctrl+数字` 直接走 `commit_index` 选择和上屏对应候选，不调用 `Engine::forget`。
 组句中的 `Ctrl + 回车`（同样由 DLL `eats_key` 放行）：原样上屏当前字母串（去掉手敲的 `'`，见 `Engine::take_raw`），并先把这一串记一次；
 同一串（大小写不敏感）记够两次由 `Engine::take_raw_english` → `learn_english_word` 收进自造词库（`language` = 英文、权重 1000）。
 组句中的 `` ` ``：候选里有英文词时由 `dispatch/key/input.rs` 调 `Engine::cycle_english_case` 轮换英文候选大小写
@@ -2121,8 +2169,9 @@ Server `dispatch/key/input.rs::ctrl_digit` 按键码认数字（按住 Ctrl 时 
 - 注入被拒（AppContainer / UIPI）才退回 TSF `move_selection`，只记日志，不把这一键的上屏带崩。
 
 全角字符（状态条「全角 / 半角」）：开关是 Server 的会话内状态（`RouterConfig.full_width_chars`），随 `InputSettings.full_width_chars`
-下发给 DLL；DLL 开着时把字母也吃掉送来（`key_sink.rs::eats_key`，英文模式本来送都不送），Server 在直通那条路上问 Core
-（`cloudime_core::char_width::full_width`，可打印 ASCII +0xFEE0）再决定自己插（`Effect::Changed`）还是放行；中文标点优先，标点表转了的不再走它。
+下发给 DLL；DLL 开着时把字母与未组句的空格也吃掉送来（`key_sink.rs::eats_key`，英文模式本来送都不送；`Shift + Space` 是翻转热键不抢），
+Server 在直通那条路上问 Core（`cloudime_core::char_width::full_width`，可打印 ASCII +0xFEE0、空格转 U+3000）再决定自己插
+（`Effect::Changed`）还是放行；中文标点优先，标点表转了的不再走它。智能符号没命中时补的普通空格、以及组句英文直输段里的空格也走同一个全角转换。
 
 悬浮状态条（`server/src/ui/status/`）是一排图标按钮，布局在 exe 旁的 `data\icons-arrangement.cfg`（`arrangement.rs` 解析）：
 一行一个图标 `button=ch; icon=icons\ch.svg; pos=0`，同一个 `pos` 是同一按钮的几个状态，`pos=-1` 不显示，图标相对 cfg 目录。
@@ -2276,7 +2325,7 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
   AppLayout 自绘，不再另建 topmost 文本宿主窗。旧 `cloudime-ui::script_window` 的文本宿主和脚本主窗口都在
   topmost 层，且 `sync_text_edits` 每帧 `edit.host.raise()`，会压住同样置顶的候选窗；随旧栈删除后根因已消失，
   候选窗无需额外改动。`AppLayout` 窗口不让候选窗被遮挡的约束由 `script_host` 的回归测试盯着。
-- **区域**（`region`，2026-10-17）：窗口内容里可以被鼠标**点击 / 拖拽**的范围，数据在
+- **区域**（`region`，2026-10-17，旧脚本窗口 API 已于 2026-12-14 随 v1 元素表删除，下面脚本侧描述仅作历史）：窗口内容里可以被鼠标**点击 / 拖拽**的范围，数据在
   `cloud_ui_render::document::Region`（名字 / `HitShape` / `draggable` + 合并 / 剪除形状），命中在
   `cloud_ui::region::hit`（后写的盖住先写的）。形状不限于矩形：`HitShape` 支持矩形 / 圆角 / 圆 / 线段 / 路径，
   脚本 `regions` 里用 `shape = "rect" | "round_rect" | "circle" | "path"`（不写就按 `cx` / `commands` 猜）。
@@ -2473,14 +2522,27 @@ TSF 的 `clear_caps_lock` 补发的是**扫描码 0 的注入 Caps Lock**，钩�
 u 模式复用同一件资产，但走 `CandidateSink::set_symbol_aux(Option<KeyMapLayout>)`：`Some` 时临时显示四排符号格子
 （从 52 逻辑点起算，再按 `MIN_KEY_MAP_HEIGHT` 316 物理像素补足最小高度、不跟候选窗同高），`None` 时收起并恢复
 用户配置的键位映射参考；`symbol_assets_on` 与 `assets_on` 取或，两套开关互不影响。支持中英混输时进入 u 模式
-先是字母输入（`UMode::symbol_ui = false`，不显示资产），`Space` 切符号输入；没有混输时直接符号输入。
+先是字母输入（`UModeKind::Letter`，不显示资产），`Space` 切符号输入；没有混输时直接符号输入。
 `Space` 在符号输入里切回字母输入；字母输入里只有拼音串还停在单个 `u` 时 Space 才切符号，出现别的字母后 Space
-恢复普通选词 / 上屏。裸 `u` 时自绘候选窗**不画页码、不画翻译 Tip**，改在「额外内容」区（`CandidateView.extra`，
-协议帧的 `hints` + `hide_page`，都是 `#[serde(default)]`、DLL 忽略）显示两行提示：
-「按空格进入快速符号输入」「按Tab打开特殊字符输入器」（颜色用 `Tone::Online`，即候选窗主题的 `extra`，
-和在线翻译那一块一致）；此时 `Tab` 走 `CandidateSink::open_special_symbols`
-让 UI 线程起 `SpecialSymbolsInserter.exe`（`UiCommand::OpenSpecialSymbols`）。出现别的字母后提示与 `hide_page`
-一起撤掉，恢复普通 Tip + 页码。符号输入状态仍显示「按空格退出符号输入」（支持混输时）。
+恢复普通选词 / 上屏。u 模式另有 `UModeKind::Chaizi`（`u@`）和 `UModeKind::Unicode`（`u#`）：裸 `u` 后紧跟
+`@` / `#` 进入；无混输直接进 `Symbol` 时用 `UMode::fresh_prefix` 只把进入后的第一个非修饰键留给 `@` / `#`
+入口，单独的 Shift 等修饰键不算；进入 / 退出输入态都调 `update_u_aux` 收起或恢复符号窗口，`recompose` 在查
+Engine 之前走输入态分支生成 `u@body` / `u#body` 预编辑与候选（`chaizi::lookup(body, 50)` / `unicode_decimal`；
+`CandidateKind::Shortcut`、空 `syllables`，`display = "字 提示"` + `reading = 提示`），上屏走
+`Engine::commit_without_retraction`。拆字态字母转小写、`'` 保留、数字选当前页候选、方向键 / 翻页键移动 / 翻页；
+码点态数字始终追加码点串、最多 8 位；两种都支持 `Space` / `Enter` 上屏、`Backspace` 删查询串（删空后再按一次
+退回字母 / 符号态）、`Esc` 清空。u 模式的提示全部走说明窗口（`ui::v_mode::VModeHelpWindow`，与 V 模式 / 高级计算
+的说明共用同一件辅助窗口资产）：`Router::u_help_mode` 在裸 `u` 字母输入 / `u@` / `u#` 时分别给出
+`UModeHelp::Letter` / `Chaizi` / `Unicode`，常规候选窗经 `CandidateSink::set_u_mode_help`（`UiCommand::UModeHelp`）
+更新并重画说明窗口；帧里的 `Frame.v_help` 也由 `Router::help_panel` 按「u 模式 → 高级计算 → V 模式」取同一份
+`help_content` 下发，TSF 特殊候选窗把它并到右侧。三页标题都是「U模式」：裸 `u` 页是
+「按空格进入快速符号输入」「按Tab打开特殊字符输入器」，再加 `u@` 拆字（例 `u@mumu` → 林）与 `u#` 码点
+（例 `u#20113` → 云）两行介绍；`u@` 页是「输入笔画（横和提h / 竖和竖勾s / 撇p / 捺和点n / 折z），如“u@hhzn”」与
+「输入部件，如“u@ji'mu”」两行，`u#` 页是「输入十进制 Unicode 码点，空格上屏」；
+出现别的字母或进入符号输入后自动收起。提示不再走 `Frame.hints` /
+`hide_page`，候选窗页码照常显示；`Tab` 走 `CandidateSink::open_special_symbols` 让 UI 线程起
+`SpecialSymbolsInserter.exe`（`UiCommand::OpenSpecialSymbols`）。符号输入状态仍显示「按空格退出符号输入」
+（支持混输时，在候选窗 Tip 里）。
 反向竖排（候选窗在光标上方 + 自动反向）时，u 模式的 UP / DOWN 也跟着列表方向翻过来
 （`candidates.reversed_vertical()`，和普通候选导航同一套判断）。
 符号格子左下角始终留一行
@@ -2499,6 +2561,34 @@ u 模式复用同一件资产，但走 `CandidateSink::set_symbol_aux(Option<Key
 它每次 `show` 就把资产带上）。`hotkey` 那种方式下组句里按配置的那套组合键切（`Router::key_map_reference`，
 **精确匹配**修饰键位图 + 虚拟键码）；`Ctrl+Alt` / `Alt+Shift` 那两套平时 DLL 不往 Server 送，所以 Server 把当前这套
 随 `InputSettings::key_map_modifiers` / `key_map_key` 下发，DLL 在组句里专程送这一个键（见 `eats_key`）。
+
+**以词定字模式**（`server/src/dispatch/word_locate.rs`）：候选窗口显示（组句）时按 `Ctrl + 主键盘 /`
+（`VK_OEM_2` + `Ctrl`，不带 Alt / Win / Shift）进入 / 退出，`Esc` 直接 `Engine::clear` 并关整个候选窗。
+`Router::word_locate: Option<WordLocate>` 保存拆分后的单字 `Candidate`（只取当前高亮候选
+`layout.candidate(self.highlight)`，其文本非空且全是汉字、并且至少两个字才算可进入的纯中文词，按首次出现顺序去重）、进入时的
+`preedit` / `cursor`；`recompose` 开头走 `recompose_word_locate` 分支，
+不改 Engine 原拼音组句。数字键（含鼠标 `commit_index`）经 `quick_commit_candidate` 调 `Engine::commit_symbol`
+直接上屏单字、不记学习、候选窗保留；`PageUp/PageDown` 与方向键翻页 / 移高亮；`Space` 在 `smart_symbols`
+开着时走 `start_smart_space` / `release_smart_space`（`release_smart_space` 的 `handle_key_up` 路径与普通空格一致），
+关着时 `commit_plain_space` 直接出空格；`Backspace` / `Delete` 设 `delete_before = 1` / `delete_after = 1`，
+`Enter` 经 `commit_symbol("\r\n")` 提交 `\r\n`，三者都不消耗原拼音、候选窗保留（`ui::caps_lock` 注入的 `VK_BACK`
+也走同一条路）；标点键复用 `apply_punctuation`，`Passthrough` 也转成显式 `Changed(Some(c))`，
+窗口不关；其它字母 / 功能键吞掉，其它 Ctrl 组合 Passthrough。以词定字模式期间 `composed::raw_frame` 把下发的
+`preedit` 置空、`cursor` 归零，`current_frame` / `self_drawn_frame` 跳过翻译 Tip，`decorate_frame` 再清
+`tip` / `online` 并设 `frame.tip_label = "以词定字模式"`、`frame.hints = ["按Ctrl+主键盘/关闭", "按Escape退出输入"]`，
+鼠标右键（`Translate`）与中键（`Speak`）在 `handle_candidate_event` 里直接忽略；原拼音仍在
+`Composed` / `WordLocate` 里，退出恢复。TSF 侧空 `preedit` 让 `apply` 调 `end_composition` 收掉目标窗口
+行内组句，但 `set_composing(!frame.is_empty())` 因候选仍在仍为真，继续吃键并用 `InsertTextAtSelection` 上屏单字。
+`Shared::hides_inline_preedit` 识别「组句里 `preedit` 空、候选非空」：`key_sink` 的 `smart_space_key_for` 据此把
+空格按未组句处理，按下记 `SpaceHold`、松开转 `KeyUp` 让 Server 走 `release_smart_space`，否则智能符号不生效。
+`Frame.tip_label` 由 Server 自绘窗换 `Tone::CandidateText`（候选项文本色）、TSF 内绘窗换 `TipTone::Text`（`style.text`）；
+CloudUI 的 `candidate_layout` / 横排 / 矩阵宽度与 TSF `base_content` 都会把标签与 `hints` 最长行算进去（上限 420 点），
+避免额外内容被截断。
+`candidates` 的来源角标与 `note_displayed` 在该模式跳过，`reset_composition` / `recompose` 空组句清掉状态；
+`Ctrl+主键盘 /` 列入 `cloudime_script::is_reserved_combination` 与 `reserved_combo`，且 `word_locate` 开着时脚本不派发；
+TSF 组句里的 `Ctrl + /` 本来就走 `ctrl_combo`。TSF `forward_key` 对「已吃键、帧与上一帧完全相同、无上屏 /
+光标位移 / 删字」的回包置 `Next::Document.skip_update`，跳过编辑会话（不 `report_caret`），所以以词定字模式里的
+无效按键（字母、超出候选索引的数字）不会带动候选窗位置。
 
 **i 模式**（`server/src/dispatch/i_mode/`）：全拼空组句按 `i`、或 `Ctrl+Alt+I` 进（双拼的 `i` 是声母，只走
 `Ctrl+Alt+I`）；`set_i_mode` 统一切换 `Router::i_mode`，双拼 / 形码进入时把键位映射参考设为 `Off`、退出时恢复配置；全拼没有这套映射参考，不碰它。
@@ -2692,14 +2782,17 @@ u 模式符号窗口的键位映射也并了进来：`Frame.symbol_aux` 带当�
 符号字号比键位映射参考大 3 点、键名大 1 点、分类提示再大 4 点；符号优先用拼音字体，缺字才换补充字体
 （假名固定用日文字体）；分类提示（假名 / 西里尔 / 制表符-箭头）画在最后一排 Z 键左边的空白里、
 以 Z 键格子为基准垂直居中，最多折 3 行（假名与制表符/箭头在「按下Tab切换」后显式换行）。附加文字行（`notice` /
-`online` / `hints`）按最长一行把窗口加宽（上限约 420 逻辑像素），超出才截断加 `…`，u 模式的两条按键
-提示因此能完整显示。V 模式 / 高级计算的说明面板也并了进来：`Frame.v_help`（标题 + 正文段落 + 退出提示）
-随帧下发，特殊窗口在候选列右侧画一栏（分隔线、标题候选色、正文额外内容色、退出提示角标色；面板最小宽 360、
-正文折行上限 520 逻辑像素），Server 的独立说明窗口按 `Host::in_process` 收起。
+`online` / `hints`）按最长一行把窗口加宽（上限约 420 逻辑像素），超出才截断加 `…`。V 模式 / 高级计算 /
+U 模式提示的说明面板也并了进来：`Frame.v_help`（标题 + 正文段落 + 退出提示）随帧下发，特殊窗口在候选列右侧画一栏
+（分隔线、标题候选色、正文额外内容色、退出提示角标色；面板最小宽 360、正文折行上限 520 逻辑像素），
+Server 的独立说明窗口按 `Host::in_process` 收起。
 样式来自 `InputSettings.candidate_style`（Server 侧 `RouterConfig::candidate_style()` 读主题与
 `[candidate]` 的候选 / 拼音 / 序号 / 翻译 Tip 字体族与字号；1 物理像素边框用主题角标色；窗口最小宽度取
 `candidate_box_minimum_width`；竖排高亮条与常规候选窗口一样铺满整行，左右各缩进半个内边距）。
-角标与翻译 Tip 由 Server 放进 `Frame.badges` / `Frame.tip` 随帧下发（普通 DLL 忽略）；序号按
+角标与翻译 Tip 由 Server 放进 `Frame.badges` / `Frame.tip` 随帧下发（普通 DLL 忽略）；候选帧的 `Cell.badge`
+为 `Option<String>`：优先取 `Candidate::display_and_hint()` 拆出的多字符提示（`u@` 读音 / `u#` 码点），
+没有再用 `Frame.badges` 的单字来源角标；宽度按 `index_font` 计、颜色用主题 `badge`，与来源角标同一套样式（Cloud UI
+`Row.badge` 同理由 `row.rs` 填 `display_and_hint` 提示）。序号按
 `item_number_style` 画；竖排摆到光标上方且 `auto_reverse_candidate_order` 开着时反向排列（候选 1 贴光标、
 拼音行在底部、Tip/页码在顶部）；键盘切换高亮用 16ms 定时器做 120ms 滑动。
 脚本异步回来的 `online`（在线翻译）/ `notice` 不跟着按键走：DLL 在每 80ms 的 `Poll` 回包里取最新帧，
@@ -2907,25 +3000,25 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 ## apps/windows/ssi
 
 特殊字符输入器 `SpecialSymbolsInserter.exe`（`cloudime-windows-symbols`）：从悬浮状态条「特殊字符」
-启动，纯 `cloud-ui` 自绘窗口，不碰 Server / TSF / 协议。旧 VFB 工程留在 `legacy/`（只作参考，不参与构建）。
+启动，纯 `cloud-ui` 窗口（`AppLayout` JSON + `Application` 后端），不碰 Server / TSF / 协议。旧 VFB 工程留在 `legacy/`（只作参考，不参与构建）。
 
+- 界面：`src/app.json`（窗口、`button_slide_rail` 标签栏、`tile_grid` 符号方格、花体页的 `text_edit` + 13 个 `text_button` + 结果 `text_block` + `copy` 按钮、状态 `label`）；`SsiApp` 只维护状态、每帧 `data` 和 `LayoutEvent` 路由，不再手写 `Document` / `Element` / `Region`，旧的 `ui.rs` 与 `app/chrome.rs` 已删除。窗口标题栏用 Cloud UI 内置 `title_bar`（仅显示关闭按钮）。
 - 数据：`assets/{pages,glyphs,styles}.tsv`，`include_str!` 编进 exe。`glyphs.tsv` 每行
   `页<TAB>x<TAB>y<TAB>字符`，坐标沿用旧工程（28×28 按钮、步长 31，分组靠坐标空开），
-  运行时按统一比例缩放、居中；6 页共 546 个字符（56/111/76/100/110/93）。
-  `styles.tsv` 是 14 种花体样式的 52 个码位（A–Z + a–z，十六进制）。
+  运行时按所有页共用的坐标框（456×403）在 `tile_grid` 里统一缩放、居中；6 页共 546 个字符（56/111/76/100/110/93）。
+  `styles.tsv` 是 13 种花体样式的 52 个码位（A–Z + a–z，十六进制），与 `app.json` 的 13 个 `style-N` 按钮一一对应（改样式数量要同时改 `app.json`；`app_layout_data_validates_for_every_page_and_kana_mode` 测试会核对绑定）；顶部 7 个页面标签用 `button_slide_rail`（`TAB_RAIL = "tabs"`，点击 / 滚轮切页，`text_size` 按窗口宽度动态缩小；高度 36，配色沿用设置页的白底 / `#F0C8F1FF` 滑块 / 黑字），常用符号页的 `✿` 替换旧版的 `۞`。
   改字符只需改 TSV；数据由旧 `.frm`（UTF-8，`Caption` 里就是真字符）一次性导出。
-- 网格与面板：网格缩到面板内圈 `GRID_PADDING = 12` 再等比缩放，按钮不贴面板边缘
-  （以前按钮右边缘正好落在面板圆角上，看起来像溢出）；窗口默认 620×700，最小 540×580。
+- 网格与面板：面板 `padding: 12` 给符号留出内圈（按钮不贴面板圆角）；窗口默认 620×700，最小 540×580。
+  `tile_grid` 的 `items` 每帧由后端从当前页生成（坐标减去全局 `min_x / min_y`）：可见格按 `glyph`，日文页右侧「无 / 浊゛ / 半゜」按 `kind: "control"` 并带 `selected`。`SsiApp.item_actions` 记录每个方格项对应的原始符号下标或变体开关，`TileGridClicked` / `TileGridSecondaryClicked` / `TileGridHovered` 用它翻译；引擎自己画悬停 / 选中，应用不再维护 `glyph_rects`。
 - 日文假名页：右侧「无 / 浊゛ / 半゜」是变体开关（`kana.rs`），不是字符按钮 ——
   完全照旧版 `Form6` 的做法：切换模式时**只显示有对应变体的假名**，并把按钮文字换成变体写法。
   「浊゛」显示旧版 `KVd` 里的 42 项（う→ゔ、ウ→ヴ、か / さ / た / は 行及其片假名），
-  「半゜」只显示は行 / ハ行 10 项（は→ぱ…）；其余按钮隐藏，位置不动。「无」恢复全部 107 个假名。
+  「半゜」只显示は行 / ハ行 10 项（は→ぱ…）；其余项不放进 `items`，位置不动。「无」恢复全部 107 个假名。
   旧版没有 ワ→ヷ、ゝ→ゞ 这类扩展映射，这里也不收。点击 / 右键用的是按钮当时显示的字。
-  开关按 `kana:plain|voiced|semi` 的区域名处理，选中项用强调色。
-- 制表符页的框线字符（U+2500..U+257F）走 `FontSlot::ItemNumber`，这一槽在 `main.rs` 配成
+- 制表符页的框线字符（U+2500..U+257F）在 `items` 里标 `slot: "item_number"`，这一槽在 `main.rs` 配成
   「宋体-PUA」（旧版逐按钮指定的字体）；启动时用 DirectWrite `FindFamilyName` 探测，
   本机没装就退回 Microsoft YaHei UI。其余符号仍用 Segoe UI Symbol。
-- 窗口：`WindowOptions { top_most: true, no_activate: true, .. }`（`cloud-ui` 默认无边框分层窗口）。
+- 窗口：`layout.window()` 取标题 / 尺寸 / 最小尺寸 / 圆角 / 标题栏设置（`app.json` 里 `allow_resize: false`，固定为 `620×700` 不可拖拽缩放），再设 `top_most: true`、`no_activate: true`、`shadow: true`、`render_settings`（`cloud-ui` 默认无边框分层窗口）。
   `no_activate` 创建时加 `WS_EX_NOACTIVATE`、显示用 `SW_SHOWNOACTIVATE`，
   `WM_MOUSEACTIVATE` 返回 `MA_NOACTIVATE`；`Context::set_no_activate` 可在运行时开关（2026-12-14 补回 `cloud-ui` 上游并同步）。
   **坑**：`SW_SHOWNOACTIVATE` 不会给分层窗口留下更新区，启动时 `UpdateWindow` 什么都不画，
@@ -2934,14 +3027,13 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
   `CF_UNICODETEXT` 剪贴板。点击不激活窗口，前台仍是目标程序；万一焦点在自己身上
   （从第 7 页切回来）就先 `AttachThreadInput` + `SetForegroundWindow` 把前台还给上一个目标窗口，
   再注入（目标窗口在启动时记一次、每次注入前用 `GetForegroundWindow` 刷新）。
-- 第 7 页：切过去时 `set_no_activate(false)`，下一帧 `SetForegroundWindow` + `TextEditField::focus(false)`
-  （窗口命令在画完这一帧才执行，所以激活要推迟一帧）；离开时恢复 `no_activate` 并失焦输入框。
-  输入变化与样式点击都重算结果，`复制结果` 写剪贴板。
+- 第 7 页：切过去时 `set_no_activate(false)`，下一帧 `SetForegroundWindow` + `layout.focus("ssi.input")`
+  （窗口命令在画完这一帧才执行，所以激活要推迟一帧）；离开时恢复 `no_activate` 并 `layout.blur()`。
+  `Theme` 在 `main.rs` 设 `input_height = Some(34.0)`；AppLayout 的 `text_edit` 负责文本、焦点、IME 和光标，输入变化走 `LayoutEvent::TextChanged`，样式点击走 `ButtonClicked` 并重算结果，`复制结果` 写剪贴板。
   样式按钮的样例是 `convert("Abc", style)`（大写 A + 小写 b、c，与旧版 `Tag` 里的三个码位一致）：
-  大写 / 小写共用一个字形的样式显示成 ⒜⒝⒞ / 🅐🅑🅒 这样，有区分的显示成 Ⓐⓑⓒ / 𝐀𝐛𝐜。
-  结果用**自绘 label**（`fit_text` 放不下时截断加「…」）而不是旧的 RichEdit 编辑框：它只认配置的那一个
-  字族，选「ᴀʙᴄ」小号大写字母时整行变方块；自绘走 cosmic-text 的逐字回退，和样式按钮同一套字体。
-  结果只读，复制走按钮（不做选中 / 手动复制）。
+  大写 / 小写共用一个字形的样式显示成 ⒜⒝⒞ / 🅐🅑🅒 这样，有区分的显示成 Ⓐⓑⓒ / 𝐀𝐛𝐜；选中项用 `selected` 绑定切换强调色。
+  结果用只读 `text_block`（`auto_wrap: false`、`max_lines: 1`、`ellipsis: true`）截断加「…」，
+  走 cosmic-text 的逐字回退，和样式按钮同一套字体；结果只读，复制走按钮（不做选中 / 手动复制）。
 - 字体：`candidate_font` 用「Segoe UI Symbol」——符号在它是单色字形，落到 Segoe UI Emoji 会变成
   彩色（☑ 变蓝框）；缺字由 cosmic-text 回退到中文 / 假名字体（`symbol_font` / `japanese_font` 只是
   补充字体）。花体样式的 🅐 / 𝔄 这类字符也能靠回退画出来。
@@ -2965,7 +3057,7 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 
 - 这三个 crate 从 `D:\Programming\RUST\CloudUI` 整层同步；`crates/cloud-ui-core` / `cloud-ui-types` 也按上游更新。
 - 旧 IME UI 栈 `crates/cloudime-ui` 已于 2026-12-14 删除：Server、IDS、SSI、设置程序与脚本窗口都改用 `crates/cloud-ui`；脚本窗口宿主在 Server `apps/windows/server/src/ui/script_host/`，渲染器已统一到 `crates/cloud-ui-render`。
-- 自绘文本宿主（`cloudime-ui` 的 `text_edit::SelfDrawnTextHost`）支持 Lua `font_flag`：字重 / 斜体参与整形，下划线 / 删除线在绘制层补线。
+- 自绘文本编辑（`crates/cloud-ui` 的 `TextEditField` 与 `cloud-ui-text`）支持 Lua `font_flag`：字重 / 斜体参与整形，下划线 / 删除线在绘制层补线。
 - 同步 `crates/cloud-ui` 时，图片测试 fixture 在本仓库放在 `crates/cloud-ui/tests/fixtures/cloud-ui-demo-256.png`，测试路径已改；不要改回 `apps/cloud-ui-demo/resources/`。
 - 新 `cloud-ui` 的 `Cargo.toml` 额外依赖 `cloud-ui-render` / `cloud-ui-text`；根 `Cargo.toml` 已加入 `heic-decoder` / `qcms` / `unicode-segmentation`。
 - `crates/cloud-ui-render` 已于 2026-12-14 清掉本地旧元素表扩展（`Element::TextEdit` / `TextBox`、`SvgAlign`、`TextBoxScroll`、`Document::text_edits` / `text_boxes`），与上游 CloudUI 对齐；同步时仍按内容合并并保留本仓库需要的 IME 扩展。
@@ -2999,3 +3091,11 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 - 2026-12-14 AppLayout `window` 新增可选 `background`（`#RRGGBB` / `#AARRGGBB`）：缺省仍用主题 `Theme::background`，设置后整窗背景（标题栏透明叠在它上面）改用它；上游 CloudUI 提交 `72c0727` 后同步回本仓库。云朵记事本布局用 `#FFFFFFFF` 统一整窗/双栏纯白背景。
 - 2026-12-14 AppLayout 根页面高度扣除标题栏（上游 CloudUI 提交 `bb76542`）：`title_bar: true` 时把根页面节点固定为 `host_height - Theme::title_bar().height`，避免 `align: stretch` / `grow` 的页面撑满整窗导致底部被裁掉。TSF 按键转发前调用 `AllowSetForegroundWindow(ASFW_ANY)`，脚本窗口在 Server 进程里 `SetForegroundWindow` 不再被系统拦下。
 - 2026-12-14 `run_host` 在最后一个窗口关闭后不再退出消息循环（`run_native` 保持原行为）：此前脚本宿主线程会在首次关闭脚本窗口后结束，`ScriptHostHandle` 之后的窗口请求全落到已断开的通道里，导致云朵记事本关一次后再也打不开。
+- 2026-12-21 后台重排唤醒统一节拍：`cloudime_core` 导出 `RESCORE_DEBOUNCE`（30ms）、`RESCORE_POLL_INTERVAL`（20ms）、`RESCORE_MAX_WAIT`（2s）与 `Wake` / `WakeSlot`，整句与选词 worker 交结果时 `wake.ring()`；Server `dispatch/rescore/state.rs` 改用核心常量，`ipc/pipe.rs` 注入 `Work::Wake` 唤醒回调，工人循环收到后立刻拉取结果，不再等固定轮询间隔。
+- 2026-12-21 句末英文与纠错竞争：`engine/query/english_tail.rs` 新增 `competes_with_correction` 与 `best_correction_score`，句末英文词与纠错读法按静态分公平比较；非邻键替换扣 3.0、边界越界残缺拼音扣 10.0，补充 3 个英文混输回归用例。
+- 2026-12-21 全拼跨音节边界换位：新增 `engine/query/boundary.rs`。完整全拼且原样整句由弱词组成时，对相邻弱词边界尝试末三键换位（`limaina` 的 `main` 修成 `mian` + `a`，给出「里面啊」），过 `is_boundary_transpose` 且修后整句静态分领先 2 nat 才插到前排备选位，不抢首选；上屏时按 `correction/typo` 记敲错学习。
+- 2026-12-21 学习与撤回增强：`Learner` 增加 `learn_auto_word` / `is_auto_user_word` / `has_user_word` / `penalize_skipped` / `restore_skipped`；`UserWordBank.db` 增加 `auto` 列并兼容旧库，自动造词以低权重收录（上限 20），选满 3 次转正，手动造词不降级；显式重选时对首位隐式降权并把增量记进 `LastCommit`，撤销时退回；只删词尾后改选支持只退回被替换词的词尾学习（`Commit::apply_retraction` 按 `keys_spell` / `syllables` 处理）。
+- 2026-12-21 整句展示上限与知意重排：`sentence_display_limit` 按音节数递减前台整句上限（0–2 → 1、3–4 → 3、5+ → 2）；`ALTERNATE_MIN_SYLLABLES` 降到 3，3 音节起进入 16 条整句池和知意选词重排；Viterbi `k > 1` 时每格保留 `NBEST_HISTORIES.min(k)` 条来路以产出真实多路径；`rerank_choices` 在 Balanced/Saver 下为整句池后的全覆盖词级候选预留窗口、按截断后的位置修正词级先验，`multi_sentence_pool` 混排时统一 1.0 尺度；同音词按读法合并概率，末音节未打全的补全词仍能靠知意升上来；整词路径只来自用户自造词时不再蒸发后面的真整句。
+- 2026-12-22 同步上游 CloudUI 篮子（`basket`）动态控件：新增 `crates/cloud-ui/src/basket/`（文件占用句柄、唯一标识符、容量 / 扩展名过滤、`Stream` / `Text` / `Binary` 三种读写形式及 `discard` / `reload` / `clear` / `clone_to_file` / `pick_up` / `read_file` / `save_file` / `synchronize`）、`view/basket.rs`（圆角填充、实线 / 虚线边框与文字）、`AppLayout` 的 `basket` JSON 节点 / `basket_*` API / `LayoutEvent::BasketFilesDropped` / `LayoutEvent::BasketWarning`，以及窗口壳 `DragAcceptFiles` + `WM_DROPFILES` → `AppEvent::FilesDropped`；`cloud-ui` 的 windows features 增加 `Win32_Storage_FileSystem`。脚本窗口把 `BasketFilesDropped` / `BasketWarning` 转成 `window` 事件 `files_dropped` / `basket_warning`；`win:basket(name)` 通过同步钩子 `ScriptWindowSink::basket` → `HostCommand::Basket` → `WindowUpdate::Basket` 在 CloudUI 宿主线程执行 `files` / `picked` / `discard` / `reload` / `clear` / `clone_to_file` / `pick_up` / `read_file` / `save_file` / `synchronize`，`read_file("stream")` 返回 Lua 数据流对象。上游设计文档在 CloudUI 仓库 `docs/design/basket.md`。
+- 2026-12-23 同步上游 CloudUI 的 SSI 迁移前置能力：新增 `crates/cloud-ui/src/view/tile_grid.rs`（`View::tile_grid`、`TileGridStyle` / `TileItem` / `TileKind` / `TileSlot`）与 AppLayout `tile_grid` 节点（`items` 绑定、`grid_width` / `grid_height` / `tile_size` / `padding` / `text_size`，左键 `TileGridClicked`、右键 `TileGridSecondaryClicked`、悬停 `TileGridHovered`，区域名 `{name}.tile_grid.{index}`）；`text_button` 增加 `font_size` / 背景与文字四态颜色 / `selected` 绑定及选中配色；`label` / `text_block` 的 `color` / `size` / `font_family` 支持绑定；`button_slide_rail` 增加 `padding` / `gap` / `radius` / `thumb_inset` 且 `text_size` 支持绑定；新增 `AppLayout::blur()`；`tile_grid` 的悬停背景 / 文字 / 描边复用 `text_button` 的 120ms `hover_progress` 过渡（`TileGridStyle` 增加 `hover_text`，`Document.animating` 驱动 16ms 重绘），JSON 节点增加 `hover_background` / `hover_border` / `hover_text` 颜色覆盖；悬停动画状态的 key 按格子类型 / 逻辑坐标 / 文字标识而不是项下标，避免列表增删重排时旧悬停进度落到别的格子（日文假名切换变体隐藏部分假名时，左侧格子会误显悬停色）；`text_edit` 增加 `background` 字段（主题 token 或颜色字符串，覆盖编辑框内部填充色）。本仓库 `app_layout.rs` 原有的 IME 扩展（`numeric_slide_rail.maximum` 绑定、`custom` 图标按钮事件、`select_all_text` 等）与 Table 单元格纵向对齐保持不变。上游文档见 `D:\Programming\RUST\CloudUI\docs\design\app-layout.md`。
+- 2026-12-21 TSF 候选窗锚点与空对退格：`edit/anchor.rs` 增加 `has_layout` / `plausible`（高为正且宽高不能都不足 2 像素），过滤 AutoCAD 的 1×0 / 1×1 屏幕角残片并单独记录 `TS_E_NOLAYOUT`；组句文字写入前先量插入点作段首种子，组句期间量不到时按「本拍量到 → 本段锚点 → 系统 IME 小窗 → 同窗口上次位置 → 等待/鼠标」取锚点，失败时置补报标记，轮询每拍开只读会话重测，每键最多 6 次。成对补全后在 `edit/update.rs` 挂瞬态 `VK_BACK` 保留键，退格命中时核对光标前后一对（或补完 2 秒内读不到后文、250ms 内刚发过左移）后用 `VK_BACK + VK_DELETE` 一起删，否则只发普通退格；`CaretChanged` 同时清掉 Server 的 `pending_close`。

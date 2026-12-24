@@ -49,14 +49,18 @@ pub(crate) fn anchor_rect(context: &ITfContext, ec: u32, range: &ITfRange) -> Sc
     }
 }
 
-/// 候选窗锚点：量到有效矩形 / 系统 IME 小窗 / 上次位置就返回；都拿不到时先等小窗出现
-/// （返回 `None`，由轮询定时器补报），等超过 [`WAIT_CICERO`] 才退回鼠标。
-pub(crate) fn candidate_anchor(
-    context: &ITfContext,
-    ec: u32,
-    range: Option<&ITfRange>,
-) -> Option<ScreenRect> {
-    let rect = match range {
+/// 候选锚点结果：`retry` 表示本拍没量到可信矩形、用的是回退位置，需要轮询隔拍补量。
+pub(crate) struct CandidateAnchor {
+    /// 本拍可用的锚点；`None` = 仍在等系统 IME 小窗，先不报位置。
+    pub rect: Option<ScreenRect>,
+
+    /// 是否要在下一拍开只读会话补量可信矩形。
+    pub retry: bool,
+}
+
+/// 量组句范围 / 选区插入点，返回物理像素矩形；量不到返回 `None`。
+fn measure_candidate(context: &ITfContext, ec: u32, range: Option<&ITfRange>) -> Option<RECT> {
+    match range {
         Some(range) => match range_rect(context, ec, range) {
             Some(rect) => Some(rect),
             None => {
@@ -70,10 +74,42 @@ pub(crate) fn candidate_anchor(
             }
         },
         None => caret_rect(context, ec),
-    };
-    if let Some(rect) = rect {
+    }
+}
+
+/// 异步只读会话里量一次候选锚点（组句范围优先，其次选区插入点）。
+pub(crate) fn measured_candidate(
+    context: &ITfContext,
+    ec: u32,
+    range: Option<&ITfRange>,
+) -> Option<ScreenRect> {
+    measure_candidate(context, ec, range)
+        .map(to_screen)
+        .filter(|rect| plausible(*rect))
+}
+
+/// 候选窗锚点：量到有效矩形 / 本段先前锚点 / 系统 IME 小窗 / 上次位置就返回；
+/// 都拿不到时先等小窗出现（`rect = None`，由轮询定时器补报），等超过 [`WAIT_CICERO`] 才退回鼠标。
+pub(crate) fn candidate_anchor(
+    context: &ITfContext,
+    ec: u32,
+    range: Option<&ITfRange>,
+    remembered: Option<ScreenRect>,
+) -> CandidateAnchor {
+    if let Some(rect) = measure_candidate(context, ec, range) {
         remember(context, rect);
-        return Some(to_screen(rect));
+        return CandidateAnchor {
+            rect: Some(to_screen(rect)),
+            retry: false,
+        };
+    }
+    if let Some(rect) = remembered {
+        clear_pending_candidate();
+        log::log("候选锚点：量不到组句矩形，沿用本段锚点");
+        return CandidateAnchor {
+            rect: Some(rect),
+            retry: true,
+        };
     }
     let window = view_window(context);
     if let Some(rect) = cicero_rect() {
@@ -83,7 +119,10 @@ pub(crate) fn candidate_anchor(
             "候选锚点：量不到组句矩形，用 CiceroUIWndFrame l={} t={} r={} b={}",
             rect.left, rect.top, rect.right, rect.bottom
         ));
-        return Some(to_screen(rect));
+        return CandidateAnchor {
+            rect: Some(to_screen(rect)),
+            retry: true,
+        };
     }
     if let Some(rect) = reusable_last(context) {
         clear_pending_candidate();
@@ -91,7 +130,10 @@ pub(crate) fn candidate_anchor(
             "候选锚点：量不到组句矩形，沿用上次位置 l={} t={} r={} b={}",
             rect.left, rect.top, rect.right, rect.bottom
         ));
-        return Some(to_screen(rect));
+        return CandidateAnchor {
+            rect: Some(to_screen(rect)),
+            retry: true,
+        };
     }
     // 都没有：先别报位置，等系统 IME 小窗出现（轮询定时器每 80ms 补一次）。
     let expired = WAITING_CICERO.with(|waiting| match waiting.get() {
@@ -109,9 +151,15 @@ pub(crate) fn candidate_anchor(
             "候选锚点：等不到系统 IME 小窗，退回鼠标 l={} t={} r={} b={}",
             mouse.left, mouse.top, mouse.right, mouse.bottom
         ));
-        return Some(to_screen(mouse));
+        return CandidateAnchor {
+            rect: Some(to_screen(mouse)),
+            retry: false,
+        };
     }
-    None
+    CandidateAnchor {
+        rect: None,
+        retry: false,
+    }
 }
 
 /// 轮询定时器每拍调用：等到小窗就返回它的锚点；等超时则退回鼠标。`None` = 继续等。
@@ -159,12 +207,6 @@ pub(crate) fn insertion_rect(context: &ITfContext, ec: u32) -> ScreenRect {
         }
         None => to_screen(fallback_rect(context)),
     }
-}
-
-/// 选区末端（插入点）的屏幕矩形；组句范围量不到时用它兜底。
-/// 量不到返回 `None`（不退回鼠标），给异步会话判断布局是否已经就绪。
-pub(crate) fn caret_anchor(context: &ITfContext, ec: u32) -> Option<ScreenRect> {
-    caret_rect(context, ec).map(to_screen)
 }
 
 fn caret_rect(context: &ITfContext, ec: u32) -> Option<RECT> {
@@ -293,6 +335,27 @@ fn keep_larger(slot: &mut Option<(i64, RECT)>, area: i64, rect: RECT) {
     }
 }
 
+/// `TS_E_NOLAYOUT`：应用声明这段文字的布局尚未算完。
+const TS_E_NOLAYOUT: i32 = 0x8004_0206u32 as i32;
+
+/// 这个矩形是否像一行文字：高必须为正，且宽高不能都不足 2 像素。
+///
+/// 有的宿主在布局未算完时会对折叠 / 空范围回屏幕角的高 0 矩形（如 `(2559,1399,2560,1399)`）
+/// 或 1×1 的点；不先筛掉，补行高后会变成 1 像素宽、一行高的竖条，再也分不出真假。
+pub(crate) fn has_layout(rect: RECT) -> bool {
+    rect.bottom > rect.top && (rect.right - rect.left > 1 || rect.bottom - rect.top > 1)
+}
+
+/// [`has_layout`] 的屏幕矩形版本。
+pub(crate) fn plausible(rect: ScreenRect) -> bool {
+    has_layout(RECT {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+    })
+}
+
 fn range_rect(context: &ITfContext, ec: u32, range: &ITfRange) -> Option<RECT> {
     let mut rect = RECT::default();
     let mut clipped = BOOL(0);
@@ -303,15 +366,23 @@ fn range_rect(context: &ITfContext, ec: u32, range: &ITfRange) -> Option<RECT> {
             return None;
         }
     };
-    if let Err(error) = unsafe { view.GetTextExt(ec, range, &mut rect, &mut clipped) } {
-        log::log(&format!("候选锚点：GetTextExt 失败：{error}"));
-        return None;
+    match unsafe { view.GetTextExt(ec, range, &mut rect, &mut clipped) } {
+        Ok(()) => {}
+        // 布局未算完不等于不支持 GetTextExt：Firefox 在组句刚建立那一拍会返回它，稍后恢复。
+        // 调用方沿用本段锚点，再由轮询定时器隔一拍补量。
+        Err(error) if error.code().0 == TS_E_NOLAYOUT => {
+            log::log("候选锚点：GetTextExt 返回 TS_E_NOLAYOUT，布局未算完");
+            return None;
+        }
+        Err(error) => {
+            log::log(&format!("候选锚点：GetTextExt 失败：{error}"));
+            return None;
+        }
     }
     let physical = to_physical(rect, unsafe { view.GetWnd().ok() });
-    if physical.bottom <= physical.top {
-        // 只有宽度没有高度量不出光标行，摆候选窗没有意义；按取不到处理。
+    if !has_layout(physical) {
         log::log(&format!(
-            "候选锚点：GetTextExt 给的是零高度矩形 l={} t={} r={} b={} clipped={}",
+            "候选锚点：GetTextExt 给的是无效矩形 l={} t={} r={} b={} clipped={}",
             physical.left,
             physical.top,
             physical.right,
@@ -379,5 +450,50 @@ fn to_screen(rect: RECT) -> ScreenRect {
         top: rect.top,
         right: rect.right,
         bottom: rect.bottom,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{has_layout, plausible};
+    use cloudime_platform::protocol::ScreenRect;
+    use windows::Win32::Foundation::RECT;
+
+    fn screen(left: i32, top: i32, width: i32, height: i32) -> ScreenRect {
+        ScreenRect {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        }
+    }
+
+    #[test]
+    fn corner_rect_without_height_is_not_a_caret() {
+        assert!(!has_layout(RECT {
+            left: 2559,
+            top: 1399,
+            right: 2560,
+            bottom: 1399,
+        }));
+        assert!(!plausible(screen(2559, 1399, 1, 0)));
+    }
+
+    #[test]
+    fn one_pixel_point_is_not_a_caret() {
+        assert!(!has_layout(RECT {
+            left: 2559,
+            top: 1399,
+            right: 2560,
+            bottom: 1400,
+        }));
+        assert!(!plausible(screen(2559, 1399, 1, 1)));
+    }
+
+    #[test]
+    fn line_shaped_rects_pass() {
+        assert!(plausible(screen(946, 821, 17, 17)));
+        assert!(plausible(screen(50, 1359, 0, 19)));
+        assert!(plausible(screen(100, 1063, 3, 1)));
     }
 }

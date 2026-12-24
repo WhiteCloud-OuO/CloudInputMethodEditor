@@ -44,11 +44,13 @@ pub(crate) use cloud_ui::monitor::{dpi_near, work_area_near};
 mod script_host;
 mod status;
 mod status_tip;
+mod system_hotkey;
 pub(crate) mod v_mode;
 mod viewport;
 
 pub(crate) use measure::MeasureService;
 pub use script_host::ScriptHostHandle;
+pub use system_hotkey::SystemHotkeyEvents;
 pub(crate) use viewport::Viewport;
 
 use std::cell::RefCell;
@@ -68,7 +70,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, DispatchMessageW, GetMessageW, KillTimer, MSG,
-    PostThreadMessageW, SetTimer, TranslateMessage, WM_APP, WM_TIMER,
+    PostThreadMessageW, SetTimer, TranslateMessage, WM_APP, WM_HOTKEY, WM_TIMER,
 };
 use windows::core::{Error, Result};
 
@@ -82,9 +84,10 @@ use self::candidates::CandidateWindow;
 use self::command::UiCommand;
 use self::status::StatusBar;
 use self::status_tip::StatusTip;
+use self::system_hotkey::SystemHotkeys;
 use crate::dispatch::{
     CandidateEvent, CandidateSink, RenderSettings, StatusEvent, StatusItems, StatusSink,
-    StatusView, VModeScheme,
+    StatusView, SystemHotkeySink, UModeHelp, VModeScheme,
 };
 use cloud_ui::painter::{Painter, SharedPainter};
 
@@ -121,7 +124,11 @@ pub struct UiHandle {
 
 impl UiHandle {
     /// 起 UI 线程并等它建好候选窗口。失败返回 `Err`，调用方退化为不画。
-    pub fn spawn(on_status: StatusEvents, on_candidates: CandidateEvents) -> Result<Self> {
+    pub fn spawn(
+        on_status: StatusEvents,
+        on_candidates: CandidateEvents,
+        on_hotkey: SystemHotkeyEvents,
+    ) -> Result<Self> {
         // 用 Option<u32> 而非 Result 回报，免得 windows Error 跨线程。
         let (ready_tx, ready_rx) = mpsc::channel::<Option<u32>>();
         let (command_tx, command_rx) = mpsc::channel::<UiCommand>();
@@ -138,6 +145,7 @@ impl UiHandle {
                     &ready_tx,
                     on_status,
                     on_candidates,
+                    on_hotkey,
                     window_viewport,
                     window_reversed,
                 )
@@ -198,6 +206,10 @@ impl CandidateSink for UiHandle {
         self.post(UiCommand::VModeHelp { on, scheme });
     }
 
+    fn set_u_mode_help(&self, mode: Option<UModeHelp>) {
+        self.post(UiCommand::UModeHelp(mode));
+    }
+
     fn set_calculator_help(&self, on: bool) {
         self.post(UiCommand::CalculatorHelp(on));
     }
@@ -233,6 +245,19 @@ impl CandidateSink for UiHandle {
     /// u 模式符号窗口：`Some` 显示并换内容，`None` 收起。
     fn set_symbol_aux(&self, layout: Option<KeyMapLayout>) {
         self.post(UiCommand::SymbolAux(layout));
+    }
+}
+
+impl SystemHotkeySink for UiHandle {
+    fn sync_system_hotkeys(&self, hotkeys: Vec<(u8, u32)>) {
+        self.post(UiCommand::SyncSystemHotkeys(hotkeys));
+    }
+
+    fn replay_system_hotkey(&self, modifiers: u8, virtual_key: u32) {
+        self.post(UiCommand::ReplaySystemHotkey {
+            modifiers,
+            virtual_key,
+        });
     }
 }
 
@@ -296,11 +321,13 @@ struct UiState {
 }
 
 /// UI 线程主体：建窗口、报回线程 id、跑消息循环。
+#[allow(clippy::too_many_arguments)]
 fn run(
     commands: Receiver<UiCommand>,
     ready: &Sender<Option<u32>>,
     on_status: StatusEvents,
     on_candidates: CandidateEvents,
+    on_hotkey: SystemHotkeyEvents,
     viewport: Arc<Viewport>,
     reversed: Arc<AtomicBool>,
 ) {
@@ -348,6 +375,7 @@ fn run(
     if ready.send(Some(thread_id)).is_err() {
         return;
     }
+    let mut hotkeys = SystemHotkeys::new(on_hotkey);
     let mut msg = MSG::default();
     loop {
         let got = unsafe { GetMessageW(&mut msg, None, 0, 0) };
@@ -363,9 +391,18 @@ fn run(
                     tip.as_ref(),
                     &painter,
                     &mut ui_state,
+                    &mut hotkeys,
                     command,
                 );
             }
+            continue;
+        }
+        if msg.message == WM_HOTKEY {
+            hotkeys.on_hotkey(msg.wParam.0 as i32);
+            continue;
+        }
+        if msg.message == WM_TIMER && hotkeys.is_restore_timer(msg.wParam.0) {
+            hotkeys.restore();
             continue;
         }
         if msg.message == WM_TIMER && fullscreen_timer != 0 && msg.wParam.0 == fullscreen_timer {
@@ -409,12 +446,14 @@ fn run(
     caps_lock::shutdown();
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply(
     window: &CandidateWindow,
     status: Option<&StatusBar>,
     tip: Option<&StatusTip>,
     painter: &SharedPainter,
     state: &mut UiState,
+    hotkeys: &mut SystemHotkeys,
     command: UiCommand,
 ) {
     match command {
@@ -460,6 +499,7 @@ fn apply(
             window.hide();
         }
         UiCommand::VModeHelp { on, scheme } => window.set_v_mode_help(on, scheme),
+        UiCommand::UModeHelp(mode) => window.set_u_mode_help(mode),
         UiCommand::CalculatorHelp(on) => window.set_calculator_help(on),
         UiCommand::InProcess(on) => window.set_in_process(on),
         UiCommand::CapsLockBackspace(on) => caps_lock::set_enabled(on),
@@ -521,6 +561,11 @@ fn apply(
             window.configure(&settings);
             Painter::configure(painter, &settings);
         }
+        UiCommand::SyncSystemHotkeys(hotkeys_list) => hotkeys.sync(hotkeys_list),
+        UiCommand::ReplaySystemHotkey {
+            modifiers,
+            virtual_key,
+        } => hotkeys.replay(modifiers, virtual_key),
     }
 }
 

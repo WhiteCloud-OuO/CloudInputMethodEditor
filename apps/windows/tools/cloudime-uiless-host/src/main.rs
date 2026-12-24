@@ -10,9 +10,25 @@ mod uielement_sink;
 #[cfg(windows)]
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let pick = args.iter().any(|arg| arg == "--auto-pick");
-    let auto = pick || args.iter().any(|arg| arg == "--auto");
-    host::run(auto, pick);
+    let mut pick = false;
+    let mut auto = false;
+    let mut text = None;
+    let mut iter = args.iter().skip(1);
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--auto-pick" => {
+                pick = true;
+                auto = true;
+            }
+            "--auto" => auto = true,
+            "--text" => {
+                text = iter.next().cloned();
+                auto = true;
+            }
+            _ => {}
+        }
+    }
+    host::run(auto, pick, text);
 }
 
 #[cfg(not(windows))]

@@ -2,30 +2,24 @@
 //!
 //! 窗口默认置顶且不抢焦点（`WindowOptions.no_activate`）：点符号时焦点还在目标程序里，
 //! 左键用 `SendInput` 把字符敲进去、右键复制；第 7 页要输入英文，切过去时临时允许激活。
+//! 界面结构全部在 `app.json`，这里只维护状态、数据和事件路由。
 
-pub(crate) mod chrome;
-
-use cloud_ui::{
-    AppEvent, Application, CLOSE_ACTION, Context, MouseButton, Rect, TextEditField, Theme,
-};
-use cloud_ui_render::{Document, Element, FontSlot, Region};
+use cloud_ui::{AppEvent, AppLayout, Application, Context, LayoutEvent, Theme, View};
+use cloud_ui_render::{Document, FontSlot};
 
 use crate::data::{self, GridBox, Page};
 use crate::fancy;
 use crate::inject;
 use crate::kana::{self, Variant};
-use crate::ui;
 
 /// 窗口内边距。
 const MARGIN: f32 = 16.0;
-/// 标签栏高度。
-const TAB_HEIGHT: f32 = 30.0;
-/// 标签之间的间隙。
-const TAB_GAP: f32 = 4.0;
-/// 底部状态行高度。
-const STATUS_HEIGHT: f32 = 22.0;
-/// 符号网格与面板边缘之间至少留这么多，免得按钮压到面板圆角。
-const GRID_PADDING: f32 = 12.0;
+/// 顶部「页面标签」按钮滑轨的控件名。
+const TAB_RAIL: &str = "tabs";
+/// 符号方格控件名。
+const TILE_GRID: &str = "glyphs";
+/// 英文花体输入框控件名。
+const INPUT: &str = "ssi.input";
 /// 第 7 页（英文花体）的页号。
 const FANCY: usize = 6;
 /// 第 5 页（日文假名）的页号。
@@ -33,7 +27,17 @@ const KANA_PAGE: usize = 4;
 /// 第 6 页（制表符 / 箭头）的页号。
 const BOX_PAGE: usize = 5;
 
+/// 方格里的一个可点击项对应什么。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ItemAction {
+    /// 当前页里的符号下标。
+    Glyph(usize),
+    /// 日文页右侧的变体开关。
+    Kana(Variant),
+}
+
 pub struct SsiApp {
+    layout: AppLayout,
     pages: Vec<Page>,
     styles: Vec<Vec<char>>,
     grid: GridBox,
@@ -47,7 +51,10 @@ pub struct SsiApp {
     /// 状态行里的提示 / 错误；`None` 时按悬停显示码位。
     message: Option<String>,
     pointer: Option<(f32, f32)>,
+    /// 当前悬停的方格项下标；映射回 `item_actions`。
     hovered: Option<usize>,
+    /// 上一帧方格里各项对应的符号 / 变体开关，事件回路由它翻译。
+    item_actions: Vec<ItemAction>,
     /// 切到第 7 页后要等窗口去掉 `WS_EX_NOACTIVATE`，下一帧再激活并聚焦。
     pending_activate: bool,
     focus_input: bool,
@@ -55,24 +62,16 @@ pub struct SsiApp {
     own: Option<isize>,
     /// 上一个目标窗口（`SendInput` 往哪儿送）。
     target: Option<isize>,
-    /// 这一帧的符号格子，右键命中用。
-    glyph_rects: Vec<(Rect, String)>,
-    /// 第 7 页的英文样式输入框。
-    input_field: TextEditField,
 }
 
 impl SsiApp {
-    pub fn new(theme: Theme, target: Option<isize>) -> Self {
+    pub fn new(layout: AppLayout, mut theme: Theme, target: Option<isize>) -> Self {
         let pages = data::load();
         let grid = data::grid_box(&pages);
         let styles = data::load_styles();
-        let mut style = theme.text_edit();
-        style.single_line_height = Some(34.0);
-        style.size = 14.0;
-        style.fill = Some(theme.background);
-        style.border = Some(theme.border);
-        let input_field = TextEditField::new("ssi.input", "", style);
+        crate::theme::apply_settings_controls(&mut theme);
         Self {
+            layout,
             pages,
             styles,
             grid,
@@ -85,12 +84,11 @@ impl SsiApp {
             message: None,
             pointer: None,
             hovered: None,
+            item_actions: Vec::new(),
             pending_activate: false,
             focus_input: false,
             own: None,
             target,
-            glyph_rects: Vec::new(),
-            input_field,
         }
     }
 
@@ -114,15 +112,20 @@ impl SsiApp {
         let leaving_fancy = self.page == FANCY;
         self.page = page;
         self.message = None;
+        self.hovered = None;
+        self.item_actions.clear();
         if page == FANCY {
             ctx.set_no_activate(false);
             // 去掉 NOACTIVATE 的窗口命令在这一帧画完才执行，激活推迟到下一帧。
             self.pending_activate = true;
+            self.focus_input = false;
+            ctx.request_redraw();
         } else if leaving_fancy {
             ctx.set_no_activate(true);
             self.pending_activate = false;
             self.focus_input = false;
-            self.input_field.blur();
+            self.layout.blur();
+            ctx.request_redraw();
         }
     }
 
@@ -160,40 +163,41 @@ impl SsiApp {
             .map_or_else(String::new, |style| fancy::convert(&self.input, style));
     }
 
-    fn click(&mut self, name: &str, ctx: &Context) {
-        if name == CLOSE_ACTION {
-            ctx.close();
-            return;
-        }
-        if let Some(index) = name.strip_prefix("tab:") {
-            if let Ok(index) = index.parse::<usize>() {
-                self.set_page(index, ctx);
+    fn glyph_text(&self, glyph_index: usize) -> Option<String> {
+        let glyph = self.pages.get(self.page)?.glyphs.get(glyph_index)?;
+        Some(self.output_text(&glyph.text))
+    }
+
+    /// 左键点击方格：符号上屏，日文页右侧控制格切换变体。
+    fn activate_item(&mut self, index: usize) {
+        match self.item_actions.get(index).copied() {
+            Some(ItemAction::Glyph(glyph_index)) => {
+                if let Some(text) = self.glyph_text(glyph_index) {
+                    self.message = None;
+                    self.insert(&text);
+                }
             }
-            return;
-        }
-        if let Some(index) = name.strip_prefix("glyph:") {
-            if let Ok(index) = index.parse::<usize>()
-                && let Some(glyph) = self
-                    .pages
-                    .get(self.page)
-                    .and_then(|page| page.glyphs.get(index))
-            {
-                let text = self.output_text(&glyph.text);
+            Some(ItemAction::Kana(variant)) => {
+                self.kana = variant;
                 self.message = None;
-                self.insert(&text);
+                self.hovered = None;
             }
-            return;
+            None => {}
         }
-        if let Some(mode) = name.strip_prefix("kana:") {
-            self.kana = match mode {
-                "voiced" => Variant::Voiced,
-                "semi" => Variant::SemiVoiced,
-                _ => Variant::Plain,
-            };
-            self.message = None;
-            return;
+    }
+
+    /// 右键方格：复制对应符号。
+    fn secondary_item(&mut self, index: usize) {
+        if let Some(ItemAction::Glyph(glyph_index)) = self.item_actions.get(index).copied()
+            && let Some(text) = self.glyph_text(glyph_index)
+        {
+            self.copy(&text);
         }
-        if let Some(index) = name.strip_prefix("style:") {
+    }
+
+    /// 按钮点击：花体样式 / 复制结果；标题栏关闭由窗口壳自动处理。
+    fn click_button(&mut self, name: &str) {
+        if let Some(index) = name.strip_prefix("style-") {
             if let Ok(index) = index.parse::<usize>() {
                 self.style = index.min(self.styles.len().saturating_sub(1));
                 self.refresh_result();
@@ -207,18 +211,6 @@ impl SsiApp {
             } else {
                 self.copy(&result);
             }
-        }
-    }
-
-    /// 右键：复制鼠标下的符号。
-    fn right_click(&mut self, x: f32, y: f32) {
-        if let Some(text) = self
-            .glyph_rects
-            .iter()
-            .find(|(rect, _)| ui::inside(*rect, x, y))
-            .map(|(_, text)| self.output_text(text))
-        {
-            self.copy(&text);
         }
     }
 
@@ -246,424 +238,112 @@ impl SsiApp {
                 .map(String::from),
         }
     }
-}
 
-impl Application for SsiApp {
-    fn update(&mut self, ctx: &mut Context) {
-        self.own = Some(ctx.hwnd().0 as isize);
-        if self.pending_activate && self.page == FANCY {
-            self.pending_activate = false;
-            if let Some(own) = self.own {
-                inject::activate(own);
-            }
-            self.focus_input = true;
-        }
-        let events = ctx.events().to_vec();
-        for event in &events {
-            self.input_field.handle(ctx, event);
-            if self.input_field.take_changed().is_some() {
-                self.input = self.input_field.text();
-                self.refresh_result();
-            }
-            match event {
-                AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
-                AppEvent::MouseLeft => self.pointer = None,
-                AppEvent::RegionClicked(name) => self.click(name, ctx),
-                AppEvent::MouseButton {
-                    button: MouseButton::Right,
-                    pressed: false,
-                    x,
-                    y,
-                } => self.right_click(*x, *y),
-                _ => {}
+    /// 顶部标签栏字号：等宽项目，按最长标题缩到放得下为止。
+    fn tab_text_size(
+        &self,
+        width: f32,
+        measure: &mut dyn FnMut(&str, FontSlot, f32) -> (f32, f32),
+    ) -> f32 {
+        let tab_width = (width - MARGIN * 2.0).max(1.0);
+        let count = self.page_count().max(1) as f32;
+        let style = self.theme.button_slide_rail();
+        // 与 app.json 保持一致：不覆盖 padding / gap，沿用主题缺省值。
+        let inset = style.border_width.max(0.0) + style.padding.max(0.0);
+        let gap = style.gap.max(0.0);
+        let item_width = ((tab_width - inset * 2.0 - gap * (count - 1.0)) / count).max(1.0);
+        let mut text_size = 9.0;
+        for candidate in [13.0, 12.0, 11.0, 10.0, 9.0] {
+            let widest = (0..self.page_count())
+                .map(|index| measure(self.tab_title(index), FontSlot::Candidate, candidate).0)
+                .fold(0.0f32, f32::max);
+            if widest <= (item_width - 6.0).max(1.0) {
+                text_size = candidate;
+                break;
             }
         }
-        if self.focus_input {
-            self.input_field.focus(false);
-            self.focus_input = false;
-        }
-        self.input_field.sync_ime(ctx);
-        self.input_field.request_caret_redraw(ctx);
-        if !self.input_field.is_focused() {
-            ctx.set_ime_disabled(false);
-        }
+        text_size
     }
 
-    fn view(&mut self, ctx: &Context) -> Document {
-        let (width, height) = ctx.size();
-        let theme = self.theme;
-        let mut elements: Vec<Element> = Vec::new();
-        let mut regions: Vec<Region> = Vec::new();
-        let mut measure =
-            |text: &str, slot: FontSlot, size: f32| ctx.measure_text(text, slot, size);
-
-        ui::panel(
-            &mut elements,
-            Rect {
-                x: 0.0,
-                y: 0.0,
-                width,
-                height,
-            },
-            theme.background,
-            if ctx.is_maximized() { 0.0 } else { 12.0 },
-        );
-        chrome::paint(
-            &mut elements,
-            &mut regions,
-            width,
-            "特殊字符输入器",
-            &theme,
-            self.pointer,
-            &mut measure,
-        );
-
-        let (tab_rects, tab_size) = self.tab_rects(width, &mut measure);
-        for (index, rect) in tab_rects.iter().enumerate() {
-            let mut look = if index == self.page {
-                ui::ButtonLook::primary(&theme)
-            } else {
-                ui::ButtonLook::normal(&theme)
-            };
-            look.size = tab_size;
-            ui::button(
-                &mut elements,
-                &mut regions,
-                *rect,
-                &format!("tab:{index}"),
-                self.tab_title(index),
-                &look,
-                self.pointer,
-                &mut measure,
-            );
+    /// 生成这一帧的 `app.json` 数据；同时记录方格里每一项对应的动作。
+    fn data(
+        &mut self,
+        width: f32,
+        measure: &mut dyn FnMut(&str, FontSlot, f32) -> (f32, f32),
+    ) -> serde_json::Value {
+        let mut glyphs = Vec::new();
+        let mut item_actions = Vec::new();
+        if self.page != FANCY
+            && let Some(page) = self.pages.get(self.page)
+        {
+            for (glyph_index, glyph) in page.glyphs.iter().enumerate() {
+                let x = glyph.x - self.grid.min_x;
+                let y = glyph.y - self.grid.min_y;
+                // 日文页右侧三个「无 / 浊゛ / 半゜」是变体开关，不注入。
+                if self.page == KANA_PAGE
+                    && let Some(variant) = kana_variant(&glyph.text)
+                {
+                    glyphs.push(serde_json::json!({
+                        "text": glyph.text,
+                        "x": x,
+                        "y": y,
+                        "kind": "control",
+                        "selected": self.kana == variant,
+                    }));
+                    item_actions.push(ItemAction::Kana(variant));
+                    continue;
+                }
+                let Some(shown) = self.display_text(&glyph.text) else {
+                    continue;
+                };
+                let slot = if self.page == BOX_PAGE && is_box_drawing(&glyph.text) {
+                    "item_number"
+                } else {
+                    "candidate"
+                };
+                glyphs.push(serde_json::json!({
+                    "text": shown,
+                    "x": x,
+                    "y": y,
+                    "slot": slot,
+                }));
+                item_actions.push(ItemAction::Glyph(glyph_index));
+            }
         }
+        self.item_actions = item_actions;
 
-        let content_top = chrome::HEIGHT + MARGIN + TAB_HEIGHT + 10.0;
-        let content = Rect {
-            x: MARGIN,
-            y: content_top,
-            width: (width - MARGIN * 2.0).max(1.0),
-            height: (height - MARGIN - STATUS_HEIGHT - content_top).max(1.0),
-        };
-        self.glyph_rects.clear();
-        self.hovered = None;
-        if self.page == FANCY {
-            self.paint_fancy(&mut elements, &mut regions, content, ctx, &mut measure);
-        } else {
-            self.paint_symbols(&mut elements, &mut regions, content, &mut measure);
-        }
-
-        // 状态行。
-        let mut style = ui::muted(&theme, 12.0);
-        if self
+        let style_labels: Vec<String> = self
+            .styles
+            .iter()
+            .map(|style| fancy::label(style))
+            .collect();
+        let style_selected: Vec<bool> = (0..self.styles.len())
+            .map(|index| index == self.style)
+            .collect();
+        let status = self.status_text();
+        let status_color = if self
             .message
             .as_deref()
             .is_some_and(|text| text.starts_with("已"))
         {
-            style.color = theme.accent;
-        }
-        let text = self.status_text();
-        ui::label(
-            &mut elements,
-            Rect {
-                x: MARGIN,
-                y: height - MARGIN - STATUS_HEIGHT + 2.0,
-                width: (width - MARGIN * 2.0).max(1.0),
-                height: STATUS_HEIGHT,
-            },
-            &text,
-            &style,
-            &mut measure,
-        );
-
-        let mut document = Document::empty(width, height);
-        document.elements = elements;
-        document.regions = regions;
-        document
-    }
-}
-
-impl SsiApp {
-    /// 标签宽度按文字量出来；窗口窄了就先缩字号，实在放不下才等分。
-    fn tab_rects(
-        &self,
-        width: f32,
-        measure: &mut dyn FnMut(&str, FontSlot, f32) -> (f32, f32),
-    ) -> (Vec<Rect>, f32) {
-        let count = self.page_count();
-        let available = (width - MARGIN * 2.0).max(1.0);
-        let titles: Vec<&str> = (0..count).map(|index| self.tab_title(index)).collect();
-        let mut size = 10.0;
-        let mut widths: Vec<f32> = Vec::new();
-        for candidate in [13.0, 12.0, 11.0, 10.0] {
-            let measured: Vec<f32> = titles
-                .iter()
-                .map(|title| measure(title, FontSlot::Candidate, candidate).0 + 16.0)
-                .collect();
-            let total: f32 =
-                measured.iter().sum::<f32>() + TAB_GAP * (count.saturating_sub(1)) as f32;
-            if total <= available {
-                size = candidate;
-                widths = measured;
-                break;
-            }
-        }
-        if widths.is_empty() {
-            let each = ((available - TAB_GAP * (count - 1) as f32) / count as f32).max(1.0);
-            widths = vec![each; count];
-        }
-        let total = widths.iter().sum::<f32>() + TAB_GAP * (count - 1) as f32;
-        let mut rects = Vec::with_capacity(count);
-        let mut x = MARGIN + (available - total).max(0.0) / 2.0;
-        let top = chrome::HEIGHT + MARGIN;
-        for width in widths {
-            rects.push(Rect {
-                x,
-                y: top,
-                width,
-                height: TAB_HEIGHT,
-            });
-            x += width + TAB_GAP;
-        }
-        (rects, size)
-    }
-
-    fn paint_symbols(
-        &mut self,
-        elements: &mut Vec<Element>,
-        regions: &mut Vec<Region>,
-        content: Rect,
-        measure: &mut dyn FnMut(&str, FontSlot, f32) -> (f32, f32),
-    ) {
-        let theme = self.theme;
-        ui::panel(elements, content, theme.surface, theme.radius);
-        // 网格缩到面板内圈：按钮不贴面板边缘，圆角处不会看起来「溢出」。
-        let area = Rect {
-            x: content.x + GRID_PADDING,
-            y: content.y + GRID_PADDING,
-            width: (content.width - GRID_PADDING * 2.0).max(1.0),
-            height: (content.height - GRID_PADDING * 2.0).max(1.0),
+            "accent"
+        } else {
+            "muted"
         };
-        let grid = self.grid;
-        let scale = (area.width / grid.width)
-            .min(area.height / grid.height)
-            .max(0.1);
-        let width = grid.width * scale;
-        let height = grid.height * scale;
-        let origin = (
-            area.x + (area.width - width) / 2.0,
-            area.y + (area.height - height) / 2.0,
-        );
-        let page = &self.pages[self.page];
-        for (index, glyph) in page.glyphs.iter().enumerate() {
-            let rect = Rect {
-                x: origin.0 + (glyph.x - grid.min_x) * scale,
-                y: origin.1 + (glyph.y - grid.min_y) * scale,
-                width: data::BUTTON * scale,
-                height: data::BUTTON * scale,
-            };
-            // 日文页右侧三个「无 / 浊゛ / 半゜」是变体开关，不注入。
-            if self.page == KANA_PAGE
-                && let Some((name, variant)) = kana_control(&glyph.text)
-            {
-                let mut look = if self.kana == variant {
-                    ui::ButtonLook::primary(&theme)
-                } else {
-                    ui::ButtonLook::normal(&theme)
-                };
-                look.size = (rect.width * 0.34).clamp(9.0, 14.0);
-                ui::button(
-                    elements,
-                    regions,
-                    rect,
-                    name,
-                    &glyph.text,
-                    &look,
-                    self.pointer,
-                    measure,
-                );
-                continue;
-            }
-            // 假名页按当前变体模式换字；没有对应变体的假名在浊音 / 半浊音模式下隐藏（旧版做法）。
-            let Some(shown) = self.display_text(&glyph.text) else {
-                continue;
-            };
-            if self.pointer.is_some_and(|(x, y)| ui::inside(rect, x, y)) {
-                self.hovered = Some(index);
-            }
-            // 制表符页的框线字符优先用宋体-PUA（旧版逐个按钮指定的字体）。
-            let slot = if self.page == BOX_PAGE && is_box_drawing(&glyph.text) {
-                FontSlot::ItemNumber
-            } else {
-                FontSlot::Candidate
-            };
-            ui::tile(
-                elements,
-                regions,
-                rect,
-                &format!("glyph:{index}"),
-                &shown,
-                slot,
-                &theme,
-                self.pointer,
-                measure,
-            );
-            self.glyph_rects.push((rect, shown));
-        }
-    }
-
-    fn paint_fancy(
-        &mut self,
-        elements: &mut Vec<Element>,
-        regions: &mut Vec<Region>,
-        content: Rect,
-        ctx: &Context,
-        measure: &mut dyn FnMut(&str, FontSlot, f32) -> (f32, f32),
-    ) {
-        let theme = self.theme;
-        ui::panel(elements, content, theme.surface, theme.radius);
-        let inner = Rect {
-            x: content.x + 12.0,
-            y: content.y + 10.0,
-            width: (content.width - 24.0).max(1.0),
-            height: (content.height - 20.0).max(1.0),
-        };
-
-        let label_style = ui::muted(&theme, 12.0);
-        ui::label(
-            elements,
-            Rect {
-                x: inner.x,
-                y: inner.y,
-                width: inner.width,
-                height: 20.0,
-            },
-            "输入英文文本：",
-            &label_style,
-            measure,
-        );
-        let input = Rect {
-            x: inner.x,
-            y: inner.y + 22.0,
-            width: inner.width,
-            height: 34.0,
-        };
-        ui::field(elements, regions, ctx, &self.input_field, input);
-
-        ui::label(
-            elements,
-            Rect {
-                x: inner.x,
-                y: input.y + 44.0,
-                width: inner.width,
-                height: 20.0,
-            },
-            "字母样式：",
-            &label_style,
-            measure,
-        );
-        let columns = 4;
-        let gap = 6.0;
-        let button_width = ((inner.width - gap * (columns - 1) as f32) / columns as f32).max(1.0);
-        let style_top = input.y + 66.0;
-        for (index, style) in self.styles.iter().enumerate() {
-            let row = index / columns;
-            let column = index % columns;
-            let rect = Rect {
-                x: inner.x + (button_width + gap) * column as f32,
-                y: style_top + (34.0 + gap) * row as f32,
-                width: button_width,
-                height: 34.0,
-            };
-            let mut look = if index == self.style {
-                ui::ButtonLook::primary(&theme)
-            } else {
-                ui::ButtonLook::normal(&theme)
-            };
-            look.size = 15.0;
-            let label = fancy::label(style);
-            ui::button(
-                elements,
-                regions,
-                rect,
-                &format!("style:{index}"),
-                &label,
-                &look,
-                self.pointer,
-                measure,
-            );
-        }
-        let rows = self.styles.len().div_ceil(columns);
-        let result_top = style_top + (34.0 + gap) * rows as f32 + 10.0;
-        ui::label(
-            elements,
-            Rect {
-                x: inner.x,
-                y: result_top,
-                width: inner.width,
-                height: 20.0,
-            },
-            "结果：",
-            &label_style,
-            measure,
-        );
-        let copy_width = 96.0;
-        let result = Rect {
-            x: inner.x,
-            y: result_top + 22.0,
-            width: (inner.width - copy_width - gap).max(1.0),
-            height: 34.0,
-        };
-        // 结果用自绘 label：RichEdit 只认配置的那一个字族，小号大写字母（ᴀʙᴄ）会变方块；
-        // 自绘走 cosmic-text 的逐字回退，和上面的样式按钮同一套字体。结果只读，复制走右边按钮。
-        ui::panel(elements, result, theme.border, 6.0);
-        ui::panel(
-            elements,
-            Rect {
-                x: result.x + 1.0,
-                y: result.y + 1.0,
-                width: (result.width - 2.0).max(1.0),
-                height: (result.height - 2.0).max(1.0),
-            },
-            theme.background,
-            5.0,
-        );
-        let mut result_style = theme.label();
-        result_style.size = 14.0;
-        let result_text = fit_text(
-            &self.result,
-            (result.width - 16.0).max(1.0),
-            result_style.slot,
-            result_style.size,
-            measure,
-        );
-        ui::label(
-            elements,
-            Rect {
-                x: result.x + 8.0,
-                y: result.y,
-                width: (result.width - 16.0).max(1.0),
-                height: result.height,
-            },
-            &result_text,
-            &result_style,
-            measure,
-        );
-        ui::button(
-            elements,
-            regions,
-            Rect {
-                x: result.x + result.width + gap,
-                y: result.y,
-                width: copy_width,
-                height: 34.0,
-            },
-            "copy",
-            "复制结果",
-            &ui::ButtonLook::primary(&theme),
-            self.pointer,
-            measure,
-        );
+        serde_json::json!({
+            "tab_text_size": self.tab_text_size(width, measure),
+            "show_symbols": self.page != FANCY,
+            "show_fancy": self.page == FANCY,
+            "glyphs": glyphs,
+            "grid_width": self.grid.width,
+            "grid_height": self.grid.height,
+            "input": self.input,
+            "result": self.result,
+            "style_labels": style_labels,
+            "style_selected": style_selected,
+            "status": status,
+            "status_color": status_color,
+        })
     }
 
     fn status_text(&self) -> String {
@@ -673,11 +353,12 @@ impl SsiApp {
         if self.page == FANCY {
             return "输入英文文本，选一种样式，再点「复制结果」".to_owned();
         }
-        if let Some(index) = self.hovered
+        if let Some(item_index) = self.hovered
+            && let Some(ItemAction::Glyph(glyph_index)) = self.item_actions.get(item_index).copied()
             && let Some(glyph) = self
                 .pages
                 .get(self.page)
-                .and_then(|page| page.glyphs.get(index))
+                .and_then(|page| page.glyphs.get(glyph_index))
         {
             let display = self.output_text(&glyph.text);
             let character = display.chars().next().unwrap_or(' ');
@@ -698,12 +379,86 @@ impl SsiApp {
     }
 }
 
-/// 日文页右侧的三个变体开关：区域名 + 模式。
-fn kana_control(text: &str) -> Option<(&'static str, Variant)> {
+impl Application for SsiApp {
+    fn update(&mut self, ctx: &mut Context) {
+        self.own = Some(ctx.hwnd().0 as isize);
+        if self.pending_activate && self.page == FANCY {
+            self.pending_activate = false;
+            if let Some(own) = self.own {
+                inject::activate(own);
+            }
+            self.focus_input = true;
+        }
+        let events = ctx.events().to_vec();
+        for event in &events {
+            match event {
+                AppEvent::MouseMoved { x, y } => self.pointer = Some((*x, *y)),
+                AppEvent::MouseLeft => self.pointer = None,
+                _ => {}
+            }
+        }
+        let layout_events = self.layout.update(ctx);
+        for event in layout_events {
+            match event {
+                LayoutEvent::ButtonSlideRailSelectedIndexChanged {
+                    name,
+                    selected_index,
+                } if name.as_str() == TAB_RAIL => {
+                    self.set_page(usize::from(selected_index), ctx);
+                }
+                LayoutEvent::TileGridClicked { name, index } if name.as_str() == TILE_GRID => {
+                    self.activate_item(index);
+                }
+                LayoutEvent::TileGridSecondaryClicked { name, index }
+                    if name.as_str() == TILE_GRID =>
+                {
+                    self.secondary_item(index);
+                }
+                LayoutEvent::TileGridHovered { name, index } if name.as_str() == TILE_GRID => {
+                    self.hovered = index.filter(|index| {
+                        matches!(self.item_actions.get(*index), Some(ItemAction::Glyph(_)))
+                    });
+                }
+                LayoutEvent::ButtonClicked { name } => self.click_button(&name),
+                LayoutEvent::TextChanged { name, text } if name.as_str() == INPUT => {
+                    self.input = text;
+                    self.refresh_result();
+                }
+                _ => {}
+            }
+        }
+        if self.focus_input && self.page == FANCY {
+            if self.layout.focus(INPUT) {
+                self.focus_input = false;
+            }
+            // 焦点在 layout.update 之后才写上，再补一帧让 IME 文本存储与光标状态同步。
+            ctx.request_redraw();
+        }
+    }
+
+    fn view(&mut self, ctx: &Context) -> Document {
+        let (width, height) = ctx.size();
+        let theme = self.theme;
+        let mut measure =
+            |text: &str, slot: FontSlot, size: f32| ctx.measure_text(text, slot, size);
+        let data = self.data(width, &mut measure);
+        let mut view = View::new(width, height);
+        view.set_dpi(ctx.dpi());
+        if let Some((x, y)) = self.pointer {
+            view.pointer(x, y);
+        }
+        self.layout
+            .build(&mut view, &theme, &data, ctx.is_maximized());
+        view.build_with_shaper(ctx)
+    }
+}
+
+/// 日文页右侧的三个变体开关。
+fn kana_variant(text: &str) -> Option<Variant> {
     match text {
-        "无" => Some(("kana:plain", Variant::Plain)),
-        "浊゛" => Some(("kana:voiced", Variant::Voiced)),
-        "半゜" => Some(("kana:semi", Variant::SemiVoiced)),
+        "无" => Some(Variant::Plain),
+        "浊゛" => Some(Variant::Voiced),
+        "半゜" => Some(Variant::SemiVoiced),
         _ => None,
     }
 }
@@ -717,44 +472,27 @@ fn is_box_drawing(text: &str) -> bool {
     )
 }
 
-/// 结果行放不下时截断加「…」；复制按钮仍然复制完整结果。
-fn fit_text(
-    text: &str,
-    max_width: f32,
-    slot: FontSlot,
-    size: f32,
-    measure: &mut dyn FnMut(&str, FontSlot, f32) -> (f32, f32),
-) -> String {
-    if text.is_empty() || measure(text, slot, size).0 <= max_width {
-        return text.to_owned();
-    }
-    let characters: Vec<char> = text.chars().collect();
-    for count in (0..characters.len()).rev() {
-        let candidate: String = characters[..count]
-            .iter()
-            .copied()
-            .chain(std::iter::once('…'))
-            .collect();
-        if measure(&candidate, slot, size).0 <= max_width {
-            return candidate;
-        }
-    }
-    "…".to_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn test_app() -> SsiApp {
+        let layout = AppLayout::parse(include_str!("../app.json")).expect("app.json");
+        SsiApp::new(layout, crate::theme::dark(), None)
+    }
+
+    fn test_data(app: &mut SsiApp) -> serde_json::Value {
+        app.data(620.0, &mut |text, _slot, size| {
+            (text.chars().count() as f32 * size * 0.6, size * 1.25)
+        })
+    }
+
     #[test]
-    fn kana_controls_are_recognized() {
-        assert_eq!(kana_control("无"), Some(("kana:plain", Variant::Plain)));
-        assert_eq!(kana_control("浊゛"), Some(("kana:voiced", Variant::Voiced)));
-        assert_eq!(
-            kana_control("半゜"),
-            Some(("kana:semi", Variant::SemiVoiced))
-        );
-        assert_eq!(kana_control("あ"), None);
+    fn kana_variants_are_recognized() {
+        assert_eq!(kana_variant("无"), Some(Variant::Plain));
+        assert_eq!(kana_variant("浊゛"), Some(Variant::Voiced));
+        assert_eq!(kana_variant("半゜"), Some(Variant::SemiVoiced));
+        assert_eq!(kana_variant("あ"), None);
     }
 
     #[test]
@@ -769,7 +507,7 @@ mod tests {
 
     #[test]
     fn output_text_applies_the_kana_variant() {
-        let mut app = SsiApp::new(crate::theme::dark(), None);
+        let mut app = test_app();
         app.page = KANA_PAGE;
         assert_eq!(app.output_text("か"), "か");
         app.kana = Variant::Voiced;
@@ -780,7 +518,7 @@ mod tests {
 
     #[test]
     fn display_text_shows_variants_and_hides_the_rest() {
-        let mut app = SsiApp::new(crate::theme::dark(), None);
+        let mut app = test_app();
         app.page = KANA_PAGE;
         assert_eq!(app.display_text("か").as_deref(), Some("か"));
         app.kana = Variant::Voiced;
@@ -793,21 +531,142 @@ mod tests {
     }
 
     #[test]
-    fn fit_text_truncates_with_an_ellipsis() {
-        // 每个字符按 10 点宽算。
-        let mut measure =
-            |text: &str, _slot: FontSlot, _size: f32| (text.chars().count() as f32 * 10.0, 16.0);
-        assert_eq!(
-            fit_text("abc", 100.0, FontSlot::Candidate, 14.0, &mut measure),
-            "abc"
+    fn app_layout_data_validates_for_every_page_and_kana_mode() {
+        let mut app = test_app();
+        for page in 0..app.page_count() {
+            app.page = page;
+            if page == KANA_PAGE {
+                for variant in [Variant::Plain, Variant::Voiced, Variant::SemiVoiced] {
+                    app.kana = variant;
+                    let data = test_data(&mut app);
+                    app.layout
+                        .validate_data(&data)
+                        .unwrap_or_else(|errors| panic!("page {page} / {variant:?}: {errors:#?}"));
+                }
+            } else {
+                let data = test_data(&mut app);
+                app.layout
+                    .validate_data(&data)
+                    .unwrap_or_else(|errors| panic!("page {page}: {errors:#?}"));
+            }
+        }
+    }
+
+    #[test]
+    fn kana_page_marks_variant_controls_and_hides_mismatched_kanas() {
+        let mut app = test_app();
+        app.page = KANA_PAGE;
+        app.kana = Variant::Voiced;
+        let data = test_data(&mut app);
+        let glyphs = data["glyphs"].as_array().expect("glyphs");
+        let controls: Vec<&serde_json::Value> = glyphs
+            .iter()
+            .filter(|item| item["kind"] == "control")
+            .collect();
+        assert_eq!(controls.len(), 3);
+        assert_eq!(controls[1]["text"], "浊゛");
+        assert_eq!(controls[1]["selected"], true);
+        assert_eq!(controls[0]["selected"], false);
+        let glyph_count = glyphs.len() - controls.len();
+        // 旧版 KVd 对照表共 42 项。
+        assert_eq!(glyph_count, 42, "浊音模式下应只显示有变体的假名");
+        assert!(glyphs.iter().any(|item| item["text"] == "が"));
+    }
+
+    #[test]
+    fn box_page_uses_item_number_slot_for_box_drawing() {
+        let mut app = test_app();
+        app.page = BOX_PAGE;
+        let data = test_data(&mut app);
+        let glyphs = data["glyphs"].as_array().expect("glyphs");
+        assert!(glyphs.iter().any(|item| item["slot"] == "item_number"));
+        assert!(glyphs.iter().any(|item| item["slot"] == "candidate"));
+    }
+
+    #[test]
+    fn app_layout_builds_symbol_and_fancy_pages() {
+        let mut app = test_app();
+        let data = test_data(&mut app);
+        let mut view = View::new(620.0, 700.0);
+        app.layout.build(&mut view, &app.theme, &data, false);
+        let document =
+            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
+        let tile_regions: Vec<_> = document
+            .regions
+            .iter()
+            .filter(|region| region.name.starts_with("glyphs.tile_grid."))
+            .collect();
+        assert_eq!(tile_regions.len(), 56, "常用符号页 56 个格子");
+        match &tile_regions[0].shape {
+            cloud_ui_render::HitShape::RoundRect { width, height, .. } => {
+                assert!(*width > 20.0 && *height > 20.0, "格子尺寸 {width}x{height}");
+            }
+            other => panic!("格子区域应为圆角矩形，实际 {other:?}"),
+        }
+        assert!(
+            document.elements.iter().any(|element| matches!(
+                element,
+                cloud_ui_render::Element::Text { text, .. } if text == "✿"
+            )),
+            "常用符号页应显示 ✿"
         );
-        assert_eq!(
-            fit_text("abcdef", 55.0, FontSlot::Candidate, 14.0, &mut measure),
-            "abcd…"
+        assert!(
+            document
+                .regions
+                .iter()
+                .any(|region| region.name == "tabs.button_slide_rail.6")
         );
-        assert_eq!(
-            fit_text("ab", 5.0, FontSlot::Candidate, 14.0, &mut measure),
-            "…"
+
+        app.page = FANCY;
+        app.style = 3;
+        app.input = "Hello".to_owned();
+        app.refresh_result();
+        let data = test_data(&mut app);
+        let mut view = View::new(620.0, 700.0);
+        app.layout.build(&mut view, &app.theme, &data, false);
+        let document =
+            view.build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
+        for name in [
+            "ssi.input",
+            "copy",
+            "style-0",
+            "style-12",
+            "tabs.button_slide_rail.6",
+        ] {
+            assert!(
+                document.regions.iter().any(|region| region.name == name),
+                "花体页缺区域 {name}"
+            );
+        }
+        assert!(
+            document
+                .regions
+                .iter()
+                .all(|region| !region.name.starts_with("glyphs.tile_grid.")),
+            "花体页不应显示符号格子"
         );
+    }
+
+    #[test]
+    fn data_maps_tile_actions_back_to_glyphs() {
+        let mut app = test_app();
+        let data = test_data(&mut app);
+        let glyphs = data["glyphs"].as_array().expect("glyphs");
+        assert!(!glyphs.is_empty());
+        assert!(matches!(app.item_actions[0], ItemAction::Glyph(0)));
+
+        app.page = KANA_PAGE;
+        app.kana = Variant::Plain;
+        let data = test_data(&mut app);
+        let glyphs = data["glyphs"].as_array().expect("glyphs");
+        let control_index = glyphs
+            .iter()
+            .position(|item| item["text"] == "浊゛")
+            .expect("变体开关");
+        assert_eq!(
+            app.item_actions[control_index],
+            ItemAction::Kana(Variant::Voiced)
+        );
+        assert_eq!(glyphs[control_index]["kind"], "control");
     }
 }

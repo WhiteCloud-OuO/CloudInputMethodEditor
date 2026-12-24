@@ -199,7 +199,7 @@
         "border_color": "divider",
         "padding": 16,
         "children": [
-          { "type": "label", "text": "候选窗字体", "weight": 600 },
+          { "type": "label", "text": "候选窗口字体", "weight": 600 },
           {
             "type": "panel",
             "border_width": 1,
@@ -215,7 +215,7 @@
                 "width": "100%",
                 "layout": { "direction": "row", "gap": 8, "align": "center" },
                 "children": [
-                  { "type": "label", "text": "拼音串字体", "width": 190 },
+                  { "type": "label", "text": "输入字母串字体", "width": 190 },
                   { "type": "flex_spacer" },
                   {
                     "type": "font_box",
@@ -682,7 +682,7 @@
                 "width": "100%",
                 "layout": { "direction": "row", "gap": 8, "align": "center" },
                 "children": [
-                  { "type": "label", "text": "拼音显示位置"},
+                  { "type": "label", "text": "输入字母串显示位置"},
                   {
                     "type": "hint_box",
                     "name": "hint-preedit",
@@ -696,6 +696,33 @@
                   { "type": "radio_button", "name": "candidate-preedit-2", "group": "candidate-preedit", "index": 2, "value": "{{candidate_preedit_window}}" },
                   { "type": "label", "text": "只在候选窗口" }
                 ]
+              }
+            ]
+          },
+          {
+            "type": "panel",
+            "border_width": 1,
+            "border_color": "#00000000",
+            "background": "#00000000",
+            "height": 44,
+            "padding": 5,
+            "children": [
+              {
+                "type": "stem",
+                "height": "100%",
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "输入字母串纠错显示" },
+                  {
+                    "type": "hint_box",
+                    "name": "hint-correction-display",
+                    "hint_text": "开启后，输入字母串被纠错时拼音行显示纠正后的拼写，原错误字母加删除线并用候选窗口额外内容颜色；关闭时按敲的字母原样显示。"
+                  },
+                  { "type": "flex_spacer" },
+                  { "type": "switch", "name": "candidate-correction-display", "value": "{{candidate_correction_display}}" }
+                ],
+                "grow": 1
               }
             ]
           },

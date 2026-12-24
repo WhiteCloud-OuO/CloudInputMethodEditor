@@ -185,6 +185,8 @@ in_process_programs = ["ApplicationFrameHost.exe", "SearchApp.exe", "SearchExper
 in_process_disabled = []
 # 组句中的拼音显示在哪：both 行内和候选窗口 / inline 只在行内 / window 只在候选窗口（应用里不放 marked text）
 preedit = "both"
+# 输入字母串纠错显示：开启后拼音行按纠正后的拼写显示，原错误字母加删除线并用额外内容颜色；缺省关
+correction_display = false
 # u 模式符号窗口的补充字体：主字体缺字时用它显示符号（只写字体名）
 symbol_font = "Segoe UI Symbol"
 # u 模式日文假名的补充字体：日文假名优先用它（只写字体名）

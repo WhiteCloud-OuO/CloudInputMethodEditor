@@ -2,6 +2,7 @@
 //!
 //! 由悬浮状态条的「特殊字符」按钮启动（Server 按 exe 旁的固定名
 //! `SpecialSymbolsInserter.exe` 起它）；不经过 Server / TSF / 协议。
+//! 界面在 `app.json`，由 Cloud UI 的 `AppLayout` 展开。
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
@@ -12,9 +13,8 @@ mod fonts;
 mod inject;
 mod kana;
 mod theme;
-mod ui;
 
-use cloud_ui::{RenderSettings, WindowOptions, run_native};
+use cloud_ui::{AppLayout, RenderSettings, run_native};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = tracing_subscriber::fmt()
@@ -23,7 +23,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 先记下启动时的前台窗口：默认不抢焦点，这个就是 SendInput 的第一目标。
     let target = inject::foreground_window();
-    let theme = theme::load();
+    let mut theme = theme::load();
+    theme.input_height = Some(34.0);
     // 制表符页（┌ ┏ ╔ 三块）优先用旧版就指定的「宋体-PUA」；没装就退回雅黑。
     let box_family = fonts::installed_family(&["宋体-PUA", "SimSun-PUA"])
         .unwrap_or_else(|| "Microsoft YaHei UI".to_owned());
@@ -39,21 +40,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         japanese_font: "MS Gothic".to_owned(),
         ..RenderSettings::default()
     };
-    run_native(
-        WindowOptions {
-            title: "特殊字符输入器".to_owned(),
-            size: (620.0, 700.0),
-            minimum_width: Some(540.0),
-            minimum_height: Some(580.0),
-            top_most: true,
-            no_activate: true,
-            shadow: true,
-            corner_radius: 12.0,
-            caption_height: Some(app::chrome::HEIGHT),
-            render_settings,
-            ..WindowOptions::default()
-        },
-        app::SsiApp::new(theme, target),
-    )?;
+    let layout = AppLayout::parse(include_str!("app.json"))?;
+    let mut options = layout.window();
+    options.top_most = true;
+    options.no_activate = true;
+    options.shadow = true;
+    options.render_settings = render_settings;
+    run_native(options, app::SsiApp::new(layout, theme, target))?;
     Ok(())
 }

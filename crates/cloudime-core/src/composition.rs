@@ -535,7 +535,8 @@ impl Composition {
         });
     }
 
-    /// 撤回最后一次选择：把它的拼音还原回缓冲区开头，光标落在还原段之后。没有已选段返回 `false`。
+    /// 撤回最后一次选择：把它的拼音还原回缓冲区开头，光标回到整串拼音最右侧（继续输入接在末尾）。
+    /// 没有已选段返回 `false`。
     pub fn unselect_last(&mut self) -> bool {
         let Some(segment) = self.selected.pop() else {
             return false;
@@ -551,7 +552,7 @@ impl Composition {
         let mut shifted = segment.shifted;
         shifted.append(&mut self.shifted);
         self.shifted = shifted;
-        self.cursor = segment.pinyin.len();
+        self.cursor = self.buffer.len();
         true
     }
 

@@ -16,7 +16,7 @@
 cargo run -p cloudime-uiless-host -- --auto
 ```
 
-`--auto` 会在窗口出现 1.2 秒后自动敲 `nihao` + 空格。去掉 `--auto` 则手动点一下窗口再打字：
+`--auto` 会在窗口出现 1.2 秒后自动敲 `nihao` + 空格。`--text <按键串>` 可以换成自定义 ASCII 按键（例如 `--text "u@mumu "` 验证拆字上屏、`--text "u#20113 "` 验证码点；`\n` 回车、`\x08` 退格、`\x1b` Esc）。去掉 `--auto` 则手动点一下窗口再打字：
 
 ```powershell
 cargo run -p cloudime-uiless-host
@@ -47,6 +47,6 @@ cargo run -p cloudime-uiless-host
 ## 说明
 
 - 不随安装包发布，也不注册 TSF；只用于开发验证。
-- 这个宿主只验证 UIElement **数据**。服务端按 `host_draws` / `ui_less` 收起自己的候选窗、以及 `SetSelection` /
-  `Finalize` 的完整效果，要等 P1-D（服务端抑制与动作）接入后再验。
+- 服务端按 `host_draws` / `ui_less` / `host_reads` 收起自己的候选窗与 `SetSelection` / `Finalize` 动作已接入，
+  可用这个宿主在真机上做完整验证。
 - 控制台如果显示中文乱码，是 PowerShell 代码页的问题；文本存区内容本身是 UTF-8。

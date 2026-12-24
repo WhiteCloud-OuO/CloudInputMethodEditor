@@ -1,6 +1,6 @@
 # v / u / i 模式（2026-10-19）
 
-这三个模式都从中文输入状态进入；`v` 是表达式，`u` 是符号快速输入，`i` 是脚本启动器。
+这三个模式都从中文输入状态进入；`v` 是表达式，`u` 是符号快速输入、`u@` 拆字与 `u#` 十进制 Unicode 码点输入，`i` 是脚本启动器。
 
 ## 进入方式
 
@@ -25,7 +25,7 @@ LL 钩子则要 UI 线程消息循环、在提权窗口里收不到按键、还�
 `v` 模式当前内置：算式 / 数字转换、`vrq` / `vsj` / `vxq` / `vxz` 的日期 / 时间 / 星期 / 现在候选、
 `v@` 车牌（`data/plates.qj`，`cloudime_plate::PlateTable`）、`v#` 取名（`data/姓氏大全.tsv`、
 `data/名字大全.tsv`，`cloudime_core::name::NameTables`），以及拼音串只有一个 `v` 时的 V 模式说明窗口
-和只输入 `v` 时按 `Tab` 进入高级数学计算界面的说明窗口。
+和只输入 `v` 时按 `Tab` 进入高级数学计算界面的说明窗口（这两扇与 u 模式提示共用同一件说明窗口资产）。
 V 模式未进高级界面时只允许基础运算（四则 / `%` / `^` / `!`）；函数、复数 `i`、`@` 只在高级界面里。
 `=>` 后接 `0b` / `0o` / `0x` / 十进制整数给其余三种进制的转换结果（`shortcut::radix`）。
 取名**一段一段地取**：先按姓氏表排名匹配姓氏（复姓优先、取最长的音节前缀），选中姓氏后只出名字
@@ -68,12 +68,56 @@ V 模式未进高级界面时只允许基础运算（四则 / `%` / `^` / `!`）
 运行后都收起候选窗口。脚本自己创建的独立窗口不会因为候选窗口收起而关闭（后台运行同理）。
 `notice` / `online` / `theme` / 窗口请求照常生效。
 
-## u 模式：符号快速输入
+## u 模式：符号快速输入、拆字与码点
 
-u 模式有**字母输入**和**符号输入**两种状态：
+u 模式有**字母输入**、**符号输入**、**拆字（`u@`）**和**Unicode 码点（`u#`）**四种状态
+（Server 侧 `dispatch/u_mode` 的 `UModeKind`）：
 
 - 支持中英混输时，进入 u 模式默认是字母输入，不显示符号窗口；按 `Space` 切到符号输入。
 - 没有中英混输、或混输开关关着时，进入就是符号输入，不需要按 `Space`。
+- 裸 `u` 后紧跟 `@` 进入拆字，紧跟 `#` 进入十进制码点输入；两种混输配置下都能进
+  （无混输直接进符号态时，用 `fresh_prefix` 保留第一个按键的入口）。单独的修饰键按下不算用过符号模式，
+  准备打 `@` 时先按 `Shift` 不会把入口吃掉。其余 `@` / `#` 在符号态仍按符号表上屏。
+- 字母输入的裸 `u`、拆字 `u@`、码点 `u#` 的按键提示都在候选窗旁的「U模式」辅助说明窗口显示
+  （与 V 模式说明共用 `ui::v_mode::VModeHelpWindow` 这扇辅助窗口）：裸 `u` 显示「按空格进入快速符号输入」
+  「按Tab打开特殊字符输入器」以及 `u@` 拆字 / `u#` 码点的简介与例子，`u@` / `u#` 各显示对应提示。
+  提示不再放进候选窗的额外内容区（`Frame.hints`），
+  也不因此隐藏页码；常规候选窗经 `CandidateSink::set_u_mode_help` 更新窗口，特殊候选窗用同一份
+  `Frame.v_help` 并在右侧画出。
+
+### 拆字（`u@`）与码点（`u#`）
+
+`u@` 只查 `cloudime_core::chaizi::lookup(body, 50)`，不查 Engine 词库；`u#` 用
+`cloudime_core::shortcut::unicode_decimal(body)` 把 1–8 位十进制码点解析成一个 `char`（拒绝空串、`0`、
+代理区、`> U+10FFFF`）。预编辑行原样显示 `u@body` / `u#body`，候选直接由 Server 生成：
+
+- 拆字候选：`text = 字`、`reading = 无调读音`、`display = "字 读音"`、`CandidateKind::Shortcut`、
+  `syllables` 为空；按部件读音、部件别名（`parts.tsv`）、笔画（`h` 横 / `s` 竖 / `p` 撇 / `n` 点捺 /
+  `z` 折）、两者混输、隔音符 `'` 与一笔容错匹配，最多 50 条。
+- 码点候选：最多一条，`text = 字`、`reading = "U+XXXX"`、`display = "字 U+XXXX"`、
+  `CandidateKind::Shortcut`、`syllables` 为空。
+- 两种候选的提示都按角标样式画：`Candidate::display_and_hint()` 把 `display` 末尾的
+  `" " + reading` 拆成正文与提示，Cloud UI 放进 `Row.badge`，TSF 自绘窗放进 `Cell.badge`
+  （序号字体小号字 + 角标色），不再用 `reading` 生成 annotation。
+- 上屏走 `Engine::commit_without_retraction`：`Shortcut` 不记词频 / 选择学习 / 连续词转移，
+  也不触发「删掉上一次再重打」的撤回逻辑；上屏后缓冲区清空，自然退出 u 模式。
+
+| 按键 | 行为 |
+|---|---|
+| 字母（`u@`） | 追加到查询串（转小写）；最多 64 个字符 |
+| 数字（`u#`） | 始终追加到码点串，不选词；最多 8 位 |
+| 数字（`u@`） | 选当前页对应候选上屏；这一页没有该格时吞掉 |
+| `'`（`u@`） | 追加隔音符，手动切开部件 |
+| 方向键 / `PageUp` `PageDown` / `-` `=` | 移动高亮 / 翻页 |
+| `Space` / `Enter` | 上屏当前高亮候选；没有候选时吞掉 |
+| `Backspace` | 删查询串最后一个字符；查询串已经空了就退回进入 `@` / `#` 之前的字母或符号态（仍保留裸 `u`） |
+| `Esc` | 清空本次 u 模式，收起候选窗 |
+
+拆字 / 码点态不挂符号窗口（`frame.symbol_aux = None`，由 `update_u_aux` 收起 Server 侧辅助窗口）。
+候选窗不显示翻译 Tip；提示改在「U模式」辅助说明窗口：
+拆字是「输入笔画（横和提h / 竖和竖勾s / 撇p / 捺和点n / 折z），如“u@hhzn”」与
+「输入部件，如“u@ji'mu”」两行，码点是「输入十进制 Unicode 码点，空格上屏」。
+候选窗仍正常显示页码与在线翻译行。
 
 符号输入时，候选窗口固定显示六类（不带序号前缀）：
 
@@ -125,7 +169,7 @@ ZXCVBNM,./
 - 支持混输时，进入 u 模式默认字母输入；`undo` 就是 `u` 进模式后依次打 `n` `d` `o`。
 - `Space` 切到符号输入后，字母键按符号表上屏；再按 `Space` 回字母输入继续匹配英文。
 - 不支持中英混输时没有字母输入状态，进入就是符号输入，字母直接按符号表上屏。
-- 支持混输时，候选窗底部翻译 Tip 的位置：字母输入显示「按空格进入符号输入」，符号输入显示「按空格退出符号输入」；没有混输时不显示提示。
+- 支持混输时，裸 `u` 字母输入的提示在「U模式」辅助说明窗口（「按空格进入快速符号输入」「按Tab打开特殊字符输入器」），符号输入的候选窗底部 Tip 显示「按空格退出符号输入」；没有混输时不显示这两类提示。
 
 ### 符号表
 
@@ -139,12 +183,54 @@ ZXCVBNM,./
 
 ### 实现落点
 
-- 进入 / 按键 / 分类状态：`apps/windows/server/src/dispatch/u_mode/`、`dispatch/key/input.rs`
+- 进入 / 按键 / 分类与子状态：`apps/windows/server/src/dispatch/u_mode/`、`dispatch/key/input.rs`
+- 拆字查询：`crates/cloudime-core/src/chaizi/`（数据在 `data/chaizi/`，`include_str!` 编进 Core）
+- 码点解析：`crates/cloudime-core/src/shortcut/unicode.rs`
 - 候选列表与 Tip：`dispatch/composed/mod.rs`
+- 辅助说明窗口：`ui/v_mode` 的 `VModeHelpWindow`（V 模式 / 高级计算 / U 模式共用），常规候选窗经
+  `CandidateSink::set_u_mode_help`、特殊候选窗经 `Frame.v_help` 收到同一份 `help_content`
+- 提示角标：Core `Candidate::display_and_hint()`，渲染端 `ui/candidates/row.rs` / TSF `candidate_window/paint.rs`
 - 符号窗口：复用 `cloud_ui::auxiliary` 的键位映射资产，新增临时符号模式（不影响用户配置的键位映射参考）
 - 非全拼入口：`InputSettings::full_pinyin` + TSF 的 `GUID_MODE_U`
 
+## 以词定字模式（`Ctrl + 主键盘 /`）
+
+候选窗口显示（组句）时，`Ctrl + 主键盘 /`（`VK_OEM_2` + `Ctrl`，不带 Alt / Win / Shift；小键盘除号不算）
+在以词定字模式与普通拼音候选之间切换；`Esc` 在任何时候直接清空组句、关闭整个候选窗口。
+
+- **只处理当前高亮的纯中文候选**：`CandidateLayout::candidate(self.highlight)` 的文本非空且每个字符都是汉字
+  （CJK 统一表意文字各区）才算纯中文，并且至少两个字；高亮候选混有英文 / 数字 / 符号、或只是单个汉字时不进入。
+  其它候选里的汉字不会混进来。
+- **进入**：把这个高亮候选按汉字拆成单字候选，按首次出现顺序去重（如 `云朵输入法` → `①云 ②朵 ③输 ④入 ⑤法`），
+  保存进入时的 `preedit` / `cursor`，`recompose` 走 `word_locate` 分支重建候选页；Engine 里的原拼音组句不变。
+- **数字键**：选当前页对应单字并直接上屏（`Engine::commit_symbol`，不记词频 / 选择学习，不改原拼音组句），
+  候选窗口继续保留。鼠标左键同样走 `commit_index` 上屏单字；`PageUp` / `PageDown` / 方向键翻页 / 移动高亮。
+- **空格**：`[input] smart_symbols` 关闭时直接上屏一个空格；开启时复用普通空格的
+  `start_smart_space` / `release_smart_space` 智能符号流程（按住出普通空格、单双击与用户规则同一套），
+  候选窗口都保留。这里目标窗口已没有行内组句，TSF 的 `smart_space_key_for` 会把「隐藏行内 preedit 的组句」
+  当作未组句处理，按下记 `SpaceHold`、松开转 `KeyUp` 给 Server（否则松开那一拍不会转发，智能符号不生效）。
+- **文本编辑键**：`Backspace` / `Delete` / `Enter` 保持原有功能——分别设 `delete_before = 1` /
+  `delete_after = 1` 让 TSF 删文本光标前 / 后的字符，或提交 `\r\n` 在光标处插入回车换行；都不消耗原拼音组句、
+  不关闭候选窗口。Caps Lock 重映射退格（`ui::caps_lock`）注入的也是 `VK_BACK`，因此模式里同样生效。
+- **标点键**：复用 `apply_punctuation`（按当前中文 / 英文标点、全角、符号映射与成对补全设置），
+  产生的 `Changed` / `Passthrough` 都变成显式上屏，不选候选、不清组句、不关闭候选窗口。
+- **隐藏拼音串 / 屏蔽翻译 Tip**：`raw_frame` 在以词定字模式期间把 `preedit` 置空、`cursor` 归零，
+  候选窗顶部不画拼音行；TSF 收到空 `preedit` 后把目标窗口的行内组句收掉（`frame` 仍有候选，
+  `frame.is_empty()` 为假，所以 `shared.composing()` 保持为真，按键、鼠标点选与候选窗都不受影响），
+  原拼音存在 `WordLocate` 里，退出时恢复。翻译 Tip（`tip`）、在线翻译行（`online`）与鼠标右键 / 中键的
+  翻译操作在模式内全部屏蔽，退出后恢复。原来翻译 Tip 的位置改由 `Frame.tip_label = "以词定字模式"` 显示
+  （CloudUI `Tone::CandidateText` / TSF `TipTone::Text`，取候选项文本色），额外内容区由 `Frame.hints`
+  显示两行 `按Ctrl+主键盘/关闭`、`按Escape退出输入`（额外内容色）。CloudUI 与 TSF 的候选布局都会按
+  额外内容 / 标签的最长行把窗口加宽（最多 420 点，超长翻译 Tip 仍按该上限截断），保证这两行提示完整显示。
+- **退出**：再按 `Ctrl + 主键盘 /` 清掉以词定字模式状态、按原拼音重新查回普通候选；`Esc` 清空 Engine 并收起候选窗。
+  其它字母 / 功能键在模式内吞掉（无效的数字键也吞掉）；`Ctrl` 的其它组合仍走 Passthrough。TSF 收到完全没变、
+  也没有上屏 / 删字的帧时不再跑编辑会话上报光标（`Next::Document.skip_update`），所以这些无效按键不会让候选窗口移动位置。
+- 实现：`dispatch/word_locate.rs`（`Router::word_locate`、`word_locate_toggle`、`word_locate_key`、
+  `recompose_word_locate`、`word_commit_candidate`）；`composed` 的 `recompose` / `commit_index` / `raw_frame`、
+  `candidates` 的来源角标、`note_displayed` 与鼠标翻译屏蔽、`session::reset_composition` 配合清理。
+  TSF 组句里 `Ctrl + /` 已由 `ctrl_combo` 送 Server；`Ctrl + /` 同时列入输入法保留组合键，脚本声明它会被判无效。
+
 ## 与脚本的关系
 
-输入法自己占用的组合键（包括预留给 v/u/i 的 `Ctrl+Alt+V/U/I`）不派发给脚本；
+输入法自己占用的组合键（包括预留给 v/u/i 的 `Ctrl+Alt+V/U/I` 与以词定字模式的 `Ctrl+主键盘 /`）不派发给脚本；
 脚本清单里声明它们会判无效。符号表属于输入法内置数据，暂不开放给 Lua。

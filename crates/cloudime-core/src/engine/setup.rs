@@ -422,10 +422,17 @@ impl Engine {
         self
     }
 
+    /// 后台模型（异步重打分、选词模型）每交一次结果就调一下 `wake`：壳拿它叫醒自己的消息循环，不用等下一次轮询。
+    /// 模型先接上、后给回调也行。
+    pub fn set_rescoring_wake(&self, wake: Option<super::Wake>) {
+        self.wake.set(wake);
+    }
+
     /// 运行时换 / 卸异步重打分器（壳里模型在后台加载完才接上，配置关掉就卸）。
     pub fn set_async_sentence_scorer(&mut self, scorer: Option<Box<dyn SentenceScorer>>) {
         self.sentence_scorer = None;
-        self.rescorer = scorer.map(super::rescoring::RescoreWorker::spawn);
+        let wake = self.wake.clone();
+        self.rescorer = scorer.map(|scorer| super::rescoring::RescoreWorker::spawn(scorer, wake));
         self.sentence_done.set(0);
         *self.neural_cache.borrow_mut() = super::rescoring::NeuralCache::default();
         self.forget_span_cache();
@@ -711,6 +718,24 @@ impl Engine {
             .iter()
             .map(|d| d.total_frequency())
             .sum()
+    }
+
+    /// `text` 是否能在这份音节读法下由非用户词库（主词库 / 稀用词 / 附加词库）给出。
+    /// 只出现在用户自造词里的整词不能作为整句生成早退的依据。
+    pub(super) fn in_non_user_dictionary(&self, text: &str, syllables: &[String]) -> bool {
+        let patterns: Vec<_> = syllables
+            .iter()
+            .map(|syllable| cloudime_dictionary::SyllablePattern::complete(syllable))
+            .collect();
+        let known = |dictionary: &Dictionary| {
+            dictionary
+                .lookup_exact(&patterns)
+                .iter()
+                .any(|hit| hit.text == text)
+        };
+        known(&self.dictionary)
+            || (self.rare_enabled && self.rare.as_ref().is_some_and(known))
+            || self.extra_dictionaries.iter().any(known)
     }
 
     pub fn learner(&self) -> &dyn Learner {

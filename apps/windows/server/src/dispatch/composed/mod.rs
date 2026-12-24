@@ -11,7 +11,8 @@ use cloudime_platform::protocol::{Frame, PreeditKind, PreeditSegment, TipChoices
 
 pub(super) use self::state::Composed;
 use super::Router;
-use crate::dispatch::VModeScheme;
+use super::u_mode::UModeKind;
+use crate::dispatch::{UModeHelp, VModeScheme};
 use crate::ui::v_mode::{HelpMode, help_content};
 
 /// 展开「更多候选项」时一屏几列（竖排）；横排用的列数就是候选项个数（也就是一屏 5 行）。
@@ -50,6 +51,14 @@ impl Router {
         if self.i_mode && self.recompose_i_mode() {
             return;
         }
+        if self.word_locate.is_some() {
+            if self.engine.composition().is_empty() {
+                self.word_locate = None;
+            } else {
+                self.recompose_word_locate();
+                return;
+            }
+        }
         // 鼠标正指着高亮那一格时不归零：用户是拿鼠标点着那一格在打字，拉回页首之后高亮条还会补一段
         // 从页首滑到鼠标那儿的动画，看着像它自己跑过去。保持不动就是「钉在鼠标上」（收起态同理）。
         let page_size = self.page_size();
@@ -73,10 +82,40 @@ impl Router {
             if self.u_mode.take().is_some() {
                 self.candidates.set_symbol_aux(None);
             }
+            self.word_locate = None;
             return;
         }
-        if let Some(u_mode) = self.u_mode.filter(|u_mode| u_mode.symbol_ui) {
-            self.highlight = u_mode.category_index();
+        if let Some((items, preedit_text)) = self
+            .u_mode
+            .as_ref()
+            .filter(|u_mode| u_mode.is_input())
+            .map(|u_mode| (u_mode.input_candidates(), u_mode.preedit_text()))
+        {
+            self.highlight = 0;
+            self.navigated = false;
+            self.candidate_weights.clear();
+            self.stop_rescoring();
+            self.show_more = false;
+            self.hover_cell = None;
+            let cursor = preedit_text.chars().count();
+            self.composed = Some(Composed::Candidates {
+                preedit: vec![PreeditSegment {
+                    text: preedit_text,
+                    kind: PreeditKind::Typed,
+                }],
+                cursor,
+                layout: CandidateLayout::new(items, page_size),
+            });
+            self.mark_script_candidates_dirty();
+            return;
+        }
+        if let Some((highlight, items)) = self
+            .u_mode
+            .as_ref()
+            .filter(|u_mode| u_mode.is_symbol())
+            .map(|u_mode| (u_mode.category_index(), u_mode.candidates()))
+        {
+            self.highlight = highlight;
             self.navigated = false;
             self.composed = Some(Composed::Candidates {
                 preedit: vec![PreeditSegment {
@@ -84,7 +123,7 @@ impl Router {
                     kind: PreeditKind::Typed,
                 }],
                 cursor: 1,
-                layout: CandidateLayout::new(u_mode.candidates(), page_size),
+                layout: CandidateLayout::new(items, page_size),
             });
             self.mark_script_candidates_dirty();
             return;
@@ -116,10 +155,13 @@ impl Router {
             }
         }
         let built = query.map(|query| {
+            let special_shape = self.engine.special_input() && self.engine.shape().is_some();
             let (preedit, cursor) = marked_parts(
                 &query,
                 self.engine.special_input(),
+                special_shape,
                 self.engine.composition().last_selected_is_letters(),
+                self.config.correction_display,
             );
             (
                 query.candidates.items.clone(),
@@ -216,7 +258,8 @@ impl Router {
             return false;
         }
         let query = self.engine.query_english_words();
-        let (preedit, cursor) = marked_parts(&query, false, false);
+        let (preedit, cursor) =
+            marked_parts(&query, false, false, false, self.config.correction_display);
         self.candidate_weights = query.weights;
         self.stop_rescoring();
         self.show_more = false;
@@ -373,7 +416,10 @@ impl Router {
     /// 选中第 `index` 个候选：候选把整段转换完时返回要上屏的文本，只吃一部分时返回 `None`
     /// （这一选择并进组句，壳重画预编辑即可）。没有这一格也返回 `None`。
     pub(super) fn commit_index(&mut self, index: usize) -> Option<String> {
-        if let Some(mut u_mode) = self.u_mode.filter(|u_mode| u_mode.symbol_ui) {
+        if self.word_locate.is_some() {
+            return self.word_commit_candidate(index);
+        }
+        if let Some(mut u_mode) = self.u_mode.clone().filter(|u_mode| u_mode.is_symbol()) {
             if index < 6 {
                 u_mode.set_category(index);
                 self.u_mode = Some(u_mode);
@@ -389,7 +435,12 @@ impl Router {
             self.engine.select_name_part(&candidate.text);
             return None;
         }
-        let commit = self.engine.commit(&candidate)?;
+        let commit = if self.u_mode.as_ref().is_some_and(|u_mode| u_mode.is_input()) {
+            // 拆字 / 码点候选只查字，不记词频 / 选择学习，也不触发删词撤回。
+            self.engine.commit_without_retraction(&candidate)?
+        } else {
+            self.engine.commit(&candidate)?
+        };
         Some(self.apply_english_word_space(&candidate, commit))
     }
 
@@ -431,7 +482,10 @@ impl Router {
         let mut frame = self.raw_frame();
         if !frame.is_empty() {
             frame.badges = self.candidate_badges(&frame);
-            if !self.apply_choices(&mut frame) && self.config.translate_enabled {
+            if self.word_locate.is_none()
+                && !self.apply_choices(&mut frame)
+                && self.config.translate_enabled
+            {
                 frame.tip = self.translate.tip(&self.highlighted_text());
             }
         }
@@ -443,10 +497,10 @@ impl Router {
     /// 特殊候选窗口按同一份帧画（不再有“DLL 用不上”的字段）。
     pub(super) fn self_drawn_frame(&self) -> Frame {
         let mut frame = self.raw_frame();
-        if self.apply_choices(&mut frame) {
+        if self.word_locate.is_none() && self.apply_choices(&mut frame) {
             return frame;
         }
-        if self.config.translate_enabled {
+        if self.config.translate_enabled && self.word_locate.is_none() {
             frame.tip = self.translate.tip(&self.highlighted_text());
         }
         self.decorate_frame(&mut frame);
@@ -471,51 +525,85 @@ impl Router {
         true
     }
 
+    /// 当前 u 模式是否要显示辅助说明窗口（裸 `u` 字母输入 / `u@` 拆字 / `u#` 码点）。
+    pub(super) fn u_help_mode(&self) -> Option<UModeHelp> {
+        let u_mode = self.u_mode.as_ref()?;
+        match u_mode.kind() {
+            UModeKind::Letter if self.engine.composition().text() == "u" => Some(UModeHelp::Letter),
+            UModeKind::Chaizi => Some(UModeHelp::Chaizi),
+            UModeKind::Unicode => Some(UModeHelp::Unicode),
+            _ => None,
+        }
+    }
+
     /// 帧上只影响「画」的附加内容：u 模式提示、表达式面板藏序号、在线翻译行。
     fn decorate_frame(&self, frame: &mut Frame) {
-        // u 模式：拼音串只有裸 `u` 时隐藏页码与翻译 Tip，把两条按键提示放进「额外内容」；
-        // 多打出字母（up / undo…）就恢复普通 Tip + 页码，英文单词和符号输入互不打扰。
-        if let Some(u_mode) = self.u_mode {
-            if !u_mode.symbol_ui && self.engine.composition().text() == "u" {
-                frame.tip = None;
-                frame.online = None;
-                frame.hide_page = true;
-                frame.hints = vec![
-                    "按空格进入快速符号输入".to_owned(),
-                    "按Tab打开特殊字符输入器".to_owned(),
-                ];
-            } else if u_mode.symbol_ui && self.mixture_enabled() {
-                frame.tip = Some(hint_tip("按空格退出符号输入"));
+        // u 模式：拼音串只有裸 `u` / `u@` / `u#` 时隐藏翻译 Tip（提示本身改在辅助说明窗口显示）；
+        // 多打出字母（up / undo…）就恢复普通 Tip 与页码，英文单词和符号输入互不打扰。
+        if let Some(u_mode) = self.u_mode.as_ref() {
+            match u_mode.kind() {
+                UModeKind::Chaizi | UModeKind::Unicode => {
+                    frame.tip = None;
+                }
+                UModeKind::Letter if self.engine.composition().text() == "u" => {
+                    frame.tip = None;
+                }
+                UModeKind::Symbol if self.mixture_enabled() => {
+                    frame.tip = Some(hint_tip("按空格退出符号输入"));
+                }
+                _ => {}
             }
+        }
+        // 以词定字模式：拼音行在候选窗和目标窗口都暂时隐藏，翻译 Tip 与在线翻译行一并屏蔽；
+        // 原先翻译 Tip 的位置显示模式名（候选项文本色），额外内容区显示关闭 / 退出提示。
+        let word_locate = self.word_locate.is_some();
+        if word_locate {
+            frame.tip = None;
+            frame.tip_label = Some("以词定字模式".to_owned());
+            frame.hints = vec![
+                "按Ctrl+主键盘/关闭".to_owned(),
+                "按Escape退出输入".to_owned(),
+            ];
         }
         // 表达式计算面板：只有一条「结果」候选，不画序号
         frame.hide_index = self.engine.calculator();
         // 在线翻译那一行（`Ctrl+T`）与本地 Tip 无关：单独看它自己的状态
-        frame.online = self.online.line();
+        frame.online = if word_locate {
+            None
+        } else {
+            self.online.line()
+        };
         // u 模式符号窗口：键位映射面板随帧下发（特殊候选窗口把它并在右侧；常规窗口仍用辅助窗口）。
-        frame.symbol_aux = self.u_mode.filter(|u_mode| u_mode.symbol_ui).map(|u_mode| {
-            u_mode.symbol_layout(&self.config.symbol_font, &self.config.japanese_font)
-        });
-        // V 模式 / 高级计算界面的介绍面板：同样并到特殊候选窗口右侧，常规窗口仍用独立辅助窗口。
-        frame.v_help = self.v_help_panel();
+        frame.symbol_aux = self
+            .u_mode
+            .as_ref()
+            .filter(|u_mode| u_mode.is_symbol())
+            .map(|u_mode| {
+                u_mode.symbol_layout(&self.config.symbol_font, &self.config.japanese_font)
+            });
+        // 说明面板（u 模式提示 / V 模式 / 高级计算）：同样并到特殊候选窗口右侧，常规窗口仍用独立辅助窗口。
+        frame.v_help = self.help_panel();
     }
 
-    /// V 模式 / 高级计算界面的说明内容：与 `ui::v_mode` 那扇独立辅助窗口同源，
+    /// 说明面板的内容：u 模式提示、V 模式 / 高级计算界面，与 `ui::v_mode` 那扇独立辅助窗口同源，
     /// 只是换成随帧下发的纯文本，由渲染端按自己的字族折行。
-    fn v_help_panel(&self) -> Option<VHelp> {
-        let mode = if self.engine.calculator() {
-            HelpMode::Calculator
-        } else if self.engine.expression_mode() && self.engine.composition().text() == "v" {
-            HelpMode::VMode
-        } else {
-            return None;
-        };
+    fn help_panel(&self) -> Option<VHelp> {
         let scheme = if self.engine.shape_max_code_length().is_some() {
             VModeScheme::Shape
         } else if self.engine.shuangpin().is_some() {
             VModeScheme::DoublePinyin
         } else {
             VModeScheme::Pinyin
+        };
+        let mode = match self.u_help_mode() {
+            Some(UModeHelp::Letter) => HelpMode::ULetter,
+            Some(UModeHelp::Chaizi) => HelpMode::UChaizi,
+            Some(UModeHelp::Unicode) => HelpMode::UUnicode,
+            None if self.engine.calculator() => HelpMode::Calculator,
+            None if self.engine.expression_mode() && self.engine.composition().text() == "v" => {
+                HelpMode::VMode
+            }
+            None => return None,
         };
         let (title, paragraphs, footer) = help_content(mode, scheme);
         Some(VHelp {
@@ -565,6 +653,7 @@ impl Router {
                 layout: self.config.layout,
                 columns: 0,
                 tip: None,
+                tip_label: None,
                 online: None,
                 hide_index: false,
                 tip_choices: None,
@@ -587,15 +676,22 @@ impl Router {
                 let candidates = CandidateList { items };
                 // 符号窗口期间不放行内组句：TSF 的组句会把宿主上下文收成一小段，退格 / 删除
                 // 就删不到已经上屏的符号（记事本实测）。当前模式由符号窗口本身提示。
-                let preedit_mode = if self.u_mode.is_some_and(|u| u.symbol_ui) {
+                let preedit_mode = if self.u_mode.as_ref().is_some_and(|u| u.is_symbol()) {
                     self.effective_preedit_mode(PreeditMode::Window)
                 } else {
                     self.effective_preedit_mode(self.config.preedit)
                 };
+                // 以词定字模式：拼音串内容不在候选窗显示，TSF 收到空 preedit 也会把目标窗口
+                // 的行内拼音收掉；原拼音另存在 `WordLocate` 里，退出时照旧恢复。
+                let hide_preedit = self.word_locate.is_some();
                 Frame {
-                    preedit: preedit.clone(),
+                    preedit: if hide_preedit {
+                        Vec::new()
+                    } else {
+                        preedit.clone()
+                    },
                     preedit_mode,
-                    cursor: *cursor,
+                    cursor: if hide_preedit { 0 } else { *cursor },
                     candidates,
                     badges: Vec::new(),
                     highlight: highlight - page * page_size,
@@ -604,6 +700,7 @@ impl Router {
                     layout: self.config.layout,
                     columns: self.grid_columns(),
                     tip: None,
+                    tip_label: None,
                     online: None,
                     hide_index: false,
                     tip_choices: None,
@@ -648,12 +745,25 @@ fn preedit_mode_for(configured: PreeditMode, exclusive_fullscreen: bool) -> Pree
 pub(super) fn marked_parts(
     query: &Query,
     special: bool,
+    special_shape: bool,
     rest_from_start: bool,
+    show_correction: bool,
 ) -> (Vec<PreeditSegment>, usize) {
-    let mut preedit: Vec<PreeditSegment> = query.marked_segments().iter().map(Into::into).collect();
-    if special
+    let mut preedit: Vec<PreeditSegment> = query
+        .marked_segments_with(show_correction)
+        .iter()
+        .map(Into::into)
+        .collect();
+    if special_shape {
+        if let Some(index) = preedit
+            .iter()
+            .rposition(|segment| segment.kind == PreeditKind::Typed)
+        {
+            split_shape_special_rest(&mut preedit, index, rest_from_start);
+        }
+    } else if special
         && query.typed_display.is_none()
-        && query.correction.is_none()
+        && query.displayed_correction(show_correction).is_none()
         && let Some(first) = query
             .segmentations
             .first()
@@ -666,7 +776,47 @@ pub(super) fn marked_parts(
         };
         split_special_rest(&mut preedit, first_chars);
     }
-    (preedit, query.segments_cursor())
+    (preedit, query.segments_cursor_with(show_correction))
+}
+
+/// 五笔特殊输入模式：当前单字码段（最多 4 个码位或到 `'`）保持普通色，后面的字码段画 `Rest`。
+fn split_shape_special_rest(
+    segments: &mut Vec<PreeditSegment>,
+    index: usize,
+    rest_from_start: bool,
+) {
+    let text = &segments[index].text;
+    let chars: Vec<char> = text.chars().collect();
+    let mut prefix_chars = 0usize;
+    if !rest_from_start {
+        let mut positions = 0usize;
+        for c in &chars {
+            prefix_chars += 1;
+            if *c == '\'' {
+                break;
+            }
+            positions += 1;
+            if positions >= 4 {
+                break;
+            }
+        }
+    }
+    if prefix_chars == 0 {
+        segments[index].kind = PreeditKind::Rest;
+        return;
+    }
+    if prefix_chars >= chars.len() {
+        return;
+    }
+    let rest: String = chars[prefix_chars..].iter().collect();
+    segments[index].text = chars[..prefix_chars].iter().collect();
+    segments.insert(
+        index + 1,
+        PreeditSegment {
+            text: rest,
+            kind: PreeditKind::Rest,
+        },
+    );
 }
 
 /// 特殊输入模式：把拼音行最后一段（未选拼音）按第一个音节切开，
@@ -710,6 +860,47 @@ fn split_special_rest(segments: &mut Vec<PreeditSegment>, first_chars: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shape_special_preedit_marks_the_rest_characters() {
+        let mut segments = vec![PreeditSegment {
+            text: "fcu;msu;".to_owned(),
+            kind: PreeditKind::Typed,
+        }];
+        split_shape_special_rest(&mut segments, 0, false);
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[0].text, "fcu;");
+        assert_eq!(segments[0].kind, PreeditKind::Typed);
+        assert_eq!(segments[1].text, "msu;");
+        assert_eq!(segments[1].kind, PreeditKind::Rest);
+
+        let mut segments = vec![PreeditSegment {
+            text: "fcu'abcd".to_owned(),
+            kind: PreeditKind::Typed,
+        }];
+        split_shape_special_rest(&mut segments, 0, false);
+        assert_eq!(segments[0].text, "fcu'");
+        assert_eq!(segments[1].text, "abcd");
+        assert_eq!(segments[1].kind, PreeditKind::Rest);
+
+        // 满 4 码自动分段；只有一段时不拆。
+        let mut segments = vec![PreeditSegment {
+            text: "abcdfcu;".to_owned(),
+            kind: PreeditKind::Typed,
+        }];
+        split_shape_special_rest(&mut segments, 0, false);
+        assert_eq!(segments[0].text, "abcd");
+        assert_eq!(segments[1].text, "fcu;");
+        assert_eq!(segments[1].kind, PreeditKind::Rest);
+
+        let mut segments = vec![PreeditSegment {
+            text: "fcu;".to_owned(),
+            kind: PreeditKind::Typed,
+        }];
+        split_shape_special_rest(&mut segments, 0, false);
+        assert_eq!(segments.len(), 1);
+        assert_eq!(segments[0].kind, PreeditKind::Typed);
+    }
 
     #[test]
     fn special_preedit_marks_the_rest_syllables() {

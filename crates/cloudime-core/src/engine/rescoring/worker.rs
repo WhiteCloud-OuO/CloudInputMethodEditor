@@ -4,6 +4,8 @@ use std::thread::JoinHandle;
 
 use crate::sentence::SentenceScorer;
 
+use super::WakeSlot;
+
 /// 一次打分任务：前文与一批文本。
 struct Job {
     context: String,
@@ -31,7 +33,7 @@ pub(crate) struct RescoreWorker {
 }
 
 impl RescoreWorker {
-    pub fn spawn(scorer: Box<dyn SentenceScorer>) -> Self {
+    pub fn spawn(scorer: Box<dyn SentenceScorer>, wake: WakeSlot) -> Self {
         let (jobs, job_rx) = channel::<(u64, Job)>();
         let (result_tx, results) = channel::<Scored>();
         let handle = std::thread::Builder::new()
@@ -61,6 +63,7 @@ impl RescoreWorker {
                     if result_tx.send(done).is_err() {
                         break;
                     }
+                    wake.ring();
                 }
             })
             .ok();

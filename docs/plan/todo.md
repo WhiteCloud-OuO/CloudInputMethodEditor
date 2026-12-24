@@ -1,113 +1,64 @@
 # TODO
 
-按「从自用到能给别人用」排。勾掉的移到 [roadmap.md](roadmap.md) 对应阶段。`★` 是当前建议的优先项。
-2026-09-06 状态：核心输入、英文模式候选、
-自建词库（基础 8.7 万条 + 随包领域词库 11 本 13 万条，含语料挖出的高频词）、多词库与导入 / 移除 / 开关、设置程序、`.qj` 容器（启动 50 ms）、
-个人 n-gram（二元 + 三元）、词图内敲错边、崩溃不丢、安装包、README 安装 / 隐私 / 许可都已完成并在自用。
-给测试者打包只剩：特殊应用验证（用户自己在各应用里试）；代码签名证书。
+当前版本：`0.2.2`（stable）。已完成阶段与版本摘要见 [roadmap.md](roadmap.md) 与根目录 `CHANGELOG.md`。
+勾掉的条目已按主题归入 roadmap；下面只保留仍待处理的事项。
 
-## 〇、上线前必须做（不做就不能给别人）
+## 〇、上线前必须做
 
-- [ ] 词库质量（产品词库已自建，见 roadmap）：常用词表只有 5.6 万，语料挖出的 1.57 万高频词已并入（蚌埠 / 台州 / 高铁 / 吐槽 这类补上了），
-  网络用语目录还空着（`assets/lexicon/04_internet_slang`）；LLM 标注的多音字读音抽查；挖词过滤已进 `dict-convert mine`（2026-09-07，`oov_filter.rs`，与原脚本输出逐行一致）；
-  LM 表（TSV 48 MB / `lm.qj` 29 MB）不进 git，先按发布附件对待
-- [ ] ★ 首次运行体验：没有 `data/generated/` 时打进包里的样例词库只有几十条，等于不能用；随包数据（词库、LM 表、emoji）
-  要有一套发布版并定好体积（现在 `dict.qj` 3 MB + 领域词库 7 MB + `lm.qj` 29 MB + 英文词表 2 MB，安装包 34 MB；可再考虑变长编码）；
-  发布物 = 安装包（`apps/windows/installer/build.ps1`），要么 CI 生成数据、要么把 `data/generated/` 当发布附件
-- [ ] 仓库瘦身（2026-09-07 决定：主仓库继续单库、官网独立仓库，不拆代码；要处理的是数据）。
-  已做：LLM 中间产物 `pinyin-llm.jsonl` 移到 `data/generated/`（gitignore），仓库只留词库源；
-  历史在同日压成 `v0.0.1` 单提交（完整开发历史在本地分支 `archive/dev-history`，不推），所以公开仓库里从没出现过这些文件。
-  还差：仓库推到 GitHub 后跑一次 `tools/release/data-bundle.sh`，把这三个 JSONL 与 `data/generated/*.qj` 传到 `data` 预发布 Release（现在只在本机与归档分支里有）；
-  正式开源后若 clone 太慢，再考虑把 `assets/lexicon` 拆成数据仓库，现在不做
 - [ ] ★ 代码签名（**只剩证书与真机验收，等外部条件**）：签名链路 2026-11-11 已就绪——
   `build.ps1 -Sign` 支持正式证书指纹（`-CertThumbprint` / `CLOUDIME_CERT_THUMBPRINT`）与 RFC 3161 时间戳、
   签完逐个校验 `Valid`、安装包 exe 也签；`release.yml` 配好 `CLOUDIME_CERT_PFX` / `CLOUDIME_CERT_PFX_PASSWORD`
   两个 secret 就自动走签名 + `-SystemDeploy`（向导出现「推荐 / 完整安装」），没配就打内测包（不签名、只推荐安装）。
   待外部条件：① **Certum 开源代码签名证书**到手，把 PFX 的 base64 与密码填进那两个 secret（顺带第一次真跑 workflow）；
   ② 首个签名版发出前把安装包提交 **Microsoft Defender / 主流杀软白名单**（新发布者 + 新文件名容易被误报）。
-  另见「三、Windows」的游戏验收项与 `docs/notes/release.md`。
-- [ ] 发版链路首次真跑 + 官网收尾（外部准备）：仓库推上 GitHub 后第一次真跑 release workflow 验证；
-  官网侧确认下载页读的是 `releases.json`（sha256 / 提交 / 构建时间那几个字段）、并配好 `CLOUDIME_WEB_TOKEN`
-  （对官网仓库有 Contents: read and write），发版与文档改动才会自动触发官网构建。本仓库侧的
-  `publish-releases-json.sh` / `bump-website.sh` 已接在 `release.yml` 里。
-- [ ] ★ 特殊应用逐个验证（2026-09-07 用户已验：Zed、终端正常；JetBrains 系没装没验）：私密输入（已有检测，验证密码框不组句）、VS Code / Electron、
-  浏览器地址栏、沙盒应用（UWP 应用、任务栏搜索）、全屏游戏；每个记录 preedit 模式建议（按应用的开关已有 `[apps]` 分节，
-  英文候选按应用关已做，preedit 模式按应用定可以接在同一分节）
+  另见「二、Windows」的游戏验收项与 `docs/notes/release.md`。
+- [ ] 发版链路首次真跑 + 官网收尾（外部准备）：第一次真跑 release workflow 验证；官网侧确认下载页读的是
+  `releases.json`（sha256 / 提交 / 构建时间等字段）、并配好 `CLOUDIME_WEB_TOKEN`（对官网仓库有 Contents: read and write），
+  发版与文档改动才会自动触发官网构建。本仓库侧的 `publish-releases-json.sh` / `bump-website.sh` 已接在 `release.yml` 里。
+- [ ] ★ 特殊应用逐个验证：私密输入（已有检测，验证密码框不组句）、VS Code / Electron、浏览器地址栏、沙盒应用
+  （UWP 应用、任务栏搜索）、全屏游戏；每个记录 preedit 模式建议（`[apps]` 分节已支持按应用关英文候选，
+  preedit 模式按应用定可以接在同一分节）。2026-09-07 已验 Zed 与终端正常；JetBrains 系待装待验。
 - [ ] 卸载与重置：安装包自带卸载（开始菜单「卸载云朵输入法」，见 `cloudime.iss`）；还差设置程序里的「重置学习数据」按钮、
-  配置文件版本迁移（新增键有缺省，改名键要迁）
-- [x] 许可证定稿（2026-09-07）：GPL-3.0-or-later，`LICENSE` 全文、`Cargo.toml` `license`、「关于」页、README 一致；名字与 logo 不授权。以后引入 JMdict 要补进署名清单
+  配置文件版本迁移（新增键有缺省，改名键要迁）。
+- [ ] 词库质量：万象拼音 14 本词库与 `Dict.db` format 4 已随包，仍需抽查多音字读音与继续补齐低频领域词；
+  网络用语按当前万象词库与 `assets/lexicon/mixed_words.tsv` 维护。
+- [ ] 正式版前的发布可信性：产品数据已用不可变 tag + `data.lock` + `data-fetch.sh`（2026-09-16 已做）；
+  剩余：安装包内容验证（Setup.exe 里词库、模型、许可齐不齐，`signtool verify`）；`cargo deny`（许可证 + 来源）；
+  `.qj` 读取器越界 fuzz、`cloudime-format` 跑 Miri。
 
+## 一、日常输入体验
 
-## 一、日常输入体验（决定自己会不会一直用）
-
-- [ ] 整句转换收尾：语料再补（现在是维基 + LCCC 微博对话，新闻 / 小说体还缺；bigram 只留次数 ≥ 6 的前 300 万对，
-  `wxqcf` 出 我想去蹭饭 就是「我想 → 去蹭饭」8 次进了表、「我想去 → 吃饭」没进的稀疏问题，简拼把读音放开后这类问题更显眼）；
-  个人 n-gram 已做（二元 + 三元），「按应用分别记」看用起来的效果再说
-- [ ] 英文纠错（0.1.4-beta 设计）：误拼对照表 + 基本 / 强化两档，只在中文输入且中英混输开启时生效；
-  技术词（kubectl）没有 wordfreq 词频要给底值；两处编辑的纠正仍不做
-- [ ] 全角 / 半角切换，`。` 与 `．`（`-` `=` 非组句时的行为 2026-09-15 已定：仍是半角，但改由壳自己插入，
-  不再靠放行——放行在部分宿主里到不了应用，见 `candidate-ui.md` 的标点一节）
-- [ ] 快捷短语（`i` 前缀）：编码 → 短语表，用户可增删
-- [ ] 敲错边收尾：敲错四类代价与整段纠错代价 2026-09-12 已在冻结日志（12886 条可评）上扫过，都在峰上，不改（`docs/notes/constant-sweep.md`）；
-  个人折扣上限（3）回放从零学分不出好坏，等 `user-typos.tsv` 能带进回放（`--user-dict`）再看；
-  退格重打（组句内、跨上屏）已进输入日志 `retype` 事件（2026-09-12），攒够后先按 `docs/plan/model-eval.md` 的尺子算召回与误纠率，再决定喂不喂个人敲错表；
-  整段一处编辑那路仍是逐变体跑整句，长句慢（`nihoama` 1 ms、更长的几毫秒）
-- [x] 个人 n-gram 插值常数（λ 0.8 / K 8 / 上限 0.5 / D 0.75）2026-09-12 回放扫过：K 全平，λ 0.7–0.75 与 0.8 差 0.3 个点、带神经重排后无差，封顶 0.7 起掉；保留现值（`docs/notes/constant-sweep.md`）。
-  「挤掉了」要选四次才翻过「给掉了」是 K 与封顶合起来的设计（一次误选翻不过），不是常数没调
-- [x] 词库缺高频「代词 + 的」（我的 / 你的 / 他的）：2026-09-12 加了短语层 `assets/lexicon/phrases.tsv`（`dict-convert phrases`，语料相邻两三词、对话语料里 ≥ 2000 次、
-  边界规则，5400 条：我的 / 好的 / 不知道 / 有没有 / 那我），品牌词 `brand.tsv`（云朵输入法 210）；词典词头收不到的这一层以后按同一方法补
-- [x] 语料里少的领域词（对齐 / 后端 / 词库 / 候选框）：2026-09-12 从日志人工挑 48 条进 `assets/lexicon/domain_words.tsv`，语言模型走合成计数（`docs/notes/domain-words.md`）；
-  语料 0 次的（微软拼音 / 悬浮条）按规矩没进，要进得另立白名单
-- [x] 中英混杂词与英文专名（2026-09-15）：`assets/lexicon/mixed_words.tsv`（C盘 / B站 / U盘 / T恤 / A股…，`cpan`→C盘，`youpan`→U盘，
-  可进整句 `wozaibzhan`→我在B站）；`dict-convert english` 同编码优先大写专名（Windows ≠ windows），`07_display_forms.tsv` 补 VSCode / Bilibili 等；
-  产品 `dict.tsv` / `english.tsv` 已更新。句中英文仍只支持句末尾段，见「中英混输」。
-- [ ] 按输入串记的选择只认字面：`wod` 下的 我的 惠及不到 `wode`；考虑同时按候选全拼记一份、查询取两者最大
-- [ ] 正式版前的发布可信性（2026-09-12 外部 CI 检查，测试版先不做）：产品数据改不可变 tag 并在仓库锁版本 + SHA（2026-09-16 已做：`data-vN` Release + `tools/release/data.lock` + `data-fetch.sh`）；
-  安装包内容验证（Setup.exe 里词库、模型、许可齐不齐，`signtool verify`）；`cargo deny`（许可证 + 来源）；`.qj` 读取器越界 fuzz、`cloudime-format` 跑 Miri
-- [ ] 本地整句模型（已进壳并随包发出，见 `docs/notes/neural-rescoring.md`；12 秒是调研期 GPU 后端首次编译内核的记录，2026-09-12 装机实测 102 ms，划掉）：
-  重排改了切分时应用里的行内拼音要到下一键才更新；日语
-- [ ] 个人微调（LoRA 挂在冻结基模上，基模更新后拿本地日志重训）：先在 train 仓库验证收益，再验 candle CPU 训练能不能跑通，都过了才进壳
-  （闲时门禁、加载时合并权重、开关与一键清除）；每个模型假设先按 `docs/plan/model-eval.md` 写尺子与基线
-- [ ] 日语 emoji 要等有日语输入模式
+- [ ] 整句转换收尾：语料再补（目前是维基 + LCCC 微博对话，新闻 / 小说体还缺；bigram 只留次数 ≥ 6 的前 300 万对）；
+  个人 n-gram 已做（二元 + 三元），「按应用分别记」看使用效果再定。
+- [ ] 全角 / 半角切换的整字部分（标点全 / 半角与数字后标点已做）；`。` 与 `．` 的 `-` `=` 非组句行为按
+  `candidate-ui.md` 的标点一节执行。
+- [ ] 敲错边收尾：敲错四类代价与整段纠错代价已在冻结日志上扫过并定值（`docs/notes/constant-sweep.md`）；
+  个人折扣上限（3）等 `user-typos.tsv` 带进回放（`--user-dict`）后再看；退格重打 `retype` 事件攒够后按
+  `docs/plan/model-eval.md` 的尺子算召回与误纠率，再决定喂不喂个人敲错表；整段一处编辑那路仍是逐变体跑整句，
+  长句慢（`nihoama` 1 ms、更长的几毫秒）。
+- [ ] 按输入串记的选择只认字面：`wod` 下的 我的 惠及不到 `wode`；考虑同时按候选全拼记一份、查询取两者最大。
+- [ ] 本地整句模型：重排改了切分时应用里的行内拼音要到下一键才更新；日语 emoji 要等有日语输入模式。
 
 ## 二、产品特色
 
-- [ ] 可选复习（Phase 4）：输入统计与词汇记录已做（2026-09-06）；复习容易变成打扰，先不急
-- [ ] 个人模型（Phase 7）：小 Transformer 实验（有评测门槛），见 roadmap
-
-- [ ] ★ **主题与自绘渲染器**（2026-09-13 定向、2026-09-15 Windows 真机已验，见 [design/rendering.md](../design/rendering.md)）：
-  tiny-skia + cosmic-text 出位图、`apps/windows/server` 贴图这条已落地，GDI 旧路径已删（所有绘制都走云朵渲染器）；还差主题文件 TOML（用户可写可分享）。设置程序不自绘。
+- [ ] 可选复习（Phase 4）：输入统计与词汇记录已做（2026-09-06）；复习容易变成打扰，先不急。
+- [ ] 个人微调（LoRA 挂在冻结基模上，基模更新后拿本地日志重训）：先在 train 仓库验证收益，再验 candle CPU 训练能不能跑通，
+  都过了才进壳（闲时门禁、加载时合并权重、开关与一键清除）；每个模型假设先按 `docs/plan/model-eval.md` 写尺子与基线。
+- [ ] 闲时训练：门禁包括接电源、温度、空闲时长；训练数据来自本地输入历史；模型与数据都可一键清除。
+- [ ] 本地模型评测门槛：留出用户文本上比 n-gram 的困惑度与 top-1 命中率，赢了才默认启用；每次按键推理延迟有上限；
+  模型文件的版本与迁移。
 
 ## 三、Windows
 
-- [~] Windows TSF（Phase 5）：真机自用中，候选窗已覆盖商店 / 任务栏搜索（`uiAccess` + 自签）。
-  功能收尾（按价值排；工时=开发+真机验证合计，单人；真机来回是大头）：
-  - [x] **② 候选词「看到轮次」计数 `note_displayed`**（★☆☆ / 低）：`dispatch/mod.rs::reconcile_candidates` 里真正 show 那次按当前页调 `Engine::note_displayed`、收窗传空，词汇记录据此统计「见过 / 上屏过」的词数。
-  - [~] **③ 悬浮状态条**（★★☆ / 中 / 1.5–2 天）：**代码完成，待真机测**（2026-09-10）。
-    Server 侧单例，跟候选窗同一条 UI 线程；分层窗贴图从候选窗抽出成 `crates/cloudime-ui/src/layered/` 两边共用，云朵渲染器（字体 / 配色 / DPI / 深浅）复用；
-    状态条自己一个窗口类 + 窗口过程（`ui/status/`）：`WM_NCHITTEST`→`HTCAPTION` 整块可拖、`WM_MOUSEACTIVATE`→`MA_NOACTIVATE` 不抢焦点、
-    `WM_EXITSIZEMOVE` 把位置写回 `[status_bar] x/y`（`GWLP_USERDATA` 存自身指针）。新增协议 `ClientMessage::ModeChanged{english}`（fire-and-forget），
-    DLL 在 `update_mode_indicator` 推模式；Server 据此刷、会话关就收起。配置加 `[status_bar]` 分节（`enabled`/`x`/`y`），
-    设置「候选窗口」页加开关。参考水杉 FTB 形态（它用 D2D 且不记位置），我们沿用分层窗保持视觉一致并加了记位置。
-    workspace 测试（+3 状态条分派测试）/ clippy 过；拖动 / 记位置 / DPI / 深色 / 盖高 z-band 待真机验。
-  - [~] **④ 删候选屏幕提示**（★☆☆ / 低 / 0.5 天）：**代码完成，待真机测**（2026-09-11）。
-    `Frame` 加 `notice: Option<String>`（不参与 `is_empty`），`dispatch/key/shortcut.rs::forget_on_page` 填、`handle_key` 开头清（只活到下一次按键）；
-    渲染器画在拼音行右侧（`ui/candidates/render_data.rs` 把 `notice` 放进帧的 `status`）。单测已加。
-  - [~] **⑤ 任务栏点中/英反同步**（★☆☆ / 低 / 0.5 天）：**代码完成，待真机测**（2026-09-11）。
-    激活时对转换模式 compartment 挂 `ITfCompartmentEventSink`（`com/conversion.rs`），`OnChange` 读回 `NATIVE` 位、与当前模式不同才翻转
-    （防回环），顺带刷指示器 + 上报 Server 让悬浮状态条也同步。纯 DLL 改动、无新协议。
-  - [~] 发版：换 **Certum 开源代码签名证书**重签（开发全程自签 + 本机受信任根，见 `installer/sign-local.ps1`）。
+- [~] Windows TSF（Phase 5）：真机自用中，候选窗已覆盖商店 / 任务栏搜索（`uiAccess` + 自签）；Server、IDS、SSI、
+  设置程序与脚本窗口已统一使用 Cloud UI。
+  - [ ] 发版：换 **Certum 开源代码签名证书**重签（开发全程自签 + 本机受信任根，见 `installer/sign-local.ps1`）。
     **签名链路 2026-11-11 已就绪**：`build.ps1 -Sign` 支持正式证书指纹与时间戳、签完校验、安装包 exe 一起签；
-    `release.yml` 配好 `CLOUDIME_CERT_PFX` / `CLOUDIME_CERT_PFX_PASSWORD` 两个 secret 就自动走签名 + 完整安装
-    （`docs/notes/release.md`）。**剩下的只有证书本身**，以及拿到证书后的 CS2 / Valorant 真机验收。
-  - [ ] **游戏兼容验收（P2-B，等证书，暂不做）**：P0 全屏压制、P1 UI-less（声明 UI-less 的宿主自绘 / `host_drawn_candidates`
-    名单 / 抑制态强制行内）、P2-A 推荐·完整安装都已实现并本机验过（`docs/plan/game-compat-tsf-uielement.md`）。
-    还差真机：
-    ① **CS2**：签名版 + 完整安装（DLL 在 `System32\IME\CloudIME`、`InprocServer32` 指系统副本）下 Trusted Mode 不拒绝、游戏内聊天能出候选；
-    ② **Valorant**：Vanguard 内核反作弊可能直接禁第三方 IME，先验能不能加载，结论写进 CHANGELOG；
-    ③ 真实 UE 游戏（黑神话 / 逸剑风云决）没有文本输入，测不了，不做。
-  - [ ] **本地整句模型上 Windows**：Server 已接（`dispatch/rescore/`，CPU 推理，设置「高级」页有开关，安装包带 `data\model`），待真机验：每次重排的耗时（前文 + 几条路径一次前向，CPU 上可能几十到一百多毫秒，超了就缩前文长度）、模型加载时间；
-    应用光标前文已接（DLL 起组句时读、密码框跳过；2026-09-12 真机验过记事本 / Edge / 终端都读得到，Edge 密码框按 `IS_PRIVATE` 识别），真机看沉浸式应用读不读得到；
-    模型单文件 `.qjm` 已做（2026-09-12，复用 `.qj` 容器 `Kind::Model`，`find_model` 先 `.qjm` 再三件套目录，`pack model` / `tools/release/pack-model.sh`，
-    data Release 传 `model.qjm`，`data-bundle.sh` / `cloudime.iss` 只带一个文件），待真机装一次验加载与重排；
-    密码框已按 TSF 规范做（2026-09-12）：`KEYBOARD_DISABLED` compartment 整键放行不组句，`IS_PRIVATE` / 密码 / PIN 输入范围为私密（组句但不学不记，`ClientMessage::Privacy` → `Engine::set_private`），box 真机验过：Edge 密码框整键放行；InPrivate 网页文本框报 `IS_SEARCH` 不报 `IS_PRIVATE`，私密路径只靠单测覆盖；CI 从 `data` Release 取 `model.qjm`（已做）。
+    `release.yml` 配好 `CLOUDIME_CERT_PFX` / `CLOUDIME_CERT_PFX_PASSWORD` 两个 secret 就自动走签名 + 完整安装。
+  - [ ] **游戏兼容验收（P2-B，等证书，暂不做）**：P0 全屏压制、P1 UI-less（声明 UI-less 的宿主自绘 /
+    `host_drawn_candidates` 名单 / 抑制态强制行内）、P2-A 推荐·完整安装都已实现并本机验过
+    （`docs/plan/game-compat-tsf-uielement.md`）。还差真机：
+    ① **CS2**：签名版 + 完整安装（DLL 在 `System32\IME\CloudIME`、`InprocServer32` 指系统副本）下 Trusted Mode
+    不拒绝、游戏内聊天能出候选；② **Valorant**：Vanguard 内核反作弊可能直接禁第三方 IME，先验能不能加载，
+    结论写进 CHANGELOG；③ 真实 UE 游戏（黑神话 / 逸剑风云决）没有文本输入，测不了，不做。
+- [ ] 配置同步（跨设备 / 云同步，属于 Phase 5 延伸项）。

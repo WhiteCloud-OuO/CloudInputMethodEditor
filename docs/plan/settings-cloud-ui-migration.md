@@ -1,6 +1,6 @@
 # 设置程序迁到 cloud-ui：逐页缺口与迁移计划
 
-状态：计划（2026-11-29 初稿；2026-12-07 按 CloudUI 现状复核；2026-12-09 原型补齐、壳与 8 页全部迁到 CloudUI）。本仓库 8 页已全部迁移完成，剩余是打包 / 构建收尾与整体验收。
+状态：已完成（2026-11-29 初稿；2026-12-07 按 CloudUI 现状复核；2026-12-09 原型补齐、壳与 8 页全部迁到 CloudUI；2026-12-13 随 0.2.0 发布）。本仓库 8 页已全部迁移完成，旧 WinUI 面板与 `windows-reactor` / `rfd` 依赖已删除，下文第 2 / 4 节保留迁移前盘点作为历史记录。
 
 前提决策（2026-11-29 已定）：
 
@@ -36,12 +36,12 @@ CloudUI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\Cl
 - **P2**：已清零。`PanelStyle` 边框、`WindowOptions::position` / 位置记忆 / 移动窗口已完成；`list_box` 行模板明确限制为静态节点，行内交互统一改用 `table`，不再补模板交互。
 - **已取消**：竖向导航 / `nav_item`。当前壳继续用横向 `button_slide_rail`；后续设置页会大改版，不再按 WinUI 3 的 `NavigationView` 等设计元素逐项对标。
 
-本仓库现状（2026-12-08 同步后）：
+本仓库现状（2026-12-08 同步后；后续变化见括号）：
 
 - `crates/cloud-ui` 已同步为 CloudUI 最新版本：含 `app_layout.rs`、`view/*` 新控件、`hint_box` / `active_panel` / `button_slide_rail`、`cloud-ui-text` 依赖。
 - `crates/cloud-ui-render` / `crates/cloud-ui-text` 已引入；`crates/cloud-ui-core` / `cloud-ui-types` 已同步。
-- IME 旧 UI 栈已从 `crates/cloud-ui` 改名为 `crates/cloudime-ui`（包名 `cloudime-ui`），Server / IDS / SSI 继续使用；渲染器已统一为 `crates/cloud-ui-render`，旧 `crates/cloudime-render` 已删除；文本编辑已全部改为自绘（`TextBox` / `TextEdit` 只作为布局 / 命中 / 滚动条标记）。
-- 同步本身已完成；设置程序尚未换壳，仍是 WinUI 3。
+- 旧的 IME 专用栈曾在 2026-12-08 改名为 `crates/cloudime-ui`，后于 2026-12-14 随 Server / IDS / SSI / 脚本窗口迁移完成而删除；渲染器统一为 `crates/cloud-ui-render`，旧 `crates/cloudime-render` 已删除；文本编辑全部自绘（`cloud-ui-text` / `TextEditField`）。
+- 设置程序已换壳并完成全部 8 页迁移（0.2.0 发布），不再是 WinUI 3。
 
 ## 0.1 术语
 
@@ -86,7 +86,9 @@ CloudUI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\Cl
 - 与页面 JSON 同名的 `.rs` 文件只处理该页的数据和事件；
 - 动态列表 / 动态表格行用集合绑定（`items` / `rows`），单元格内控件用 `cell` 嵌套节点，图片用 `image` 节点；只有这些仍表达不了时才用 `custom` 节点 + Rust 构建器兜底，并记入第 5 节的待补能力。
 
-## 2. 现有设置程序盘点
+## 2. 迁移前设置程序盘点（历史记录）
+
+> 以下描述 2026-11-29 迁移前的 WinUI 3 面板实现，相关目录 `panel/` 与依赖已删除；现行实现见 `apps/windows/settings/src/*.rs` 与 `pages/*.json`。
 
 ### 2.1 壳与窗口
 
@@ -164,7 +166,10 @@ CloudUI 另外已有两个可复用的复合控件（已进 `cloud-ui` 库）：
 
 `list_box` 行模板不再补控件交互：模板只允许静态节点，行内需要按钮 / 开关时统一改用 `table`。
 
-## 4. 逐页缺口
+## 4. 逐页缺口（迁移前盘点，历史记录）
+
+> 以下逐页对照写于 2026-11-29 / 12-07，相关 WinUI 页面与控件已由 `apps/windows/settings/src/*.rs` + `pages/*.json` 取代；
+> 后续逐页迁移与验收记录见 §6–§7。
 
 > 记号：✅ 现有直接可用；🟡 需要组合 / 小改 / `custom` 兜底；🔴 需要新增 cloud-ui 能力。
 > 长说明统一用 `text_block` + `auto_text_wrapping`（JSON `auto_wrap` 缺省 true），不再逐页重复。
@@ -247,7 +252,7 @@ CloudUI 另外已有两个可复用的复合控件（已进 `cloud-ui` 库）：
 - ✅ 启动失败提示：此时没有窗口，保留 `MessageBoxW`（user32）即可。
 - ✅ 键盘 / 焦点：cloud-ui 已有统一 Tab 顺序、Space / Enter 激活与方向键；**不绘制键盘焦点框**，焦点只用于事件路由。设置页需要把 `ControlActivated` / `ControlStep` 接到业务状态。
 - ✅ 主题：`Theme` 已有 `danger` / `warning` / `card` / `divider` 语义色与 JSON 文本样式；卡片底色、分隔线、错误红可以直接用 token。
-- 🟡 清单：设置 exe 仍要嵌 PerMonitorV2 + comctl32 v6；迁壳后把 `build.rs` 改成 `embed-manifest`。
+- ✅ 清单：CloudUI 在 `run_native` 里调 `SetProcessDpiAwarenessContext(PerMonitorV2)`，设置 exe 不再需要嵌 PerMonitorV2 + comctl32 v6 的自定义 manifest。
 
 ## 5. 需要先补的 cloud-ui 能力（在 CloudUI 仓库做）
 
@@ -356,7 +361,7 @@ P0 / P1 / P2 已清零。
 - `cloud-ui-core` / `cloud-ui-types` 已同步；旧 `cloudime-ui` / `cloud-ui-render` 与新的 `cloud-ui` / `cloud-ui-render` 共用同一份 core / types。
 - 验证：`cargo check --workspace`、`cargo test --workspace`（`CLOUDIME_UIACCESS=0`）通过；旧 IME 测试与新 `cloud-ui` 测试全绿。
 - 退出标准已满足：本仓库能用新版 `cloud-ui` 编过，现有 IME 窗口不回归；下一步是设置程序换壳和逐页迁移。
-- 2026-12-09 CloudUI 把积压的库改动整理成 6 个提交后复核：`cloud-ui` / `cloud-ui-text` 内容与本仓库一致（`app_layout.rs` 仅 fixture 路径不同），`cloud-ui-render` 在本仓库是上游超集（多了 `TextBox` / `TextEdit` / `SvgAlign` / `TextBoxScroll` 文本宿主标记，同步时不能整文件覆盖）。这次只需同步 MessageDialog 图标与内嵌 SVG。
+- 2026-12-09 CloudUI 把积压的库改动整理成 6 个提交后复核：`cloud-ui` / `cloud-ui-text` 内容与本仓库一致（`app_layout.rs` 仅 fixture 路径不同）。当时 `cloud-ui-render` 在本仓库多了旧 `TextBox` / `TextEdit` / `SvgAlign` / `TextBoxScroll` 文本宿主标记；这些标记已随 2026-12-14 脚本窗口 AppLayout 收口删除，现已与上游对齐。
 
 > 这一步预计是整层同步，不是几个文件；排期要单独算。
 

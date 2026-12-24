@@ -36,11 +36,12 @@ pub use input_log::{
     CommitEntry, INPUT_LOG_VERSION, InputLogEntry, InputLogger, InputSource, LOGGED_CANDIDATES,
     NoInputLogger,
 };
-pub use learning::{Forgotten, Learner, NoLearner};
+pub use learning::{Forgotten, Learner, NoLearner, SkippedDelta};
 pub use marked::{MarkedKind, MarkedSegment};
 
 pub use query::Query;
 pub use raw::RawPreedit;
+pub use rescoring::{RESCORE_DEBOUNCE, RESCORE_MAX_WAIT, RESCORE_POLL_INTERVAL, Wake};
 pub use session::EngineSession;
 pub use statistics::{NoUsageMeter, Usage, UsageMeter, UsageSummary};
 pub use timings::Timings;
@@ -209,6 +210,9 @@ pub struct Engine {
 
     /// 「前文 + 整句文本 → 神经分」缓存，同步与异步打分共用。
     neural_cache: std::cell::RefCell<rescoring::NeuralCache>,
+
+    /// 后台模型交结果时叫醒壳（[`Engine::set_rescoring_wake`]），整句与选词线程共用。
+    wake: rescoring::WakeSlot,
 
     /// 特殊输入模式：逐音节只出单字候选，选完一个字再进入下一个音节。
     special_input: bool,
@@ -419,8 +423,9 @@ pub(crate) const SENTENCE_CANDIDATES: usize = 2;
 /// 接了选词模型时，交给它重排的整句备选条数。
 pub(crate) const CHOICE_SENTENCE_CANDIDATES: usize = 16;
 
-/// 输入至少这么多音节才给第 2 条整句备选；短输入那几格留给词候选。
-const ALTERNATE_MIN_SYLLABLES: usize = 4;
+/// 输入至少这么多音节才给第 2 条整句备选：1–2 音节词级候选已够用，
+/// 3 音节起放开多路径整句池与知意选词重排。
+const ALTERNATE_MIN_SYLLABLES: usize = 3;
 
 /// 神经重打分的缺省权重 λ（见 `Engine::neural_weight`）：整句评测集上 0.5 到 1.0 一样好、0.75 最高（见 docs/notes/neural-rescoring.md），
 /// 取 0.5 给个人 n-gram 留余量；回放里看到的「λ 大整句掉」是那把尺子的偏差。
@@ -482,6 +487,7 @@ impl Engine {
             sentence_scorer_min_syllables: 0,
             sentence_done: std::cell::Cell::new(0),
             neural_cache: std::cell::RefCell::new(rescoring::NeuralCache::default()),
+            wake: rescoring::WakeSlot::default(),
             special_input: false,
             panel_mode: false,
             z_session: std::cell::Cell::new(false),
@@ -622,6 +628,40 @@ fn choice_key(scope: &str, len: usize) -> String {
         .chars()
         .filter(|c| *c != '\'')
         .collect()
+}
+
+/// 五笔特殊输入模式里一个待选单字的码段：`code` 是实际编码（去掉 `;` 空码），
+/// `consumed` 是它占作用域开头的字节数（含 `;` 空码，不含后面紧跟的 `'`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ShapeSpecialSegment {
+    pub(crate) code: String,
+    pub(crate) consumed: usize,
+}
+
+/// 五笔特殊输入模式：从作用域开头切出第一个单字码段。
+///
+/// 每个字最多 4 个码位（字母或 `;` 空码）：满 4 个码位自动进入下一字；`'` 手动结束当前字。
+/// 例：`fcu;msu;` → 第一段 `code = "fcu"`、`consumed = 4`；`fcu'abcd` → `code = "fcu"`、`consumed = 3`。
+pub(crate) fn shape_special_segment(scope: &str) -> Option<ShapeSpecialSegment> {
+    let mut code = String::new();
+    let mut consumed = 0usize;
+    let mut positions = 0usize;
+    let mut started = false;
+    for (index, c) in scope.char_indices() {
+        if c == '\'' {
+            break;
+        }
+        if c != ';' {
+            code.push(c);
+        }
+        positions += 1;
+        started = true;
+        consumed = index + c.len_utf8();
+        if positions >= 4 {
+            break;
+        }
+    }
+    started.then_some(ShapeSpecialSegment { code, consumed })
 }
 
 #[cfg(test)]

@@ -85,6 +85,14 @@ pub trait ScriptWindowSink: Send {
         String::new()
     }
 
+    /// 同步执行脚本窗口里的篮子操作；没有 UI 后端时返回错误。
+    fn basket(
+        &self,
+        _request: &cloudime_script::BasketRequest,
+    ) -> Result<cloudime_script::BasketResult, String> {
+        Err("脚本窗口宿主未就绪".to_owned())
+    }
+
     /// 异步提示一次脚本运行期异常（不阻塞工人线程；脚本本身已经销毁）。
     fn script_failed(&self, _failure: &cloudime_script::ScriptFailure) {}
 }
@@ -535,6 +543,7 @@ impl Router {
             self.pending_script_failures.push(failure);
         }
         self.refresh_script_v_mode();
+        self.sync_system_hotkeys();
     }
 
     fn settle_main_failures(
@@ -547,6 +556,7 @@ impl Router {
             self.scripts.apply_metadata(metadata);
         }
         if failures.is_empty() {
+            self.sync_system_hotkeys();
             return;
         }
         windows.retain(|request| match request {
@@ -561,6 +571,7 @@ impl Router {
         for failure in failures {
             self.fail_script(failure);
         }
+        self.sync_system_hotkeys();
     }
 
     fn refresh_script_v_mode(&mut self) {
@@ -631,6 +642,21 @@ impl Router {
     /// **没有任何脚本关心 `key` 时直接空手而归**（一次查表就返回）：没脚本就走老路，
     /// 按键路径上不该多花一点（连载荷都不拼）。
     pub(super) fn script_actions(&mut self, event: &KeyEvent) -> ScriptActions {
+        let app = self.focused_app().map(str::to_owned);
+        let composing = self.composed.is_some();
+        let highlight = self.highlighted_text();
+        self.script_actions_for(event, app, composing, highlight)
+    }
+
+    /// 与 [`Self::script_actions`] 相同，但用调用方给的按键上下文（系统级热键没有 TSF 会话：
+    /// `app` 由前台窗口补齐，`composing` / `highlight` 按当前状态填）。
+    pub(super) fn script_actions_for(
+        &mut self,
+        event: &KeyEvent,
+        app: Option<String>,
+        composing: bool,
+        highlight: String,
+    ) -> ScriptActions {
         let background_owner = self.focused_background_key_owner();
         // 先真正把按键交给后台 worker：只有它接住了，才跳过主运行时里同文件夹的副本；
         // worker 已退出 / 通道断开时回退主运行时。
@@ -638,10 +664,7 @@ impl Router {
             self.start_background_key(instance, event)
                 .map(|response| (instance, folder, response))
         });
-        let app = self.focused_app().map(str::to_owned);
         let mode = self.mode;
-        let composing = self.composed.is_some();
-        let highlight = self.highlighted_text();
         let script_window = self.focused_script_window.clone();
         let main_event =
             |exclude_file: Option<String>, only_file: Option<String>| MainScriptEvent::Key {
@@ -1532,6 +1555,7 @@ impl Router {
         self.dispatch_startup_to_scripts();
         self.last_script_focus_app = None;
         self.dispatch_focus_scripts();
+        self.sync_system_hotkeys();
     }
 
     /// 自动触发脚本在后台 worker 里跑完 `startup` 后，把光标请求与窗口请求并回主状态。
@@ -1569,7 +1593,7 @@ fn position(index: u32, count: usize) -> Option<usize> {
 }
 
 /// 清单的修饰键位图（bit0 ctrl / bit1 alt / bit2 shift / bit3 win）→ 协议里的修饰键。
-fn modifiers_from_mask(mask: u8) -> KeyModifiers {
+pub(super) fn modifiers_from_mask(mask: u8) -> KeyModifiers {
     KeyModifiers {
         ctrl: mask & 0b0001 != 0,
         alt: mask & 0b0010 != 0,

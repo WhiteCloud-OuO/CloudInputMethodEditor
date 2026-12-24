@@ -84,6 +84,10 @@ pub struct Query {
     /// 生效的拼写纠正：`segmentations` 与候选都来自纠正后的拼音，`text` 仍是用户敲的。
     pub correction: Option<Correction>,
 
+    /// 纠错读法里排得最靠前的那个候选对应的纠正（仅用于「输入字母串纠错显示」开启时展示拼写）；
+    /// 与 [`correction`](Self::correction) 不同：候选池仍同时保留原样读法与纠错读法。
+    pub display_correction: Option<Correction>,
+
     /// Shift 敲的大写字母的显示字串（`Cpan`）：匹配按小写算，显示仍按敲的样子。有此值时 preedit 优先显示它。
     pub typed_display: Option<String>,
 
@@ -118,17 +122,33 @@ impl Query {
             .collect()
     }
 
+    /// 拼音行要不要按纠错拼写显示：旧的「整段替换」语义优先；否则只在 `show_correction`
+    /// 打开「输入字母串纠错显示」时用 [`display_correction`](Self::display_correction)。
+    pub fn displayed_correction(&self, show_correction: bool) -> Option<&Correction> {
+        self.correction.as_ref().or_else(|| {
+            show_correction
+                .then_some(self.display_correction.as_ref())
+                .flatten()
+        })
+    }
+
     /// [`Self::marked_text`] 的分段形式：已选文本一段（`Typed`，排在前面），敲的拼音一段（`Typed`），
     /// 光标后剩下的拼音连同前面的 `'` 一段（`Rest`）。壳按段画样式；[`Self::segments_cursor`] 的位置按各段拼接后的字符数算。
     ///
     /// 已选文本刻意也用 `Typed`：DLL 把非 `Corrected` 段拼起来当组句文本，这样应用里自然显示
     /// 「云朵shurufa」。以后想给已选文本单独样式再加 `MarkedKind` 变体并升 `PROTOCOL_VERSION`。
     pub fn marked_segments(&self) -> Vec<MarkedSegment> {
+        self.marked_segments_with(false)
+    }
+
+    /// 与 [`marked_segments`](Self::marked_segments) 相同；`show_correction` 为真时，若有一条
+    /// 排在候选里的纠错读法，就按纠正后的拼写显示，并把原错误字母以 `Corrected` 段插在原位。
+    pub fn marked_segments_with(&self, show_correction: bool) -> Vec<MarkedSegment> {
         let mut segments = Vec::with_capacity(3);
         if !self.selected.is_empty() {
             segments.push(MarkedSegment::new(self.selected.clone(), MarkedKind::Typed));
         }
-        match &self.correction {
+        match self.displayed_correction(show_correction) {
             Some(correction) => segments.extend(correction.marked_segments()),
             None => {
                 let mut typed = if let Some(display) = &self.typed_display {
@@ -164,6 +184,11 @@ impl Query {
 
     /// 光标在 [`Self::marked_segments`] 拼接文本里的字符下标（候选窗口顶部拼音行使用）。
     pub fn segments_cursor(&self) -> usize {
+        self.segments_cursor_with(false)
+    }
+
+    /// 与 [`segments_cursor`](Self::segments_cursor) 相同，但按 `show_correction` 的显示形式数光标。
+    pub fn segments_cursor_with(&self, show_correction: bool) -> usize {
         let selected = self.selected.chars().count();
         // 显示的是**展开后的拼音**（双键拼音关掉「显示原始输入按键」）时，显示串的字母跟敲的按键不是一回事：
         // 作用域就是光标前那一段，它的显示整段都在光标前面 —— 光标落在那一段的末尾（`es` → `shou|`，
@@ -172,7 +197,7 @@ impl Query {
             let skip = usize::from(!self.selected.is_empty());
             return selected
                 + self
-                    .marked_segments()
+                    .marked_segments_with(show_correction)
                     .iter()
                     .skip(skip)
                     .take_while(|segment| segment.kind != MarkedKind::Rest)
@@ -181,9 +206,9 @@ impl Query {
         }
         // 纠错生效时显示串与敲的不一样长，作用域又总在光标前：光标就在敲的部分末尾
         // （光标在开头时作用域是整段，光标仍在开头）
-        if self.correction.is_some() {
+        if self.displayed_correction(show_correction).is_some() {
             return self
-                .marked_segments()
+                .marked_segments_with(show_correction)
                 .iter()
                 .filter(|s| s.kind != MarkedKind::Rest)
                 .map(|s| s.text.chars().count())
@@ -195,7 +220,7 @@ impl Query {
             .count();
         let after_apostrophe = self.text[..self.cursor.min(self.text.len())].ends_with('\'');
         // 只在未选拼音那几段里数光标，跳过排在最前面的已选文本。
-        let segments = self.marked_segments();
+        let segments = self.marked_segments_with(show_correction);
         let skip = usize::from(!self.selected.is_empty());
         let segments_text: String = segments
             .iter()

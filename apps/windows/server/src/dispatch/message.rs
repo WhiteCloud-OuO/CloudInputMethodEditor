@@ -86,6 +86,8 @@ impl Router {
                     && (context == 0 || self.input_box.is_none() || self.input_box == Some(context))
                 {
                     self.clear_smart_text();
+                    // 光标已动（含刚补完一对后按了退格）：不再把下一键当成紧跟补全的右半边跳过。
+                    self.pending_close = None;
                 }
                 None
             }
@@ -346,6 +348,7 @@ impl Router {
         // **输入法自己占用的组合键（`Ctrl+数字` / `Ctrl+Enter` / `Ctrl+反引号` / `Shift+反引号`）
         // 不派发给脚本** —— 谁先定义谁优先，脚本抢不走（见 `docs/design/script.md`）。
         let actions = if self.u_mode.is_some()
+            || self.word_locate.is_some()
             || self.i_mode
             || reserved_combo(&event)
             || self.is_key_map_hotkey(&event)

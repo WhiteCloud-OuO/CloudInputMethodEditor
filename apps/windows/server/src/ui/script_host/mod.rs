@@ -10,18 +10,22 @@
 mod model;
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
 
 use cloud_ui::{
-    AppEvent, AppHost, AppLayout, Application, Context, DialogStyle as CloudDialogStyle, HostWake,
-    LayoutEvent, MessageDialog, TextInputDialog, Theme, View, WindowIcon, WindowId as HostWindowId,
-    WindowOptions, format_date_iso, run_host,
+    AppEvent, AppHost, AppLayout, Application, BasketFileData, BasketIoMode as UiBasketIoMode,
+    BasketStream, Context, DialogStyle as CloudDialogStyle, HostWake, LayoutEvent, MessageDialog,
+    TextInputDialog, Theme, View, WindowIcon, WindowId as HostWindowId, WindowOptions,
+    format_date_iso, run_host,
 };
 use cloud_ui_render::{Document, Shadow};
 use cloudime_script::{
-    LayoutSpec, MessageDialogRequest, ScriptFailure, ScriptInstanceId, ScriptWindowEvent,
-    ScriptWindowEvents, TextInputDialogRequest, WindowAction, WindowId, WindowRequest, WindowSpec,
+    BasketData, BasketFileInfo as ScriptBasketFileInfo, BasketIoMode as LuaBasketIoMode,
+    BasketMethod, BasketRequest, BasketResult, LayoutSpec, MessageDialogRequest, ScriptFailure,
+    ScriptInstanceId, ScriptWindowEvent, ScriptWindowEvents, TextInputDialogRequest, WindowAction,
+    WindowId, WindowRequest, WindowSpec,
 };
 use serde_json::json;
 use windows::Win32::Foundation::{HWND, POINT, RECT};
@@ -47,6 +51,10 @@ enum HostCommand {
         owner: WindowId,
         request: TextInputDialogRequest,
         reply: Sender<String>,
+    },
+    Basket {
+        request: BasketRequest,
+        reply: Sender<Result<BasketResult, String>>,
     },
     ScriptFailed {
         failure: ScriptFailure,
@@ -91,6 +99,10 @@ enum WindowUpdate {
     TextInputDialog {
         request: TextInputDialogRequest,
         reply: Sender<String>,
+    },
+    Basket {
+        request: BasketRequest,
+        reply: Sender<Result<BasketResult, String>>,
     },
 }
 
@@ -192,6 +204,17 @@ impl ScriptWindowSink for ScriptHostHandle {
             .unwrap_or_else(|_| request.default_text.clone())
     }
 
+    fn basket(&self, request: &BasketRequest) -> Result<BasketResult, String> {
+        let (reply, receiver) = mpsc::channel();
+        self.post(HostCommand::Basket {
+            request: request.clone(),
+            reply,
+        });
+        receiver
+            .recv()
+            .unwrap_or_else(|_| Err("脚本窗口宿主已退出".to_owned()))
+    }
+
     fn script_failed(&self, failure: &ScriptFailure) {
         self.post(HostCommand::ScriptFailed {
             failure: failure.clone(),
@@ -244,6 +267,13 @@ fn host_tick(
                     window.send(WindowUpdate::TextInputDialog { request, reply });
                 } else {
                     let _ = reply.send(fallback);
+                }
+            }
+            Ok(HostCommand::Basket { request, reply }) => {
+                if let Some(window) = open.get(&request.window) {
+                    window.send(WindowUpdate::Basket { request, reply });
+                } else {
+                    let _ = reply.send(Err("脚本窗口还没有打开或已经关闭".to_owned()));
                 }
             }
             Ok(HostCommand::ScriptFailed { failure }) => {
@@ -766,6 +796,13 @@ impl ScriptWindowApp {
                     let result = show_text_input_dialog(&request);
                     let _ = reply.send(result);
                 }
+                WindowUpdate::Basket { request, reply } => {
+                    let result = match &mut self.layout {
+                        Some(layout) => apply_basket_request(layout, &request),
+                        None => Err("脚本窗口还没有加载布局".to_owned()),
+                    };
+                    let _ = reply.send(result);
+                }
             }
         }
     }
@@ -1043,7 +1080,42 @@ impl Application for ScriptWindowApp {
                     event.font = Some(selection.summary());
                     emit(&self.events, event);
                 }
+                LayoutEvent::BasketFilesDropped { name, files } => {
+                    let mut event = self.control_event(
+                        layout,
+                        &name,
+                        WindowAction::FilesDropped,
+                        &["files_dropped", "on_files_dropped"],
+                    );
+                    event.files = files
+                        .into_iter()
+                        .map(|file| ScriptBasketFileInfo {
+                            id: file.id,
+                            path: file.path,
+                            name: file.name,
+                        })
+                        .collect();
+                    emit(&self.events, event);
+                }
+                LayoutEvent::BasketWarning {
+                    name,
+                    path,
+                    message,
+                } => {
+                    let mut event = self.control_event(
+                        layout,
+                        &name,
+                        WindowAction::BasketWarning,
+                        &["basket_warning", "warning", "on_basket_warning"],
+                    );
+                    event.path = Some(path.to_string_lossy().into_owned());
+                    event.message = Some(message);
+                    emit(&self.events, event);
+                }
                 LayoutEvent::TextPreedit { .. }
+                | LayoutEvent::TileGridClicked { .. }
+                | LayoutEvent::TileGridSecondaryClicked { .. }
+                | LayoutEvent::TileGridHovered { .. }
                 | LayoutEvent::ActivePanelChanged { .. }
                 | LayoutEvent::ActivePanelLayerChanged { .. }
                 | LayoutEvent::ControlActivated { .. } => {
@@ -1139,6 +1211,93 @@ fn cloud_dialog_style(style: &cloudime_script::DialogStyle) -> CloudDialogStyle 
     }
 }
 
+fn apply_basket_request(
+    layout: &mut AppLayout,
+    request: &BasketRequest,
+) -> Result<BasketResult, String> {
+    let name = request.name.as_str();
+    let basket_missing = || format!("找不到名为「{name}」的篮子");
+    match &request.method {
+        BasketMethod::Files => layout
+            .basket_files(name)
+            .map(|files| {
+                BasketResult::Files(
+                    files
+                        .into_iter()
+                        .map(|file| ScriptBasketFileInfo {
+                            id: file.id,
+                            path: file.path,
+                            name: file.name,
+                        })
+                        .collect(),
+                )
+            })
+            .ok_or_else(basket_missing),
+        BasketMethod::Picked => {
+            if layout.basket(name).is_none() {
+                return Err(basket_missing());
+            }
+            Ok(BasketResult::Picked(layout.basket_picked(name)))
+        }
+        BasketMethod::Discard { id, save } => layout
+            .basket_discard(name, id, *save)
+            .map(|_| BasketResult::Unit)
+            .map_err(|error| error.to_string()),
+        BasketMethod::Reload { id } => layout
+            .basket_reload(name, id)
+            .map(|_| BasketResult::Unit)
+            .map_err(|error| error.to_string()),
+        BasketMethod::Clear { save } => layout
+            .basket_clear(name, *save)
+            .map(|_| BasketResult::Unit)
+            .map_err(|error| error.to_string()),
+        BasketMethod::CloneToFile { id, path } => layout
+            .basket_clone_to_file(name, id, Path::new(path))
+            .map(|_| BasketResult::Unit)
+            .map_err(|error| error.to_string()),
+        BasketMethod::PickUp { id } => layout
+            .basket_pick_up(name, id)
+            .map(|_| BasketResult::Unit)
+            .map_err(|error| error.to_string()),
+        BasketMethod::ReadFile { mode } => {
+            let data = layout
+                .basket_read_file(name, ui_basket_mode(*mode))
+                .map_err(|error| error.to_string())?;
+            let data = match data {
+                BasketFileData::Stream(stream) => BasketData::Stream(stream.into_bytes()),
+                BasketFileData::Text(text) => BasketData::Text(text),
+                BasketFileData::Binary(bytes) => BasketData::Binary(bytes),
+            };
+            Ok(BasketResult::Data(data))
+        }
+        BasketMethod::SaveFile { mode, data } => {
+            let data = match data {
+                BasketData::Stream(bytes) => {
+                    BasketFileData::Stream(BasketStream::new(bytes.clone()))
+                }
+                BasketData::Text(text) => BasketFileData::Text(text.clone()),
+                BasketData::Binary(bytes) => BasketFileData::Binary(bytes.clone()),
+            };
+            layout
+                .basket_save_file(name, ui_basket_mode(*mode), data)
+                .map(|_| BasketResult::Unit)
+                .map_err(|error| error.to_string())
+        }
+        BasketMethod::Synchronize { id } => layout
+            .basket_synchronize(name, id)
+            .map(|_| BasketResult::Unit)
+            .map_err(|error| error.to_string()),
+    }
+}
+
+fn ui_basket_mode(mode: LuaBasketIoMode) -> UiBasketIoMode {
+    match mode {
+        LuaBasketIoMode::Stream => UiBasketIoMode::Stream,
+        LuaBasketIoMode::Text => UiBasketIoMode::Text,
+        LuaBasketIoMode::Binary => UiBasketIoMode::Binary,
+    }
+}
+
 fn emit(events: &ScriptWindowEvents, event: ScriptWindowEvent) {
     events(event);
 }
@@ -1179,6 +1338,9 @@ fn window_event(
         date: None,
         color: None,
         font: None,
+        files: Vec::new(),
+        path: None,
+        message: None,
         delta: None,
         ctrl: false,
         alt: false,
@@ -1575,6 +1737,125 @@ mod tests {
     }
 
     #[test]
+    fn basket_requests_read_write_and_synchronize() {
+        let dir = std::env::temp_dir().join(format!(
+            "cloudime-script-host-basket-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("note.txt");
+        std::fs::write(&file, "hello").unwrap();
+        let target = dir.join("copy.txt");
+        let mut layout = AppLayout::parse(
+            r##"{
+                "version": 2,
+                "window": {
+                    "title": "篮子", "size": [260, 160],
+                    "show_close": true, "show_maximize": true,
+                    "show_minimize": true, "allow_resize": true
+                },
+                "page": {
+                    "layout": { "direction": "column" },
+                    "children": [
+                        { "type": "basket", "name": "drop", "max_capacity": 2,
+                          "events": { "files_dropped": "on_files_dropped" } }
+                    ]
+                }
+            }"##,
+        )
+        .expect("layout");
+        let accepted = layout
+            .basket_mut("drop")
+            .expect("basket")
+            .drop_files(std::slice::from_ref(&file))
+            .accepted;
+        assert_eq!(accepted.len(), 1);
+        let id = accepted[0].id.clone();
+
+        let request = |method| BasketRequest {
+            window: 1,
+            name: "drop".to_owned(),
+            method,
+        };
+        let files = apply_basket_request(&mut layout, &request(BasketMethod::Files)).unwrap();
+        let BasketResult::Files(files) = files else {
+            panic!("files 应返回文件列表");
+        };
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].id, id);
+        assert_eq!(files[0].name, "note.txt");
+        assert!(matches!(
+            apply_basket_request(&mut layout, &request(BasketMethod::Picked)).unwrap(),
+            BasketResult::Picked(None)
+        ));
+        apply_basket_request(
+            &mut layout,
+            &request(BasketMethod::PickUp { id: id.clone() }),
+        )
+        .unwrap();
+        assert!(matches!(
+            apply_basket_request(&mut layout, &request(BasketMethod::Picked)).unwrap(),
+            BasketResult::Picked(Some(ref picked)) if picked == &id
+        ));
+        let data = apply_basket_request(
+            &mut layout,
+            &request(BasketMethod::ReadFile {
+                mode: LuaBasketIoMode::Text,
+            }),
+        )
+        .unwrap();
+        assert!(matches!(data, BasketResult::Data(BasketData::Text(ref text)) if text == "hello"));
+
+        apply_basket_request(
+            &mut layout,
+            &request(BasketMethod::SaveFile {
+                mode: LuaBasketIoMode::Text,
+                data: BasketData::Text("changed".to_owned()),
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "hello",
+            "save_file 只改内存"
+        );
+        apply_basket_request(
+            &mut layout,
+            &request(BasketMethod::CloneToFile {
+                id: id.clone(),
+                path: target.to_string_lossy().into_owned(),
+            }),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "changed");
+        apply_basket_request(
+            &mut layout,
+            &request(BasketMethod::Synchronize { id: id.clone() }),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "changed");
+
+        let missing = apply_basket_request(
+            &mut layout,
+            &BasketRequest {
+                window: 1,
+                name: "missing".to_owned(),
+                method: BasketMethod::Files,
+            },
+        )
+        .unwrap_err();
+        assert!(missing.contains("missing"));
+
+        apply_basket_request(&mut layout, &request(BasketMethod::Clear { save: true })).unwrap();
+        std::fs::write(&file, "released").unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn script_failure_dialog_carries_the_exception_content() {
         let failure = ScriptFailure {
             instance_id: ScriptInstanceId::from_raw(7),
@@ -1614,6 +1895,12 @@ mod tests {
             style: cloudime_script::DialogStyle::default(),
         };
         assert_eq!(host.text_input_dialog(&input), "原值");
+        let basket = BasketRequest {
+            window: 99,
+            name: "drop".to_owned(),
+            method: BasketMethod::Files,
+        };
+        assert!(host.basket(&basket).is_err());
     }
 
     #[test]

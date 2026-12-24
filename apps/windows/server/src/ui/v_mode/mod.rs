@@ -14,7 +14,7 @@ use cloud_ui::auxiliary_window_template::AuxiliaryWindowTemplate;
 use cloud_ui::painter::SharedPainter;
 use cloud_ui_render::{Document, Element, FontSlot};
 
-use crate::dispatch::VModeScheme;
+use crate::dispatch::{UModeHelp, VModeScheme};
 
 const PADDING: f32 = 16.0;
 const GAP: f32 = 8.0;
@@ -56,6 +56,19 @@ const HELP_SHAPE: [&str; 9] = [
     "",
 ];
 
+const U_TITLE: &str = "U模式";
+const HELP_U_LETTER: [&str; 4] = [
+    "按空格进入快速符号输入",
+    "按Tab打开特殊字符输入器",
+    "输入@进入拆字，按部件读音或笔顺找字（例如“u@mumu”可以匹配到“林”）。",
+    "输入#进入十进制 Unicode 码点输入（例如“u#20113”可以匹配到“云”）。",
+];
+const HELP_U_CHAIZI: [&str; 2] = [
+    "输入笔画（横和提h / 竖和竖勾s / 撇p / 捺和点n / 折z），如“u@hhzn”",
+    "输入部件，如“u@ji'mu”",
+];
+const HELP_U_UNICODE: [&str; 1] = ["输入十进制 Unicode 码点，空格上屏"];
+
 const CALC_TITLE: &str = "高级数学计算界面";
 const CALC_HELP: [&str; 7] = [
     "三角函数：sin/cos/tan/cot（角度），sinr/cosr/tanr/cotr（弧度）",
@@ -72,15 +85,29 @@ const CALC_FOOTER: &str = "按Tab/Esc退出高级数学计算";
 pub(crate) enum HelpMode {
     VMode,
     Calculator,
+    ULetter,
+    UChaizi,
+    UUnicode,
 }
 
-/// V 模式说明窗口：显示 / 收起由候选窗口的 `shown` 共享格子控制。
+impl From<UModeHelp> for HelpMode {
+    fn from(mode: UModeHelp) -> Self {
+        match mode {
+            UModeHelp::Letter => Self::ULetter,
+            UModeHelp::Chaizi => Self::UChaizi,
+            UModeHelp::Unicode => Self::UUnicode,
+        }
+    }
+}
+
+/// 说明窗口（V 模式 / 高级计算 / u 模式提示）：显示 / 收起由候选窗口的 `shown` 共享格子控制。
 pub(crate) struct VModeHelpWindow {
     template: Rc<AuxiliaryWindowTemplate>,
     painter: SharedPainter,
     v_mode: Rc<Cell<bool>>,
     /// 当前输入方案：说明里的时间 / 车牌 / 取名示例跟着换。
     scheme: Rc<Cell<VModeScheme>>,
+    u_mode: Rc<Cell<Option<UModeHelp>>>,
     calculator: Rc<Cell<bool>>,
     built: Cell<Option<(u64, HelpMode, VModeScheme)>>,
 }
@@ -91,6 +118,7 @@ impl VModeHelpWindow {
         owner: HWND,
         v_mode: Rc<Cell<bool>>,
         scheme: Rc<Cell<VModeScheme>>,
+        u_mode: Rc<Cell<Option<UModeHelp>>>,
         calculator: Rc<Cell<bool>>,
     ) -> Result<Self> {
         let template = Rc::new(AuxiliaryWindowTemplate::new(
@@ -105,6 +133,7 @@ impl VModeHelpWindow {
             painter,
             v_mode,
             scheme,
+            u_mode,
             calculator,
             built: Cell::new(None),
         })
@@ -115,7 +144,9 @@ impl Asset for VModeHelpWindow {
     fn sync(&self, owner: &dyn Bridge) {
         let host = owner.host();
         // 进程内自绘时宿主会在驱动资产前统一收起它们（见 CandidateWindow::sync_assets）。
-        let mode = if self.calculator.get() {
+        let mode = if let Some(u_mode) = self.u_mode.get() {
+            Some(HelpMode::from(u_mode))
+        } else if self.calculator.get() {
             Some(HelpMode::Calculator)
         } else if self.v_mode.get() {
             Some(HelpMode::VMode)
@@ -171,6 +202,9 @@ pub(crate) fn help_content(
         (HelpMode::VMode, VModeScheme::DoublePinyin) => (TITLE, &HELP_DOUBLE, None),
         (HelpMode::VMode, VModeScheme::Shape) => (TITLE, &HELP_SHAPE, None),
         (HelpMode::Calculator, _) => (CALC_TITLE, &CALC_HELP, Some(CALC_FOOTER)),
+        (HelpMode::ULetter, _) => (U_TITLE, &HELP_U_LETTER, None),
+        (HelpMode::UChaizi, _) => (U_TITLE, &HELP_U_CHAIZI, None),
+        (HelpMode::UUnicode, _) => (U_TITLE, &HELP_U_UNICODE, None),
     }
 }
 
@@ -296,7 +330,7 @@ fn wrap(text: &str, max_width: f32, mut measure: impl FnMut(&str) -> f32) -> Vec
 
 #[cfg(test)]
 mod tests {
-    use super::{CALC_FOOTER, CALC_TITLE, HelpMode, help_content};
+    use super::{CALC_FOOTER, CALC_TITLE, HelpMode, U_TITLE, help_content};
     use crate::dispatch::VModeScheme;
 
     #[test]
@@ -324,5 +358,32 @@ mod tests {
         let (title, _, footer) = help_content(HelpMode::Calculator, VModeScheme::Pinyin);
         assert_eq!(title, CALC_TITLE);
         assert_eq!(footer, Some(CALC_FOOTER));
+    }
+
+    #[test]
+    fn u_mode_help_matches_the_candidate_window_hints() {
+        let (title, letter, footer) = help_content(HelpMode::ULetter, VModeScheme::Pinyin);
+        assert_eq!(title, U_TITLE);
+        assert_eq!(letter[0], "按空格进入快速符号输入");
+        assert_eq!(letter[1], "按Tab打开特殊字符输入器");
+        assert!(letter[2].contains("u@mumu"));
+        assert!(letter[3].contains("u#20113"));
+        assert!(footer.is_none());
+
+        let (title, chaizi, footer) = help_content(HelpMode::UChaizi, VModeScheme::Shape);
+        assert_eq!(title, U_TITLE);
+        assert_eq!(
+            chaizi,
+            [
+                "输入笔画（横和提h / 竖和竖勾s / 撇p / 捺和点n / 折z），如“u@hhzn”",
+                "输入部件，如“u@ji'mu”"
+            ]
+        );
+        assert!(footer.is_none());
+
+        let (title, unicode, footer) = help_content(HelpMode::UUnicode, VModeScheme::DoublePinyin);
+        assert_eq!(title, U_TITLE);
+        assert_eq!(unicode, ["输入十进制 Unicode 码点，空格上屏"]);
+        assert!(footer.is_none());
     }
 }

@@ -22,7 +22,7 @@ pub const USER_WORD_GROWTH: f64 = 1.2;
 pub const MAX_USER_WEIGHT: f64 = 1.0e9;
 
 /// 存档结构。
-const SCHEMA: &str = "CREATE TABLE words (text TEXT PRIMARY KEY, language TEXT NOT NULL, pinyin TEXT NOT NULL, base REAL NOT NULL, repeats INTEGER NOT NULL);";
+const SCHEMA: &str = "CREATE TABLE words (text TEXT PRIMARY KEY, language TEXT NOT NULL, pinyin TEXT NOT NULL, base REAL NOT NULL, repeats INTEGER NOT NULL, auto INTEGER NOT NULL DEFAULT 0);";
 
 /// 一条自造词的语言：决定它按拼音音节查还是整串（大小写不敏感）匹配。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +66,9 @@ pub struct BankWord {
 
     /// 录入后又被选过几次；每次权重 ×[`USER_WORD_GROWTH`]，撤销退回一次。
     pub repeats: u32,
+
+    /// 是否是系统自动合成的低意图自造词（未转正时权重低、复用满阈值后转正）。
+    pub auto: bool,
 }
 
 impl BankWord {
@@ -76,7 +79,15 @@ impl BankWord {
             pinyin,
             base: base.clamp(1.0, MAX_USER_WEIGHT),
             repeats: 0,
+            auto: false,
         }
+    }
+
+    /// 新录一条低意图自动造词。
+    pub fn new_auto(language: WordLanguage, pinyin: String, base: f64) -> Self {
+        let mut word = Self::new(language, pinyin, base);
+        word.auto = true;
+        word
     }
 
     /// 当前权重：初始权重 × 增长比例^重选次数，封顶。
@@ -108,9 +119,12 @@ pub fn load(path: &Path) -> Result<BTreeMap<String, BankWord>, LearningError> {
         return Ok(BTreeMap::new());
     }
     let connection = Connection::open(path)?;
-    let legacy = !has_language(&connection)?;
+    let legacy = !has_column(&connection, "language")?;
+    let has_auto = has_column(&connection, "auto")?;
     let query = if legacy {
         "SELECT text, pinyin, base, repeats FROM words"
+    } else if has_auto {
+        "SELECT text, language, pinyin, base, repeats, auto FROM words"
     } else {
         "SELECT text, language, pinyin, base, repeats FROM words"
     };
@@ -131,6 +145,7 @@ pub fn load(path: &Path) -> Result<BTreeMap<String, BankWord>, LearningError> {
                 row.get::<_, i64>(4)?.max(0) as u32,
             )
         };
+        let auto = has_auto && !legacy && row.get::<_, i64>(5)? != 0;
         Ok((
             row.get::<_, String>(0)?,
             BankWord {
@@ -138,6 +153,7 @@ pub fn load(path: &Path) -> Result<BTreeMap<String, BankWord>, LearningError> {
                 pinyin,
                 base,
                 repeats,
+                auto,
             },
         ))
     })?;
@@ -168,7 +184,7 @@ pub fn save(path: &Path, words: &BTreeMap<String, BankWord>) -> Result<(), Learn
             let transaction = connection.transaction()?;
             {
                 let mut statement = transaction.prepare(
-                    "INSERT INTO words (text, language, pinyin, base, repeats) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    "INSERT INTO words (text, language, pinyin, base, repeats, auto) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 )?;
                 for (text, word) in words {
                     statement.execute(params![
@@ -176,7 +192,8 @@ pub fn save(path: &Path, words: &BTreeMap<String, BankWord>) -> Result<(), Learn
                         word.language.as_str(),
                         word.pinyin,
                         word.base,
-                        i64::from(word.repeats)
+                        i64::from(word.repeats),
+                        i64::from(word.auto)
                     ])?;
                 }
             }
@@ -191,12 +208,12 @@ pub fn save(path: &Path, words: &BTreeMap<String, BankWord>) -> Result<(), Learn
     result
 }
 
-/// 表里有没有 `language` 列（旧版没有）。
-fn has_language(connection: &Connection) -> Result<bool, LearningError> {
+/// 表里有没有某一列（旧版可能缺 `language` / `auto`）。
+fn has_column(connection: &Connection, column: &str) -> Result<bool, LearningError> {
     let mut statement = connection.prepare("PRAGMA table_info(words)")?;
     let rows = statement.query_map([], |row| row.get::<_, String>(1))?;
     let names: Vec<String> = rows.collect::<Result<_, _>>()?;
-    Ok(names.iter().any(|name| name == "language"))
+    Ok(names.iter().any(|name| name == column))
 }
 
 /// 与目标同目录的临时文件：改名不能跨文件系统，带进程号避免两个进程互相覆盖。

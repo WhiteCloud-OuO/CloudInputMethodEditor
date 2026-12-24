@@ -6,7 +6,7 @@ description: Windows 的安装步骤：系统要求、安装包、首次打开�
 
 ## Windows
 
-**系统要求**：64 位 Windows 10（1809 或更新）或 Windows 11。安装包自带设置界面所需的运行时，不必另装组件。
+**系统要求**：64 位 Windows 10（1809 或更新）或 Windows 11。安装包自带所需组件，不必另装运行库。
 
 1. 下载 `cloudime-<版本>-windows-x86_64-setup.exe`，双击安装，需要管理员权限。第一页是欢迎 / 安装说明，读完点「下一步」继续；
    默认装到系统盘的 `Program Files\CloudIME`（一般是 `C:\Program Files\CloudIME`），安装向导里可以改；

@@ -103,7 +103,11 @@ mod session;
 /// v30 新增 [`ClientMessage::CaretChanged`]：TSF 在没被输入法吃掉的编辑 / 导航 / 直通字符按键前通知
 /// Server 清掉本地维护的光标前文（清空文本后不能沿用上一段输入的末尾判断）。老 DLL 不会发这条消息，
 /// 只少一次前文清理；老 Server 解不了新枚举变体，必须同源重装。
-pub const PROTOCOL_VERSION: u32 = 30;
+///
+/// v31 给 [`Frame`] 加了 `tip_label`（以词定字模式在翻译 Tip 位置显示的纯文本标签），并让 TSF 把
+/// 「组句里 `preedit` 为空、只剩候选」认成以词定字模式，空格按未组句处理以转发松开那一拍（智能符号生效）；
+/// 老 DLL 少一行标签、且智能符号在模式里不生效，+1 并重装 DLL。
+pub const PROTOCOL_VERSION: u32 = 31;
 
 /// 从哪个协议版本起 DLL 会在 `OpenSession` 后阻塞读一条 [`ServerMessage::SessionOpened`]。
 /// 门槛是固定值而不是当前版本：以后版本再升，没重启的应用里那些旧 DLL 仍在等这条回包，

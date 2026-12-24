@@ -13,6 +13,7 @@ mod evaluator;
 mod numeral;
 mod radix;
 mod scripted;
+mod unicode;
 
 use jiff::Zoned;
 
@@ -26,6 +27,7 @@ pub use numeral::{
 };
 pub use radix::conversion_forms;
 pub use scripted::{ScriptVMode, ScriptVModeCandidate, ScriptVModeSet};
+pub use unicode::unicode_decimal;
 
 /// 表达式模式的固定前缀。`v` 不是任何拼音音节的开头，用它不会和拼音冲突。
 pub const EXPRESSION_PREFIX: char = 'v';

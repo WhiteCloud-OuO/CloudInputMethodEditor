@@ -16,6 +16,9 @@ use crate::frame::{CandidateView, HighlightRect, PreeditStyle, Row, TipSegment};
 use crate::layout::Layout;
 use crate::shadow::Shadow;
 
+/// 候选窗口底部的在线翻译 / 额外内容区最多为提示扩多宽（点）；与 TSF 内绘候选窗一致。
+const EXTRA_MAX_WIDTH: f32 = 420.0;
+
 #[derive(Debug, Clone, Copy, Default)]
 struct Columns {
     index_width: f32,
@@ -251,7 +254,8 @@ impl Renderer {
             .unwrap_or(0.0);
         let width = row_width
             .max(top_size.0 + m.padding() * 2.0)
-            .max(footer_width);
+            .max(footer_width)
+            .max(self.info_width(view, m));
         let width = width.max(m.px(m.theme.min_width_pixels));
         let height = m.padding() * 2.0
             + top_size.1
@@ -421,6 +425,47 @@ impl Renderer {
             .sum()
     }
 
+    /// 「额外内容」区（含在线翻译）每一行里最宽的一行。
+    fn hint_lines_width(&self, segments: &[TipSegment], m: &Metrics) -> f32 {
+        online_lines(segments)
+            .iter()
+            .map(|line| self.tip_segments_width(line, m))
+            .fold(0.0, f32::max)
+    }
+
+    /// 底部信息区需要的总宽度（含左右内边距）：Tip 标签 / 页码一行，以及额外内容 / 在线翻译。
+    /// 候选太少时窗口至少宽到能把这几个内容完整画下，不再靠截断；提示文字最多按 `EXTRA_MAX_WIDTH` 加宽。
+    fn info_width(&self, view: &CandidateView, m: &Metrics) -> f32 {
+        let cap = m.px(EXTRA_MAX_WIDTH);
+        let footer_width = view
+            .footer
+            .as_deref()
+            .map(|footer| self.measure(footer, &m.footer_style()).width)
+            .unwrap_or(0.0);
+        let tip_width = view
+            .tip
+            .as_deref()
+            .map(|tip| self.tip_segments_width(tip, m).min(cap))
+            .unwrap_or(0.0);
+        let bottom = if view.tip.is_some() {
+            tip_width
+                + if view.footer.is_some() {
+                    m.column_gap()
+                } else {
+                    0.0
+                }
+                + footer_width
+        } else {
+            footer_width
+        };
+        let hint_width = [view.online.as_deref(), view.extra.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(|segments| self.hint_lines_width(segments, m).min(cap))
+            .fold(0.0_f32, f32::max);
+        bottom.max(hint_width) + m.padding() * 2.0
+    }
+
     /// 横排底部信息区的高度：紧凑时只剩额外内容，Tip / 页码已经挪到上面两行。
     fn horizontal_info_height(&self, view: &CandidateView, m: &Metrics) -> f32 {
         if view.compact_horizontal {
@@ -491,7 +536,8 @@ impl Renderer {
                     PreeditStyle::Typed => m.pinyin_style(m.theme.colors.pinyin),
                     // 特殊输入模式剩下的音节用角标色。
                     PreeditStyle::Rest => m.pinyin_style(m.theme.colors.badge),
-                    PreeditStyle::Struck => m.pinyin_style(m.theme.colors.pinyin).struck(),
+                    // 被纠错改掉的字母：加删除线，用候选窗口额外内容色。
+                    PreeditStyle::Struck => m.pinyin_style(m.theme.colors.extra).struck(),
                 };
                 cursor_x += render.text(&segment.text, &style, cursor_x, top);
             }
@@ -971,6 +1017,7 @@ impl Renderer {
         } else if let Some(footer_width) = footer_width {
             width = width.max(m.column_gap() + footer_width);
         }
+        width = width.max(self.info_width(view, m));
         width = width.max(m.px(m.theme.min_width_pixels));
         let annotation_height = view
             .highlighted
@@ -1049,7 +1096,8 @@ impl Renderer {
         let inset = m.px(super::HIGHLIGHT_INSET);
         let top_size = self.candidate_top_size(view, &m);
         let info_height = self.candidate_info_height(view, &m);
-        let width = cells.width(m.column_gap()) + inset * 2.0 + m.padding() * 2.0;
+        let width = (cells.width(m.column_gap()) + inset * 2.0 + m.padding() * 2.0)
+            .max(self.info_width(view, &m));
         let height =
             m.padding() * 2.0 + top_size.1 + cells.row_height * grid_rows as f32 + info_height;
         let rows_height = cells.row_height * grid_rows as f32;
@@ -1385,6 +1433,47 @@ mod tests {
         assert_eq!(
             rendered.highlight_rects[3].top,
             rendered.highlight_rects[5].top
+        );
+    }
+
+    /// 以词定字模式的额外内容提示要把窗口加宽，而不是被截断。
+    #[test]
+    fn extra_hints_widen_the_candidate_layout() {
+        let Some(renderer) = FontLibrary::system("zh-CN").ok().map(Renderer::new) else {
+            return;
+        };
+        let mut theme = Theme::new();
+        theme.min_width_pixels = 0.0;
+        let metrics = Metrics {
+            theme: &theme,
+            scale: 1.0,
+        };
+        let mut view = CandidateView::from(&frame());
+        view.preedit = None;
+        view.rows = vec![Row::plain(0, "云")];
+        view.highlighted = Some(0);
+        view.footer = None;
+        view.tip = None;
+        let plain = renderer
+            .candidate_layout(&view, Layout::Vertical, &metrics)
+            .unwrap();
+        view.extra = Some(vec![TipSegment::new(
+            "按Ctrl+主键盘/关闭\n按Escape退出输入",
+            Tone::Online,
+            false,
+        )]);
+        let wide = renderer
+            .candidate_layout(&view, Layout::Vertical, &metrics)
+            .unwrap();
+        assert!(
+            wide.content.0 > plain.content.0,
+            "额外内容提示应把候选窗加宽：plain={} wide={}",
+            plain.content.0,
+            wide.content.0
+        );
+        assert!(
+            wide.content.0 >= renderer.info_width(&view, &metrics),
+            "提示实际需要的宽度不能超过窗口宽度"
         );
     }
 }

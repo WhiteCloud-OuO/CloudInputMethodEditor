@@ -345,6 +345,10 @@ impl MainScriptHost {
         self.metadata.combination_hotkeys()
     }
 
+    pub(super) fn system_hotkeys(&self) -> Vec<(u8, u32)> {
+        self.metadata.system_hotkeys()
+    }
+
     pub(super) fn combination_key_masks(&self) -> u16 {
         self.metadata.combination_masks
     }

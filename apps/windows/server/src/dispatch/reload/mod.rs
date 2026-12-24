@@ -325,7 +325,10 @@ impl Router {
             self.engine.clear_rare();
         }
         self.engine.set_rare_enabled(config.word_bank.rare_items);
-        // 全角 / 半角是会话内状态（不进配置文件）：重建配置时沿用当前值，用户刚切的不被热加载冲掉
+        // 标点全 / 半角是会话内状态（状态条可切、不进配置文件）：重建配置时沿用当前值，用户刚切的不被热加载冲掉；
+        // 但设置页的「全角 / 半角标点符号」选项本身变了时，要按新选项重置中文 / 英文两份状态。
+        let punctuation_mode = config.input.full_half_punctuation_marks_toggle;
+        let punctuation_mode_changed = self.config.full_half_punctuation != punctuation_mode;
         let full_width_punctuation = self.config.full_width_punctuation;
         let english_full_width_punctuation = self.config.english_full_width_punctuation;
         let full_width_chars = self.config.full_width_chars;
@@ -347,8 +350,8 @@ impl Router {
         // 候选窗 Caps Lock 退格开关跟着配置热加载走
         self.candidates
             .set_caps_lock_backspace(self.config.caps_lock_as_backspace);
-        // 换成不支持特殊输入模式的方案（形码等）时，把已经开着的模式关掉。
-        if !self.config.special_input {
+        // 换成不支持特殊输入模式的方案（声笔等）时，把已经开着的模式关掉。
+        if !self.special_input_supported() {
             self.engine.set_special_input(false);
         }
         // 本地词典 / 学习状态跟着配置走：换词典、重置学习内容都在这里落地
@@ -364,6 +367,10 @@ impl Router {
         self.config.full_width_punctuation = full_width_punctuation;
         self.config.english_full_width_punctuation = english_full_width_punctuation;
         self.config.full_width_chars = full_width_chars;
+        if punctuation_mode_changed {
+            self.config.full_width_punctuation = punctuation_mode.full_width(false);
+            self.config.english_full_width_punctuation = punctuation_mode.full_width(true);
+        }
         self.refresh_theme_name();
         // 「辅助窗口」的显示方式跟着新配置走（`use_input_scheme.cfg` 的 `key_map_reference`）：
         // 换成「始终跟随候选窗口」时这会儿就把资产带上，不用等下一次组句。
@@ -380,6 +387,10 @@ impl Router {
             .lock()
             .unwrap_or_else(|error| error.into_inner()) = settings;
         self.reconcile_status();
+        if punctuation_mode_changed {
+            // 设置页切了标点全 / 半角：与状态条点击一样，开着状态切换提示时也弹一次。
+            self.check_status_tip();
+        }
         self.apply_model_config(
             config.candidate.resolved_local_model(),
             config.candidate.zhiyi_tier.choice_tier(),

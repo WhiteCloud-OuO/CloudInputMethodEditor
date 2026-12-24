@@ -1,9 +1,20 @@
 # 更新日志
 
+## 0.2.2 · 2026-12-24 · stable
+
+- **以词定字模式**：组句时按 `Ctrl + 主键盘 /` 把当前高亮的纯中文词候选（至少两个字）拆成去重单字，数字直接上屏且候选窗口与拼音组句保留；隐藏拼音串与翻译 Tip，显示关闭 / 退出提示；`Space` 遵循智能符号，`Backspace` / `Delete` / `Enter` 保持文本编辑，`Caps Lock` 重映射退格可用，无效按键不移动候选窗口。
+- **u 模式拆字与 Unicode 码点**：`u@` 按部件读音 / 笔画拆字查字，`u#` 输入十进制码点；候选右侧显示无调读音或 `U+XXXX`，按键提示显示在 U 模式辅助说明窗口，上屏不记词频 / 学习 / 撤回。
+- **五笔特殊输入模式**：五笔候选窗口显示时主键盘 `/` 按单字码逐字选，禁用一级简码与多字词，满 4 码自动进下一字，支持 `;` 空码与 `'` 手动分段；整段选完支持「特殊输入模式时造词」。
+- **输入体验**：候选页新增「输入字母串纠错显示」（缺省关，按纠正拼写显示并给错误字母画删除线）；`Shift + Enter` 与 `Insert` 同义只上屏已选；全角 / 半角字符模式下的空格转为全角空格 `　`（含智能符号回落、长按空格与组句英文直输段）；设置页切换「全角 / 半角标点符号」时立即同步悬浮状态条图标，开启状态切换提示时同时弹出提示；形码输入切换声笔子方案自动应用方案；成对补全扩展至英文模式并支持空对退格左右一起删。
+- **特殊字符输入器**：界面迁移到 Cloud UI AppLayout（7 页 546 个符号、日文假名三态、13 种花体保留），窗口固定为 `620×700` 不可调节尺寸；顶部页面改按钮滑轨，方格按钮统一配色与 120ms 悬停过渡，修复日文假名切换变体时左侧按钮误显悬停色；常用符号第一行调整为 `〈 〉 〔 〕 「 」 『 』 〖 〗 ‖ ¦ ¿ ~`。
+- **设置与 Cloud UI**：设置页所有文本按钮统一正常态 `#F5F5F7` 填充 / `#BFBFBF` 边框，悬停态配色保持不变；主题页收紧间距并调整左侧标签与右侧颜色框位置，状态文字移到预览标题行；Cloud UI 新增 `tile_grid` 控件 / AppLayout 节点、`basket` 文件篮子与拖放支持、`text_button` 选中态、标签样式绑定、`button_slide_rail` 布局字段、`text_edit.background`、`AppLayout::blur()` 等能力。
+- **脚本**：脚本清单新增 `system_hotkey`，带修饰键的组合键可注册为 Windows 系统级热键，无编辑焦点也能触发，未接管时归还前台应用；脚本窗口接入 Cloud UI 文件篮子（`files_dropped` / `basket_warning` 事件与 `win:basket` 接口）。
+- **词库、纠错与输入方案**：支持跨音节边界的换位纠错备选；双键拼音与形码 z 模式的模糊音统一在全键拼音面板设置；整句本地模型与异步重排唤醒、候选窗 / TSF 预编辑与语音相关稳定性修复；安装包不再随附默认辅助码表，需用户自行放入 `InputSchemes\DoubleKeysPinyin\AuxiliaryCodes\`。
+
 ## 0.2.1-alpha · 2026-12-17 · alpha
 
 - **界面层统一到 Cloud UI**：候选窗口、悬浮工具栏、状态切换提示、组字查字与特殊字符输入器迁移到 Cloud UI；脚本独立窗口 / 辅助窗口 / 同步对话框改用 Cloud UI AppLayout（`version = 2`、`window` + `page`、`{{...}}` 数据绑定与控件事件），移除旧 v1 元素表、v2 页面树与 `set_content` 等接口。脚本窗口标题栏字形、关闭按钮与设置页同源，使用应用图标和阴影，独立窗口不置顶以避免遮挡候选窗。
-- **脚本窗口交互与几何记忆**：脚本可通过 `set_data` / `set_text` / `set_list_items` 等更新 AppLayout 内容；`window` 事件新增 `moved` / `resized` 及 `window_x` / `window_y` / `width` / `height` 载荷。云朵记事本改用全白 Cloud UI AppLayout 窗口，并把位置与尺寸保存到 `saved/window.json`，下次打开自动恢复。
+- **脚本窗口交互与几何记忆**：脚本可通过 `set_data` / `set_text` / `set_list_items` 等更新 AppLayout 内容；`window` 事件新增 `moved` / `resized` 及 `window_x` / `window_y` / `width` / `height` 载荷。
 - **脚本目录、清单与热加载**：一个脚本一个文件夹（`Scripts\<id>\` 下的入口 `.lua` 与 `shared\` / `layouts\` / `dlls\` / `saved\`）；新增 `cloudime.shared_path` / `layout_path` / `dll_path` / `saved_path`，脚本不再依赖 Server 工作目录。修改脚本或 `[script] disabled` 约 1 秒自动热加载；支持 `show_in_i_mode`、`priority`、`[script] worker_threads` 等清单 / 配置项；旧版平铺在 `Scripts\` 根部的脚本不再加载。
 - **脚本自动触发与定时回调**：自动触发脚本（时间段 / 候选拼音 / 焦点程序 / 不带修饰键的单键）各自常驻后台脚本池 worker，独立 Lua 状态并持续处理窗口事件、`cloudime.every(间隔毫秒, 回调)` 周期回调、`caret` 与 HTTP / MCP 异步结果；`[script] worker_threads` 支持热加载增减 worker 数。
 - **脚本单实例与异常隔离**：每个脚本运行时最多只有 1 个实例，i 模式运行（含 `Shift+数字`）复用同一实例，重复运行不再多开；脚本运行期异常（含超指令预算、超时、worker 内部异常）先调用 `on_error`，再通过 message dialog 提示异常内容，并把该脚本从脚本池销毁（关闭名下窗口、撤回定时器与 V 模式候选），同进程其他脚本继续运行。

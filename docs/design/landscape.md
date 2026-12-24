@@ -30,11 +30,12 @@
 |---|---|---|---|
 | 拼音词库（产品） | **万象拼音**（[`amzxyz/rime-wanxiang-data`](https://github.com/amzxyz/rime-wanxiang-data)）的 14 个中文词库：`zi` / `jichu` / `cuoyin` / `duoyin` / `diming` / `mingren` / `yiren`，以及 `yixue` / `huaxue` / `yaopin` / `wuzhong` / `taifeng` / `fangyan` / `shici`；2026-11-24 快照 | **CC BY 4.0**（AMZXYZ / 万象拼音） | `dict-convert wanxiang` 去调、`ü → v`、`j/q/x/y` 后的 `u` 是 ü，统一写 `v`、`n/ng → en/ng`、`m → me`，按 `(词, 拼音)` 取最大权重合并；再 `word-bank` 生成 `WordBank\Dict.db`。修改说明见 `assets/lexicon/WANXIANG.md`，许可证全文见 `assets/lexicon/LICENSE-CC-BY-4.0.txt`。旧的自建字表 / 常用词 / THUOCL 链路已停用；英文词表不动，语言模型 2026-11-26 已用万象词库重建（140 万词 / 600 万条二元） |
 | 五笔词库（产品） | 极点五笔社区词库（[`KyleBing/rime-wubi86-jidian`](https://github.com/KyleBing/rime-wubi86-jidian)）的 `wubi86_jidian.dict.yaml` | **MIT**（Copyright (c) Kyle Bing） | 转成 `InputSchemes\ShapeCode\wubi\table.tsv`；许可全文与修改说明见 `InputSchemes/ShapeCode/wubi/LICENSE-wubi86-jidian.txt` / `NOTICE.md` |
-| 英文词表（产品） | 同一数据包 `05_english`：ESDB（en-wl/wordlist，MIT-like）、CSpell software-terms（MIT）、typos 误拼对照（MIT） | 均宽松，许可原文随包 | `dict-convert english` 取纯字母词 9.5 万，词频 wordfreq；误拼对照表以后可喂英文纠正。取代雾凇 en_dicts |
+| 英文词表（产品） | 同一数据包 `05_english`：ESDB（en-wl/wordlist，MIT-like）、CSpell software-terms（MIT）、typos 误拼对照（MIT） | 均宽松，许可原文随包 | `dict-convert english` 取纯字母词 9.5 万，词频 wordfreq；误拼对照表生成 `english-typos.tsv`，供 `[input] english_correction` 使用（见 `english-correction.md`）。取代雾凇 en_dicts |
 | 语言模型语料 | 中文维基（HF `wikimedia/wikipedia` 20231101.zh） | CC BY-SA 4.0 | 百科体，第一人称、口语词几乎没有（去 / 累 这类词计数极低），单独用它整句会偏向地名术语；由它统计的 bigram 表按 CC BY-SA 对待 |
 | 语言模型语料 | LCCC（清华 `thu-coai/lccc`，微博对话） | MIT | 口语对话，补维基缺的日常用语；两份语料合并统计。`tools/corpus/parquet_to_text.py` 转文本，`dict-convert bigram` 统计 |
 | 语言模型 | Rime 八股文 / octagram | essay 只是词频表；octagram 是 LGPL | 未采用：essay 没有二元信息，octagram 文件格式是 Rime 私有的 |
 | 英文词频 | wordfreq（Python 包） | 代码 MIT，数据 CC-BY-SA 等 | 只取每个词的 Zipf 频率数字给英文补全排序，`tools/corpus/english_frequency.py` 生成 `english-frequency.tsv`（gitignore） |
+| 拆字 / 笔顺（产品，编进 Core） | 开放词典网汉语拆字字典（<http://kaifangcidian.com/>）；CNS11643 笔顺资料加大陆笔顺顺序覆盖表；青简输入法部件别名表 | 拆字数据 **CC BY 3.0**；笔顺按 CNS11643 / 覆盖表来源；`parts.tsv` 沿用青简（GPL-3.0-or-later） | `data/chaizi/chaizi.tsv` / `stroke.tsv` / `parts.tsv` 由 `include_str!` 编进 `cloudime-core`，不另装文件；取自青简提交 `e5467ebc`，说明与 SHA-256 见 `data/chaizi/README.md` |
 
 ## 许可策略
 
@@ -65,6 +66,7 @@
 | 含章模型 | 青简训练的含章·通变 / 知微，GPL-3.0-or-later；说明见 `Models/README.md`，GPL 全文随包（根 `LICENSE`） |
 | 知意模型 | 东南大学张厂，Apache-2.0；`Models/laya-zhen-long-l12-int8g/LICENSE` 随包 |
 | 组字数据 | BabelStone IDS（Andrew West，事实数据，上游声明可自由使用）；说明见 `assets/ids/README.md` |
+| 拆字 / 笔顺 | 开放词典网汉语拆字字典（CC BY 3.0）、CNS11643 笔顺资料、青简部件别名表（GPL-3.0-or-later）；编进 Core，说明与哈希见 `data/chaizi/README.md` |
 | 取名 / 辅助码 / 车牌 | 取名表与车牌表由云朵项目本地生成，无需第三方许可；辅助码表不随包（来源未确认），用户自行导入 |
 
 各许可证原文在 `assets/` 对应目录下。雾凇拼音（GPL）已彻底移除，不要再引入。

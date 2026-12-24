@@ -8,7 +8,7 @@ use cloudime_platform::MouseWordSelection;
 use cloudime_platform::protocol::{CANDIDATE_CLICK_SINCE, Frame, ScreenRect, SessionId};
 
 pub use self::event::CandidateEvent;
-pub use self::sink::{CandidateSink, NoopSink, RenderSettings, VModeScheme};
+pub use self::sink::{CandidateSink, NoopSink, RenderSettings, UModeHelp, VModeScheme};
 use super::Router;
 use super::translate::TranslateAction;
 
@@ -22,6 +22,12 @@ impl Router {
         // 悬停只是挪高亮（不上屏），门控与点选一致：没开「鼠标选词」或还没展开时不要让高亮跟着指针跑。
         if (matches!(event, CandidateEvent::Hover(_)) && !self.hover_follows())
             || (matches!(event, CandidateEvent::Commit(_)) && !self.mouse_selection_allowed())
+        {
+            return;
+        }
+        // 以词定字模式期间暂时屏蔽翻译 Tip：右键翻释义 / 进多释义选择与中键朗读都不响应。
+        if self.word_locate.is_some()
+            && matches!(event, CandidateEvent::Translate(_) | CandidateEvent::Speak)
         {
             return;
         }
@@ -173,13 +179,16 @@ impl Router {
             self.candidates.set_v_mode_help(v_mode_help, scheme);
             self.candidates
                 .set_calculator_help(self.engine.calculator());
+            self.candidates.set_u_mode_help(self.u_help_mode());
             let unchanged = matches!(
                 &self.last_shown,
                 Some((f, b, r)) if f == frame && *b == badges && *r == rect
             );
             if !unchanged {
-                // 词汇记录的「看到轮次」按真正显示的页算。
-                self.engine.note_displayed(frame.candidates.items.iter());
+                // 词汇记录的「看到轮次」按真正显示的页算；以词定字模式拆出来的单字不算候选展示。
+                if self.word_locate.is_none() {
+                    self.engine.note_displayed(frame.candidates.items.iter());
+                }
                 self.candidates.show(frame.clone(), badges.clone(), rect);
                 self.last_shown = Some((frame.clone(), badges, rect));
             }
@@ -188,8 +197,8 @@ impl Router {
 
     /// 每个候选右侧的来源角标。
     pub(super) fn candidate_badges(&self, frame: &Frame) -> Vec<Option<char>> {
-        // u 模式的候选（符号分类或字母输入）都不显示来源角标。
-        if self.u_mode.is_some() {
+        // u 模式的候选（符号分类或字母输入）与以词定字模式拆出来的单字都不显示来源角标。
+        if self.u_mode.is_some() || self.word_locate.is_some() {
             return vec![None; frame.candidates.items.len()];
         }
         // i 模式列脚本时不显示角标（脚本名不是词库候选）。

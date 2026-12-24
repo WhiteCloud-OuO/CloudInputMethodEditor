@@ -13,12 +13,12 @@
 - 引擎跑在** Server 进程**里（`crates/cloudime-script`，mlua + LuaJIT，源码随包编）。
   **不进 TSF DLL**：DLL 被加载进每个应用、脚本 JIT 在开了 ACG 的宿主里会失败、脚本崩了会连累宿主应用。
 
-## 在线获取脚本
+## 在线脚本
 
-设置页「脚本」页底部可以从官方脚本仓库取脚本，不用再手动下载、自己摆文件。
+设置页「脚本」页的「在线脚本」辅助窗口可以从官方脚本仓库取脚本，不用再手动下载、自己摆文件。
 
 - 仓库是 `https://github.com/WhiteCloud-OuO/CloudIME_ScriptWarehouse`，根目录的 `index.json` 是索引；
-  设置页点「在线获取脚本」拉索引，列表里每行一个「获取」，点了才下载那一个脚本的文件。
+  设置页点「在线脚本」打开辅助窗口并拉索引，列表里每行一个「获取」，点了才下载那一个脚本的文件。
 - 索引（`version = 2`）列出每个脚本的 `id` / `name` / `description` 与要装的文件：
 
 ```json
@@ -94,6 +94,7 @@ cloudime.script{
     trigger_condition = "combination_key",
     combination_modifiers = "ctrl+alt",  -- combination_key 必写：要哪一套修饰键（含 "none" = 不按修饰键）
     keys     = { "j" },             -- combination_key 必写：具体按键（字母 / 数字 / 标点 / enter / f1…）
+    system_hotkey = false,          -- 可选：true = 用 Windows RegisterHotKey 注册成系统级热键；必须带修饰键
     -- time_range = { from = "20:00", to = "06:00" },  -- time_range 必写（跨夜也行）
     -- candidate_pinyin = "nihao",  -- candidate_context 必写（比较时忽略 ' 与大小写）
     -- apps = { "Code.exe" },       -- focus_app 必写；其它触发条件下是可选的应用过滤
@@ -113,6 +114,7 @@ cloudime.script{
 | `trigger_condition` | **是** | 五选一：`"combination_key"` 按下组合键（收 `key`）/ `"time_range"` 某个时间段（收 `time`，每段只触发一次）/ `"candidate_context"` 候选窗口出现且拼音串等于指定内容（收 `candidates`）/ `"focus_app"` 编辑光标位于指定程序（收 `focus`）/ `"manual"` 手动触发（i 模式列在候选里运行，收 `manual`）；写别的判无效 |
 | `combination_modifiers` | `combination_key` 时**是** | 要哪一套修饰键：`"none"`（不按修饰键，单键）/ `"ctrl"` / `"ctrl+alt"` / `"ctrl+shift"` / `"alt+shift"` / `"alt"` / `"win+ctrl"` / `"win+alt"` / `"win+shift"` / `"win+alt+ctrl"` / `"win+ctrl+shift"`；**精确匹配**，多按一个修饰键就不算 |
 | `keys` | `combination_key` 时**是** | 要哪几个键：`"enter"` / `"tab"` / `"space"` / `"backspace"` / `"delete"` / `"esc"` / `"left"` / `"up"` / `"right"` / `"down"` / `"home"` / `"end"` / `"pageup"` / `"pagedown"` / `"f1"`…`"f12"`，或单个字母 / 数字 / 标点（`"a"`–`"z"`、`"0"`–`"9"`、`` "`" `` `"-"` `"="` `"["` `"]"` `"\\"` `";"` `"'"` `","` `"."` `"/"`）。可写多个、自动去重；有一个不认识判无效 |
+| `system_hotkey` | 否 | 布尔，缺省 `false`。`true` = 这套组合键由 Server 用 Windows `RegisterHotKey` 注册成系统级热键（没有编辑焦点 / TSF 会话也能触发）；必须同时写 `trigger_condition = "combination_key"`、`combination_modifiers`（不能是 `"none"`）与 `keys`，否则判无效 |
 | `time_range` | `time_range` 时**是** | `{ from = "20:00", to = "06:00" }`（本地时间，左闭右开；`from > to` 表示跨夜）。**每个时间段窗口只触发一次**（例如 20:00 开的那一晚到次日 06:00 只派一次） |
 | `candidate_pinyin` | `candidate_context` 时**是** | 候选窗口出现且拼音串等于它才触发；比较时去掉 `'` 与空白、忽略大小写（`Ni'Hao` 与 `nihao` 相同） |
 | `name` | 否 | 日志（以后还有设置页）里点名；缺省 = 文件夹名 |
@@ -197,7 +199,7 @@ Server 是一个进程、一条工人线程服务所有应用，所以脚本卡�
 这时 Server 连主脚本线程（`cloudime-script-main`）与 Lua 状态都不建：启动时只按与加载相同的规则扫描 `Scripts\`，
 扫不到可加载的入口文件夹就直接返回空元数据（`cloudime_script::has_scripts`），进程里零脚本残留。
 
-## 规则二：有脚本 → 在固定四个位置运行
+## 规则二：有脚本 → 在固定事件点运行
 
 脚本在**加载时**执行一遍（按脚本文件夹名排序），用 `cloudime.on(事件名, 处理函数)` 登记；之后由 Server 在
 下面几处派发。每个位置为什么在那儿，与它能改什么：
@@ -220,6 +222,10 @@ Server 是一个进程、一条工人线程服务所有应用，所以脚本卡�
 - **组合键不受候选窗口开没开影响**：清单的键折进下发给 DLL 的 `InputSettings` —— 没组句时 DLL 也在
   TSF 的按键路径上先问一趟 Server（`script_keys` 位图 + `script_key_modifiers` 修饰键集合），脚本不吃就
   由 DLL 重放回应用。这就是「像输入法自己的简繁切换那样」的那条路，不用注册系统级全局热键。
+- **需要没有编辑焦点也触发**时，清单写 `system_hotkey = true`：这类脚本**不进**上面那份 TSF 按键集合
+  （`wanted_keys` / `combination_hotkeys` / `combination_key_masks` 都排除它），改由 Server 的 UI 线程
+  用 Windows `RegisterHotKey` 注册；命中后合成 `key` 事件（`app` 取前台窗口进程名，取不到再退回聚焦会话；
+  `composing` / `highlight` 按当前状态填），脚本没返回 `commit` 就临时注销并 `SendInput` 重放回前台。
 - **时间段只触发一次**：一个 `time_range` 窗口（例如 20:00 到次日 06:00）里每个脚本只派一次 `time`；
   服务重启后重新算一次（状态不落盘）。
 - **清单说了算**：`apps` 不符的脚本在这一拍不调（`startup` / HTTP 回调不按它过滤）、`priority` 大的排在后面
@@ -271,10 +277,10 @@ Server 是一个进程、一条工人线程服务所有应用，所以脚本卡�
   避免快捷键本身的 Alt 混入；发送后等约 400 ms 再返回，方便脚本紧接着读剪贴板。
   它不是自动化测试接口，也不保证所有管理员窗口接收注入。
 - **周期回调**：`cloudime.every(间隔毫秒, 回调)` 在加载期登记（与 `cloudime.on` 同一时机，运行期再调报错）。
-  工人循环每个 tick 问一次 `Runtime::timers_due()`，到点由 `Runtime::run_due_timers()` 按登记它的清单
-  上紧 `budget` / `timeout` 并调用；回调返回的动作表按「没有按键的那一拍」处理（`notice` / `adjust` /
+  主脚本线程 / 后台 worker 循环按最近定时器期限唤醒，调用 `Runtime::timers_due()` / `Runtime::run_due_timers()`，
+  按登记它的清单上紧 `budget` / `timeout` 并执行回调；回调返回的动作表按「没有按键的那一拍」处理（`notice` / `adjust` /
   `online` / `theme` / `order` / `display`，需要重算 / 改尺寸时调 `cloudime.candidate.redraw()` / `set_*`）。
-  间隔 1–60000 ms，tick 通常约 1 秒，实际触发可能晚不到 1 秒。用于自动保存、定时刷新这类轻量工作。
+  间隔 1–60000 ms，实际触发通常接近设定间隔；线程正在处理其他同步事件时顺延。用于自动保存、定时刷新这类轻量工作。
 - **光标位置**：`cloudime.caret()` 是**请求**（没有返回值）：Server 在下一拍的 `KeyResult.want_caret`
   里请 DLL 量一次插入点（异步只读编辑会话，`com/edit/caret.rs`；拿不到退到鼠标位置），DLL 用
   `ClientMessage::Caret` 送回来，Server 派 `caret` 事件。载荷是插入点矩形与所在显示器工作区
@@ -293,7 +299,7 @@ Server 是一个进程、一条工人线程服务所有应用，所以脚本卡�
   `color` / `tint`。加载期钩子还没接上时是 `nil`，事件派发时一定有。
 - **阴影**：`create{ shadow = true }`（缺省）与候选窗同一套阴影；面板底色 / 圆角由 AppLayout `window` 与 CloudUI 主题决定。
 - **输入法自己的组合键优先**：`Ctrl + 数字`（主键盘 / 小键盘）、`Ctrl + Enter`、`Ctrl + 反引号`、
-  `Shift + 反引号`、`Ctrl + Alt + 空格`（中英切换的可选组合）、`Ctrl + Alt + ,` `.`（TSF 保留键），
+  `Ctrl + 主键盘 /`（以词定字模式）、`Shift + 反引号`、`Ctrl + Alt + 空格`（中英切换的可选组合）、`Ctrl + Alt + ,` `.`（TSF 保留键），
   以及**预留给非全拼 v/u/i 模式**的 `Ctrl + Alt + V` / `U` / `I`（2026-10-17 起，带不带 Shift 都保留）——
   **这些组合不派发给脚本**（谁先定义谁优先，脚本抢不走），清单里声明它们的脚本直接**判无效**
   （规则在 `cloudime_script::is_reserved_combination`，Server 的 `reserved_combo` 与清单解析共用同一份）。
@@ -462,8 +468,13 @@ local name = input:show()        -- 返回字符串
 | `win:set_selected_index(name, index)` | 设置 `list_box` 选中项（0 起下标，`-1` 清空） |
 | `win:get_scroll_offset(name)` | `list_box` 最近一次滚动偏移 |
 | `win:list_box(name)` | `list_box` 句柄：属性 `selected_index` / `scroll_offset`；`scroll_to(index)` 当前报错 |
+| `win:basket(name)` | `basket` 句柄：`files` / `picked` / `pick_up` / `read_file` / `save_file` / `synchronize` / `reload` / `clone_to_file` / `discard` / `clear`，同步经钩子转到 CloudUI 宿主线程执行 |
 
 - `set_text` / `set_list_items` 是一次性写入；如果节点里有 `{{...}}` 绑定，下一次 `set_data` 会覆盖它。
+- 篮子（`win:basket(name)`）的读写形式是 `"stream"` / `"text"` / `"binary"`；`read_file("stream")` 返回带
+  `read` / `write` / `seek` / `position` / `set_position` / `bytes` 的数据流对象；`save_file` 只改内存，
+  `synchronize` / `discard(id, true)` / `clear(true)` 才写盘。方法失败（例如同步前文件被删除 / 移动，
+  抛「文件未找到」）以 Lua 异常抛出，可用 `pcall` 捕获；完整说明见根目录 `lua.md`。
 - `message_dialog` / `text_input_dialog` 的属性只在 `show` 之前有效，之后赋值报 Lua 错误，`show` 也只能调一次；
   `message_dialog.buttons` 必须 1–4 个；`text_input_dialog` 取消返回 `default_text`。
 - 旧的 `set_content` / `update_content` / `text_list` 增删查改 / `add_item` 等 / `combine_region` / `prune_region` /
@@ -481,7 +492,9 @@ AppLayout 控件可以写 `"events": { "action": "handler" }`，CloudUI 把处�
 - 文本：`text_changed` / `key_pressed` / `focused` / `unfocused`；
 - 列表：`selected_index_changed`；
 - 开关 / 复选 / 滑轨 / 下拉 / 日历 / 颜色 / 字体：`value_changed`；日历 / 颜色 / 字体额外带
-  `event.date`（`YYYY-MM-DD`）、`event.color`（`#AARRGGBB`）、`event.font`（`字体名, 字号,代码`）。
+  `event.date`（`YYYY-MM-DD`）、`event.color`（`#AARRGGBB`）、`event.font`（`字体名, 字号,代码`）；
+- 篮子：`files_dropped`（`event.files` 是 `{ id, path, name }` 数组）、`basket_warning`（`event.path` /
+  `event.message` 是忽略文件与警告说明）。
 
 `TextPreedit`、`ActivePanelChanged` / `ActivePanelLayerChanged`、`ControlActivated` 目前只记宿主 debug 日志，
 不生成 Lua 事件。
@@ -500,6 +513,8 @@ cloudime.on("window", function(event)
     -- event.text                  text_changed 时的完整文本
     -- event.key / event.modifier  key_pressed 的虚拟键码与修饰键位（1/2/4/8）
     -- event.value / date / color / font  value_changed 的附加载荷
+    -- event.files                  files_dropped 收下的文件（{ id, path, name } 数组）
+    -- event.path / message         basket_warning 的文件与警告说明
     if event.handler == "on_save" then
         win:set_data{ total = 13, rows = { "甲", "乙", "丙" } }
     end
@@ -517,17 +532,17 @@ end)
 ## 调用链路：一次按键走一遍
 
 ```text
-DLL（应用进程）                     Server 工人线程（独占 Router + Lua 状态）
-   │  Key{event}                        │
-   └───────────────────────────────────►│ handle_key(session, event)
-                                        │  1 ensure_focus（焦点换了就先清组句）
-                                        │  2 script_actions(event) ◄── 调 key 处理函数
-                                        │       └ 返回的表按登记顺序合并 → ScriptActions
+DLL（应用进程）                     Server 工人线程（Router + Engine）       主脚本线程 / 后台 worker（Lua 状态）
+   │  Key{event}                        │                                        │
+   └───────────────────────────────────►│ handle_key(session, event)             │
+                                        │  1 ensure_focus（焦点换了就先清组句）    │
+                                        │  2 script_actions(event) ─────────────►│ 调 key 处理函数
+                                        │       ◄────────────────────────────────│ 返回的表合并 → ScriptActions
                                         │  3 应用动作：adjust / passthrough / commit / notice / online
-                                        │  4（没被接管时）apply_key → 引擎
-                                        │  5 recompose() → 引擎查词与排序
-                                        │       └ candidates 处理函数 ◄── 排完再调
-                                        │  6 self_drawn_frame → reconcile_candidates
+                                        │  4（没被接管时）apply_key → 引擎       │
+                                        │  5 recompose() → 引擎查词与排序         │
+                                        │  6 candidates 钩子 ────────────────────►│ 排完再调
+                                        │  7 self_drawn_frame → reconcile_candidates
    ◄────────────────────────────────────┘  KeyResult{outcome, commit, frame}
 ```
 
@@ -573,46 +588,56 @@ Lua 状态 → 装 `cloudime` 表与几处补丁 / 共享能力钩子 → 装预
 
 ## 设置页「脚本」（已实现）
 
-页面在设置程序左侧导航的「脚本」（`apps/windows/settings/src/panel/pages/scripts.rs`），三块内容：
+页面在设置程序顶部横向导航的「脚本」页（`apps/windows/settings/src/pages/scripts.json` + `src/scripts.rs`），内容有三块：
 
-**① 注意事项**：一个 TextBlock，**加粗 + 红色**，原文照抄
+**① 注意事项**：页面顶部一段**加粗 + 红色**文字，原文照抄
 
 > 声明：云朵输入法提供lua脚本的执行，但不对lua脚本安全性负责。一切由lua运行导致的负面后果由用户个人自行承担。
 
-**② 脚本列表**：Grid，三列
+**② 脚本列表**：Cloud UI `table`，三列
 
 | 列 | 内容 |
 |---|---|
 | 一 | 脚本名称：入口文件里清单的 `name`（从文件里文本扫出来，不执行脚本）；没写就是文件夹名 |
 | 二 | 脚本介绍：清单的 `description`；没写就显示名称 |
-| 三 | `ToggleSwitch`（启用 / 禁用）+ 「删除此脚本」按钮 + 「编辑此脚本」按钮 |
+| 三 | 启用开关 + 「删除」按钮 + 「编辑」按钮 |
 
-- 「编辑此脚本」：用**记事本**打开文件夹根部的入口 `.lua`（`notepad.exe <文件>`）；根部没有 / 多于一个
-  `.lua` 时只提示，不打开。
-- 「删除此脚本」：删整个脚本文件夹（脚本、布局、`saved\` 数据一起）；删之前确认一次。
-- 列表**不显示根部的 `template.lua`**；根部如果还有旧版平铺 `.lua`，列表上方会给一条红色提示。
+- 列表每页 10 条，下方用滑轨和两个图标按钮翻页，并显示页码与总数。
+- 「编辑」：用**记事本**打开文件夹根部的入口 `.lua`（`notepad.exe <文件>`）；根部没有 / 多于一个 `.lua` 时只提示，不打开。
+- 「删除」：先用 Cloud UI `MessageDialog` 确认，再删整个脚本文件夹（脚本、布局、`saved\` 数据一起），并把它从 `[script] disabled` 里去掉。
+- 列表**不显示根部的 `template.lua`**；根部如果还有旧版平铺 `.lua` 则不显示也不加载，Server 启动日志里会警告。
+- 开关写 `[script] disabled`（`Config::set_array`，配置里缺 `[script]` 分节会补出来）；修改后约 1 秒内热加载卸载 / 装载。
 
-**③ 打开脚本目录**：一个按钮，用资源管理器打开安装目录的 `Scripts\`（目录不存在就先建出来）。
-用户自己建文件夹、放入口 `.lua`；这个按钮就是「打开脚本目录」。`Scripts\template.lua` 仍然随包安装，
-可以拷一份当清单骨架。
+**③ 打开脚本目录与在线脚本**：「打开脚本目录」用资源管理器打开安装目录的 `Scripts\`（目录不存在就先建出来）；
+「在线脚本」打开独立辅助窗口（`src/scripts_online.rs` + `pages/scripts-online.json`），窗口标题栏只留关闭按钮、设置窗口加遮罩，
+打开后自动拉取脚本仓库索引，每行「获取」安装到 `Scripts\<id>\`；遇到同名脚本先弹 `MessageDialog` 询问是否覆盖，
+确认后覆盖脚本文件并保留 `saved\` 数据，取消不改动；装过脚本后刷新本地列表。
+`Scripts\template.lua` 仍然随包安装，可以拷一份当清单骨架。
 
-「在线获取脚本」「打开脚本目录」「重启输入法服务」三个按钮在同一行。
+**全局热键**（`[script] global_hotkeys`）：打开后 Server 把组合键脚本的「修饰键 + 键」列表随 `InputSettings` 下发，
+TSF 用 `ITfKeystrokeMgr::PreserveKey` 逐个注册（每个槽位一个 GUID）。`OnPreservedKey` 只在中文状态把键送回 Server；
+英文 / 禁用 / 键盘禁用时返回 `FALSE` 放行。只注册带修饰键的组合，`combination_modifiers = "none"` 的单键不注册；
+开关改动随配置热加载下发，下一次 `SyncMode` 生效。`system_hotkey = true` 的脚本不走这套 TSF 保留键
+（Server 已把它们的「修饰键 + 键」从 `InputSettings::script_hotkeys` / `script_key_modifiers` / `script_keys` 排除）。
 
-**列表本身的实现要点**（`apps/windows/settings/src/panel/pages/scripts.rs`）：
+**系统级热键**（清单 `system_hotkey = true`）：`Runtime::system_hotkeys()` 汇总（修饰键位图, 虚拟键码），
+Server 在建好 UI 线程后 `set_system_hotkey_sink`，脚本加载 / 热重载 / 失败移除时 `sync_system_hotkeys()`
+只在列表变化时发 `UiCommand::SyncSystemHotkeys` 给 UI 线程。UI 线程（`ui/system_hotkey.rs`）用
+`RegisterHotKey(None, id, MOD_NOREPEAT | 对应修饰键, vk)` 挂在 UI 线程消息队列上（id 1–0xBFFF 自增），
+每次替换先 `UnregisterHotKey` 旧列表；冲突失败只记警告、不影响其它组合。`WM_HOTKEY` 的 wParam 是热键 id，
+UI 线程按 id 找回（修饰键, 键），经回调 `Work::SystemHotkey` 送回工人线程：`Router::handle_system_hotkey`
+按 `script_actions_for` 合成 `KeyEvent` 派发 `key` 事件（`app` 用聚焦会话否则 `foreground::foreground_app`；
+`composing` / `highlight` 按当前状态）。脚本返回 `commit` 时：正在组句就走 `reset_composition` +
+`pending_commit`（组句期间 DLL 每 80ms `Poll` 一次会上屏），否则 `SystemHotkeySink::type_text`
+（默认 `keyboard::type_unicode`）用 `SendInput` Unicode 直接写前台窗口；没 `commit` 时经
+`SystemHotkeySink::replay_system_hotkey` 回到 UI 线程：
+先临时 `UnregisterHotKey` 该组合，再 `keyboard::replay_hotkey`（用户已松开的修饰键补按再按逆序抬起），
+120ms 定时器到点后补登记。没有 UI 线程（测试）时用 `NoopSystemHotkeySink`；协议不新增字段 / 枚举，版本不变。
 
-- 名称与介绍都是**文本扫**出来的（`field_in`）：认 `name = "…"` / `description = '…'`、跳过 `--` 注释行 ——
-  设置程序里**不执行脚本**（Lua 运行时只在 Server）。
-- 「删除此脚本」先用 `rfd` 确认一次；删完顺手把它从 `[script] disabled` 里去掉（不留永远不起作用的条目）。
-- 开关写 `[script] disabled`（`Config::set_array`，配置里缺 `[script]` 分节会补出来）。
-- 「打开脚本目录」下面有「为脚本提供全局热键」开关（`[script] global_hotkeys`）：打开后 Server 把组合键脚本的
-  「修饰键 + 键」列表随 `InputSettings` 下发，TSF 用 `ITfKeystrokeMgr::PreserveKey` 逐个注册（每个槽位一个 GUID）。
-  `OnPreservedKey` 只在中文状态把键送回 Server；英文 / 禁用 / 键盘禁用时返回 `FALSE` 放行。
-  只注册带修饰键的组合，`combination_modifiers = "none"` 的单键不注册；开关改动随配置热加载下发，下一次 `SyncMode` 生效。
 - 两个固定快捷键 `Ctrl + Alt + .`（简 / 繁）和 `Ctrl + Alt + ,`（中文 / 西文标点）在 `Activate` 时明确登记为 TSF 保留键，
   不再依赖设置是否已下发；停用时一起撤销。
-- 操作那一列（开关 + 两个按钮）钉死 **300 DIP**，三个控件都放开最小宽度（`min_width(0)`），开关再用
-  `ToggleSwitchSlot::OnContent` / `OffContent` 置空自带的「开 / 关」文字：WinUI 的 `Button` 默认最小宽度是 120、
-  开关默认还带一段文字，三个控件按默认宽度加起来会顶出列外，最后那个按钮被右边缘切掉一截。
+- 列表名称与介绍都是**文本扫**出来的（`field_in`）：认 `name = "…"` / `description = '…'`、跳过 `--` 注释行 ——
+  设置程序里**不执行脚本**（Lua 运行时只在 Server）。页面用 Cloud UI `table` / `label` / `check_box` 控件实现。
 
 **目录与 `template.lua`**
 

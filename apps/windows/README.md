@@ -116,7 +116,7 @@ powershell -File apps\windows\scripts\reconfigure.ps1 -NoElevate                
 
 拆成两个阶段，各自要的身份不同（文件头有完整说明）：
 
-- **阶段 1（管理员）**：停掉在跑的 Server / 设置程序，覆盖 `cloudime-server.exe`、两份 `cloudime_tsf-<版本>[-x86].dll`、
+- **阶段 1（管理员）**：停掉在跑的 Server / 设置程序，覆盖 `cloudime-server.exe`、两份 `cloudime_tsf_x64.dll` / `cloudime_tsf_x86.dll`、
   `cloudime-settings.exe` 与 `data\icons*`（被映射 / 被占用的文件先改名让开再写新文件），随后重注册 64 / 32 位 TSF DLL 并核对
   注册表指向与 profile、补 `ALL APPLICATION PACKAGES` 权限、查登录自启快捷方式与随包词库、清 `cloudime-server.old-*` 与旧 DLL 残留。
 - **阶段 2（普通权限）**：停掉在跑的 Server 换新、重启 `ctfmon` 与输入切换器（输入法列表不刷新的免注销处理）、
@@ -148,16 +148,13 @@ pwsh -File apps\windows\scripts\push-local.ps1 -SkipExplorer      # 刷新时不
   `reconfigure.ps1` 的覆盖步骤照安装器的套路先改名让开（`*.old-<时间>.*`）再写新的。
 - **协议版本要两边同源**：Server 与 DLL 必须是同一次编译的产物（这一步保证），别把别处编的 DLL 混进来。
 
-## 设置程序与 Windows App Runtime
+## 设置程序与 UI 依赖
 
-`settings/`（`cloudime-settings.exe`）用 Windows Reactor（WinUI 3）画界面，是三个产物里唯一依赖 Windows App Runtime 的。
-它的部署方式是**自包含**：`build.rs` 让 `windows-reactor-setup` 把 `Microsoft.WindowsAppSDK.Runtime` 的 MSIX 解到
-`target\release\` 并按自包含标记嵌清单，安装包把这些文件装到 exe 同级——不依赖机器上装没装框架包。
-Windows 10 上框架依赖的引导走不通（它要先调 Windows 11 才有的 `TryCreatePackageDependency`），
-同一个 `build.rs` 还把这两个 API 改成延迟加载：否则它们会进 exe 的导入表，Windows 10 在加载期就起不来。
-定位过程、上游 issue / PR 与取舍见 `docs/notes/windows-win10.md`；打包侧见 `apps/windows/installer/README.md`。
+`settings/`（`cloudime-settings.exe`）用 Cloud UI（`crates/cloud-ui` + `cloud-ui-render`，`AppLayout` + `app.json` / `pages/*.json`）
+自绘无边框窗口，不再依赖 Windows Reactor、WinUI 3 或 Windows App Runtime。Server、TSF DLL、IDS、SSI 与设置程序使用同一套
+Cloud UI 界面实现。历史上的 WinUI 3 迁移定位记录见 `docs/notes/windows-win10.md`；打包侧见 `apps/windows/installer/README.md`。
 
 ## 版本与发布
 
 壳与 Server 的版本号各自写死（见 `docs/notes/release.md`）：`apps/windows/{server,tsf,settings}/Cargo.toml` 三个一起改，
-不跟 workspace 走；发布标签用 `windows-v<版本>`。
+不跟 workspace 走；发布标签 `v<版本>` 或 `windows-v<版本>` 都认（打同一个包，后者 Release 标题带 Windows）。

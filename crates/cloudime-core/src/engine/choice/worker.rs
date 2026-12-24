@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
 
+use super::super::rescoring::WakeSlot;
 use super::{CharTable, ChoiceModel, ChoiceRequest, ComposeRequest};
 
 /// 后台任务。
@@ -33,7 +34,7 @@ pub(crate) struct ChoiceWorker {
 }
 
 impl ChoiceWorker {
-    pub fn spawn(model: Arc<dyn ChoiceModel>) -> Self {
+    pub fn spawn(model: Arc<dyn ChoiceModel>, wake: WakeSlot) -> Self {
         let (jobs, job_rx) = channel::<(u64, Job)>();
         let (result_tx, results) = channel::<(u64, Finished)>();
         let handle = std::thread::Builder::new()
@@ -62,6 +63,7 @@ impl ChoiceWorker {
                     {
                         break;
                     }
+                    wake.ring();
                 }
             })
             .ok();

@@ -1,6 +1,7 @@
 //! `Learner` trait 的实现：Engine 上屏 / 撤销 / 删候选时调进来的记账。
 
 use super::*;
+use cloudime_core::SkippedDelta;
 
 impl Learner for FrequencyLearner {
     fn record(&mut self, candidate: &Candidate) {
@@ -9,9 +10,14 @@ impl Learner for FrequencyLearner {
             .entry(count_key(&candidate.text).into_owned())
             .or_default() += 1;
         self.dirty = true;
-        // 自造词每次重选涨一档；权重就写在用户词库的词频里，涨完要重建小词库
+        // 自造词每次重选涨一档；权重就写在用户词库的词频里，涨完要重建小词库。
+        // 低意图自动造词被显式复用满 3 次后转正为手动自造词。
         let grew = if let Some(word) = self.bank.get_mut(&candidate.text) {
             word.grow();
+            if word.auto && word.repeats >= 3 {
+                word.auto = false;
+                tracing::debug!(text = %candidate.text, "自动造词复用满 3 次，转正为手动自造词");
+            }
             true
         } else {
             false
@@ -124,8 +130,11 @@ impl Learner for FrequencyLearner {
         }
         let pinyin = syllables.join(" ");
         match self.bank.get_mut(text) {
-            // 已经在库里：只更新拼音，别把权重打回初始值
-            Some(existing) => existing.pinyin = pinyin,
+            // 已经在库里：只更新拼音，别把权重打回初始值；手动造词会把自动词转正
+            Some(existing) => {
+                existing.pinyin = pinyin;
+                existing.auto = false;
+            }
             None => {
                 self.bank.insert(
                     text.to_owned(),
@@ -136,6 +145,100 @@ impl Learner for FrequencyLearner {
         self.bank_dirty = true;
         self.rebuild_bank();
         tracing::debug!(text, weight, "记录自造词");
+    }
+
+    fn learn_auto_word(&mut self, text: &str, syllables: &[String], weight: f64) {
+        if text.is_empty() || syllables.is_empty() {
+            return;
+        }
+        // 已作为高意图用户词存在时不降级。
+        if self.bank.get(text).is_some_and(|word| !word.auto) {
+            return;
+        }
+        let pinyin = syllables.join(" ");
+        let low_weight = weight.clamp(1.0, 20.0);
+        match self.bank.get_mut(text) {
+            Some(existing) => existing.pinyin = pinyin,
+            None => {
+                self.bank.insert(
+                    text.to_owned(),
+                    BankWord::new_auto(WordLanguage::Chinese, pinyin, low_weight),
+                );
+            }
+        }
+        self.bank_dirty = true;
+        self.rebuild_bank();
+        tracing::debug!(text, low_weight, "记录低意图自动造词");
+    }
+
+    fn is_auto_user_word(&self, text: &str) -> bool {
+        self.bank.get(text).is_some_and(|word| word.auto)
+    }
+
+    fn has_user_word(&self, text: &str) -> bool {
+        self.bank.contains_key(text) || self.words.contains_key(text)
+    }
+
+    fn penalize_skipped(&mut self, input: &str, text: &str) -> SkippedDelta {
+        if input.is_empty() || text.is_empty() || !self.has_user_word(text) {
+            return SkippedDelta::default();
+        }
+        let mut delta = SkippedDelta::default();
+        if let Some(texts) = self.choices.get_mut(input) {
+            if let Some(count) = texts.get_mut(text) {
+                let prev = *count;
+                let next = prev / 2;
+                delta.choice_delta = prev - next;
+                if next == 0 {
+                    texts.remove(text);
+                } else {
+                    *count = next;
+                }
+                self.choices_dirty = true;
+            }
+            if texts.is_empty() {
+                self.choices.remove(input);
+            }
+        }
+        let full_pinyin = self.bank.get(text).is_some_and(|word| {
+            word.language == WordLanguage::Chinese
+                && word.pinyin.split_whitespace().collect::<String>() == input
+        });
+        if full_pinyin && let Some(count) = self.counts.get_mut(&*count_key(text)) {
+            let prev = *count;
+            let next = prev / 2;
+            delta.count_delta = prev - next;
+            if next == 0 {
+                self.counts.remove(&*count_key(text));
+            } else {
+                *count = next;
+            }
+            self.dirty = true;
+        }
+        tracing::debug!(input, text, ?delta, "跳过首位用户词，隐式降权");
+        delta
+    }
+
+    fn restore_skipped(&mut self, input: &str, text: &str, delta: SkippedDelta) {
+        if input.is_empty() || text.is_empty() || delta.is_empty() {
+            return;
+        }
+        if delta.choice_delta > 0 {
+            let entry = self
+                .choices
+                .entry(input.to_owned())
+                .or_default()
+                .entry(text.to_owned())
+                .or_insert(0);
+            *entry = entry.saturating_add(delta.choice_delta);
+            self.choices_dirty = true;
+        }
+        if delta.count_delta > 0 {
+            let entry = self.counts.entry(count_key(text).into_owned()).or_insert(0);
+            *entry = entry.saturating_add(delta.count_delta);
+            self.dirty = true;
+        }
+        tracing::debug!(input, text, ?delta, "退格撤回，恢复跳过降权");
     }
 
     fn learn_english_word(&mut self, text: &str, weight: f64) {

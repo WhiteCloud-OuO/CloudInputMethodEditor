@@ -5,7 +5,7 @@
 //! `Ctrl + Alt + ,` 切中文 / 西文标点（后两个是固定内置热键）。
 
 use cloudime_platform::protocol::ScriptHotkey;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_OEM_COMMA, VK_OEM_PERIOD, VK_SPACE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_BACK, VK_OEM_COMMA, VK_OEM_PERIOD, VK_SPACE};
 use windows::Win32::UI::TextServices::{
     ITfKeystrokeMgr, TF_MOD_ALT, TF_MOD_CONTROL, TF_MOD_SHIFT, TF_PRESERVEDKEY,
 };
@@ -27,6 +27,12 @@ pub(crate) const GUID_MODE_U: GUID = GUID::from_u128(0x2f7b8c41_5d9e_4a36_b0c8_7
 
 /// Ctrl + Alt + V（进 v 模式）的保留键标识。
 pub(crate) const GUID_MODE_V: GUID = GUID::from_u128(0x8a4c1e72_6b3d_4f59_9c20_5d7e1a8b3f64);
+
+/// 刚补完一对空成对符号时的瞬态退格保留键标识：仅在刚补完一对空括号时登记，
+/// 下一键或退格命中立即撤掉。系统自带的记事本这类宿主在没组句时不把 `VK_BACK`
+/// 送到 `OnTestKeyDown`，靠瞬态保留键在放行退格前顺带删掉补上的右半边。
+pub(crate) const GUID_PAIR_BACKSPACE: GUID =
+    GUID::from_u128(0x9e6a4c21_7b53_4f08_a1d2_3c8e5f7b9a64);
 
 /// 脚本全局热键的 GUID 基值；每个槽位用基值 + 下标，避免注册时互相覆盖。
 const GUID_SCRIPT_HOTKEY_BASE: u128 = 0x9d3a7e51_4c82_4f06_b7a1_6e2f8c1d5a40;
@@ -142,4 +148,29 @@ pub(crate) fn unregister_hotkeys(keystroke: &ITfKeystrokeMgr) {
     let _ = unsafe { keystroke.UnpreserveKey(&GUID_TOGGLE_PUNCTUATION, &punctuation_key()) };
     let _ = unsafe { keystroke.UnpreserveKey(&GUID_MODE_U, &mode_u_key()) };
     let _ = unsafe { keystroke.UnpreserveKey(&GUID_MODE_V, &mode_v_key()) };
+}
+
+fn pair_backspace_key() -> TF_PRESERVEDKEY {
+    TF_PRESERVEDKEY {
+        uVKey: u32::from(VK_BACK.0),
+        uModifiers: 0,
+    }
+}
+
+pub(crate) fn register_pair_backspace(keystroke: &ITfKeystrokeMgr, tid: u32) -> Result<()> {
+    let description: Vec<u16> = "空对成对符号退格双删（云朵输入法）"
+        .encode_utf16()
+        .collect();
+    unsafe {
+        keystroke.PreserveKey(
+            tid,
+            &GUID_PAIR_BACKSPACE,
+            &pair_backspace_key(),
+            &description,
+        )
+    }
+}
+
+pub(crate) fn unregister_pair_backspace(keystroke: &ITfKeystrokeMgr) {
+    let _ = unsafe { keystroke.UnpreserveKey(&GUID_PAIR_BACKSPACE, &pair_backspace_key()) };
 }

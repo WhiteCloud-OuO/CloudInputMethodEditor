@@ -295,6 +295,7 @@ mod tests {
             trigger: cloudime_script::TriggerCondition::Manual,
             combination_modifiers: 0,
             wanted_keys: Vec::new(),
+            system_hotkey: false,
             i_mode: true,
             priority: 0,
         }

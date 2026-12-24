@@ -199,9 +199,14 @@ pub fn convert_paths_with_emission(
     if n == 0 || k == 0 {
         return Vec::new();
     }
-    // 要的条数超过缺省束宽时（选词模型要 16 条），每个词留几条来路、束宽同比放大，
-    // 否则 n-best 多半只差句尾一两个字，句子中间没有备选。
-    let histories = if k > BEAM_WIDTH { NBEST_HISTORIES } else { 1 };
+    // 只要 1 条（单候选、纠错比分）时每个词只留最优的一条来路（经典 Viterbi）；
+    // 需要多条备选整句（k > 1）时每个词保留前 NBEST_HISTORIES.min(k) 条来路、束宽同比放大，
+    // 否则共享同一个结尾词、前缀不同的整句在 DP 阶段就会被剪光。
+    let histories = if k > 1 && BEAM_WIDTH > 1 {
+        NBEST_HISTORIES.min(k)
+    } else {
+        1
+    };
     let total: f64 = dictionaries
         .iter()
         .map(|d| d.total_frequency() as f64)

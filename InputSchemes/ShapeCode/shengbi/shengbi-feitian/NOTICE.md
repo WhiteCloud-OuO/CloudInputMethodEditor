@@ -4,7 +4,7 @@
 
 - 上游：<https://sbxlm.github.io>（作者：戴石麟 等）
 - 上游数据：`sbft.dict.yaml`、`sbft.extended.dict.yaml`
-- 数据说明与文件哈希：[`assets/lexicon/SHENGBI.md`](../../../assets/lexicon/SHENGBI.md)
+- 数据说明与文件哈希：[`assets/lexicon/SHENGBI.md`](../../../../assets/lexicon/SHENGBI.md)
 
 ## 授权
 

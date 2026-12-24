@@ -14,6 +14,7 @@ path = "src/main.rs"
 cloud-ui.workspace = true
 cloudime-platform.workspace = true
 cloud-ui-render.workspace = true
+serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

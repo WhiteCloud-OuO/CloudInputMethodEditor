@@ -44,7 +44,7 @@ const KEY_MAP_INSET_RATIO: f32 = 3.0 / 46.0;
 /// 附加文字行（按键提示 / 在线翻译 / 屏幕提示）能让窗口加宽到的最多逻辑像素；再长就截断加 `…`。
 const EXTRA_MAX_WIDTH: f32 = 420.0;
 
-/// V 模式 / 高级计算的介绍面板：正文折行宽度上限与面板最小宽度（逻辑像素）。
+/// 说明面板（u 模式提示 / V 模式 / 高级计算）：正文折行宽度上限与面板最小宽度（逻辑像素）。
 const HELP_MAX_TEXT_WIDTH: f32 = 520.0;
 const HELP_MIN_WIDTH: f32 = 360.0;
 
@@ -102,6 +102,8 @@ enum TipTone {
     Fresh,
     /// 释义：这个词条学会了。
     Learned,
+    /// 以词定字模式的底部标签：用候选项文本色。
+    Text,
 }
 
 /// 翻译 Tip 的一段（词性斜体、释义常规，颜色按 [`TipTone`]）。
@@ -131,7 +133,7 @@ struct Cell {
     /// 音节纠错的字内标注；`None` 时 `text` 一个样式画。
     inline: Option<Vec<InlineText>>,
     auxiliary: Option<AuxiliaryText>,
-    badge: Option<char>,
+    badge: Option<String>,
     /// 多释义选择屏里的词性注解，如 `(动)`。
     annotation: Option<Vec<u16>>,
 }
@@ -174,7 +176,7 @@ struct SymbolCell {
     mapping: Vec<u16>,
 }
 
-/// 右侧介绍面板（V 模式 / 高级计算）：标题 + 正文各行 + 退出提示。
+/// 右侧说明面板（u 模式提示 / V 模式 / 高级计算）：标题 + 正文各行 + 退出提示。
 #[derive(Clone)]
 struct HelpPanel {
     /// 与左侧候选列之间的竖直分隔线。
@@ -200,11 +202,11 @@ pub(crate) struct Layout {
     notice: Option<Text>,
     /// 在线翻译（可多行）。
     online: Option<OnlineText>,
-    /// u 模式的按键提示，逐行画。
+    /// 通用额外按键提示，逐行画。
     hints: Vec<Text>,
     /// u 模式符号窗口的右侧键位映射面板。
     symbol_aux: Option<SymbolPanel>,
-    /// V 模式 / 高级计算的右侧介绍面板。
+    /// 说明面板（u 模式提示 / V 模式 / 高级计算）。
     v_help: Option<HelpPanel>,
 }
 
@@ -214,7 +216,7 @@ impl Layout {
         self.cells.len()
     }
 
-    /// 右侧面板（u 模式键位映射 / V 模式说明）的分隔线横坐标；没有面板就是 `None`。
+    /// 右侧面板（u 模式键位映射 / 说明面板）的分隔线横坐标；没有面板就是 `None`。
     fn side_separator_left(&self) -> Option<i32> {
         self.symbol_aux
             .as_ref()
@@ -656,7 +658,7 @@ impl Resources {
                 .collect(),
             None => items
                 .iter()
-                .map(|candidate| utf16(candidate.display_text()))
+                .map(|candidate| utf16(candidate.display_and_hint().0))
                 .collect(),
         };
         let inline_texts: Vec<Option<Vec<InlineText>>> = match choices {
@@ -690,10 +692,18 @@ impl Resources {
                 })
                 .collect(),
         };
-        let badges: Vec<Option<char>> = match choices {
+        let badges: Vec<Option<String>> = match choices {
             Some(_) => vec![None; row_count],
-            None => (0..row_count)
-                .map(|index| frame.badges.get(index).copied().flatten())
+            None => items
+                .iter()
+                .enumerate()
+                .map(|(index, candidate)| {
+                    candidate
+                        .display_and_hint()
+                        .1
+                        .map(str::to_owned)
+                        .or_else(|| frame.badges.get(index).copied().flatten().map(String::from))
+                })
                 .collect(),
         };
         let label_width = labels
@@ -710,7 +720,7 @@ impl Resources {
         let badge_width = badges
             .iter()
             .flatten()
-            .map(|badge| self.index_width(hdc, &utf16(&badge.to_string())))
+            .map(|badge| self.index_width(hdc, &utf16(badge)))
             .max()
             .unwrap_or(0);
         let badge_space = if badge_width > 0 {
@@ -801,7 +811,7 @@ impl Resources {
         let min_width = (self.style.min_width.max(0.0).round() as i32).max(1);
         let min_content = (min_width - padding * 2).max(0);
         let notice_text = frame.notice.clone().unwrap_or_default();
-        // u 模式按键提示与在线翻译也要放得下：窗口按最长的提示行加宽，而不是一律截断。
+        // 额外按键提示与在线翻译也要放得下：窗口按最长的提示行加宽，而不是一律截断。
         let hints: Vec<String> = if choices.is_some() {
             Vec::new()
         } else {
@@ -844,8 +854,31 @@ impl Resources {
                     .unwrap_or(0)
             })
             .unwrap_or(0);
+        let tip_width: i32 = tip_specs
+            .iter()
+            .map(|(text, _, italic)| {
+                let font = if *italic {
+                    self.tip_italic_font
+                } else {
+                    self.tip_font
+                };
+                self.text_width(hdc, font, &utf16(text))
+            })
+            .sum();
         let base_content = {
             let extra_cap = self.extra_max_width.max(min_content);
+            let tip_width = tip_width.min(extra_cap);
+            let footer_width = if compact {
+                tip_width
+            } else {
+                tip_width
+                    + if tip_width > 0 && page_text.is_some() {
+                        INDEX_GAP
+                    } else {
+                        0
+                    }
+                    + page_width
+            };
             content_width
                 .max(top_width)
                 .max(page_width)
@@ -856,6 +889,7 @@ impl Resources {
                 )
                 .max(hints_width.min(extra_cap))
                 .max(online_width.min(extra_cap))
+                .max(footer_width)
         };
         let mut footer_height = 0;
         let mut top_height = top_line_height;
@@ -877,7 +911,7 @@ impl Resources {
         if !notice_display.is_empty() {
             top_height += self.tip_height + self.row_gap;
         }
-        // 在线翻译（可多行）与 u 模式按键提示（多行）：跟在 Tip 行后面，远离候选那一侧。
+        // 在线翻译（可多行）与额外按键提示（多行）：跟在 Tip 行后面，远离候选那一侧。
         let online_height = online_spec
             .as_ref()
             .map(|(_, lines, _)| lines.len() as i32 * self.tip_height + self.row_gap)
@@ -979,7 +1013,7 @@ impl Resources {
                         .clone()
                         .filter(|_| display_texts[index] == texts[index]),
                     auxiliary: auxiliary[index].clone(),
-                    badge: badges[index],
+                    badge: badges[index].clone(),
                     annotation: annotations[index].clone(),
                 }
             })
@@ -1214,7 +1248,7 @@ impl Resources {
                 shift_left_content(&mut layout, shift);
             }
         } else if let Some(help) = &frame.v_help {
-            // V 模式 / 高级计算的介绍面板：和右侧键位映射同一套摆法（分隔线 + 右侧一栏文字）。
+            // 说明面板（u 模式提示 / V 模式 / 高级计算）：和右侧键位映射同一套摆法（分隔线 + 右侧一栏文字）。
             let left_height = layout.height;
             let gap = (self.padding / 2).max(4);
             let inner_gap = self.row_gap.max(2);
@@ -1461,7 +1495,9 @@ impl Resources {
         if let Some(preedit) = &layout.preedit {
             for piece in &preedit.pieces {
                 let color = match piece.style {
-                    PreeditStyle::Typed | PreeditStyle::Struck => over(style.pinyin, paper),
+                    PreeditStyle::Typed => over(style.pinyin, paper),
+                    // 被纠错改掉的字母：加删除线，用候选窗口额外内容色。
+                    PreeditStyle::Struck => over(style.extra, paper),
                     PreeditStyle::Rest => over(style.badge, paper),
                 };
                 self.with_font(hdc, self.pinyin_font, || {
@@ -1628,8 +1664,8 @@ impl Resources {
                     }
                 });
             }
-            if let Some(badge) = cell.badge {
-                let badge_text = utf16(&badge.to_string());
+            if let Some(badge) = &cell.badge {
+                let badge_text = utf16(badge);
                 let mut badge_left = text_left + text_width + INDEX_GAP;
                 if let Some(auxiliary) = &cell.auxiliary {
                     badge_left +=
@@ -1658,6 +1694,7 @@ impl Resources {
                 TipTone::Meta => over(style.tip_meta, paper),
                 TipTone::Fresh => over(style.tip_fresh, paper),
                 TipTone::Learned => over(style.tip_learned, paper),
+                TipTone::Text => over(style.text, paper),
             };
             let font = if piece.italic {
                 self.tip_italic_font
@@ -1936,8 +1973,11 @@ fn highlight_rect(cell: RECT, width: i32, padding: i32, vertical: bool) -> RECT 
 }
 
 /// 翻译 Tip 的分段：`adj. sad; n. sorrow`，词性斜体、词性 / 分隔符 / 读音括号用 Meta 色，
-/// 释义按词条学没学会上色。
+/// 释义按词条学没学会上色。有 `tip_label`（以词定字模式）时优先显示标签，用候选项文本色。
 fn tip_specs(frame: &Frame) -> Vec<(String, TipTone, bool)> {
+    if let Some(label) = frame.tip_label.as_deref().filter(|label| !label.is_empty()) {
+        return vec![(label.to_owned(), TipTone::Text, false)];
+    }
     let Some(tip) = frame.tip.as_ref() else {
         return Vec::new();
     };
@@ -2104,6 +2144,43 @@ mod tests {
         }
         assert_eq!(layout.cell_count(), 2);
         assert!(layout.width > 0 && layout.height > 0);
+    }
+
+    #[test]
+    fn display_hint_becomes_a_multi_char_badge() {
+        let resources = Resources::new(&CandidateStyle::default(), 96);
+        let screen = unsafe { GetDC(None) };
+        if screen.is_invalid() {
+            return;
+        }
+        let plain = Frame {
+            candidates: cloudime_core::CandidateList {
+                items: vec![candidate("林")],
+            },
+            ..Frame::default()
+        };
+        let mut hinted = candidate("林");
+        hinted.display = Some("林 lin".to_owned());
+        hinted.reading = Some("lin".to_owned());
+        let hinted_frame = Frame {
+            candidates: cloudime_core::CandidateList {
+                items: vec![hinted],
+            },
+            ..Frame::default()
+        };
+        let plain_layout = resources.layout(screen, &plain, false);
+        let hinted_layout = resources.layout(screen, &hinted_frame, false);
+        unsafe {
+            let _ = ReleaseDC(None, screen);
+        }
+        let cell = &hinted_layout.cells[0];
+        assert_eq!(String::from_utf16_lossy(&cell.text), "林");
+        assert_eq!(cell.badge.as_deref(), Some("lin"));
+        let width = |cell: &super::Cell| cell.rect.right - cell.rect.left;
+        assert!(
+            width(cell) > width(&plain_layout.cells[0]),
+            "多字符提示角标要计入候选格宽度"
+        );
     }
 
     /// 页码一直显示（只有一页也画 `1/1`）；底部那一行的高度不随页数变。
@@ -2292,6 +2369,52 @@ mod tests {
         assert_eq!(texts[5], "(sorrow)");
     }
 
+    /// 以词定字模式：`tip_label` 用候选项文本色画在 Tip 位置，两行提示放得下（窗口加宽）。
+    #[test]
+    fn tip_label_and_hints_fit_the_window() {
+        let resources = Resources::new(
+            &CandidateStyle {
+                min_width: 40.0,
+                ..CandidateStyle::default()
+            },
+            96,
+        );
+        let screen = unsafe { GetDC(None) };
+        if screen.is_invalid() {
+            return;
+        }
+        let plain = Frame {
+            candidates: cloudime_core::CandidateList {
+                items: vec![candidate("云")],
+            },
+            ..Frame::default()
+        };
+        let mut frame = plain.clone();
+        frame.tip_label = Some("以词定字模式".to_owned());
+        frame.hints = vec![
+            "按Ctrl+主键盘/关闭".to_owned(),
+            "按Escape退出输入".to_owned(),
+        ];
+        let plain_layout = resources.layout(screen, &plain, false);
+        let layout = resources.layout(screen, &frame, false);
+        unsafe {
+            let _ = ReleaseDC(None, screen);
+        }
+        assert_eq!(layout.tip.len(), 1);
+        assert_eq!(layout.tip[0].tone, TipTone::Text);
+        assert_eq!(
+            String::from_utf16_lossy(&layout.tip[0].text),
+            "以词定字模式"
+        );
+        let hints: Vec<String> = layout
+            .hints
+            .iter()
+            .map(|hint| String::from_utf16_lossy(&hint.text))
+            .collect();
+        assert_eq!(hints, ["按Ctrl+主键盘/关闭", "按Escape退出输入"]);
+        assert!(layout.width > plain_layout.width, "提示整句应把窗口加宽");
+    }
+
     /// 在线翻译里写 `\n` 就分多行，窗口跟着变高。
     #[test]
     fn online_translation_newlines_make_more_lines() {
@@ -2438,7 +2561,7 @@ mod tests {
         );
     }
 
-    /// u 模式按键提示放不下时窗口要加宽，而不是把「按Tab打开特殊字符输入器」截断。
+    /// 额外按键提示放不下时窗口要加宽，而不是把整句提示截断。
     #[test]
     fn hints_widen_the_window_instead_of_truncating() {
         let resources = Resources::new(
@@ -2483,7 +2606,7 @@ mod tests {
         );
     }
 
-    /// V 模式说明并进主窗口右侧：窗口加宽，标题 / 正文 / 退出提示都在面板里，分隔线在左。
+    /// 说明面板并进主窗口右侧：窗口加宽，标题 / 正文 / 退出提示都在面板里，分隔线在左。
     #[test]
     fn v_mode_help_is_merged_into_the_right_side() {
         let resources = Resources::new(&CandidateStyle::default(), 96);

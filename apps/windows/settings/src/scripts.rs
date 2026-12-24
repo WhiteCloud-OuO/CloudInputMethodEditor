@@ -175,7 +175,7 @@ impl ScriptsPage {
         dialog.style.button_text_color = Some(crate::ui_theme::BUTTON_TEXT_COLOR);
         dialog.style.button_background_hovered = Some(crate::ui_theme::ACCENT);
         dialog.style.button_text_color_hovered = Some(crate::ui_theme::BUTTON_TEXT_COLOR_HOVERED);
-        dialog.style.button_border_hovered = Some(crate::ui_theme::BUTTON_BORDER);
+        dialog.style.button_border_hovered = Some(crate::ui_theme::BUTTON_BORDER_HOVERED);
         let answer = dialog.show();
         if answer != 1 {
             return;

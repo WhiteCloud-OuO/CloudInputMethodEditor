@@ -478,10 +478,19 @@ fn serve(mut router: Router) {
             }
         })
     };
-    match UiHandle::spawn(on_status, on_candidates) {
+    // 系统级热键命中：UI 线程收到 WM_HOTKEY 后送回工人线程派给脚本。
+    let hotkey_events = work_tx.clone();
+    let on_hotkey = Box::new(move |modifiers, virtual_key| {
+        let _ = hotkey_events.send(Work::SystemHotkey {
+            modifiers,
+            virtual_key,
+        });
+    });
+    match UiHandle::spawn(on_status, on_candidates, on_hotkey) {
         Ok(ui) => {
             router.set_candidate_sink(Box::new(ui.clone()));
-            router.set_status_sink(Box::new(ui));
+            router.set_status_sink(Box::new(ui.clone()));
+            router.set_system_hotkey_sink(Box::new(ui));
         }
         Err(error) => tracing::error!(%error, "UI 线程启动失败，将不显示候选框 / 状态条"),
     }

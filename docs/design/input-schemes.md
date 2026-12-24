@@ -4,8 +4,8 @@
 
 - 输入方案由 `[input] input_schemes` **单选**决定：全键拼音 / 双键拼音 / 形码输入。
   **永不允许混合输入** —— 拼音侧与形码侧互相独立、互不干扰，任何时候只有一套在跑
-  （引擎侧断言；设置页也不给「两个都开」的入口）。形码输入（五笔 86）的方案目录与码表见
-  `docs/design/shape-code.md`；本文只讲双键拼音。
+  （引擎侧断言；设置页也不给「两个都开」的入口）。形码输入（五笔 86、声笔输入分组）的方案目录与码表见
+  `docs/design/shape-code.md`；本文只讲双键拼音与通用输入设置。
 - 双键拼音的**键位表、零声母表、辅助码开关**都不写在 `config.toml` 里，而是写在**方案文件**里
   （**用哪份辅助码表**是用户级的选择，记在方案目录的 `use_input_scheme.cfg`，见 §2）。
 - 方案文件放**安装目录**的 `InputSchemes\`（安装程序给这棵目录授了「普通用户可写」）；**不做热加载** —— 改完方案文件（或换了 `use_input_scheme.cfg`）后，
@@ -147,7 +147,7 @@ key_map_hotkey = ctrl+f1 ; 上面选 hotkey 时用的组合键
 - **匹配用敲的原始按键**（不是展开出来的拼音），与「显示原始输入按键」无关：
   整段是英文词表里的词就出（`hello` → hello），拼音不像话时再给**前缀补全**（`compa` → company / companies）；
   一个音节都解不出来时也能出（这时候选里可能只剩英文）。
-- **不做拼错纠正**：`hallo` 不会出 hello —— 那条「差一个字母」的猜测哪儿都没有了（`english/edit.rs` 已删）。
+- **拼错纠正由 `[input] english_correction` 单独控制**：缺省 `off`（`hallo` 不出 hello）；设为 `basic` 时用误拼对照表 `english-typos.tsv` 纠正，设为 `strong` 时允许一处编辑。旧的独立模块 `english/edit.rs` 已删除，现行实现见 `docs/design/english-correction.md`，双键拼音打开 `mixture_input` 时同样生效。
 - 开了辅助码时：**第一个键大写 → 只把它压成小写**（见 §4），照旧是正常双拼，英文照这份开关匹配。
 - 快捷候选（V 模式里的 `vrq` / `vsj` / `vxq` / `vxz`、表达式 `v1+2`）只在 V 模式里有效；普通输入的 `rq` / `sj` / `xq` 不再出快捷候选。
 - **英文单词之间智能插入空格**（`[input] smart_space_between_english_words`，缺省开）：只对全键拼音 / 双键拼音、且当前方案的 `mixture_input` 开着时生效。中文输入状态选中的候选是**纯英文词**（`CandidateKind::English` 且最终上屏文本全是 ASCII 字母；中英混合整句 `Sentence` 不算）时，如果光标前最后一个字符也是 ASCII 字母，Server 在上屏文本前补一个半角空格（`hello|` 选 `world` → `hello world`）。按回车原样上屏（含 Ctrl+回车）走同一套文本判断：待上屏文本全是 ASCII 字母（如 `world` / `JsonFile`）才补，包含中文（如 `Json文件` / `电脑CPU`）跳过。前文用 DLL 送来的光标前文与本地已上屏文本维护的 `smart_text`（组句期间敲的字母不算上屏前文）；英文模式、非纯英文候选、光标前是中文 / 空白 / 标点时不补。设置页全键拼音和双键拼音面板的开关读写同一项配置。
@@ -329,7 +329,7 @@ ang = "AY"
 - 「中英文混合输入」里的**英文尾段**（`woxiangxuehaorust` 那种「拼音 + 末尾英文词」）。
 
 **英文词匹配双拼下也有**（按原始按键，由 `.cfg` 的 `mixture_input` 开关管，见 §4）；
-拼错纠正两边都不做（`within_one_edit` 那套已随 `english/edit.rs` 一起删了）。
+拼错纠正两边都由 `[input] english_correction` 控制（缺省 `off`，旧 `within_one_edit` / `english/edit.rs` 已删除，现行三档见 `docs/design/english-correction.md`）。
 **候选项右侧的辅助码**也是双拼才有的（`.cfg` 的 `candidate_auxiliary`，见 §4）；
 
 双键拼音里 `v` / `u` / `i` 只是**普通方案键**（`v` = `zh`/`ü`），不再进那三种面板 ——
@@ -539,7 +539,7 @@ z = "ei"
 ## 8. 校验与报错
 
 - 判**整个方案无效**的情形：必填项缺失（含 `[Shengmu]` 缺节）、取值不在枚举里、文件不是 UTF-8、辅助码那一节写了 `Location` / `File`（已经不认这两项）、INI 里出现 `[Exchange]`（此节仅 TOML）、`[Shengmu]` 的左边不是零声母韵母 / 右边不是两键 / 两组撞键。
-- 无效的方案在设置页用**红色文字**列出原因（`ThemeBrush::SystemCritical`）。
+- 无效的方案在设置页用 Cloud UI 的 `danger` 颜色提示文字列出原因。
 - 一个方案无效不影响别的方案，也不影响输入法启动（最坏情况退回全键拼音）。
 
 ## 9. 还没做 / 待定

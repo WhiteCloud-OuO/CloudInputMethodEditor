@@ -32,32 +32,49 @@
 cloudime/
 ├── crates/
 │   ├── cloudime-core/          # composition / parser / correction / candidate / ranking / sentence / engine …（下面单列）
-│   ├── cloudime-dictionary/    # 词库加载与查询
+│   ├── cloudime-dictionary/    # 词库加载与查询（Dict.db / UserWordBank.db / TSV / .qj）
+│   ├── cloudime-plate/         # 车牌对照表与 V 模式车牌数据
 │   ├── cloudime-learning/      # 用户词频、用户词、自造词库（UserWordBank.db，缺省在安装目录 WordBank\ 下）、个人英文词、个人 n-gram、个人敲错表（user.tsv / user-words.tsv / user-english.tsv / user-ngram.tsv / user-typos.tsv）、输入日志（input-log.jsonl）、输入统计（usage.tsv）、词汇记录（user-vocab.tsv）
 │   ├── cloudime-lm/            # 整句转换的 bigram 语言模型：LanguageModel 的实现
 │   ├── cloudime-neural/        # 字级 Transformer 的本地推理（candle）：SentenceScorer 的实现，给整句前几条路径重打分
-│   ├── cloudime-format/        # .qj 数据容器：mmap 打开、零拷贝视图、写入器、可落盘的哈希索引（dictionary / lm 依赖它）
-│   ├── cloudime-platform/      # 平台层的公共部分：配置文件、协议类型
-│   ├── cloud-ui-render/        # 统一渲染器：候选窗 / 状态条 / 脚本窗口 / 新 CloudUI（从 CloudUI 同步）
-│   ├── cloudime-script/        # 用户脚本运行时（LuaJIT）
-│   ├── cloudime-script-store/  # 在线脚本仓库：读索引、下载并安装到 Scripts\
+│   ├── cloudime-format/        # .qj 数据容器：mmap 打开、零拷贝视图、写入器、可落盘的哈希索引
+│   ├── cloudime-ids/           # 组字 IDS 数据库（ids.qj），供 IDS 组字查字工具使用
+│   ├── cloudime-translate/     # 本地词典释义查询与学习计数（翻译 Tip）
+│   ├── cloudime-glossary-store/# 可下载释义表的索引、下载、校验与安装
+│   ├── cloudime-platform/      # 平台层的公共部分：配置文件、输入方案、协议类型、路径
+│   ├── cloudime-update/        # 检查更新：读 releases.json、校验签名、选择新版本
+│   ├── cloudime-script/        # 用户脚本运行时（LuaJIT，Lua 状态跑在独立脚本线程 / 后台脚本池）
+│   ├── cloudime-script-store/  # 在线脚本仓库：读索引、下载并安装到 Scripts\<id>\
 │   ├── cloudime-mcp-client/    # MCP Client 的 mcp.toml、命名管道帧与 sidecar IPC 协议
 │   ├── cloud-ui-core/          # 页面树、布局约束与尺寸核心（从 CloudUI 同步，无 Windows / 脚本依赖）
 │   ├── cloud-ui-types/         # UI 共用轻量类型：排布、序号样式、主题（从 CloudUI 同步）
-│   ├── cloud-ui-text/          # 新 CloudUI 自绘文本编辑核心（从 CloudUI 同步）
-│   ├── cloud-ui-render/        # 新 CloudUI 渲染器（从 CloudUI 同步）
-│   └── cloud-ui/               # CloudUI 应用库：AppLayout / 新控件 / 自绘文本编辑 / 对话框 / 独立窗口与辅助窗口模板（设置 / Server / IDS / SSI 共用）
+│   ├── cloud-ui-text/          # CloudUI 自绘文本编辑核心（从 CloudUI 同步）
+│   ├── cloud-ui-render/        # 统一渲染器：候选窗 / 状态条 / 脚本窗口 / CloudUI（从 CloudUI 同步）
+│   └── cloud-ui/               # CloudUI 应用库：AppLayout / 控件 / 自绘文本编辑 / 对话框 / 独立窗口与辅助窗口模板（设置 / Server / IDS / SSI 共用）
 │
 ├── apps/
 │   ├── cli/                    # 测试工具：查询、逐键计时、输入日志回放评测、整句评测
 │   ├── mcp/                    # 只读 stdio MCP Server：主词库 + 导入词库的拼音 / 候选查询
 │   ├── mcp-client/             # MCP Client sidecar：按 mcp.toml 连接外部 Server，经命名管道供 Server 调用
-│   ├── cloud-ui-demo/          # 已迁到 D:\Programming\RUST\CloudUI\apps\cloud-ui-demo，本仓库不再保留
-│   └── windows/                # Windows 壳：server（Server 进程：IPC 分派 + Engine + 命名管道 + 自绘候选窗）、settings（设置程序）、tsf（TSF 文本服务 DLL，cdylib）
+│   └── windows/
+│       ├── server/             # Server 进程：IPC 分派 + Engine + 命名管道 + 自绘候选窗 / 状态条 / 脚本窗口宿主
+│       ├── tsf/                # TSF 文本服务 DLL（cdylib，64 / 32 位）
+│       ├── settings/           # Cloud UI 自绘设置程序
+│       ├── ids/                # 组字查字独立工具
+│       ├── ssi/                # 特殊字符输入器
+│       ├── installer/          # Inno Setup 打包与安装脚本
+│       └── tools/              # 开发辅助工具（词库转换 GUI、UI-less 测试宿主）
 │
 ├── tools/
-│   ├── dict-convert/           # 产品数据生成：lexicon / bigram / mine / english / pack
-│   └── corpus/                 # 语料预处理脚本（uv）
+│   ├── dict-convert/           # 产品数据生成：wanxiang / bigram / english / shengbi-* / word-bank / pack
+│   ├── ids-build/              # 生成 ids.qj
+│   ├── release/                # 数据打包、安装包与发布脚本
+│   ├── release-sign/           # releases.json 签名工具
+│   ├── corpus/                 # 语料预处理脚本（uv）
+│   ├── eval/                   # 评测脚本
+│   ├── model-export/           # 含章模型导出 / 对拍
+│   ├── root-font/              # 字根字体构建
+│   └── zhiyi-padaware/         # 知意模型 padding 感知量化实验
 │
 ├── assets/                     # 随仓库的产品数据源：词库源、图标、样例
 ├── data/                       # gitignore：语料、Unihan、生成物 data/generated/
@@ -170,7 +187,8 @@ Engine 查词的词库是一个列表，**按优先级从高到低**：用户词
 主词库装配成三份：普通中文（`Engine::new` 的主词库）、稀有中文（`Engine::with_rare` / `Engine::set_rare`，`Engine::set_rare_enabled` 整组开关，缺省关；启动时按 `[word_bank] rare_items` 决定是否读取，关着时等开关打开后再由热加载按需加载）、
 英文（`Engine::with_english`）给中英混输的英文候选与句末英文段用；中文两份仍是原来的内存二分词库。
 壳负责装配：词库都在随包根的 `WordBank\` 下，主词库 `Dict.db`；用户导入的第三方词库是同目录下另外的 `.db`，
-目录里有的全部加载（没有 List.dat 这种启用清单）。导入 = `cloudime_dictionary::import` 只收现成的 `.db`（读一遍校验后原样复制进目录），
+目录里有的全部加载（没有 List.dat 这种启用清单）。库函数 `cloudime_dictionary::import` 只收现成的 `.db`（读一遍校验后原样复制进目录）；
+设置页导入 `.qj` / `.tsv` / `.txt` / Rime `.dict.yaml` / 搜狗 `.scel` / 百度 `.bcd` 时会先调用随包 `cloudime-dict-convert import` 转成临时 `.db`，
 移除 = 文件挪到 `WordBank\removed\`，
 之后 Server 的热加载（`dispatch/reload`）按目录快照重新装配。设置 → 词库页只列导入的第三方词库，内置的 `Dict.db`（随包）与
 `UserWordBank.db`（用户自造词库，缺省也在 `WordBank\`，位置由 `[word_bank] user_file` 决定）没有开关、始终加载、不出现在列表里。这也是第三方词库带着自己许可证单独分发的落点：
@@ -185,7 +203,8 @@ CSR 偏移与后继）原样落盘，打开时 mmap 整个文件、校验一遍�
 - 文件 = 32 字节头（魔数 `CLOUDIME`、格式版本、数据种类 `Kind`、分节数）+ 分节表（4 字节标签 + 偏移 + 长度，正文 8 字节对齐）
   + 各分节。第一节固定是 `META`：TOML 的 `Metadata`（名称、许可证 SPDX、署名、来源、版本、条数、生成者），
   设置 → 词库页的列表直接显示它，第三方词库各带各的许可证靠的就是这一节。
-- 数据种类：词库、语言模型、英文词表、车牌对照表 `Kind::Plate`，以及本地整句模型 `Kind::Model`——扩展名换成 `.qjm`，
+- 数据种类：词库 `Kind::Dictionary`、语言模型 `Kind::LanguageModel`、释义表 `Kind::Glossary`、英文词表 `Kind::WordList`、
+  车牌对照表 `Kind::Plate`、组字索引 `Kind::Ids`（`ids.qj`），以及本地整句模型 `Kind::Model`——扩展名换成 `.qjm`，
   三节 `CONF` / `VOCB` / `SAFT` 原样装训练仓库导出的 `config.json` / `vocab.json` / `model.safetensors`（safetensors 是不透明载荷，
   mmap 后切片给 candle，张量搬上设备后容器即丢；`META.entries` 记参数量）。`cloudime-neural::find_model(dir)` 先找 `.qjm`、没有再认三件套目录，
   所以开发直接加载训练直出的目录，随包与用户目录只有一个文件；`dict-convert pack model`（`tools/release/pack-model.sh` 带元数据调它）打包。
@@ -260,13 +279,16 @@ bigram 语言模型 + Viterbi，加上简拼、模糊音。没有整句输入，
   拼写纠错（Core `correction`）只保留一处编辑的额外读法：拼音「不像话」（切不动 / 非末尾简拼，或末尾落单字母）时，把换位与
   **键盘相邻键替换**能整段切分的纠正读法作为额外候选加进同一个池子，按权重打折（换位 0.75、替换 0.70；原样输入本身对不上一整段词 /
   短语时再乘 1.2 / 1.15）。原样读法的候选一直保留，不再整段替换切分；删除 / 插入两类不做。整句词图不再有音节级敲错边；
-  `Query::correction` 从此恒为 `None`，拼音行也不画删除线。上屏纠错读法的词时按那处编辑换算消耗的原串长度与 (敲的, 要的) 音节对
+  `Query::correction` 从此恒为 `None`，缺省拼音行不画删除线；开启 `[candidate] correction_display`（输入字母串纠错显示）时，
+  Query 的 `display_correction` 让拼音行按纠正后的拼写显示、原错误字母以 `Corrected` 段画删除线并用额外内容色（类似青简）。
+  上屏纠错读法的词时按那处编辑换算消耗的原串长度与 (敲的, 要的) 音节对
   （`Learner::record_typo`，`user-typos.tsv`），敲错对按次数给音节级敲错边打折（`TypoCosts::typo_cost`；2026-11-11 起只记变体表里确实有的，
   删 / 插不碰首字母）。候选音节对回敲的字母（消耗、记敲错）用 `Engine::align`，模糊音命中也走它。
   退格撤销（`LastCommit`，Engine 留最近 4 次上屏 `recent_commits`）：上屏后壳把组句外的退格告诉 Engine（`note_backspace`），退格从最近一次往前数，
   一次上屏的字删光了就候着；接着重打其中一段拼音（或其前缀）选了别的词，就把那次记的选择次数、输入串选择、词转移、整段合成词的选择全部退回（`Learner::unrecord*`）。
-  组句里退格同理：有已选文本、光标又在未选拼音末尾时，`Engine::backspace` 先撤回最后一次选择（把中文还原成它的拼音，`Composition::unselect_last`），
-  并把那条上屏记录标成「已被删掉」；紧接着改选别的词由同一条 `apply_retraction` 退回它的学习，光标停在未选拼音中间时照旧删一个字符。
+  组句里退格同理：有已选文本、光标又在未选拼音末尾时，`Engine::backspace` 先撤回最后一次选择（把中文还原成它的拼音，`Composition::unselect_last`；
+  还原后光标回到整串拼音最右侧），并把那条上屏记录标成「已被删掉」；紧接着改选别的词由同一条 `apply_retraction` 退回它的学习，
+  光标停在未选拼音中间时照旧删一个字符。
   删掉「沃德 书」两个词重打成「我的 书」也认得出（日志里这种错法一天十几次，以前只看最后一次上屏，一次都没撤回，错词越选越靠前）；
   重打后选的还是同一个词只把记录丢掉；重打的拼音谁都对不上就当在改别处，全忘掉；删得比记着的几次加起来还多也全忘掉。
   标点、英文词、原样上屏这些没学习的上屏也留一条只有长度的记录，退格数过它们才能数到更早的词。
@@ -344,8 +366,8 @@ bigram 语言模型 + Viterbi，加上简拼、模糊音。没有整句输入，
   组句外没有全角映射的字符里，`-` `=` 也改由壳自己插入（`dispatch/key/input.rs::apply_punctuation`）：
   放行要等宿主把键交回应用，实测在部分宿主（Edge / QQ 等）里这个键到不了，用户看到的是「按了没反应」；
   其余（`@` 数字等）继续放行，宿主连不上 Server 时也只吃「可能是在打拼音」的字母（`service/key_sink.rs`），
-  免得断连窗口里标点 / 数字跟着一起没反应；主键盘 `/` 只在全拼 / 双拼方案、候选窗口显示的中文状态切换特殊输入模式（`/` 组句外仍是普通标点），
-  `marked_parts(..., special)` 把首音节之后的拼音标成 `Rest`、渲染成角标色，窗口销毁（`Composed` 变 `None`）时自动关闭；
+  免得断连窗口里标点 / 数字跟着一起没反应；主键盘 `/` 只在全拼 / 双拼 / 五笔方案、候选窗口显示的中文状态切换特殊输入模式（`/` 组句外仍是普通标点），
+  `marked_parts(..., special)` 把当前音节 / 当前单字码段之后的输入标成 `Rest`、渲染成角标色，窗口销毁（`Composed` 变 `None`）时自动关闭；
   应用标识仍随 `OpenSession { app }` 报一次（宿主进程的 exe 文件名，`GetModuleFileNameW(NULL)` 取的，DLL 加载在应用进程里），
   Server 每会话记下、写进输入日志。
   一次要绘制的状态是 `Frame`（preedit 分段 + 候选页 + 可选的提示 `notice`；当前没有来源使用 `notice`，字段保留），preedit 用 `PreeditSegment`（Core `MarkedSegment` 的可序列化镜像，

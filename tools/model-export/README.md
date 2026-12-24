@@ -1,5 +1,7 @@
 # 含章 ONNX 导出与对拍
 
+> 历史实验记录；DirectML / GPU 路径已于 2026-12-13 移除，现行模型只走 CPU。
+
 把随包的含章·知微模型（`Models/hanzhang-zhiwei-small.qjm`）用 PyTorch 复刻、导出成 ONNX，
 再按 candle 的 `CharScorer::score` 规则逐条对拍。目的是先验证“同一份权重、同一个分数”，
 再决定要不要把它接进 GPU（DirectML）推理。

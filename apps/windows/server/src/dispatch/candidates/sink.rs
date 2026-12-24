@@ -14,6 +14,17 @@ pub enum VModeScheme {
     Shape,
 }
 
+/// u 模式辅助说明窗口当前显示哪一页提示（和 V 模式说明共用同一扇辅助窗口）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UModeHelp {
+    /// 裸 `u`：字母输入。
+    Letter,
+    /// `u@` 拆字。
+    Chaizi,
+    /// `u#` 十进制 Unicode 码点。
+    Unicode,
+}
+
 /// Router 只产出帧，画交给它；Windows 上由 UI 线程实现。
 pub trait CandidateSink: Send {
     /// 把候选窗口摆到 `rect`（组句范围的屏幕矩形）下方并按 `frame` 重绘。
@@ -41,6 +52,10 @@ pub trait CandidateSink: Send {
     /// V 模式说明窗口的开关（拼音串只有一个 `v` 时为真）；`scheme` 决定文案按哪种输入方案写。
     /// 不画的实现默认什么都不做。
     fn set_v_mode_help(&self, _on: bool, _scheme: VModeScheme) {}
+
+    /// u 模式提示：`Some` 时在辅助说明窗口（与 V 模式说明共用）显示对应页，`None` 收起。
+    /// 不画的实现默认什么都不做。
+    fn set_u_mode_help(&self, _mode: Option<UModeHelp>) {}
 
     /// 打开特殊字符输入器（u 模式里按 Tab）。不画的实现默认什么都不做。
     fn open_special_symbols(&self) {}

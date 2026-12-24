@@ -31,6 +31,7 @@ use cloud_ui_render::{
 use cloud_ui_text::TextType;
 
 mod active_panel;
+mod basket;
 mod button_slide_rail;
 mod calendar;
 mod combo;
@@ -43,12 +44,14 @@ mod shaper;
 pub mod text_edit;
 mod text_list;
 mod theme;
+mod tile_grid;
 mod title_bar;
 
 pub use active_panel::{
     ActivePanelStyle, COLLAPSE_BUTTON, COLLAPSED_HEIGHT, COLLAPSED_RADIUS, COLLAPSED_WIDTH,
     DRAG_THRESHOLD, HEADER_HEIGHT, RESIZE_BORDER, RESIZE_CORNER,
 };
+pub use basket::{BasketFont, BasketFontStyle, BasketStyle};
 pub use button_slide_rail::ButtonSlideRailStyle;
 pub use calendar::{
     CalendarBox, CalendarDate, CalendarStyle, Weekday, format_date_iso, format_month_zh,
@@ -68,6 +71,8 @@ pub use shaper::{MeasureShaper, PainterShaper, TextShaper};
 pub use text_edit::{TextAccessibility, TextEditStyle};
 pub use text_list::TextListState;
 pub use theme::Theme;
+pub(crate) use tile_grid::TileGridGeometry;
+pub use tile_grid::{TileGridStyle, TileItem, TileKind, TileSlot};
 pub use title_bar::{
     CLOSE_ACTION, IconButtonStyle, MAXIMIZE_ACTION, MINIMIZE_ACTION, TitleBarButtons,
     TitleBarIcons, TitleBarStyle,
@@ -1059,6 +1064,11 @@ enum Widget {
         style: SelfDrawingPanelStyle,
         draw: self_drawing_panel::SelfDrawingPanelDraw,
     },
+    /// 篮子：圆角矩形 + 边框 + 提示文字；`geometry` 记录这一帧的窗口矩形供拖放命中。
+    Basket {
+        style: BasketStyle,
+        geometry: Rc<Cell<Rect>>,
+    },
     ScrollablePage {
         name: String,
         style: ScrollablePageStyle,
@@ -1071,6 +1081,12 @@ enum Widget {
         state: ListBoxState,
         /// `list_box.subpage` 行模板预排版结果；`None` = 普通文本行。
         prebuilt: Option<Vec<list_box::PrebuiltRow>>,
+    },
+    TileGrid {
+        name: String,
+        style: TileGridStyle,
+        items: Vec<TileItem>,
+        geometry: TileGridGeometry,
     },
     TextList {
         name: String,
@@ -1490,6 +1506,17 @@ impl View {
                 draw: self_drawing_panel::SelfDrawingPanelDraw::new(draw),
             },
         )
+    }
+
+    /// 篮子控件的视觉部分：圆角矩形区域、圆角矩形边框（实线 / 虚线）与居中提示文字。
+    ///
+    /// `geometry` 会在每帧构建时写入控件的窗口矩形，供 `AppLayout` 做文件拖放命中；
+    /// 文件占用、读写与事件由 `AppLayout` 的 `basket` 节点负责。
+    pub fn basket(&mut self, style: BasketStyle, geometry: Rc<Cell<Rect>>) -> NodeId {
+        let mut node = Node::new(NodeKind::Control);
+        node.width = SizeSpec::Percent(1.0);
+        node.height = SizeSpec::Percent(1.0);
+        self.push(node, Widget::Basket { style, geometry })
     }
 
     /// 固定高度、可垂直滚动的控件容器（可滚动页面）；内容超出视口时裁剪并画滚动条。
@@ -2253,6 +2280,15 @@ impl View {
                 self.scale,
                 &mut |text, slot, size| shaper.measure(text, slot, size, None, true),
             ),
+            Some(Widget::Basket { style, geometry }) => basket::add_basket(
+                target.elements,
+                local,
+                drawn,
+                style,
+                geometry,
+                self.scale,
+                shaper,
+            ),
             Some(Widget::Label { text, style }) => {
                 // 只有真的放不下才走省略号路径：布局给出的宽度和这里量的是同一套字形，
                 // 刚好相等时按普通文字画，避免在「勉强放下」的边界上多出一个「…」。
@@ -2440,6 +2476,24 @@ impl View {
                     );
                 }
             }
+            Some(Widget::TileGrid {
+                name,
+                style,
+                items,
+                geometry,
+            }) => tile_grid::add(
+                target.elements,
+                regions,
+                local,
+                drawn,
+                clip,
+                name,
+                style,
+                items,
+                geometry,
+                self.pointer,
+                &mut |text, slot, size| shaper.measure(text, slot, size, None, true),
+            ),
             Some(Widget::TextList {
                 name,
                 items,
@@ -2833,9 +2887,10 @@ impl Measure for MeasureAdapter<'_> {
             | Widget::Container
             | Widget::Clip { .. }
             | Widget::Spacer => Size::ZERO,
-            Widget::HitSurface { .. } | Widget::SelfDrawingPanel { .. } => {
-                Size::new(constraints.max_width, constraints.max_height)
-            }
+            Widget::HitSurface { .. }
+            | Widget::SelfDrawingPanel { .. }
+            | Widget::Basket { .. }
+            | Widget::TileGrid { .. } => Size::new(constraints.max_width, constraints.max_height),
         }
     }
 }
@@ -3751,7 +3806,7 @@ fn luminance_gray(color: Color) -> u8 {
 }
 
 /// 禁用态颜色：按亮度转成灰阶，并把不透明度压到一半。
-fn disabled_color(color: Color) -> Color {
+pub(crate) fn disabled_color(color: Color) -> Color {
     let gray = luminance_gray(color);
     let alpha = (color.a as f32 * 0.5).round().clamp(0.0, 255.0) as u8;
     Color::rgba(gray, gray, gray, alpha)
@@ -5999,6 +6054,75 @@ mod tests {
             "绝对 x 应吸附到 16：{}",
             5.25 + min_x
         );
+    }
+
+    #[test]
+    fn basket_snaps_edges_to_device_pixels() {
+        let scale = 1.25;
+        let drawn = (5.25, 7.75);
+        let geometry = Rc::new(Cell::new(Rect::default()));
+        let style = BasketStyle {
+            border_dash: false,
+            ..BasketStyle::default()
+        };
+        let mut elements = Vec::new();
+        let mut shaper = MeasureShaper::new(measure);
+        basket::add_basket(
+            &mut elements,
+            Rect::new(10.4, 20.6, 50.0, 30.0),
+            drawn,
+            &style,
+            &geometry,
+            scale,
+            &mut shaper,
+        );
+
+        // 绝对坐标 (15.65, 28.35) / (65.65, 58.35) 在 125% 下分别吸附到物理像素 20 / 35 / 82 / 73。
+        let screen = geometry.get();
+        assert!((screen.x - 16.0).abs() < 0.01, "x={}", screen.x);
+        assert!((screen.y - 28.0).abs() < 0.01, "y={}", screen.y);
+        assert!(
+            (screen.right() - 65.6).abs() < 0.01,
+            "right={}",
+            screen.right()
+        );
+        assert!(
+            (screen.bottom() - 58.4).abs() < 0.01,
+            "bottom={}",
+            screen.bottom()
+        );
+
+        let Some(Element::Rect {
+            x,
+            y,
+            width,
+            height,
+            ..
+        }) = elements.first()
+        else {
+            panic!("第一条应是篮子底色矩形");
+        };
+        assert!((drawn.0 + x - screen.x).abs() < 0.01);
+        assert!((drawn.1 + y - screen.y).abs() < 0.01);
+        assert!((width - screen.width).abs() < 0.01);
+        assert!((height - screen.height).abs() < 0.01);
+
+        let Some(Element::Path { commands, .. }) = elements.get(1) else {
+            panic!("第二条应是篮子实线边框");
+        };
+        let mut bounds = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for command in commands {
+            if let PathCommand::MoveTo(px, py) | PathCommand::LineTo(px, py) = command {
+                bounds.0 = bounds.0.min(*px);
+                bounds.1 = bounds.1.min(*py);
+                bounds.2 = bounds.2.max(*px);
+                bounds.3 = bounds.3.max(*py);
+            }
+        }
+        assert!((drawn.0 + bounds.0 - screen.x).abs() < 0.01);
+        assert!((drawn.1 + bounds.1 - screen.y).abs() < 0.01);
+        assert!((drawn.0 + bounds.2 - screen.right()).abs() < 0.01);
+        assert!((drawn.1 + bounds.3 - screen.bottom()).abs() < 0.01);
     }
 
     #[test]

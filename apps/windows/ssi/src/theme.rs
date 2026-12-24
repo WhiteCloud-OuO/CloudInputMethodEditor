@@ -20,6 +20,34 @@ pub fn load() -> Theme {
     ThemeFile::load(&entry.path).map_or_else(|_| dark(), |file| build(&file))
 }
 
+/// 设置页文本按钮的配色：常态灰底 + 浅灰边框 + 黑字，悬停蓝底蓝边白字。
+pub const SETTINGS_ACCENT: Color = Color::rgb(51, 153, 255);
+/// 文本按钮常态底色。
+pub const SETTINGS_BUTTON_BACKGROUND: Color = Color::rgb(245, 245, 247);
+/// 文本按钮常态边框色（#BFBFBF）。
+pub const SETTINGS_BUTTON_BORDER: Color = Color::rgb(191, 191, 191);
+/// 方格格子正常态背景色（#E6E6E9）。
+pub const TILE_NORMAL_BACKGROUND: Color = Color::rgb(230, 230, 233);
+/// 文本按钮常态文字色。
+pub const SETTINGS_BUTTON_TEXT: Color = Color::rgb(0, 0, 0);
+/// 文本按钮悬停文字色。
+pub const SETTINGS_BUTTON_TEXT_HOVERED: Color = Color::rgb(255, 255, 255);
+
+/// 把 SSI 的强调色（方格悬停描边 / 选中态）和文本按钮配色统一成设置页的样式。
+pub fn apply_settings_controls(theme: &mut Theme) {
+    theme.accent = SETTINGS_ACCENT;
+    theme.accent_text = SETTINGS_BUTTON_TEXT_HOVERED;
+    // 方格常态底色（符号格 / 控制格）。
+    theme.background = TILE_NORMAL_BACKGROUND;
+    theme.surface_alt = TILE_NORMAL_BACKGROUND;
+    theme.button_background_color = SETTINGS_BUTTON_BACKGROUND;
+    theme.button_background_color_hovered = SETTINGS_ACCENT;
+    theme.button_text_color = SETTINGS_BUTTON_TEXT;
+    theme.button_text_color_hovered = SETTINGS_BUTTON_TEXT_HOVERED;
+    theme.button_border = SETTINGS_BUTTON_BORDER;
+    theme.button_border_hovered = SETTINGS_ACCENT;
+}
+
 /// 找不到主题文件时使用的深色界面配色（与旧 IME 默认深色一致）。
 pub fn dark() -> Theme {
     let mut theme = Theme::default();

@@ -18,6 +18,9 @@
 - **《现代汉语常用词表（草案）》**（教育部 2008）：常用词与读音；liuxilu 校对版。
 - **THUOCL**（清华大学自然语言处理实验室，MIT）：领域词。
 - **Unihan**（Unicode Consortium，Unicode License v3）：汉字读音。
+- **开放词典网**（<http://kaifangcidian.com/>）：汉语拆字字典（**CC BY 3.0**），`u@` 拆字数据来源；说明见仓库 `data/chaizi/README.md`。
+- **CNS11643 中文标准交换码**：笔顺资料加大陆笔顺顺序覆盖表，`u@` 笔顺数据来源；说明同上。
+- **青简输入法**（[qingjian-team](https://github.com/qingjian-team/qingjian)，GPL-3.0-or-later）：`u@` 拆字使用的 `chaizi.tsv` / `stroke.tsv` / `parts.tsv` 与上游生成链说明；说明与 SHA-256 见仓库 `data/chaizi/README.md`。
 - **中文维基百科**（CC BY-SA 4.0）：语言模型语料之一。
 - **LCCC**（清华大学 CoAI，MIT）：语言模型语料之一。
 - **ESDB / SCOWL**（[en-wl/wordlist](https://github.com/en-wl/wordlist)，© Kevin Atkinson，MIT-like）：英文词表。

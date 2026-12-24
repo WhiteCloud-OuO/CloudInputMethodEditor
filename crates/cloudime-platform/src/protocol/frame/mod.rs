@@ -59,6 +59,11 @@ pub struct Frame {
     #[serde(default)]
     pub tip: Option<cloudime_translate::Tip>,
 
+    /// 底部翻译 Tip 位置显示的纯文本标签（以词定字模式的「以词定字模式」）：有值时替代 `tip`，
+    /// 用候选项文本颜色画；同样只给自绘候选窗用，旧 DLL 忽略不影响候选。
+    #[serde(default)]
+    pub tip_label: Option<String>,
+
     /// 多释义选择：`Some` 时自绘的候选窗整屏换成「词条 + 各条释义」（Ctr + 反引号进去，
     /// 数字键选、Esc 退出）。同样只给自绘窗用，发给 DLL 的那份不带。
     #[serde(default)]
@@ -81,12 +86,12 @@ pub struct Frame {
     pub notice: Option<String>,
 
     /// 自绘候选窗「额外内容」区的提示行（翻译 Tip / 页码下面那一块），逐行画。
-    /// u 模式拼音串只有裸 `u` 时放「按空格进入快速符号输入」「按Tab打开特殊字符输入器」。
-    /// 与 [`tip`](Self::tip) 同理，只给自绘窗口用，DLL 忽略，不单独升协议版本。
+    /// 与 [`tip`](Self::tip) 同理，只给自绘窗口用，DLL 忽略，不单独升协议版本；内置 u 模式提示已改走
+    /// [`v_help`](Self::v_help) 的说明面板，不再占用这一栏。
     #[serde(default)]
     pub hints: Vec<String>,
 
-    /// 不画页码：u 模式正在显示按键提示时用。同样只给自绘窗口用。
+    /// 不画页码：需要把额外内容区当成一段整块时用。同样只给自绘窗口用；内置 u 模式提示不再因此隐藏页码。
     #[serde(default)]
     pub hide_page: bool,
 
@@ -95,7 +100,7 @@ pub struct Frame {
     #[serde(default)]
     pub symbol_aux: Option<KeyMapLayout>,
 
-    /// V 模式 / 高级计算界面的右侧介绍面板（标题 + 正文段落 + 退出提示）。
+    /// 说明面板（u 模式提示 / V 模式 / 高级计算界面，标题 + 正文段落 + 退出提示）。
     /// 同 [`symbol_aux`](Self::symbol_aux)：特殊候选窗口并进主窗口画，常规窗口仍用独立辅助窗口。
     #[serde(default)]
     pub v_help: Option<VHelp>,
@@ -108,7 +113,7 @@ impl Frame {
     }
 }
 
-/// V 模式 / 高级计算界面的说明面板内容。
+/// 说明面板（u 模式提示 / V 模式 / 高级计算界面）的内容。
 ///
 /// 常规候选窗口把它渲染成一扇独立的辅助窗口；特殊候选窗口（TSF 进程内自绘）把它并到主窗口右侧，
 /// 所以文本原样随帧下发，由渲染端按自己的字族折行。

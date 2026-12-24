@@ -50,12 +50,14 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 
 use crate::app::{AppEvent, Context, CursorKind, MouseButton, WindowOptions};
+use crate::basket::{Basket, BasketError, BasketFileData, BasketFileInfo, BasketIoMode};
 use crate::view::{
-    ActivePanelStyle, COLLAPSE_BUTTON, COLLAPSED_HEIGHT, COLLAPSED_WIDTH, CalendarBox,
-    CalendarDate, CalendarStyle, ComboBox, ComboBoxStyle, DRAG_THRESHOLD, FontSelection, GridStyle,
-    HEADER_HEIGHT, LabelStyle, ListBoxState, ListItem, PrebuiltRow, QuickColorBox, QuickFontBox,
-    RESIZE_BORDER, RESIZE_CORNER, Rgba, ScrollablePageState, StackStyle, TableStyle,
-    TextAccessibility, TextBlockStyle, TextEditStyle, Theme, TitleBarButtons, View,
+    ActivePanelStyle, BasketFont, BasketFontStyle, BasketStyle, COLLAPSE_BUTTON, COLLAPSED_HEIGHT,
+    COLLAPSED_WIDTH, CalendarBox, CalendarDate, CalendarStyle, ComboBox, ComboBoxStyle,
+    DRAG_THRESHOLD, FontSelection, GridStyle, HEADER_HEIGHT, LabelStyle, ListBoxState, ListItem,
+    PrebuiltRow, QuickColorBox, QuickFontBox, RESIZE_BORDER, RESIZE_CORNER, Rgba,
+    ScrollablePageState, StackStyle, TableStyle, TextAccessibility, TextBlockStyle, TextEditStyle,
+    Theme, TileGridGeometry, TileItem, TileKind, TileSlot, TitleBarButtons, View,
 };
 use cloud_ui_render::{Color, FontSlot, Pixmap, load_image};
 use cloud_ui_text::TextType;
@@ -105,12 +107,14 @@ enum BindingKind {
     Text,
     Bool,
     Number,
+    Color,
     Accessibility,
     ListItems,
     ComboItems,
     TableCells,
     TableRows,
     TableData,
+    TileItems,
 }
 
 impl BindingKind {
@@ -119,12 +123,14 @@ impl BindingKind {
             Self::Text => "text",
             Self::Bool => "bool",
             Self::Number => "number",
+            Self::Color => "color",
             Self::Accessibility => "accessibility",
             Self::ListItems => "list items",
             Self::ComboItems => "string array",
             Self::TableCells => "table cells",
             Self::TableRows => "table rows",
             Self::TableData => "table data",
+            Self::TileItems => "tile items",
         }
     }
 }
@@ -193,6 +199,15 @@ pub enum LayoutEvent {
     /// `button_slide_rail` 选中项变化。
     ButtonSlideRailSelectedIndexChanged { name: String, selected_index: u16 },
 
+    /// `tile_grid` 中的格子被左键点击。
+    TileGridClicked { name: String, index: usize },
+
+    /// `tile_grid` 中的格子被右键点击。
+    TileGridSecondaryClicked { name: String, index: usize },
+
+    /// `tile_grid` 的悬停格变化；`None` 表示指针离开全部格子。
+    TileGridHovered { name: String, index: Option<usize> },
+
     /// `combo_box` 选中项变化。
     ComboChanged { name: String, index: usize },
 
@@ -223,6 +238,19 @@ pub enum LayoutEvent {
 
     /// ActivePanel 因指针按下而改变了叠放顺序（移到最上层）。
     ActivePanelLayerChanged { name: String },
+
+    /// `basket` 收下了拖入的文件；`files` 带唯一标识符、路径与文件名。
+    BasketFilesDropped {
+        name: String,
+        files: Vec<BasketFileInfo>,
+    },
+
+    /// `basket` 忽略了某个文件时的警告（例如文件已被其它程序占用）。
+    BasketWarning {
+        name: String,
+        path: PathBuf,
+        message: String,
+    },
 
     /// 自绘文本编辑框的正文变化。
     TextChanged { name: String, text: String },
@@ -304,6 +332,36 @@ struct ButtonSlideRailState {
     list: Vec<String>,
 }
 
+/// 一个 `basket` 节点的运行状态：文件集合 + 最近一帧的窗口矩形（拖放命中用）。
+struct BasketEntry {
+    basket: Basket,
+    rect: Rc<Cell<Rect>>,
+}
+
+impl BasketEntry {
+    fn new(max_capacity: u16, filter: Vec<String>) -> Self {
+        Self {
+            basket: Basket::new(max_capacity, filter),
+            rect: Rc::new(Cell::new(Rect::default())),
+        }
+    }
+}
+
+/// `tile_grid` 的命中几何与当前悬停格；几何由 `View` 每帧构建时写回。
+struct TileGridEntry {
+    geometry: TileGridGeometry,
+    hovered: Option<usize>,
+}
+
+impl Default for TileGridEntry {
+    fn default() -> Self {
+        Self {
+            geometry: Rc::new(RefCell::new(Vec::new())),
+            hovered: None,
+        }
+    }
+}
+
 #[derive(Default)]
 struct LayoutState {
     lists: HashMap<String, ListBoxState>,
@@ -334,6 +392,10 @@ struct LayoutState {
     color_boxes: HashMap<String, QuickColorBox>,
     /// `font_box` 状态：控件名 → 控件。
     font_boxes: HashMap<String, QuickFontBox>,
+    /// `basket` 状态：控件名 → 文件集合与最近一帧矩形。
+    baskets: HashMap<String, BasketEntry>,
+    /// `tile_grid` 状态：控件名 → 每格几何与悬停项。
+    tile_grids: HashMap<String, TileGridEntry>,
     /// 上一次应用的颜色绑定值，避免每帧覆盖用户选择。
     last_color_specs: HashMap<String, Rgba>,
     /// 上一次应用的字体绑定值，避免每帧覆盖用户选择。
@@ -1176,6 +1238,14 @@ enum Node {
         name: String,
         text: String,
         enabled: BoolSpec,
+        font_size: Option<f32>,
+        background: Option<ColorToken>,
+        hover_background: Option<ColorToken>,
+        text_color: Option<ColorToken>,
+        hover_text_color: Option<ColorToken>,
+        selected: BoolSpec,
+        selected_background: Option<ColorToken>,
+        selected_text_color: Option<ColorToken>,
     },
     TextEdit {
         name: String,
@@ -1188,6 +1258,7 @@ enum Node {
         ligature: bool,
         max_length: Option<usize>,
         keep_selection_on_blur: bool,
+        background: Option<ColorToken>,
         selection_background: Option<Color>,
         selection_color: Option<Color>,
         opacity: u8,
@@ -1267,8 +1338,24 @@ enum Node {
         slider_color: Option<Color>,
         selected_item_color: Option<Color>,
         normal_item_color: Option<Color>,
-        text_size: Option<f32>,
+        text_size: Option<NumberSpec>,
+        padding: Option<f32>,
+        gap: Option<f32>,
+        radius: Option<f32>,
+        thumb_inset: Option<f32>,
         enabled: BoolSpec,
+    },
+    TileGrid {
+        name: String,
+        items: BindingList<TileItem>,
+        grid_width: NumberSpec,
+        grid_height: NumberSpec,
+        tile_size: NumberSpec,
+        padding: Option<NumberSpec>,
+        text_size: Option<NumberSpec>,
+        hover_background: Option<ColorToken>,
+        hover_border: Option<ColorToken>,
+        hover_text: Option<ColorToken>,
     },
     DropDownButton {
         name: String,
@@ -1352,6 +1439,19 @@ enum Node {
         italic: Option<BoolSpec>,
         underline: Option<BoolSpec>,
         strike: Option<BoolSpec>,
+    },
+    /// 篮子：接收拖入文件、占用并管理生命周期。
+    Basket {
+        name: String,
+        max_capacity: u16,
+        filter: Vec<String>,
+        border_color: Option<ColorToken>,
+        border_width: Option<f32>,
+        border_dash: bool,
+        fill_color: Option<ColorToken>,
+        text: String,
+        text_color: Option<ColorToken>,
+        text_font: Option<BasketFont>,
     },
     ActivePanel(ActivePanelSpec),
     Table(TableSpec),
@@ -1702,12 +1802,65 @@ impl ColorToken {
     }
 }
 
+/// 解析颜色字符串：主题 token 或 `#RRGGBB` / `#AARRGGBB`。
+fn parse_color_token_text(text: &str) -> Option<ColorToken> {
+    if let Some(color) = parse_color(text) {
+        return Some(ColorToken::Literal(color));
+    }
+    let token = match text.trim() {
+        "text" => ThemeColor::Text,
+        "muted" => ThemeColor::Muted,
+        "accent" => ThemeColor::Accent,
+        "accent_text" => ThemeColor::AccentText,
+        "background" => ThemeColor::Background,
+        "surface" => ThemeColor::Surface,
+        "surface_alt" => ThemeColor::SurfaceAlt,
+        "border" => ThemeColor::Border,
+        "danger" => ThemeColor::Danger,
+        "warning" => ThemeColor::Warning,
+        "card" => ThemeColor::Card,
+        "divider" => ThemeColor::Divider,
+        _ => return None,
+    };
+    Some(ColorToken::Theme(token))
+}
+
+/// 颜色字段：固定 token / 颜色字符串，或 `{{path}}` 绑定到同样写法的字符串。
+#[derive(Debug, Clone)]
+enum ColorValueSpec {
+    Fixed(ColorToken),
+    Binding(String),
+}
+
+impl ColorValueSpec {
+    fn resolve(&self, theme: &Theme, data: &Value) -> Option<Color> {
+        match self {
+            Self::Fixed(token) => Some(token.resolve(theme)),
+            Self::Binding(path) => {
+                let Some(value) = lookup_value(data, path) else {
+                    tracing::warn!(path, "布局颜色绑定缺失");
+                    return None;
+                };
+                let Some(text) = value.as_str() else {
+                    tracing::warn!(path, "布局颜色绑定不是字符串");
+                    return None;
+                };
+                let Some(token) = parse_color_token_text(text) else {
+                    tracing::warn!(path, %text, "布局颜色绑定不是主题色名或颜色字符串");
+                    return None;
+                };
+                Some(token.resolve(theme))
+            }
+        }
+    }
+}
+
 /// `text` / `label` / `text_block` 的样式覆盖；`None` 字段沿用基础 `style`。
 #[derive(Debug, Clone, Default)]
 struct TextStyleSpec {
     style: Option<TextStyle>,
-    color: Option<ColorToken>,
-    size: Option<f32>,
+    color: Option<ColorValueSpec>,
+    size: Option<NumberSpec>,
     weight: Option<u16>,
     italic: Option<bool>,
     family: Option<String>,
@@ -1715,18 +1868,30 @@ struct TextStyleSpec {
 }
 
 impl TextStyleSpec {
-    fn label_style(&self, theme: &Theme) -> LabelStyle {
+    fn label_style(&self, theme: &Theme, data: &Value) -> LabelStyle {
         let base = self
             .style
             .map_or_else(|| theme.label(), |style| label_style(theme, style));
+        let size = self
+            .size
+            .as_ref()
+            .and_then(|size| size.resolve(data))
+            .filter(|size| *size > 0.0)
+            .unwrap_or(base.size);
+        let family = self
+            .family
+            .as_ref()
+            .map(|family| resolve(family, data))
+            .or(base.family);
         LabelStyle {
-            size: self.size.unwrap_or(base.size),
+            size,
             slot: base.slot,
             color: self
                 .color
                 .as_ref()
-                .map_or(base.color, |color| color.resolve(theme)),
-            family: self.family.clone().or(base.family),
+                .and_then(|color| color.resolve(theme, data))
+                .unwrap_or(base.color),
+            family,
             weight: self.weight.unwrap_or(base.weight),
             italic: self.italic.unwrap_or(base.italic),
         }
@@ -1735,11 +1900,12 @@ impl TextStyleSpec {
     fn text_block_style(
         &self,
         theme: &Theme,
+        data: &Value,
         auto_text_wrapping: bool,
         max_lines: usize,
         ellipsis: bool,
     ) -> TextBlockStyle {
-        let label = self.label_style(theme);
+        let label = self.label_style(theme, data);
         TextBlockStyle {
             size: label.size,
             slot: label.slot,
@@ -2112,7 +2278,9 @@ fn prefix_node(node: &mut ParsedNode, prefix: &str) {
         | Node::ComboBox { name: value, .. }
         | Node::CalendarBox { name: value, .. }
         | Node::ColorBox { name: value, .. }
-        | Node::FontBox { name: value, .. } => name(value),
+        | Node::FontBox { name: value, .. }
+        | Node::Basket { name: value, .. }
+        | Node::TileGrid { name: value, .. } => name(value),
         Node::RadioButton {
             name: value, group, ..
         } => {
@@ -2708,13 +2876,25 @@ impl AppLayout {
     ///
     /// 通常由 [`AppLayout::update`] 调用；只有自己拆分同步 / 事件流程时才直接调它。
     pub fn handle(&mut self, ctx: &Context, event: &AppEvent) {
-        self.handle_at(ctx, event, (0.0, 0.0), true);
+        self.handle_at(ctx, event, (0.0, 0.0), (0.0, 0.0), true);
     }
 
     /// `offset` 是本布局坐标原点相对父布局的偏移；嵌套面板收到的指针事件要换成局部坐标。
-    fn handle_at(&mut self, ctx: &Context, event: &AppEvent, offset: (f32, f32), set_cursor: bool) {
+    /// `doc_offset` 是本布局局部坐标原点在根文档里的偏移，用来把 `tile_grid` 几何对齐到指针坐标。
+    fn handle_at(
+        &mut self,
+        ctx: &Context,
+        event: &AppEvent,
+        offset: (f32, f32),
+        doc_offset: (f32, f32),
+        set_cursor: bool,
+    ) {
         let translated = translate_event(event, -offset.0, -offset.1);
         let event = translated.as_ref().unwrap_or(event);
+        if let AppEvent::FilesDropped { x, y, paths } = event {
+            self.drop_files_at(*x, *y, paths);
+            return;
+        }
         match event {
             AppEvent::MouseMoved { x, y } => self.state.pointer = Some((*x, *y)),
             AppEvent::MouseLeft => self.state.pointer = None,
@@ -2724,6 +2904,7 @@ impl AppLayout {
             self.wheel_button_slide_rail(name, *delta);
         }
         self.translate_control_event(event);
+        self.handle_tile_grid_pointer(event, doc_offset);
         if matches!(event, AppEvent::MouseButton { pressed: true, .. })
             && self.state.focused_text.is_none()
         {
@@ -2766,6 +2947,9 @@ impl AppLayout {
         ) {
             return;
         }
+        if self.handle_tile_grid_secondary(event, doc_offset) {
+            return;
+        }
         if self.handle_control_key(ctx, event) {
             return;
         }
@@ -2793,7 +2977,13 @@ impl AppLayout {
                 panel.rect.x,
                 panel.rect.y + HEADER_HEIGHT - panel.scroll.offset.get(),
             );
-            panel.layout.handle_at(ctx, event, child_offset, false);
+            panel.layout.handle_at(
+                ctx,
+                event,
+                child_offset,
+                (doc_offset.0 + child_offset.0, doc_offset.1 + child_offset.1),
+                false,
+            );
         }
         if set_cursor
             && let AppEvent::MouseMoved { x, y } = event
@@ -2893,6 +3083,59 @@ impl AppLayout {
                 });
             }
         }
+    }
+
+    /// 处理一次文件拖放：先找最上层可见的 `active_panel` 子页面，再找当前页面的 `basket`。
+    /// `(x, y)` 是本布局坐标系里的窗口 / 内容坐标；命中一个启用的篮子就消费这次拖放。
+    fn drop_files_at(&mut self, x: f32, y: f32, paths: &[PathBuf]) -> bool {
+        let panel_order = self.state.panel_order.clone();
+        for name in panel_order.into_iter().rev() {
+            let Some(panel) = self.state.panels.get_mut(&name) else {
+                continue;
+            };
+            if !panel.visible || panel.collapsed || !contains(panel.rect, x, y) {
+                continue;
+            }
+            let child_x = x - panel.rect.x;
+            let child_y = y - (panel.rect.y + HEADER_HEIGHT - panel.scroll.offset.get());
+            if panel.layout.drop_files_at(child_x, child_y, paths) {
+                return true;
+            }
+        }
+        let target = self.state.baskets.iter().find_map(|(name, entry)| {
+            let rect = entry.rect.get();
+            (!entry.basket.is_disabled()
+                && rect.width > 0.0
+                && rect.height > 0.0
+                && contains(rect, x, y))
+            .then(|| name.clone())
+        });
+        let Some(name) = target else {
+            return false;
+        };
+        let result = self
+            .state
+            .baskets
+            .get_mut(&name)
+            .expect("刚才找到的篮子")
+            .basket
+            .drop_files(paths);
+        let events = &mut self.state.events;
+        if !result.accepted.is_empty() {
+            events.push(LayoutEvent::BasketFilesDropped {
+                name: name.clone(),
+                files: result.accepted,
+            });
+        }
+        for warning in result.warnings {
+            tracing::warn!(basket = %name, path = %warning.path.display(), "{}", warning.message);
+            events.push(LayoutEvent::BasketWarning {
+                name: name.clone(),
+                path: warning.path,
+                message: warning.message,
+            });
+        }
+        true
     }
 
     /// 取走上一轮 `handle` 之后累积的控件事件。
@@ -3335,6 +3578,13 @@ impl AppLayout {
 
     /// 把鼠标原始控件事件翻译成统一的 [`LayoutEvent`]。
     fn translate_control_event(&mut self, event: &AppEvent) {
+        if let AppEvent::RegionClicked(action) = event
+            && let Some((name, index)) = tile_grid_action(action, &self.state.tile_grids)
+        {
+            self.state
+                .events
+                .push(LayoutEvent::TileGridClicked { name, index });
+        }
         match event {
             AppEvent::RegionClicked(name) if self.state.buttons.contains(name) => {
                 self.state
@@ -3375,6 +3625,74 @@ impl AppLayout {
             }
             _ => {}
         }
+    }
+
+    /// 指针移动 / 离开时更新每个 `tile_grid` 的悬停格；变化时发 `TileGridHovered`。
+    fn handle_tile_grid_pointer(&mut self, event: &AppEvent, doc_offset: (f32, f32)) {
+        let mut changes: Vec<(String, Option<usize>)> = Vec::new();
+        match event {
+            AppEvent::MouseMoved { x, y } => {
+                let point = (x + doc_offset.0, y + doc_offset.1);
+                for (name, entry) in self.state.tile_grids.iter_mut() {
+                    let index = entry
+                        .geometry
+                        .borrow()
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .find(|(_, rect)| contains(**rect, point.0, point.1))
+                        .map(|(index, _)| index);
+                    if entry.hovered != index {
+                        entry.hovered = index;
+                        changes.push((name.clone(), index));
+                    }
+                }
+            }
+            AppEvent::MouseLeft => {
+                for (name, entry) in self.state.tile_grids.iter_mut() {
+                    if entry.hovered.take().is_some() {
+                        changes.push((name.clone(), None));
+                    }
+                }
+            }
+            _ => {}
+        }
+        for (name, index) in changes {
+            self.state
+                .events
+                .push(LayoutEvent::TileGridHovered { name, index });
+        }
+    }
+
+    /// 右键松开时命中 `tile_grid` 的格子；命中发 `TileGridSecondaryClicked` 并消费事件。
+    fn handle_tile_grid_secondary(&mut self, event: &AppEvent, doc_offset: (f32, f32)) -> bool {
+        let AppEvent::MouseButton {
+            button: MouseButton::Right,
+            pressed: false,
+            x,
+            y,
+        } = event
+        else {
+            return false;
+        };
+        let point = (x + doc_offset.0, y + doc_offset.1);
+        let hit = self.state.tile_grids.iter().find_map(|(name, entry)| {
+            entry
+                .geometry
+                .borrow()
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(_, rect)| contains(**rect, point.0, point.1))
+                .map(|(index, _)| (name.clone(), index))
+        });
+        let Some((name, index)) = hit else {
+            return false;
+        };
+        self.state
+            .events
+            .push(LayoutEvent::TileGridSecondaryClicked { name, index });
+        true
     }
 
     fn handle_control_key(&mut self, ctx: &Context, event: &AppEvent) -> bool {
@@ -4565,6 +4883,7 @@ impl AppLayout {
                 BindingKind::Text => matches!(value, Value::String(_)),
                 BindingKind::Bool => matches!(value, Value::Bool(_)),
                 BindingKind::Number => matches!(value, Value::Number(_)),
+                BindingKind::Color => color_value_is_valid(value),
                 BindingKind::Accessibility => value
                     .as_str()
                     .and_then(TextAccessibility::from_name)
@@ -4574,6 +4893,7 @@ impl AppLayout {
                 BindingKind::TableCells => table_cells_value_is_valid(value),
                 BindingKind::TableRows => table_rows_value_is_valid(value),
                 BindingKind::TableData => table_data_value_is_valid(value),
+                BindingKind::TileItems => tile_items_value_is_valid(value),
             };
             if !matches {
                 let actual = if matches!(
@@ -4583,6 +4903,7 @@ impl AppLayout {
                         | BindingKind::TableCells
                         | BindingKind::TableRows
                         | BindingKind::TableData
+                        | BindingKind::TileItems
                 ) && value.is_array()
                 {
                     "数组元素类型不符".to_owned()
@@ -4789,6 +5110,28 @@ impl AppLayout {
         true
     }
 
+    /// 清掉当前焦点（文本编辑框和普通控件），并广播失焦事件。
+    pub fn blur(&mut self) {
+        if let Some(previous) = self.state.focused_text.take() {
+            self.collapse_selection_on_blur(&previous);
+            self.state.caret_epoch = None;
+            self.state.text_drag = None;
+            self.state.events.push(LayoutEvent::TextFocusChanged {
+                name: previous,
+                focused: false,
+            });
+        }
+        if let Some(previous) = self.state.focused_control.take() {
+            self.state.events.push(LayoutEvent::FocusChanged {
+                name: previous,
+                focused: false,
+            });
+        }
+        for panel in self.state.panels.values_mut() {
+            panel.layout.blur();
+        }
+    }
+
     /// 文本编辑框的当前文本；找不到时 `None`。
     pub fn text(&self, name: &str) -> Option<String> {
         let key = self.text_edit_key(name)?;
@@ -4962,6 +5305,101 @@ impl AppLayout {
             .map(QuickFontBox::selection)
     }
 
+    /// 按名字取 `basket` 控件的只读状态；控件不存在时为 `None`。
+    pub fn basket(&self, name: &str) -> Option<&Basket> {
+        self.state
+            .baskets
+            .get(&self.qualified(name))
+            .map(|entry| &entry.basket)
+    }
+
+    /// 按名字取 `basket` 控件的可变状态；控件不存在时为 `None`。
+    pub fn basket_mut(&mut self, name: &str) -> Option<&mut Basket> {
+        self.state
+            .baskets
+            .get_mut(&self.qualified(name))
+            .map(|entry| &mut entry.basket)
+    }
+
+    /// `basket` 里的文件快照（按拖入顺序）；控件不存在时为 `None`。
+    pub fn basket_files(&self, name: &str) -> Option<Vec<BasketFileInfo>> {
+        self.basket(name).map(Basket::files)
+    }
+
+    /// `basket` 当前拿出的文件标识符；控件不存在或没拿出文件时为 `None`。
+    pub fn basket_picked(&self, name: &str) -> Option<String> {
+        self.basket(name)
+            .and_then(|basket| basket.picked().map(str::to_owned))
+    }
+
+    /// 丢弃 `basket` 里指定的文件；`save_changes = true` 时先保存内存更改。
+    pub fn basket_discard(
+        &mut self,
+        name: &str,
+        id: &str,
+        save_changes: bool,
+    ) -> Result<(), BasketError> {
+        self.basket_entry_mut(name)?.discard(id, save_changes)
+    }
+
+    /// 取消 `basket` 里指定文件的内存更改并重新加载。
+    pub fn basket_reload(&mut self, name: &str, id: &str) -> Result<(), BasketError> {
+        self.basket_entry_mut(name)?.reload(id)
+    }
+
+    /// 清除 `basket` 里所有文件；`save_changes = true` 时先保存。
+    pub fn basket_clear(&mut self, name: &str, save_changes: bool) -> Result<(), BasketError> {
+        self.basket_entry_mut(name)?.clear(save_changes)
+    }
+
+    /// 把 `basket` 里的文件复制到 `destination`（绝对路径）。
+    pub fn basket_clone_to_file(
+        &mut self,
+        name: &str,
+        id: &str,
+        destination: &Path,
+    ) -> Result<(), BasketError> {
+        self.basket_entry_mut(name)?.clone_to_file(id, destination)
+    }
+
+    /// 拿出（选中）`basket` 里的文件，供 `basket_read_file` / `basket_save_file` 使用。
+    pub fn basket_pick_up(&mut self, name: &str, id: &str) -> Result<(), BasketError> {
+        self.basket_entry_mut(name)?.pick_up(id)
+    }
+
+    /// 读取 `basket` 当前拿出的文件。
+    pub fn basket_read_file(
+        &mut self,
+        name: &str,
+        mode: BasketIoMode,
+    ) -> Result<BasketFileData, BasketError> {
+        self.basket_entry_mut(name)?.read_file(mode)
+    }
+
+    /// 写 `basket` 当前拿出的文件（只改内存，等同步或保存后丢弃才落盘）。
+    pub fn basket_save_file(
+        &mut self,
+        name: &str,
+        mode: BasketIoMode,
+        data: BasketFileData,
+    ) -> Result<(), BasketError> {
+        self.basket_entry_mut(name)?.save_file(mode, data)
+    }
+
+    /// 把 `basket` 里指定文件的内存更改同步到文件系统。
+    pub fn basket_synchronize(&mut self, name: &str, id: &str) -> Result<(), BasketError> {
+        self.basket_entry_mut(name)?.synchronize(id)
+    }
+
+    fn basket_entry_mut(&mut self, name: &str) -> Result<&mut Basket, BasketError> {
+        let key = self.qualified(name);
+        self.state
+            .baskets
+            .get_mut(&key)
+            .map(|entry| &mut entry.basket)
+            .ok_or(BasketError::UnknownBasket(key))
+    }
+
     /// `calendar_box` 当前选中日期；控件还没建出来时为 `None`。
     pub fn calendar_selected(&self, name: &str) -> Option<CalendarDate> {
         self.state
@@ -5105,6 +5543,9 @@ impl AppLayout {
         self.state.focus_order.clear();
         self.state.buttons.clear();
         self.state.control_values.clear();
+        for entry in self.state.tile_grids.values() {
+            entry.geometry.borrow_mut().clear();
+        }
         let page_id = build_node(
             view,
             theme,
@@ -5236,6 +5677,9 @@ impl AppLayout {
         self.state.focus_order.clear();
         self.state.buttons.clear();
         self.state.control_values.clear();
+        for entry in self.state.tile_grids.values() {
+            entry.geometry.borrow_mut().clear();
+        }
         let _ = build_node(
             view,
             theme,
@@ -5374,7 +5818,9 @@ fn build_node(
                 }
             })
         }
-        Node::Text { text, style } => view.label(resolve(text, data), style.label_style(theme)),
+        Node::Text { text, style } => {
+            view.label(resolve(text, data), style.label_style(theme, data))
+        }
         Node::TextBlock {
             text,
             style,
@@ -5383,7 +5829,7 @@ fn build_node(
             ellipsis,
         } => view.text_block(
             resolve(text, data),
-            style.text_block_style(theme, *auto_wrap, *max_lines, *ellipsis),
+            style.text_block_style(theme, data, *auto_wrap, *max_lines, *ellipsis),
         ),
         Node::Image { src, name } => {
             let image = match name {
@@ -5405,9 +5851,45 @@ fn build_node(
             name,
             text,
             enabled,
+            font_size,
+            background,
+            hover_background,
+            text_color,
+            hover_text_color,
+            selected,
+            selected_background,
+            selected_text_color,
         } => {
             let mut style = theme.button();
             style.enabled = enabled.resolve(data);
+            if let Some(size) = font_size {
+                style.size = *size;
+            }
+            if selected.resolve(data) {
+                let background = selected_background
+                    .as_ref()
+                    .map_or(theme.accent, |color| color.resolve(theme));
+                let color = selected_text_color
+                    .as_ref()
+                    .map_or(theme.accent_text, |color| color.resolve(theme));
+                style.background = background;
+                style.hover_background = background;
+                style.color = color;
+                style.hover_color = color;
+            } else {
+                if let Some(color) = background {
+                    style.background = color.resolve(theme);
+                }
+                if let Some(color) = hover_background {
+                    style.hover_background = color.resolve(theme);
+                }
+                if let Some(color) = text_color {
+                    style.color = color.resolve(theme);
+                }
+                if let Some(color) = hover_text_color {
+                    style.hover_color = color.resolve(theme);
+                }
+            }
             view.button(name, resolve(text, data), style)
         }
         Node::TextEdit {
@@ -5421,6 +5903,7 @@ fn build_node(
             ligature,
             max_length,
             keep_selection_on_blur,
+            background,
             selection_background,
             selection_color,
             opacity,
@@ -5437,6 +5920,9 @@ fn build_node(
             style.ligature = *ligature;
             style.max_length = *max_length;
             style.keep_selection_on_blur = *keep_selection_on_blur;
+            if let Some(background) = background {
+                style.fill = Some(background.resolve(theme));
+            }
             if let Some(color) = selection_background {
                 style.selection_background = Some(*color);
             }
@@ -5561,7 +6047,7 @@ fn build_node(
                 name,
                 style,
                 resolve(&label.text, data),
-                label.style.label_style(theme),
+                label.style.label_style(theme, data),
                 *gap,
             )
         }
@@ -5583,7 +6069,7 @@ fn build_node(
                 name,
                 style,
                 resolve(&label.text, data),
-                label.style.label_style(theme),
+                label.style.label_style(theme, data),
                 *gap,
             )
         }
@@ -5601,7 +6087,7 @@ fn build_node(
                 name,
                 style,
                 resolve(&label.text, data),
-                label.style.label_style(theme),
+                label.style.label_style(theme, data),
                 *gap,
             )
         }
@@ -5631,6 +6117,10 @@ fn build_node(
             selected_item_color,
             normal_item_color,
             text_size,
+            padding,
+            gap,
+            radius,
+            thumb_inset,
             enabled,
         } => {
             let selected = state
@@ -5639,8 +6129,24 @@ fn build_node(
                 .map_or(*selected, |rail| rail.selected)
                 .min(list.len().saturating_sub(1));
             let mut style = theme.button_slide_rail();
-            if let Some(size) = text_size {
-                style.text_size = *size;
+            if let Some(size) = text_size
+                .as_ref()
+                .and_then(|size| size.resolve(data))
+                .filter(|size| *size > 0.0)
+            {
+                style.text_size = size;
+            }
+            if let Some(value) = padding {
+                style.padding = *value;
+            }
+            if let Some(value) = gap {
+                style.gap = *value;
+            }
+            if let Some(value) = radius {
+                style.radius = *value;
+            }
+            if let Some(value) = thumb_inset {
+                style.thumb_inset = *value;
             }
             style.enabled = enabled.resolve(data);
             style.list = list.clone();
@@ -5659,6 +6165,55 @@ fn build_node(
                 style.normal_item_color = *color;
             }
             view.button_slide_rail(name, style)
+        }
+        Node::TileGrid {
+            name,
+            items,
+            grid_width,
+            grid_height,
+            tile_size,
+            padding,
+            text_size,
+            hover_background,
+            hover_border,
+            hover_text,
+        } => {
+            let mut style = theme.tile_grid();
+            if let Some(width) = grid_width.resolve(data).filter(|value| *value > 0.0) {
+                style.grid_width = width;
+            }
+            if let Some(height) = grid_height.resolve(data).filter(|value| *value > 0.0) {
+                style.grid_height = height;
+            }
+            if let Some(size) = tile_size.resolve(data).filter(|value| *value > 0.0) {
+                style.tile_size = size;
+            }
+            style.padding = padding
+                .as_ref()
+                .and_then(|padding| padding.resolve(data))
+                .unwrap_or(0.0)
+                .max(0.0);
+            style.text_size = text_size
+                .as_ref()
+                .and_then(|size| size.resolve(data))
+                .filter(|size| *size > 0.0);
+            if let Some(color) = hover_background {
+                style.hover_background = color.resolve(theme);
+            }
+            if let Some(color) = hover_border {
+                style.hover_border = color.resolve(theme);
+            }
+            if let Some(color) = hover_text {
+                style.hover_text = color.resolve(theme);
+            }
+            let resolved_items = tile_items_from_data(items, data);
+            let geometry = state
+                .tile_grids
+                .entry(name.clone())
+                .or_default()
+                .geometry
+                .clone();
+            view.tile_grid(name, style, resolved_items, geometry)
         }
         Node::HintBox {
             name,
@@ -5997,6 +6552,42 @@ fn build_node(
             }
             widget.view(view, theme, name)
         }
+        Node::Basket {
+            name,
+            border_color,
+            border_width,
+            border_dash,
+            fill_color,
+            text,
+            text_color,
+            text_font,
+            ..
+        } => {
+            let (geometry, enabled) = match state.baskets.get(name) {
+                Some(entry) => (entry.rect.clone(), !entry.basket.is_disabled()),
+                None => (Rc::new(Cell::new(Rect::default())), false),
+            };
+            let mut style = BasketStyle::from_theme(theme);
+            if let Some(color) = border_color {
+                style.border_color = color.resolve(theme);
+            }
+            if let Some(width) = border_width {
+                style.border_width = *width;
+            }
+            style.border_dash = *border_dash;
+            if let Some(color) = fill_color {
+                style.fill_color = color.resolve(theme);
+            }
+            style.text = resolve(text, data);
+            if let Some(color) = text_color {
+                style.text_color = color.resolve(theme);
+            }
+            if let Some(font) = text_font {
+                style.text_font = font.clone();
+            }
+            style.enabled = enabled;
+            view.basket(style, geometry)
+        }
         Node::Table(spec) => {
             let header = table_cells_from_data(&spec.header, data);
             let rows = table_rows_for_build(spec, data);
@@ -6108,6 +6699,24 @@ fn label_style(theme: &Theme, style: TextStyle) -> LabelStyle {
         TextStyle::Normal => theme.label(),
         TextStyle::Muted => theme.muted(),
         TextStyle::Title => theme.title(),
+    }
+}
+
+fn tile_items_from_data(source: &BindingList<TileItem>, data: &Value) -> Vec<TileItem> {
+    match source {
+        BindingList::Static(items) => items.clone(),
+        BindingList::Binding(path) => lookup_value(data, path)
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, item)| {
+                        parse_tile_item(item, &format!("tile_grid.items[{index}]")).ok()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
     }
 }
 
@@ -6280,6 +6889,20 @@ fn list_row_data(data: &Value, name: &str, item: &ListItemSpec, index: usize) ->
 }
 
 /// 从 `{name}.button_slide_rail.{index}` 解析按钮滑轨点击；同名前缀取最长的控件名。
+fn tile_grid_action(
+    action: &str,
+    grids: &HashMap<String, TileGridEntry>,
+) -> Option<(String, usize)> {
+    grids
+        .keys()
+        .filter_map(|name| {
+            let prefix = format!("{name}.tile_grid.");
+            let index = action.strip_prefix(&prefix)?.parse::<usize>().ok()?;
+            Some((name.clone(), index))
+        })
+        .max_by_key(|(name, _)| name.len())
+}
+
 fn rail_action(
     action: &str,
     rails: &HashMap<String, ButtonSlideRailState>,
@@ -6325,6 +6948,11 @@ fn translate_event(event: &AppEvent, dx: f32, dy: f32) -> Option<AppEvent> {
             pressed: *pressed,
             x: x + dx,
             y: y + dy,
+        }),
+        AppEvent::FilesDropped { x, y, paths } => Some(AppEvent::FilesDropped {
+            x: x + dx,
+            y: y + dy,
+            paths: paths.clone(),
         }),
         _ => None,
     }
@@ -6588,6 +7216,8 @@ fn node_control_name(node: &Node) -> Option<&str> {
         | Node::CalendarBox { name, .. }
         | Node::ColorBox { name, .. }
         | Node::FontBox { name, .. }
+        | Node::Basket { name, .. }
+        | Node::TileGrid { name, .. }
         | Node::RadioButton { name, .. }
         | Node::RadioButtonWithLabel { name, .. } => Some(name),
         Node::ActivePanel(spec) => Some(&spec.name),
@@ -6643,6 +7273,20 @@ fn collect_state(node: &ParsedNode, state: &mut LayoutState) {
                     selected,
                     list: list.clone(),
                 });
+        }
+        Node::Basket {
+            name,
+            max_capacity,
+            filter,
+            ..
+        } => {
+            state
+                .baskets
+                .entry(name.clone())
+                .or_insert_with(|| BasketEntry::new(*max_capacity, filter.clone()));
+        }
+        Node::TileGrid { name, .. } => {
+            state.tile_grids.entry(name.clone()).or_default();
         }
         Node::Stack { children, .. }
         | Node::Panel { children, .. }
@@ -6710,6 +7354,18 @@ fn table_data_value_is_valid(value: &Value) -> bool {
     value
         .as_array()
         .is_some_and(|rows| rows.iter().all(Value::is_object))
+}
+
+fn tile_items_value_is_valid(value: &Value) -> bool {
+    value.as_array().is_some_and(|items| {
+        items.iter().enumerate().all(|(index, item)| {
+            parse_tile_item(item, &format!("tile_grid.items[{index}]")).is_ok()
+        })
+    })
+}
+
+fn color_value_is_valid(value: &Value) -> bool {
+    value.as_str().and_then(parse_color_token_text).is_some()
 }
 
 fn value_type(value: &Value) -> &'static str {
@@ -6782,6 +7438,22 @@ fn collect_number_binding(value: &NumberSpec, location: String, bindings: &mut V
     }
 }
 
+fn collect_text_style_bindings(style: &TextStyleSpec, location: &str, bindings: &mut Vec<Binding>) {
+    if let Some(ColorValueSpec::Binding(path)) = &style.color {
+        bindings.push(Binding {
+            path: path.clone(),
+            kind: BindingKind::Color,
+            location: format!("{location}.color"),
+        });
+    }
+    if let Some(size) = &style.size {
+        collect_number_binding(size, format!("{location}.size"), bindings);
+    }
+    if let Some(family) = &style.family {
+        collect_text_bindings(family, format!("{location}.font_family"), bindings);
+    }
+}
+
 fn collect_table_cell_bindings(
     cell: &TableCellSpec,
     location: String,
@@ -6818,9 +7490,13 @@ fn collect_bindings(node: &ParsedNode, bindings: &mut Vec<Binding>) {
                 collect_bindings(child, bindings);
             }
         }
-        Node::Text { text, .. } => collect_text_bindings(text, "label".to_owned(), bindings),
-        Node::TextBlock { text, .. } => {
+        Node::Text { text, style } => {
+            collect_text_bindings(text, "label".to_owned(), bindings);
+            collect_text_style_bindings(style, "label", bindings);
+        }
+        Node::TextBlock { text, style, .. } => {
             collect_text_bindings(text, "text_block".to_owned(), bindings);
+            collect_text_style_bindings(style, "text_block", bindings);
         }
         Node::Image { src: Some(src), .. } => {
             collect_text_bindings(src, "image".to_owned(), bindings);
@@ -6830,9 +7506,12 @@ fn collect_bindings(node: &ParsedNode, bindings: &mut Vec<Binding>) {
             name,
             text,
             enabled,
+            selected,
+            ..
         } => {
             collect_text_bindings(text, format!("button {name}"), bindings);
             collect_bool_binding(enabled, format!("button {name}.enabled"), bindings);
+            collect_bool_binding(selected, format!("button {name}.selected"), bindings);
         }
         Node::TextEdit {
             name,
@@ -6913,6 +7592,11 @@ fn collect_bindings(node: &ParsedNode, bindings: &mut Vec<Binding>) {
                 format!("check_box_with_label {name}.text"),
                 bindings,
             );
+            collect_text_style_bindings(
+                &label.style,
+                &format!("check_box_with_label {name}"),
+                bindings,
+            );
         }
         Node::RadioButtonWithLabel {
             name,
@@ -6936,6 +7620,11 @@ fn collect_bindings(node: &ParsedNode, bindings: &mut Vec<Binding>) {
                 format!("radio_button_with_label {name}.text"),
                 bindings,
             );
+            collect_text_style_bindings(
+                &label.style,
+                &format!("radio_button_with_label {name}"),
+                bindings,
+            );
         }
         Node::SwitchWithLabel {
             name,
@@ -6953,6 +7642,11 @@ fn collect_bindings(node: &ParsedNode, bindings: &mut Vec<Binding>) {
             collect_text_bindings(
                 &label.text,
                 format!("switch_with_label {name}.text"),
+                bindings,
+            );
+            collect_text_style_bindings(
+                &label.style,
+                &format!("switch_with_label {name}"),
                 bindings,
             );
         }
@@ -7095,15 +7789,64 @@ fn collect_bindings(node: &ParsedNode, bindings: &mut Vec<Binding>) {
                 }
             }
         }
-        Node::ButtonSlideRail { name, enabled, .. } => collect_bool_binding(
+        Node::ButtonSlideRail {
+            name,
+            text_size,
             enabled,
-            format!("button_slide_rail {name}.enabled"),
-            bindings,
-        ),
+            ..
+        } => {
+            collect_bool_binding(
+                enabled,
+                format!("button_slide_rail {name}.enabled"),
+                bindings,
+            );
+            if let Some(text_size) = text_size {
+                collect_number_binding(
+                    text_size,
+                    format!("button_slide_rail {name}.text_size"),
+                    bindings,
+                );
+            }
+        }
+        Node::TileGrid {
+            name,
+            items,
+            grid_width,
+            grid_height,
+            tile_size,
+            padding,
+            text_size,
+            ..
+        } => {
+            match items {
+                BindingList::Static(_) => {}
+                BindingList::Binding(path) => bindings.push(Binding {
+                    path: path.clone(),
+                    kind: BindingKind::TileItems,
+                    location: format!("tile_grid {name}.items"),
+                }),
+            }
+            for (field, value) in [
+                ("grid_width", grid_width),
+                ("grid_height", grid_height),
+                ("tile_size", tile_size),
+            ] {
+                collect_number_binding(value, format!("tile_grid {name}.{field}"), bindings);
+            }
+            if let Some(padding) = padding {
+                collect_number_binding(padding, format!("tile_grid {name}.padding"), bindings);
+            }
+            if let Some(text_size) = text_size {
+                collect_number_binding(text_size, format!("tile_grid {name}.text_size"), bindings);
+            }
+        }
         Node::HintBox {
             name, hint_text, ..
         } => {
             collect_text_bindings(hint_text, format!("hint_box {name}"), bindings);
+        }
+        Node::Basket { name, text, .. } => {
+            collect_text_bindings(text, format!("basket {name}"), bindings);
         }
         Node::Table(table) => {
             match &table.header {
@@ -7171,6 +7914,8 @@ fn validate_unique_names(node: &ParsedNode) -> Result<(), LayoutError> {
             | Node::CalendarBox { name, .. }
             | Node::ColorBox { name, .. }
             | Node::FontBox { name, .. }
+            | Node::Basket { name, .. }
+            | Node::TileGrid { name, .. }
             | Node::ButtonSlideRail { name, .. }
             | Node::HintBox { name, .. }
             | Node::ActivePanel(ActivePanelSpec { name, .. })
@@ -7181,7 +7926,7 @@ fn validate_unique_names(node: &ParsedNode) -> Result<(), LayoutError> {
             && !names.insert(name.clone())
         {
             return Err(LayoutError::new(format!(
-                "控件名 {name} 重复（list_box / scrollable_page / combo_box / calendar_box / color_box / font_box / custom 必须唯一）"
+                "控件名 {name} 重复（list_box / scrollable_page / combo_box / calendar_box / color_box / font_box / basket / tile_grid / custom 必须唯一）"
             )));
         }
         if let Node::RadioButton {
@@ -7292,6 +8037,8 @@ fn node_type_name(node: &Node) -> &'static str {
         Node::CalendarBox { .. } => "calendar_box",
         Node::ColorBox { .. } => "color_box",
         Node::FontBox { .. } => "font_box",
+        Node::Basket { .. } => "basket",
+        Node::TileGrid { .. } => "tile_grid",
         Node::ActivePanel(_) => "active_panel",
         Node::Table(_) => "table",
         Node::Spacer => "spacer",
@@ -7485,7 +8232,20 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
             "max_lines",
             "ellipsis",
         ]),
-        "text_button" | "button" => Some(&["type", "name", "text", "enabled"]),
+        "text_button" | "button" => Some(&[
+            "type",
+            "name",
+            "text",
+            "enabled",
+            "font_size",
+            "background",
+            "hover_background",
+            "text_color",
+            "hover_text_color",
+            "selected",
+            "selected_background",
+            "selected_text_color",
+        ]),
         "image" => Some(&["type", "src", "name"]),
         "text_edit" => Some(&[
             "type",
@@ -7499,6 +8259,7 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
             "ligature",
             "max_length",
             "keep_selection_on_blur",
+            "background",
             "selection_background",
             "selection_color",
             "opacity",
@@ -7575,6 +8336,19 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
             "italic",
             "underline",
             "strike",
+        ]),
+        "basket" => Some(&[
+            "type",
+            "name",
+            "max_capacity",
+            "filter",
+            "border_color",
+            "border_width",
+            "border_dash",
+            "fill_color",
+            "text",
+            "text_color",
+            "text_font",
         ]),
         "active_panel" => Some(&[
             "type",
@@ -7666,7 +8440,24 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
             "selected_item_color",
             "normal_item_color",
             "text_size",
+            "padding",
+            "gap",
+            "radius",
+            "thumb_inset",
             "enabled",
+        ]),
+        "tile_grid" => Some(&[
+            "type",
+            "name",
+            "items",
+            "grid_width",
+            "grid_height",
+            "tile_size",
+            "padding",
+            "text_size",
+            "hover_background",
+            "hover_border",
+            "hover_text",
         ]),
         "hint_box" => Some(&[
             "type",
@@ -7722,10 +8513,28 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
                 .get("text")
                 .and_then(Value::as_str)
                 .ok_or_else(|| LayoutError::new("text_button 缺 text"))?;
+            let font_size = optional_number(object, "font_size")?;
+            if matches!(font_size, Some(size) if size <= 0.0) {
+                return Err(LayoutError::new("text_button.font_size 必须大于 0"));
+            }
+            let color = |field: &str| -> Result<Option<ColorToken>, LayoutError> {
+                object
+                    .get(field)
+                    .map(|value| parse_color_token(value, &format!("text_button.{field}")))
+                    .transpose()
+            };
             Ok(Node::Button {
                 name,
                 text: text.to_owned(),
                 enabled: bool_spec_or(object, "enabled", true)?,
+                font_size,
+                background: color("background")?,
+                hover_background: color("hover_background")?,
+                text_color: color("text_color")?,
+                hover_text_color: color("hover_text_color")?,
+                selected: bool_spec_or(object, "selected", false)?,
+                selected_background: color("selected_background")?,
+                selected_text_color: color("selected_text_color")?,
             })
         }
         "image" => parse_image(object),
@@ -7751,6 +8560,10 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
                 ligature: bool_attr_or(object, "ligature", false)?,
                 max_length: max_length_attr(object)?,
                 keep_selection_on_blur: bool_attr(object, "keep_selection_on_blur")?,
+                background: object
+                    .get("background")
+                    .map(|value| parse_color_token(value, "text_edit.background"))
+                    .transpose()?,
                 selection_background: color_attr(object, "selection_background")?,
                 selection_color: color_attr(object, "selection_color")?,
                 opacity: opacity_attr(object)?,
@@ -7818,6 +8631,7 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
         "calendar_box" | "calendar" => parse_calendar_box(object),
         "color_box" | "quick_color_box" => parse_color_box(object),
         "font_box" | "quick_font_box" => parse_font_box(object),
+        "basket" => parse_basket(object),
         "active_panel" => parse_active_panel(object),
         "table" => parse_table(object),
         "radio_button" | "radio" => parse_radio_button(object),
@@ -7828,6 +8642,7 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
         "switch_with_label" => parse_switch_with_label(object),
         "numeric_slide_rail" | "slide_rail" => parse_slide_rail(object),
         "button_slide_rail" => parse_button_slide_rail(object),
+        "tile_grid" => parse_tile_grid(object),
         "hint_box" => parse_hint_box(object),
         "drop_down_button" | "dropdown_button" => parse_drop_down_button(object),
         "flex_spacer" => Ok(Node::FlexSpacer),
@@ -7837,7 +8652,7 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
         }
         "spacer" => Ok(Node::Spacer),
         other => Err(LayoutError::new(format!(
-            "不支持的节点类型 {other}（支持 page / stem / panel / text / label / text_block / text_button / button / text_edit / text_box / radio_button / check_box / switch / check_box_with_label / radio_button_with_label / switch_with_label / numeric_slide_rail / button_slide_rail / hint_box / drop_down_button / list_box / scrollable_page / combo_box / calendar_box / color_box / font_box / table / image / active_panel / flex_spacer / custom / spacer）"
+            "不支持的节点类型 {other}（支持 page / stem / panel / text / label / text_block / text_button / button / text_edit / text_box / radio_button / check_box / switch / check_box_with_label / radio_button_with_label / switch_with_label / numeric_slide_rail / button_slide_rail / tile_grid / hint_box / drop_down_button / basket / list_box / scrollable_page / combo_box / calendar_box / color_box / font_box / table / image / active_panel / flex_spacer / custom / spacer）"
         ))),
     }?;
     Ok(ParsedNode {
@@ -7936,10 +8751,26 @@ fn parse_text_style_spec(
     };
     let color = object
         .get("color")
-        .map(|value| parse_color_token(value, &format!("{node}.color")))
+        .map(|value| {
+            let field = format!("{node}.color");
+            let text = value
+                .as_str()
+                .ok_or_else(|| LayoutError::new(format!("{field} 必须是主题色名或颜色字符串")))?;
+            if let Some(path) = binding_path(text) {
+                return Ok(ColorValueSpec::Binding(path.to_owned()));
+            }
+            parse_color_token_text(text)
+                .map(ColorValueSpec::Fixed)
+                .ok_or_else(|| {
+                    LayoutError::new(format!("{field} 不是主题色名或 #RRGGBB / #AARRGGBB"))
+                })
+        })
         .transpose()?;
-    let size = optional_number(object, "size")?;
-    if size.is_some_and(|size| size <= 0.0) {
+    let size = object
+        .get("size")
+        .map(|value| parse_number_spec(value, &format!("{node}.size")))
+        .transpose()?;
+    if matches!(size, Some(NumberSpec::Fixed(size)) if size <= 0.0) {
         return Err(LayoutError::new(format!("{node}.size 必须大于 0")));
     }
     let weight = object
@@ -7977,29 +8808,8 @@ fn parse_color_token(value: &Value, field: &str) -> Result<ColorToken, LayoutErr
     let text = value
         .as_str()
         .ok_or_else(|| LayoutError::new(format!("{field} 必须是主题色名或颜色字符串")))?;
-    if let Some(color) = parse_color(text) {
-        return Ok(ColorToken::Literal(color));
-    }
-    let token = match text {
-        "text" => ThemeColor::Text,
-        "muted" => ThemeColor::Muted,
-        "accent" => ThemeColor::Accent,
-        "accent_text" => ThemeColor::AccentText,
-        "background" => ThemeColor::Background,
-        "surface" => ThemeColor::Surface,
-        "surface_alt" => ThemeColor::SurfaceAlt,
-        "border" => ThemeColor::Border,
-        "danger" => ThemeColor::Danger,
-        "warning" => ThemeColor::Warning,
-        "card" => ThemeColor::Card,
-        "divider" => ThemeColor::Divider,
-        _ => {
-            return Err(LayoutError::new(format!(
-                "{field} 不是主题色名或 #RRGGBB / #AARRGGBB"
-            )));
-        }
-    };
-    Ok(ColorToken::Theme(token))
+    parse_color_token_text(text)
+        .ok_or_else(|| LayoutError::new(format!("{field} 不是主题色名或 #RRGGBB / #AARRGGBB")))
 }
 
 fn parse_list_box(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
@@ -8930,6 +9740,124 @@ fn parse_hint_font(value: &Value) -> Result<crate::hint_box::HintFont, LayoutErr
     Ok(crate::hint_box::HintFont { name, size, style })
 }
 
+fn parse_basket_font(value: &Value) -> Result<BasketFont, LayoutError> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| LayoutError::new("text_font 必须是对象 { name, size, style }"))?;
+    allow_fields(object, "text_font", &["name", "family", "size", "style"])?;
+    if object.contains_key("name") && object.contains_key("family") {
+        return Err(LayoutError::new("text_font 的 name 与 family 只能写一个"));
+    }
+    let name = object
+        .get("name")
+        .or_else(|| object.get("family"))
+        .map(|value| {
+            value
+                .as_str()
+                .ok_or_else(|| LayoutError::new("text_font.name 必须是字符串"))
+        })
+        .transpose()?
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned);
+    let size = object
+        .get("size")
+        .map(|value| number(value, "text_font.size"))
+        .transpose()?
+        .unwrap_or(14.0);
+    if !size.is_finite() || size <= 0.0 {
+        return Err(LayoutError::new("text_font.size 必须是正数"));
+    }
+    let style = match object.get("style") {
+        None => BasketFontStyle::Normal,
+        Some(value) => {
+            let text = value
+                .as_str()
+                .ok_or_else(|| LayoutError::new("text_font.style 必须是字符串"))?;
+            BasketFontStyle::parse(text).ok_or_else(|| {
+                LayoutError::new("text_font.style 只能是 normal / bold / italic / bold_italic")
+            })?
+        }
+    };
+    Ok(BasketFont { name, size, style })
+}
+
+fn parse_basket(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
+    let name = required_name(object)?;
+    let max_capacity = match object.get("max_capacity") {
+        None => 1,
+        Some(value) => value
+            .as_u64()
+            .filter(|value| *value <= u64::from(u16::MAX))
+            .ok_or_else(|| LayoutError::new("basket.max_capacity 必须是 0–65535 的整数"))?
+            as u16,
+    };
+    let filter = match object.get("filter") {
+        None => Vec::new(),
+        Some(value) => {
+            let values = value
+                .as_array()
+                .ok_or_else(|| LayoutError::new("basket.filter 必须是字符串数组"))?;
+            let mut filter = Vec::with_capacity(values.len());
+            for (index, item) in values.iter().enumerate() {
+                let extension = item.as_str().ok_or_else(|| {
+                    LayoutError::new(format!("basket.filter[{index}] 必须是字符串"))
+                })?;
+                let extension = extension.trim();
+                if extension.is_empty() {
+                    return Err(LayoutError::new(format!("basket.filter[{index}] 不能为空")));
+                }
+                filter.push(extension.to_owned());
+            }
+            filter
+        }
+    };
+    let border_width = object
+        .get("border_width")
+        .map(|value| number(value, "basket.border_width"))
+        .transpose()?
+        .map(|width| width.max(0.0));
+    let text = object
+        .get("text")
+        .map(|value| {
+            value
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| LayoutError::new("basket.text 必须是字符串"))
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let text_font = match object.get("text_font") {
+        None => None,
+        Some(Value::String(name)) => Some(BasketFont {
+            name: (!name.trim().is_empty()).then(|| name.trim().to_owned()),
+            ..BasketFont::default()
+        }),
+        Some(value) => Some(parse_basket_font(value)?),
+    };
+    Ok(Node::Basket {
+        name,
+        max_capacity,
+        filter,
+        border_color: object
+            .get("border_color")
+            .map(|value| parse_color_token(value, "basket.border_color"))
+            .transpose()?,
+        border_width,
+        border_dash: bool_attr_or(object, "border_dash", true)?,
+        fill_color: object
+            .get("fill_color")
+            .map(|value| parse_color_token(value, "basket.fill_color"))
+            .transpose()?,
+        text,
+        text_color: object
+            .get("text_color")
+            .map(|value| parse_color_token(value, "basket.text_color"))
+            .transpose()?,
+        text_font,
+    })
+}
+
 fn parse_hint_box(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
     let name = required_name(object)?;
     let hint_text = object
@@ -8968,10 +9896,22 @@ fn parse_button_slide_rail(object: &serde_json::Map<String, Value>) -> Result<No
         items.push(text.to_owned());
     }
     let selected = optional_index(object, "selected")?.unwrap_or(0);
-    let text_size = optional_number(object, "text_size")?;
-    if text_size.is_some_and(|size| size <= 0.0) {
+    let text_size = object
+        .get("text_size")
+        .map(|value| parse_number_spec(value, "button_slide_rail.text_size"))
+        .transpose()?;
+    if matches!(text_size, Some(NumberSpec::Fixed(size)) if size <= 0.0) {
         return Err(LayoutError::new("button_slide_rail.text_size 必须大于 0"));
     }
+    let optional_non_negative = |field: &str| -> Result<Option<f32>, LayoutError> {
+        let value = optional_number(object, field)?;
+        if matches!(value, Some(value) if value < 0.0) {
+            return Err(LayoutError::new(format!(
+                "button_slide_rail.{field} 不能为负"
+            )));
+        }
+        Ok(value)
+    };
     Ok(Node::ButtonSlideRail {
         name,
         list: items,
@@ -8982,7 +9922,129 @@ fn parse_button_slide_rail(object: &serde_json::Map<String, Value>) -> Result<No
         selected_item_color: color_attr(object, "selected_item_color")?,
         normal_item_color: color_attr(object, "normal_item_color")?,
         text_size,
+        padding: optional_non_negative("padding")?,
+        gap: optional_non_negative("gap")?,
+        radius: optional_non_negative("radius")?,
+        thumb_inset: optional_non_negative("thumb_inset")?,
         enabled: bool_spec_or(object, "enabled", true)?,
+    })
+}
+
+fn parse_tile_grid(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
+    let name = required_name(object)?;
+    let items = parse_binding_list(
+        object,
+        "items",
+        "tile_grid 缺 items 字段",
+        "tile_grid.items",
+        parse_tile_item,
+    )?;
+    let positive = |field: &str| -> Result<NumberSpec, LayoutError> {
+        let value = object
+            .get(field)
+            .ok_or_else(|| LayoutError::new(format!("tile_grid 缺 {field} 字段")))?;
+        let spec = parse_number_spec(value, &format!("tile_grid.{field}"))?;
+        if matches!(spec, NumberSpec::Fixed(value) if value <= 0.0) {
+            return Err(LayoutError::new(format!("tile_grid.{field} 必须大于 0")));
+        }
+        Ok(spec)
+    };
+    let grid_width = positive("grid_width")?;
+    let grid_height = positive("grid_height")?;
+    let tile_size = positive("tile_size")?;
+    let padding = object
+        .get("padding")
+        .map(|value| parse_number_spec(value, "tile_grid.padding"))
+        .transpose()?;
+    if matches!(padding, Some(NumberSpec::Fixed(value)) if value < 0.0) {
+        return Err(LayoutError::new("tile_grid.padding 不能为负"));
+    }
+    let text_size = object
+        .get("text_size")
+        .map(|value| parse_number_spec(value, "tile_grid.text_size"))
+        .transpose()?;
+    if matches!(text_size, Some(NumberSpec::Fixed(value)) if value <= 0.0) {
+        return Err(LayoutError::new("tile_grid.text_size 必须大于 0"));
+    }
+    Ok(Node::TileGrid {
+        name,
+        items,
+        grid_width,
+        grid_height,
+        tile_size,
+        padding,
+        text_size,
+        hover_background: object
+            .get("hover_background")
+            .map(|value| parse_color_token(value, "tile_grid.hover_background"))
+            .transpose()?,
+        hover_border: object
+            .get("hover_border")
+            .map(|value| parse_color_token(value, "tile_grid.hover_border"))
+            .transpose()?,
+        hover_text: object
+            .get("hover_text")
+            .map(|value| parse_color_token(value, "tile_grid.hover_text"))
+            .transpose()?,
+    })
+}
+
+fn parse_tile_item(value: &Value, field: &str) -> Result<TileItem, LayoutError> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| LayoutError::new(format!("{field} 必须是对象")))?;
+    allow_fields(
+        object,
+        field,
+        &["text", "x", "y", "slot", "selected", "kind"],
+    )?;
+    let text = object
+        .get("text")
+        .and_then(Value::as_str)
+        .ok_or_else(|| LayoutError::new(format!("{field}.text 必须是字符串")))?;
+    let x = number(
+        object
+            .get("x")
+            .ok_or_else(|| LayoutError::new(format!("{field} 缺 x")))?,
+        &format!("{field}.x"),
+    )?;
+    let y = number(
+        object
+            .get("y")
+            .ok_or_else(|| LayoutError::new(format!("{field} 缺 y")))?,
+        &format!("{field}.y"),
+    )?;
+    let slot = match object.get("slot").and_then(Value::as_str) {
+        None | Some("candidate") => TileSlot::Candidate,
+        Some("item_number") => TileSlot::ItemNumber,
+        Some(other) => {
+            return Err(LayoutError::new(format!(
+                "{field}.slot 只支持 candidate / item_number，读到 {other}"
+            )));
+        }
+    };
+    let kind = match object.get("kind").and_then(Value::as_str) {
+        None | Some("glyph") => TileKind::Glyph,
+        Some("control") => TileKind::Control,
+        Some(other) => {
+            return Err(LayoutError::new(format!(
+                "{field}.kind 只支持 glyph / control，读到 {other}"
+            )));
+        }
+    };
+    let selected = match object.get("selected") {
+        None => false,
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| LayoutError::new(format!("{field}.selected 必须是 bool")))?,
+    };
+    Ok(TileItem {
+        text: text.to_owned(),
+        x,
+        y,
+        slot,
+        selected,
+        kind,
     })
 }
 
@@ -12445,13 +13507,14 @@ mod tests {
     #[test]
     fn text_edit_json_attrs_reach_style_and_editor() {
         let mut layout = AppLayout::parse(
-            r#"{
+            r##"{
                 "page": { "children": [
                     { "type": "text_edit", "name": "input", "text": "",
                       "accessibility": "read_only", "integer_range": [0, 255],
-                      "placeholder": "输入", "text_type": 2, "max_length": 6 }
+                      "placeholder": "输入", "text_type": 2, "max_length": 6,
+                      "background": "#FFFFFF" }
                 ] }
-            }"#,
+            }"##,
         )
         .expect("text edit layout");
         layout.host_size = (400.0, 200.0);
@@ -12462,6 +13525,7 @@ mod tests {
         assert_eq!(state.style.text_type, TextType::PasswordText);
         assert_eq!(state.style.max_length, Some(6));
         assert_eq!(state.style.placeholder, "输入");
+        assert_eq!(state.style.fill, Some(Color::rgb(255, 255, 255)));
         assert!(state.editor.borrow().is_password());
     }
 
@@ -14493,5 +15557,345 @@ mod tests {
             assert_eq!(cursor.selection().end, 5);
         }
         assert!(!layout.clear_text_selection("missing"));
+    }
+
+    #[test]
+    fn text_button_style_fields_apply_theme_tokens_and_selected_binding() {
+        let mut layout = AppLayout::parse(
+            r##"{
+                "page": { "children": [
+                    {
+                        "type": "text_button",
+                        "name": "styled",
+                        "text": "AB",
+                        "font_size": 15,
+                        "background": "surface_alt",
+                        "hover_background": "border",
+                        "text_color": "text",
+                        "selected": "{{selected}}",
+                        "selected_background": "accent",
+                        "selected_text_color": "accent_text"
+                    }
+                ] }
+            }"##,
+        )
+        .expect("styled button");
+        let theme = Theme::default();
+
+        let normal = build_document_with_data(
+            &mut layout,
+            &serde_json::json!({ "selected": false }),
+            320.0,
+            200.0,
+        );
+        let normal_text = normal
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                cloud_ui_render::Element::Text {
+                    text, size, color, ..
+                } if text == "AB" => Some((*size, *color)),
+                _ => None,
+            })
+            .expect("按钮文字");
+        assert_eq!(normal_text, (15.0, theme.text));
+        assert!(normal.elements.iter().any(|element| matches!(
+            element,
+            cloud_ui_render::Element::Rect { color, .. } if *color == theme.surface_alt
+        )));
+
+        let selected = build_document_with_data(
+            &mut layout,
+            &serde_json::json!({ "selected": true }),
+            320.0,
+            200.0,
+        );
+        let selected_text = selected
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                cloud_ui_render::Element::Text { text, color, .. } if text == "AB" => Some(*color),
+                _ => None,
+            })
+            .expect("按钮文字");
+        assert_eq!(selected_text, theme.accent_text);
+        assert!(selected.elements.iter().any(|element| matches!(
+            element,
+            cloud_ui_render::Element::Rect { color, .. } if *color == theme.accent
+        )));
+        assert!(
+            layout
+                .validate_data(&serde_json::json!({}))
+                .expect_err("selected 缺绑定")
+                .iter()
+                .any(|error| error.path == "selected")
+        );
+    }
+
+    #[test]
+    fn label_style_fields_accept_bindings_and_validate_color_values() {
+        let mut layout = AppLayout::parse(
+            r##"{
+                "page": { "children": [
+                    {
+                        "type": "label",
+                        "text": "绑定标签",
+                        "color": "{{tone}}",
+                        "size": "{{font_size}}",
+                        "font_family": "{{family}}"
+                    }
+                ] }
+            }"##,
+        )
+        .expect("bound label");
+        let theme = Theme::default();
+        let document = build_document_with_data(
+            &mut layout,
+            &serde_json::json!({
+                "tone": "accent",
+                "font_size": 18,
+                "family": "Segoe UI"
+            }),
+            320.0,
+            200.0,
+        );
+        let (color, size, family) = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                cloud_ui_render::Element::Text {
+                    text,
+                    color,
+                    size,
+                    family,
+                    ..
+                } if text == "绑定标签" => Some((*color, *size, family.clone())),
+                _ => None,
+            })
+            .expect("标签");
+        assert_eq!(color, theme.accent);
+        assert_eq!(size, 18.0);
+        assert_eq!(family.as_deref(), Some("Segoe UI"));
+        assert!(
+            layout
+                .validate_data(&serde_json::json!({
+                    "tone": "not-a-color",
+                    "font_size": 18,
+                    "family": "Segoe UI"
+                }))
+                .is_err()
+        );
+        assert!(
+            layout
+                .validate_data(&serde_json::json!({
+                    "tone": "accent",
+                    "font_size": "18",
+                    "family": "Segoe UI"
+                }))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn button_slide_rail_exposes_layout_fields_and_bound_text_size() {
+        let mut layout = AppLayout::parse(
+            r##"{
+                "page": { "children": [
+                    {
+                        "type": "button_slide_rail",
+                        "name": "nav",
+                        "list": ["甲", "乙"],
+                        "selected": 1,
+                        "padding": 3,
+                        "gap": 2,
+                        "radius": 4,
+                        "thumb_inset": 1,
+                        "text_size": "{{tab_size}}",
+                        "width": "100%",
+                        "height": 30
+                    }
+                ] }
+            }"##,
+        )
+        .expect("rail");
+        let document = build_document_with_data(
+            &mut layout,
+            &serde_json::json!({ "tab_size": 12 }),
+            320.0,
+            200.0,
+        );
+        let sizes: Vec<f32> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                cloud_ui_render::Element::Text { text, size, .. }
+                    if text == "甲" || text == "乙" =>
+                {
+                    Some(*size)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sizes, vec![12.0, 12.0]);
+        assert!(
+            layout
+                .validate_data(&serde_json::json!({}))
+                .expect_err("缺 tab_size")
+                .iter()
+                .any(|error| error.path == "tab_size")
+        );
+    }
+
+    #[test]
+    fn tile_grid_binds_items_builds_regions_and_emits_pointer_events() {
+        let mut layout = AppLayout::parse(
+            r##"{
+                "page": { "children": [
+                    {
+                        "type": "tile_grid",
+                        "name": "grid",
+                        "items": "{{tiles}}",
+                        "grid_width": "{{width}}",
+                        "grid_height": 100,
+                        "tile_size": 10,
+                        "padding": 4
+                    }
+                ] }
+            }"##,
+        )
+        .expect("tile grid");
+        let data = serde_json::json!({
+            "width": 100,
+            "tiles": [
+                { "text": "┌", "x": 0, "y": 0, "slot": "item_number" },
+                { "text": "无", "x": 20, "y": 10, "kind": "control", "selected": true }
+            ]
+        });
+        let document = build_document_with_data(&mut layout, &data, 320.0, 200.0);
+        let names: Vec<&str> = document
+            .regions
+            .iter()
+            .map(|region| region.name.as_str())
+            .filter(|name| name.starts_with("grid.tile_grid."))
+            .collect();
+        assert_eq!(names, ["grid.tile_grid.0", "grid.tile_grid.1"]);
+        let geometry = layout.state.tile_grids["grid"].geometry.clone();
+        let first = geometry.borrow()[0];
+        let second = geometry.borrow()[1];
+
+        layout.translate_control_event(&AppEvent::RegionClicked("grid.tile_grid.1".to_owned()));
+        assert_eq!(
+            layout.take_events(),
+            vec![LayoutEvent::TileGridClicked {
+                name: "grid".to_owned(),
+                index: 1
+            }]
+        );
+
+        let inside_first = AppEvent::MouseMoved {
+            x: first.x + 1.0,
+            y: first.y + 1.0,
+        };
+        layout.handle_tile_grid_pointer(&inside_first, (0.0, 0.0));
+        assert_eq!(
+            layout.take_events(),
+            vec![LayoutEvent::TileGridHovered {
+                name: "grid".to_owned(),
+                index: Some(0)
+            }]
+        );
+        layout.handle_tile_grid_pointer(&inside_first, (0.0, 0.0));
+        assert!(layout.take_events().is_empty(), "同一格不重复发悬停事件");
+
+        let outside = AppEvent::MouseMoved { x: 500.0, y: 500.0 };
+        layout.handle_tile_grid_pointer(&outside, (0.0, 0.0));
+        assert_eq!(
+            layout.take_events(),
+            vec![LayoutEvent::TileGridHovered {
+                name: "grid".to_owned(),
+                index: None
+            }]
+        );
+
+        let right_click = AppEvent::MouseButton {
+            button: MouseButton::Right,
+            pressed: false,
+            x: second.x + 1.0,
+            y: second.y + 1.0,
+        };
+        assert!(layout.handle_tile_grid_secondary(&right_click, (0.0, 0.0)));
+        assert_eq!(
+            layout.take_events(),
+            vec![LayoutEvent::TileGridSecondaryClicked {
+                name: "grid".to_owned(),
+                index: 1
+            }]
+        );
+        let right_outside = AppEvent::MouseButton {
+            button: MouseButton::Right,
+            pressed: false,
+            x: 500.0,
+            y: 500.0,
+        };
+        assert!(!layout.handle_tile_grid_secondary(&right_outside, (0.0, 0.0)));
+        assert!(layout.take_events().is_empty());
+
+        layout.handle_tile_grid_pointer(&inside_first, (0.0, 0.0));
+        let _ = layout.take_events();
+        layout.handle_tile_grid_pointer(&AppEvent::MouseLeft, (0.0, 0.0));
+        assert_eq!(
+            layout.take_events(),
+            vec![LayoutEvent::TileGridHovered {
+                name: "grid".to_owned(),
+                index: None
+            }]
+        );
+
+        assert!(
+            layout
+                .validate_data(&serde_json::json!({
+                    "width": 100,
+                    "tiles": [{ "text": "A", "x": 0, "y": 0, "slot": "bogus" }]
+                }))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn blur_clears_text_and_control_focus() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": { "children": [
+                    { "type": "text_edit", "name": "input", "text": "abc" },
+                    { "type": "text_button", "name": "go", "text": "确定" }
+                ] }
+            }"#,
+        )
+        .expect("focus layout");
+        layout.host_size = (320.0, 200.0);
+        panel_view(&mut layout, &serde_json::json!({}));
+        assert!(layout.focus("input"));
+        let _ = layout.take_events();
+        layout.blur();
+        assert_eq!(layout.state.focused_text, None);
+        assert_eq!(
+            layout.take_events(),
+            vec![LayoutEvent::TextFocusChanged {
+                name: "input".to_owned(),
+                focused: false
+            }]
+        );
+
+        assert!(layout.focus("go"));
+        let _ = layout.take_events();
+        layout.blur();
+        assert_eq!(layout.state.focused_control, None);
+        assert_eq!(
+            layout.take_events(),
+            vec![LayoutEvent::FocusChanged {
+                name: "go".to_owned(),
+                focused: false
+            }]
+        );
     }
 }

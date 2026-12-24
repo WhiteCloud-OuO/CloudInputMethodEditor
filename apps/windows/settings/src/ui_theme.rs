@@ -29,8 +29,11 @@ pub(crate) const ACCENT: Color = Color::rgb(51, 153, 255);
 /// 文本按钮填充色。
 pub(crate) const BUTTON_BACKGROUND_COLOR: Color = Color::rgb(245, 245, 247);
 
-/// 文本按钮边框色；`a == 0` 时不画边框。
-pub(crate) const BUTTON_BORDER: Color = Color::rgb(51, 153, 255);
+/// 文本按钮正常态边框色（#BFBFBF）。
+pub(crate) const BUTTON_BORDER: Color = Color::rgb(191, 191, 191);
+
+/// 文本按钮高亮态边框色（与高亮填充同色）。
+pub(crate) const BUTTON_BORDER_HOVERED: Color = ACCENT;
 
 /// 文本按钮文字色。
 pub(crate) const BUTTON_TEXT_COLOR: Color = Color::rgb(0, 0, 0);
@@ -60,7 +63,7 @@ pub(crate) fn theme() -> Theme {
         button_text_color: BUTTON_TEXT_COLOR,
         button_text_color_hovered: BUTTON_TEXT_COLOR_HOVERED,
         button_background_color_hovered: ACCENT,
-        button_border_hovered: BUTTON_BORDER,
+        button_border_hovered: BUTTON_BORDER_HOVERED,
         ..Theme::default()
     }
 }
@@ -85,11 +88,13 @@ mod tests {
         assert_eq!(theme.title_size, TITLE_SIZE);
         assert_eq!(theme.row_height, ROW_HEIGHT);
         assert_eq!(theme.accent, ACCENT);
-        assert_eq!(theme.button_background_color, BUTTON_BACKGROUND_COLOR);
+        assert_eq!(theme.button_background_color, Color::rgb(245, 245, 247));
+        assert_eq!(theme.button_border, Color::rgb(191, 191, 191));
         assert_eq!(theme.button_border, BUTTON_BORDER);
         assert_eq!(theme.button_text_color, BUTTON_TEXT_COLOR);
         assert_eq!(theme.button_text_color_hovered, BUTTON_TEXT_COLOR_HOVERED);
         assert_eq!(theme.button_background_color_hovered, ACCENT);
-        assert_eq!(theme.button_border_hovered, BUTTON_BORDER);
+        assert_eq!(theme.button_border_hovered, Color::rgb(51, 153, 255));
+        assert_eq!(theme.button_border_hovered, BUTTON_BORDER_HOVERED);
     }
 }

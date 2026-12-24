@@ -1,6 +1,6 @@
 [package]
 name = "cloudime-windows-settings"
-version = "0.2.1-alpha"
+version = "0.2.2"
 description = "Windows 输入法的设置界面：CloudUI 自绘窗口 + JSON 页面，读写 %APPDATA%\\CloudIME\\config.toml"
 edition.workspace = true
 license.workspace = true

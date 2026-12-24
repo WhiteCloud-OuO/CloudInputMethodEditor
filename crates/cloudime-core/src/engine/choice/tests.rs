@@ -239,6 +239,11 @@ fn sentence_alternates_are_capped_before_the_list() {
         engine.push(c);
     }
     let query = engine.query().unwrap();
+    let syllables = query
+        .segmentations
+        .first()
+        .map_or(0, |segmentation| segmentation.syllables.len());
+    let limit = crate::engine::query::sentence_display_limit(syllables);
     let sentences = query
         .candidates
         .items
@@ -247,9 +252,8 @@ fn sentence_alternates_are_capped_before_the_list() {
         .count();
     assert!(sentences >= 2, "长输入应有多条整句备选");
     assert!(
-        sentences <= crate::engine::SENTENCE_CANDIDATES,
-        "整句备选只显示前 {} 条，实际 {sentences}",
-        crate::engine::SENTENCE_CANDIDATES
+        sentences <= limit,
+        "整句备选只显示上限 {limit} 条，实际 {sentences}"
     );
 }
 
@@ -414,4 +418,313 @@ fn choice_tier_limits_how_many_candidates_the_model_scores() {
             "{tier:?} 应只把前 {expected} 条候选送给模型"
         );
     }
+}
+
+/// 假选词模型：按音节公共前缀对齐并给每个文本指定 logit；便于区分完整同音与末音节补全。
+struct PrefixPrefers(Vec<(&'static str, f32)>);
+
+impl ChoiceModel for PrefixPrefers {
+    fn align(&self, keys: &str, syllables: &[String]) -> Option<Vec<u32>> {
+        let mut rest = keys;
+        let mut units = Vec::new();
+        for syllable in syllables {
+            let common = rest
+                .bytes()
+                .zip(syllable.bytes())
+                .take_while(|(a, b)| a == b)
+                .count();
+            if common == 0 {
+                return None;
+            }
+            units.push(2 * common as u32 + u32::from(common == syllable.len()));
+            rest = &rest[common..];
+        }
+        rest.is_empty().then_some(units)
+    }
+
+    fn letter_units(&self, _keys: &str) -> Vec<u32> {
+        vec![1]
+    }
+
+    fn score(&self, _context: &str, _typed: &[u32], texts: &[&str]) -> Vec<f32> {
+        texts
+            .iter()
+            .map(|text| {
+                self.0
+                    .iter()
+                    .find_map(|(candidate, logit)| (text == candidate).then_some(*logit))
+                    .unwrap_or(0.0)
+            })
+            .collect()
+    }
+}
+
+/// 词频固定、不参与学习的假语言模型：给指定词一个比未知字更高的对数概率。
+struct FixedLm(&'static [(&'static str, f64)]);
+
+impl crate::sentence::LanguageModel for FixedLm {
+    fn log_prob(&self, _previous: Option<&str>, word: &str) -> Option<f64> {
+        self.0
+            .iter()
+            .find_map(|(candidate, value)| (*candidate == word).then_some(*value))
+    }
+}
+
+/// 静态用户词库学习器：只提供用户词查询，用来复现「误学自造词蒸发真整句」。
+struct StaticUserWords {
+    words: Dictionary,
+    names: Vec<&'static str>,
+}
+
+impl crate::engine::Learner for StaticUserWords {
+    fn record(&mut self, _candidate: &crate::candidate::Candidate) {}
+
+    fn weight(&self, _text: &str) -> u32 {
+        0
+    }
+
+    fn rank_weight(&self, _text: &str) -> f64 {
+        1.0
+    }
+
+    fn user_words(&self) -> Option<&Dictionary> {
+        Some(&self.words)
+    }
+
+    fn has_user_word(&self, text: &str) -> bool {
+        self.names.contains(&text)
+    }
+
+    fn is_user_word(&self, text: &str) -> bool {
+        self.names.contains(&text)
+    }
+}
+
+#[test]
+fn sentence_display_limit_declines_with_syllable_count() {
+    assert_eq!(crate::engine::query::sentence_display_limit(0), 1);
+    assert_eq!(crate::engine::query::sentence_display_limit(2), 1);
+    assert_eq!(crate::engine::query::sentence_display_limit(3), 3);
+    assert_eq!(crate::engine::query::sentence_display_limit(4), 3);
+    assert_eq!(crate::engine::query::sentence_display_limit(5), 2);
+    assert_eq!(crate::engine::query::sentence_display_limit(7), 2);
+}
+
+#[test]
+fn three_syllable_sentences_offer_alternates_and_rerank_with_choice_model() {
+    use crate::candidate::CandidateKind;
+
+    let dictionary = Dictionary::parse(
+        "陈\tchen\t50000\n趁\tchen\t15000\n沉\tchen\t12000\n后台\thou tai\t60000\n",
+    )
+    .unwrap();
+    let mut engine = Engine::new(dictionary);
+    engine.set_input("chenhoutai");
+    let sentences: Vec<String> = engine
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .into_iter()
+        .filter(|candidate| candidate.kind == CandidateKind::Sentence)
+        .map(|candidate| candidate.text)
+        .collect();
+    assert!(
+        sentences.len() >= 2,
+        "3 音节应给出多条整句备选：{sentences:?}"
+    );
+    assert!(
+        sentences.iter().any(|text| text == "陈后台"),
+        "{sentences:?}"
+    );
+    assert!(
+        sentences.iter().any(|text| text == "趁后台"),
+        "{sentences:?}"
+    );
+
+    engine.set_choice_model(Some(Arc::new(Prefers("趁后台"))));
+    let _ = engine.query().unwrap();
+    settle(&mut engine);
+    let top = engine
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .into_iter()
+        .next()
+        .unwrap();
+    assert_eq!(top.text, "趁后台", "3 音节整句应进入知意重排");
+}
+
+#[test]
+fn user_word_single_node_does_not_kill_real_sentence_alternates() {
+    let dictionary = Dictionary::parse(
+        "刚\tgang\t50000\n忘\twang\t40000\n说了\tshuo le\t60000\n钢网\tgang wang\t2000\n",
+    )
+    .unwrap();
+    let user = Dictionary::parse("钢网说了\tgang wang shuo le\t1000000\n").unwrap();
+    let mut engine = Engine::new(dictionary).with_learner(Box::new(StaticUserWords {
+        words: user,
+        names: vec!["钢网说了"],
+    }));
+    engine.set_input("gangwangshuole");
+    let texts: Vec<String> = engine
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .into_iter()
+        .take(4)
+        .map(|candidate| candidate.text)
+        .collect();
+    assert_eq!(texts[0], "钢网说了", "{texts:?}");
+    assert!(
+        texts.iter().take(2).any(|text| text == "刚忘说了"),
+        "误学自造词不得蒸发真整句：{texts:?}"
+    );
+
+    engine.set_choice_model(Some(Arc::new(Prefers("刚忘说了"))));
+    let _ = engine.query().unwrap();
+    settle(&mut engine);
+    let top = engine
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .into_iter()
+        .next()
+        .unwrap();
+    assert_eq!(top.text, "刚忘说了");
+}
+
+#[test]
+fn choice_requires_model_support_to_leave_the_leading_alignment() {
+    let dictionary = "生僻\tsheng pi\t9000\n生坯\tsheng pi\t100\n生平\tsheng ping\t500\n";
+    let lm = FixedLm(&[("生僻", -8.0), ("生坯", -8.0), ("生平", -1.0)]);
+    for (input, logits, expected) in [
+        ("shengpi", vec![("生平", 1.0), ("生坯", 2.0)], "生僻"),
+        // 生平只比单个同音词略高，未超过首条读法的总概率。
+        ("shengpi", vec![("生平", 0.2)], "生僻"),
+        ("shengpi", vec![("生平", 10.0)], "生平"),
+        ("shengpi", vec![("生坯", 10.0)], "生坯"),
+    ] {
+        let mut engine = Engine::new(Dictionary::parse(dictionary).unwrap())
+            .with_language_model(Box::new(FixedLm(lm.0)));
+        engine.set_choice_model(Some(Arc::new(PrefixPrefers(logits))));
+        engine.set_input(input);
+        assert_eq!(first_texts(&engine)[0], "生僻", "{input}");
+        settle(&mut engine);
+        assert_eq!(first_texts(&engine)[0], expected, "{input}");
+    }
+}
+
+#[test]
+fn whole_reading_competes_as_a_group_but_peers_keep_their_individual_scores() {
+    let dictionary =
+        Dictionary::parse("生僻\tsheng pi\t9000\n生皮\tsheng pi\t100\n生平\tsheng ping\t500\n")
+            .unwrap();
+    let lm = FixedLm(&[("生僻", -12.0), ("生皮", -12.0), ("生平", -12.0)]);
+    let mut engine = Engine::new(dictionary).with_language_model(Box::new(FixedLm(lm.0)));
+    engine.set_choice_model(Some(Arc::new(PrefixPrefers(vec![
+        ("生皮", 1.0),
+        ("生平", 4.5),
+    ]))));
+    engine.set_input("shengpi");
+    assert_eq!(first_texts(&engine)[0], "生僻");
+    settle(&mut engine);
+    assert_eq!(
+        first_texts(&engine)[0],
+        "生僻",
+        "同音词分摊概率后，补全词仍需同时赢过读法总概率与融合分"
+    );
+}
+
+#[test]
+fn choice_can_promote_words_with_an_incomplete_last_syllable() {
+    for (input, initial, word, dictionary) in [
+        (
+            "niha",
+            "你哈",
+            "你好",
+            "你哈\tni ha\t100\n你好\tni hao\t9000\n",
+        ),
+        (
+            "kenen",
+            "肯恩",
+            "可能",
+            "肯恩\tken en\t100\n可能\tke neng\t9000\n",
+        ),
+        (
+            "canka",
+            "餐卡",
+            "参考",
+            "餐卡\tcan ka\t100\n参考\tcan kao\t9000\n",
+        ),
+        (
+            "gongka",
+            "工卡",
+            "公开",
+            "工卡\tgong ka\t100\n公开\tgong kai\t9000\n",
+        ),
+        (
+            "bunen",
+            "不嫩",
+            "不能",
+            "不嫩\tbu nen\t100\n不能\tbu neng\t9000\n",
+        ),
+        (
+            "meiyo",
+            "没哟",
+            "没有",
+            "没哟\tmei yo\t100\n美哟\tmei yo\t10\n没有\tmei you\t9000\n",
+        ),
+    ] {
+        let mut engine = Engine::new(Dictionary::parse(dictionary).unwrap());
+        engine.set_choice_model(Some(Arc::new(PrefixPrefers(vec![(word, 10.0)]))));
+        engine.set_input(input);
+        assert_eq!(first_texts(&engine)[0], initial, "{input}");
+        settle(&mut engine);
+        assert_eq!(first_texts(&engine)[0], word, "{input}");
+    }
+}
+
+#[test]
+fn choice_window_keeps_trailing_whole_word_behind_sentence_pool() {
+    let dictionary = Dictionary::parse(
+        "不\tbu\t90000\n补\tbu\t80000\n部\tbu\t70000\n许\txu\t90000\n须\txu\t80000\n呀\tya\t90000\n压\tya\t80000\n亚\tya\t70000\n不许压\tbu xu ya\t95000\n",
+    )
+    .unwrap();
+    struct PrefersWholeWord;
+    impl ChoiceModel for PrefersWholeWord {
+        fn align(&self, keys: &str, syllables: &[String]) -> Option<Vec<u32>> {
+            (syllables.concat() == keys).then(|| vec![1; syllables.len()])
+        }
+        fn letter_units(&self, _keys: &str) -> Vec<u32> {
+            vec![1]
+        }
+        fn score(&self, _context: &str, _typed: &[u32], texts: &[&str]) -> Vec<f32> {
+            texts
+                .iter()
+                .map(|text| if *text == "不许压" { 100.0 } else { 0.0 })
+                .collect()
+        }
+    }
+    let mut engine = Engine::new(dictionary);
+    engine.set_choice_model(Some(Arc::new(PrefersWholeWord)));
+    engine.set_choice_tier(ChoiceTier::Balanced);
+    engine.set_input("buxuya");
+    let _ = engine.query().unwrap();
+    settle(&mut engine);
+    let top = engine
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .into_iter()
+        .next()
+        .unwrap();
+    assert_eq!(
+        top.text, "不许压",
+        "Balanced 档不应因整句重排池挤掉紧随其后的全覆盖词库词"
+    );
 }

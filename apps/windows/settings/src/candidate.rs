@@ -41,6 +41,7 @@ pub(crate) struct CandidatePage {
     pub(crate) item_number_style: usize,
     pub(crate) mouse_word: usize,
     pub(crate) preedit: usize,
+    pub(crate) correction_display: bool,
     pub(crate) local_model: usize,
     /// 知意档位：0 = 流畅，1 = 均衡，2 = 精确。
     pub(crate) zhiyi_tier: usize,
@@ -102,6 +103,7 @@ impl CandidatePage {
             item_number_style: index_of(&ItemNumberStyle::ALL, candidate.item_number_style),
             mouse_word: index_of(&MouseWordSelection::ALL, candidate.mouse_word_selection),
             preedit: index_of(&PreeditMode::ALL, candidate.preedit),
+            correction_display: candidate.correction_display,
             local_model: index_of(&LocalModelMode::ALL, mode),
             zhiyi_tier: index_of(&ZhiyiTier::ALL, candidate.zhiyi_tier),
             zhiyi_threads: nearest_threads(candidate.zhiyi_threads()),
@@ -214,6 +216,10 @@ impl CandidatePage {
         if self.save_key("preedit", mode.key()) {
             self.preedit = index;
         }
+    }
+
+    pub(crate) fn set_correction_display(&mut self, value: bool) {
+        self.correction_display = save_bool("correction_display", value, &mut self.notice);
     }
 
     pub(crate) fn set_brackets_page(&mut self, value: bool) {

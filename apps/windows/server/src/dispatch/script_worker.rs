@@ -77,6 +77,7 @@ pub(super) struct RuntimeMetadata {
     pub wanted_keys: Vec<u32>,
     pub combination_hotkeys: Vec<(u8, u32)>,
     pub combination_masks: u16,
+    pub system_hotkeys: Vec<(u8, u32)>,
     pub wants_surrounding_text: bool,
     pub has_any_handlers: bool,
     pub handler_events: HashSet<String>,
@@ -121,6 +122,7 @@ impl RuntimeMetadata {
             wanted_keys: runtime.wanted_keys(),
             combination_hotkeys: runtime.combination_hotkeys(),
             combination_masks: runtime.combination_key_masks(),
+            system_hotkeys: runtime.system_hotkeys(),
             wants_surrounding_text: runtime.wants_surrounding_text(),
             has_any_handlers: runtime.has_any_handlers(),
             handler_events,
@@ -138,6 +140,8 @@ impl RuntimeMetadata {
         self.combination_hotkeys
             .extend(other.combination_hotkeys.iter().copied());
         self.combination_masks |= other.combination_masks;
+        self.system_hotkeys
+            .extend(other.system_hotkeys.iter().copied());
         self.wants_surrounding_text |= other.wants_surrounding_text;
         self.has_any_handlers |= other.has_any_handlers;
         self.handler_events
@@ -153,6 +157,14 @@ impl RuntimeMetadata {
 
     pub(super) fn combination_hotkeys(&self) -> Vec<(u8, u32)> {
         let mut hotkeys = self.combination_hotkeys.clone();
+        hotkeys.retain(|(modifiers, _)| *modifiers != 0);
+        hotkeys.sort_unstable();
+        hotkeys.dedup();
+        hotkeys
+    }
+
+    pub(super) fn system_hotkeys(&self) -> Vec<(u8, u32)> {
+        let mut hotkeys = self.system_hotkeys.clone();
         hotkeys.retain(|(modifiers, _)| *modifiers != 0);
         hotkeys.sort_unstable();
         hotkeys.dedup();
@@ -1111,6 +1123,8 @@ pub(super) fn install_shared_hooks(runtime: &Runtime, shared: &ScriptRuntimeShar
     runtime.set_text_input_dialog_hook(Rc::new(move |request| {
         lock(&input_sink).text_input_dialog(request)
     }));
+    let basket_sink = shared.script_windows.clone();
+    runtime.set_basket_hook(Rc::new(move |request| lock(&basket_sink).basket(request)));
 }
 
 #[cfg(test)]

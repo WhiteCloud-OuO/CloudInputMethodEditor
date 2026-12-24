@@ -12,7 +12,7 @@ cargo run --release -p cloudime-cli                     # 交互模式
 
 ## 数据文件
 
-缺省按优先级找：`data/generated/` 里打包好的 `.qj` → 那里的 TSV → 仓库自带的产品数据（`assets/lexicon/`）→ `assets/sample/` 的样例。
+缺省按优先级找：`data/generated/` 里打包好的 `.qj` → 那里的 TSV → 仓库自带的产品数据（`assets/lexicon/`）→ `assets/sample/` 的样例。中文词库缺省实际落到 `assets/sample/dict.tsv`，英文等词表在 `assets/lexicon/english.tsv` 等；所有路径按 cwd 解析，必须在仓库根运行。
 语言模型 `data/generated/lm.qj`（或 `lm-unigram.tsv` / `lm-bigram.tsv`）有就加载，没有就退化成一元词频整句。
 
 | 参数 | 作用 |
@@ -21,7 +21,7 @@ cargo run --release -p cloudime-cli                     # 交互模式
 | `--extra-dict <路径>` | 附加词库，可给多个，与主词库一起查 |
 | `--english <路径>` | 英文词表（中英混输的英文候选与补全）；随包英文已在 `WordBank\Dict.db` 里，单独给这份只给 CLI 用 |
 | `--user-dict <路径>` | 用户词频文件（`user.tsv`，同目录的 `user-words.tsv` / `UserWordBank.db` / `user-choices.tsv` / `user-ngram.tsv` / `user-english.tsv` 一起读）；给了就在退出时写回，不给则只在本次会话内学习 |
-| `--config <路径>` | 配置文件，缺省与输入法共用 `~/Library/Application Support/CloudIME/config.toml` |
+| `--config <路径>` | 配置文件，缺省 `./config.toml`（按 cwd 解析）；产品配置在 `%APPDATA%\CloudIME\config.toml`，两者独立 |
 
 ## 行为开关
 
@@ -33,7 +33,7 @@ cargo run --release -p cloudime-cli                     # 交互模式
 
 ## 输出
 
-每个查询打印：切分（多种切分用 `\|` 分开，`…` 表示简拼 / 残缺音节）、纠错（`纠正: nihooma → ni hao ma`）、候选列表（序号、候选、`[句]` 是整句候选、右侧词性与译文）、各阶段耗时。
+每个查询打印：切分（多种切分用 `\|` 分开，`…` 表示简拼 / 残缺音节）、纠错（`纠正: nihooma → ni hao ma`）、候选列表（序号、候选、来源标记如 `[句]` / `[en]` / `[v]` / `[custom]` 与可选读音注解）、各阶段耗时。
 
 ## 交互模式
 
@@ -57,10 +57,10 @@ cargo run --release -p cloudime-cli -- --typing jintianwanshangwomenquchifan
 
 ## 回放评测：`--replay`
 
-读输入法记的输入日志（`~/Library/Application Support/CloudIME/input-log.jsonl`，每次上屏一行），把每行当时的键重新喂给引擎，看现在的排序会不会把当时选的词放在首选：
+读输入法记的输入日志（`%APPDATA%\CloudIME\input-log.jsonl`，每次上屏一行），把每行当时的键重新喂给引擎，看现在的排序会不会把当时选的词放在首选：
 
-```bash
-cargo run --release -p cloudime-cli -- --replay ~/Library/Application\ Support/CloudIME/input-log.jsonl --misses 20
+```powershell
+cargo run --release -p cloudime-cli -- --replay $env:APPDATA\CloudIME\input-log.jsonl --misses 20
 ```
 
 - 按来源（词 / 整句 / 英文 / 其他）算首选命中率、前五命中率、平均名次、不在候选里的条数；原样上屏不评分只计数。

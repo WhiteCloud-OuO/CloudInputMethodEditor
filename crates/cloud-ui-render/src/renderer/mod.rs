@@ -262,6 +262,7 @@ impl Metrics<'_> {
             Tone::TranslateFresh => self.theme.colors.translate_fresh,
             Tone::TranslateLearned => self.theme.colors.translate_learned,
             Tone::Online => self.theme.colors.extra,
+            Tone::CandidateText => self.theme.colors.text,
         }
     }
 

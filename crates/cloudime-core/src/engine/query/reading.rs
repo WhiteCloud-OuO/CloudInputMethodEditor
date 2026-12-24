@@ -15,7 +15,9 @@ use crate::engine::{
 use crate::parser::Segmentation;
 use crate::sentence::{self, Conversion};
 
-use super::{PoolRank, push_sentence, sentence_structure, sentence_weight_boost};
+use super::{
+    PoolRank, push_sentence, sentence_display_limit, sentence_structure, sentence_weight_boost,
+};
 
 /// 每个简拼音节在静态词库平均分上再扣的弱代价（nat），只用于同档读法间的取舍。
 const READING_ABBREVIATION_PENALTY: f64 = 0.35;
@@ -341,12 +343,15 @@ impl Engine {
             1
         };
         let scorer_applies = self.sentence_scorer_applies_patterns(&readings[0].patterns());
+        let syllables = readings
+            .first()
+            .map_or(0, |reading| reading.syllables.len());
         let cap = if choice {
             CHOICE_SENTENCE_CANDIDATES
         } else if scorer_applies {
             RESCORE_PATHS
         } else {
-            SENTENCE_CANDIDATES * SENTENCE_READING_LIMIT
+            sentence_display_limit(syllables) * SENTENCE_READING_LIMIT
         };
         // (来源读法下标, 该读法内路径名次, 路径)
         let mut paths: Vec<(usize, usize, Conversion)> = Vec::new();

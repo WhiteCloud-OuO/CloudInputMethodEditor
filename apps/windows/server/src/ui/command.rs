@@ -4,7 +4,7 @@ use cloudime_platform::protocol::{Frame, ScreenRect};
 
 use std::time::Instant;
 
-use crate::dispatch::{RenderSettings, StatusItems, StatusView, VModeScheme};
+use crate::dispatch::{RenderSettings, StatusItems, StatusView, UModeHelp, VModeScheme};
 
 /// 交给 UI 线程执行的命令。`Frame` 较大，装箱免得枚举过胖。
 pub(super) enum UiCommand {
@@ -17,6 +17,9 @@ pub(super) enum UiCommand {
 
     /// V 模式说明窗口开关（拼音串只有一个 `v`）；`scheme` 决定文案用哪种输入方案。
     VModeHelp { on: bool, scheme: VModeScheme },
+
+    /// u 模式辅助说明窗口当前显示哪一页提示（与 V 模式共用辅助窗口）。
+    UModeHelp(Option<UModeHelp>),
 
     /// 高级数学计算界面的说明窗口开关。
     CalculatorHelp(bool),
@@ -54,4 +57,10 @@ pub(super) enum UiCommand {
 
     /// 打开特殊字符输入器（u 模式里按 Tab）。
     OpenSpecialSymbols,
+
+    /// 用这份列表替换注册的系统级热键（脚本清单 `system_hotkey = true`）。
+    SyncSystemHotkeys(Vec<(u8, u32)>),
+
+    /// 脚本没吃掉系统热键：临时注销后把组合键重放回前台应用。
+    ReplaySystemHotkey { modifiers: u8, virtual_key: u32 },
 }

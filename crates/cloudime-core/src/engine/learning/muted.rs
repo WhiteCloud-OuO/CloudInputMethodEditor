@@ -113,6 +113,34 @@ impl Learner for MutedLearner {
         }
     }
 
+    fn learn_auto_word(&mut self, text: &str, syllables: &[String], weight: f64) {
+        if !self.muted() {
+            self.inner.learn_auto_word(text, syllables, weight);
+        }
+    }
+
+    fn is_auto_user_word(&self, text: &str) -> bool {
+        self.inner.is_auto_user_word(text)
+    }
+
+    fn has_user_word(&self, text: &str) -> bool {
+        self.inner.has_user_word(text)
+    }
+
+    fn penalize_skipped(&mut self, input: &str, text: &str) -> super::SkippedDelta {
+        if self.muted() {
+            super::SkippedDelta::default()
+        } else {
+            self.inner.penalize_skipped(input, text)
+        }
+    }
+
+    fn restore_skipped(&mut self, input: &str, text: &str, delta: super::SkippedDelta) {
+        if !self.muted() {
+            self.inner.restore_skipped(input, text, delta);
+        }
+    }
+
     fn learn_english_word(&mut self, text: &str, weight: f64) {
         if !self.muted() {
             self.inner.learn_english_word(text, weight);

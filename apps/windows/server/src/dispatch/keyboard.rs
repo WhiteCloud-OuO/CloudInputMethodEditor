@@ -9,9 +9,10 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-    KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END,
-    VK_ESCAPE, VK_HOME, VK_INSERT, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN,
-    VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+    KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput, VIRTUAL_KEY,
+    VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_INSERT, VK_LCONTROL,
+    VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RCONTROL, VK_RETURN,
+    VK_RIGHT, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 
 /// 等用户松开修饰键的上限：快捷键按下时 Ctrl / Alt 还按着，直接注入会变成 Ctrl+Alt+C。
@@ -43,6 +44,106 @@ pub(crate) fn press(chord: &str) -> Result<(), String> {
     // 某些应用 / 输入法处理 WM_KEYDOWN 是异步的，固定短等不够；等到应用把复制动作处理完。
     std::thread::sleep(Duration::from_millis(400));
     Ok(())
+}
+
+/// 把被系统级热键截走的组合键重放回前台应用（调用方先临时注销该热键，免得再被自己截一次）。
+///
+/// 用户可能已经松开了修饰键：没按着的修饰键补一次按下再按逆序抬起；还按着的直接借用系统状态。
+pub(crate) fn replay_hotkey(modifiers: u8, virtual_key: u32) {
+    let specs = [
+        (0b0001, VK_CONTROL, VK_LCONTROL, VK_RCONTROL),
+        (0b0010, VK_MENU, VK_LMENU, VK_RMENU),
+        (0b0100, VK_SHIFT, VK_LSHIFT, VK_RSHIFT),
+        (0b1000, VK_LWIN, VK_LWIN, VK_RWIN),
+    ];
+    let mut inputs = Vec::new();
+    let mut pressed = Vec::new();
+    for (bit, key, left, right) in specs {
+        if modifiers & bit == 0 {
+            continue;
+        }
+        let held = unsafe {
+            GetAsyncKeyState(i32::from(left.0)) < 0 || GetAsyncKeyState(i32::from(right.0)) < 0
+        };
+        if !held {
+            inputs.push(key_input(key, false));
+            pressed.push(key);
+        }
+    }
+    let key = VIRTUAL_KEY(virtual_key as u16);
+    inputs.push(key_input(key, false));
+    inputs.push(key_input(key, true));
+    for key in pressed.into_iter().rev() {
+        inputs.push(key_input(key, true));
+    }
+    let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+    if sent as usize != inputs.len() {
+        tracing::warn!(
+            sent,
+            expected = inputs.len(),
+            virtual_key,
+            "重放系统热键失败：SendInput 没有全部发出"
+        );
+    }
+}
+
+/// 直接向前台窗口注入 UTF-16 文本（系统级热键在桌面 / 游戏等没有 TSF 会话的地方返回 `commit`）。
+pub(crate) fn type_unicode(text: &str) {
+    let mut inputs = Vec::new();
+    for unit in text.encode_utf16() {
+        inputs.push(unicode_input(unit, false));
+        inputs.push(unicode_input(unit, true));
+    }
+    if inputs.is_empty() {
+        return;
+    }
+    let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+    if sent as usize != inputs.len() {
+        tracing::warn!(
+            sent,
+            expected = inputs.len(),
+            "注入系统热键上屏文本失败：SendInput 没有全部发出"
+        );
+    }
+}
+
+fn key_input(key: VIRTUAL_KEY, released: bool) -> INPUT {
+    let scan = unsafe { MapVirtualKeyW(u32::from(key.0), MAPVK_VK_TO_VSC) } as u16;
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: key,
+                wScan: scan,
+                dwFlags: if released {
+                    KEYEVENTF_KEYUP
+                } else {
+                    KEYBD_EVENT_FLAGS(0)
+                },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
+
+fn unicode_input(unit: u16, released: bool) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(0),
+                wScan: unit,
+                dwFlags: if released {
+                    KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
+                } else {
+                    KEYEVENTF_UNICODE
+                },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
 }
 
 fn parse_chord(chord: &str) -> Result<(Vec<VIRTUAL_KEY>, VIRTUAL_KEY), String> {

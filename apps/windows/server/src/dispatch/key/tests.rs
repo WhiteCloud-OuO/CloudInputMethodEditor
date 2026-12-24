@@ -3,7 +3,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::dispatch::key::codes;
-use crate::dispatch::{CandidateEvent, CandidateSink, RenderSettings, Router, RouterConfig};
+use crate::dispatch::{
+    CandidateEvent, CandidateSink, RenderSettings, Router, RouterConfig, UModeHelp,
+};
 use cloudime_core::{Candidate, CandidateKind, CustomPhrase, Engine, NameTables};
 use cloudime_dictionary::{Dictionary, WordList};
 use cloudime_platform::LayoutMode;
@@ -30,6 +32,8 @@ struct Recorded {
     reversed: Mutex<bool>,
     /// u 模式按 Tab 拉起特殊字符输入器的次数（`CandidateSink::open_special_symbols`）。
     special_symbols_opened: Mutex<u32>,
+    /// u 模式辅助说明窗口的更新记录（`CandidateSink::set_u_mode_help`）。
+    u_mode_help: Mutex<Vec<Option<UModeHelp>>>,
 }
 
 struct RecordingSink(Arc<Recorded>);
@@ -57,6 +61,10 @@ impl CandidateSink for RecordingSink {
 
     fn open_special_symbols(&self) {
         *self.0.special_symbols_opened.lock().unwrap() += 1;
+    }
+
+    fn set_u_mode_help(&self, mode: Option<UModeHelp>) {
+        self.0.u_mode_help.lock().unwrap().push(mode);
     }
 }
 
@@ -127,6 +135,52 @@ fn special_router() -> Router {
         engine,
         RouterConfig {
             page_size: 9,
+            ..Default::default()
+        },
+    );
+    router.handle(ClientMessage::OpenSession {
+        session: SessionId(1),
+        app: None,
+        protocol: PROTOCOL_VERSION,
+    });
+    router
+}
+
+fn wubi_special_router() -> Router {
+    let (mut table, problems) = cloudime_core::shape::Table::parse(
+        "fcu\t云\t100\nfcu\t芸\t80\nmsu\t朵\t100\nabcd\t天\t100\nf\t发\t100\nfcms\t云朵\t90\n",
+        4,
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    assert!(table.load_level_one("f\t发\n").is_empty());
+    let mut engine = Engine::new(Dictionary::parse("云\tyun\t100\n").unwrap());
+    engine.set_shape(Some(table));
+    let mut router = Router::new(
+        engine,
+        RouterConfig {
+            page_size: 9,
+            input_scheme: cloudime_platform::InputScheme::ShapeCode,
+            special_input: true,
+            shape_unique_commit: true,
+            shape_fifth_key_commit: true,
+            ..Default::default()
+        },
+    );
+    router.handle(ClientMessage::OpenSession {
+        session: SessionId(1),
+        app: None,
+        protocol: PROTOCOL_VERSION,
+    });
+    router
+}
+
+fn word_locate_router() -> Router {
+    let engine = Engine::new(Dictionary::parse("云朵输入法\tyun duo shu ru fa\t9000\n").unwrap());
+    let mut router = Router::new(
+        engine,
+        RouterConfig {
+            page_size: 9,
+            full_width_punctuation: false,
             ..Default::default()
         },
     );
@@ -347,7 +401,7 @@ fn special_input_support_follows_the_input_scheme() {
     for (scheme, expected) in [
         (cloudime_platform::InputScheme::FullPinyin, true),
         (cloudime_platform::InputScheme::DualKeyPinyin, true),
-        (cloudime_platform::InputScheme::ShapeCode, false),
+        (cloudime_platform::InputScheme::ShapeCode, true),
     ] {
         let mut config = cloudime_platform::Config::default();
         config.input.input_schemes = scheme;
@@ -650,6 +704,484 @@ fn apostrophe_stays_in_the_composition_as_a_separator() {
     let frame = key(&mut router, 0x4E, Some('n'), normal).2;
     assert_eq!(router.engine.raw_preedit().text, "xi'an");
     assert_eq!(preedit(&frame), "xi'an", "拼音串该按显式隔音符分段");
+}
+
+/// Insert 与 Shift+Enter 都只上屏已经选中的候选，剩余拼音直接丢掉。
+#[test]
+fn insert_and_shift_enter_commit_only_the_selected_text() {
+    let normal = KeyModifiers::default();
+    let shift = KeyModifiers {
+        shift: true,
+        ..normal
+    };
+    let cases = [
+        ("Insert", 0x2D, None, normal),
+        ("Shift+Enter", 0x0D, Some('\r'), shift),
+    ];
+    for (name, code, character, modifiers) in cases {
+        let mut r = special_router();
+        compose(&mut r, "yunduo", normal);
+        let frame = r.self_drawn_frame();
+        let index = frame
+            .candidates
+            .items
+            .iter()
+            .position(|candidate| candidate.text == "云")
+            .expect("云候选");
+        let (_, commit, _) = key(
+            &mut r,
+            0x31 + index as u32,
+            Some(char::from(b'1' + index as u8)),
+            normal,
+        );
+        assert_eq!(commit, None, "{name}: 选一个字后还剩 duo 没选");
+        assert_eq!(r.engine.composition().text(), "duo");
+        assert_eq!(r.engine.composition().selected_text(), "云");
+
+        let (outcome, commit, frame) = key(&mut r, code, character, modifiers);
+        assert_eq!(outcome, KeyOutcome::Consumed, "{name}");
+        assert_eq!(commit.as_deref(), Some("云"), "{name}: 只上屏已选的云");
+        assert!(frame.is_empty(), "{name}: 剩余拼音丢弃后收起候选窗");
+        assert!(!r.composing(), "{name}: 组句已清空");
+    }
+
+    // 没有已选文本时和 Insert 一样只丢拼音、不往文档里写东西，但仍然吃掉这一键。
+    let mut r = special_router();
+    compose(&mut r, "yunduo", normal);
+    let (outcome, commit, frame) = key(
+        &mut r,
+        0x0D,
+        Some('\r'),
+        KeyModifiers {
+            shift: true,
+            ..normal
+        },
+    );
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(commit, None);
+    assert!(frame.is_empty());
+    assert!(!r.composing());
+}
+
+/// 以词定字模式：Ctrl + 主键盘 `/` 把当前高亮的纯中文候选按字拆开，数字直接上屏单字且候选窗保留；
+/// 标点原样上屏、空格按智能符号开关处理，再按 Ctrl + `/` 退出或 Esc 关闭候选窗。
+#[test]
+fn word_locate_splits_chinese_candidates_and_keeps_window_open() {
+    let normal = KeyModifiers::default();
+    let ctrl = KeyModifiers {
+        ctrl: true,
+        ..normal
+    };
+    let mut r = word_locate_router();
+    compose(&mut r, "yunduoshurufa", normal);
+    r.online.set(
+        OnlineLine {
+            text: "online".to_owned(),
+            state: OnlineState::Done,
+        },
+        "云朵输入法".to_owned(),
+    );
+    let before = r.self_drawn_frame();
+    assert!(
+        before
+            .candidates
+            .items
+            .iter()
+            .any(|candidate| candidate.text == "云朵输入法"),
+        "普通候选里有云朵输入法：{:?}",
+        before
+            .candidates
+            .items
+            .iter()
+            .map(|candidate| candidate.text.as_str())
+            .collect::<Vec<_>>()
+    );
+    assert!(before.online.is_some());
+    assert!(!before.preedit.is_empty());
+
+    let (outcome, commit, frame) = key(&mut r, 0xBF, Some('/'), ctrl);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(commit, None);
+    assert!(r.word_locate.is_some(), "进入以词定字模式");
+    let texts: Vec<&str> = frame
+        .candidates
+        .items
+        .iter()
+        .map(|candidate| candidate.text.as_str())
+        .collect();
+    assert_eq!(texts, ["云", "朵", "输", "入", "法"]);
+    assert!(frame.preedit.is_empty(), "以词定字模式隐藏拼音串");
+    assert_eq!(frame.cursor, 0);
+    assert!(frame.online.is_none(), "以词定字模式屏蔽在线翻译行");
+    assert_eq!(frame.tip_label.as_deref(), Some("以词定字模式"));
+    assert!(frame.tip.is_none());
+    assert_eq!(
+        frame.hints,
+        ["按Ctrl+主键盘/关闭", "按Escape退出输入"],
+        "额外内容区显示关闭与退出提示"
+    );
+    assert!(r.self_drawn_frame().preedit.is_empty());
+    assert_eq!(
+        r.self_drawn_frame().tip_label.as_deref(),
+        Some("以词定字模式")
+    );
+    assert!(r.current_frame().preedit.is_empty());
+    assert_eq!(r.current_frame().tip_label.as_deref(), Some("以词定字模式"));
+
+    // 以词定字模式期间鼠标右键 / 中键的翻译操作也不响应。
+    r.online.set(
+        OnlineLine {
+            text: "cloud".to_owned(),
+            state: OnlineState::Done,
+        },
+        "云".to_owned(),
+    );
+    r.handle_candidate_event(CandidateEvent::Translate(Some(0)));
+    r.handle_candidate_event(CandidateEvent::Speak);
+    assert!(r.pending_commit.is_none());
+    assert!(r.translate.choices().is_none());
+    assert!(r.word_locate.is_some());
+    assert!(r.self_drawn_frame().online.is_none());
+
+    // 数字 2 直接上屏朵，原拼音组句与候选窗都保留。
+    let (_, commit, frame) = key(&mut r, 0x32, Some('2'), normal);
+    assert_eq!(commit.as_deref(), Some("朵"));
+    assert!(r.word_locate.is_some());
+    assert!(r.composing());
+    assert_eq!(r.engine.composition().text(), "yunduoshurufa");
+    assert_eq!(frame.candidates.items.len(), 5);
+    assert!(!frame.is_empty(), "候选窗保留");
+    assert!(frame.preedit.is_empty(), "候选窗继续隐藏拼音串");
+
+    // 标点原样上屏、不关闭候选窗。
+    let (_, commit, frame) = key(&mut r, 0xBC, Some(','), normal);
+    assert_eq!(commit.as_deref(), Some(","));
+    assert!(r.word_locate.is_some());
+    assert!(!frame.is_empty());
+
+    // 没有开智能符号：空格直接上屏空格，候选窗仍在。
+    let (_, commit, frame) = key(&mut r, 0x20, Some(' '), normal);
+    assert_eq!(commit.as_deref(), Some(" "));
+    assert!(r.word_locate.is_some());
+    assert!(!frame.is_empty());
+
+    // 再按 Ctrl + / 退出，回原来的拼音候选，拼音与在线翻译行恢复。
+    let (_, commit, frame) = key(&mut r, 0xBF, Some('/'), ctrl);
+    assert_eq!(commit, None);
+    assert!(r.word_locate.is_none());
+    assert!(
+        frame
+            .candidates
+            .items
+            .iter()
+            .any(|candidate| candidate.text == "云朵输入法")
+    );
+    assert!(!frame.preedit.is_empty());
+    assert!(frame.online.is_some());
+    assert!(frame.tip_label.is_none());
+    assert!(frame.hints.is_empty());
+
+    // 再进入后 Esc 直接关闭整个候选窗。
+    key(&mut r, 0xBF, Some('/'), ctrl);
+    assert!(r.word_locate.is_some());
+    let (outcome, commit, frame) = key(&mut r, 0x1B, None, normal);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(commit, None);
+    assert!(r.word_locate.is_none());
+    assert!(!r.composing());
+    assert!(frame.is_empty());
+}
+
+/// 以词定字模式只拆当前高亮的纯中文候选，不把其它候选里的汉字混进来；
+/// 高亮候选不是纯中文时不进入模式。
+#[test]
+fn word_locate_only_uses_the_highlighted_pure_chinese_candidate() {
+    let normal = KeyModifiers::default();
+    let ctrl = KeyModifiers {
+        ctrl: true,
+        ..normal
+    };
+    let open = |dict: &str| {
+        let engine = Engine::new(Dictionary::parse(dict).unwrap());
+        let mut r = Router::new(
+            engine,
+            RouterConfig {
+                page_size: 9,
+                ..Default::default()
+            },
+        );
+        r.handle(ClientMessage::OpenSession {
+            session: SessionId(1),
+            app: None,
+            protocol: PROTOCOL_VERSION,
+        });
+        r
+    };
+    let highlight_text = |r: &mut Router, text: &str| {
+        let frame = r.self_drawn_frame();
+        let index = frame
+            .candidates
+            .items
+            .iter()
+            .position(|candidate| candidate.text == text)
+            .unwrap_or_else(|| panic!("候选里没有 {text}"));
+        for _ in 0..index {
+            key(r, 0x28, None, normal);
+        }
+        assert_eq!(
+            r.self_drawn_frame().candidates.items[r.highlight].text,
+            text
+        );
+    };
+
+    // 多候选：高亮「云朵输入法」，只拆它的 5 个汉字，不带其它候选的字。
+    let mut r = open(
+        "云朵\tyun duo\t9000\n云多\tyun duo\t8000\n云朵输入法\tyun duo shu ru fa\t7000\n\
+         运毒\tyun duo\t500\n孕肚\tyun duo\t400\n云都\tyun duo\t300\n",
+    );
+    compose(&mut r, "yunduo", normal);
+    highlight_text(&mut r, "云朵输入法");
+    let (_, _, frame) = key(&mut r, 0xBF, Some('/'), ctrl);
+    let texts: Vec<&str> = frame
+        .candidates
+        .items
+        .iter()
+        .map(|candidate| candidate.text.as_str())
+        .collect();
+    assert_eq!(texts, ["云", "朵", "输", "入", "法"]);
+    key(&mut r, 0x1B, None, normal);
+
+    // 高亮非纯中文候选时不进入；移到纯中文候选后只拆该候选。
+    let mut r = open("cloud\tyun\t100\n云a\tyun\t90\n云朵\tyun\t80\n");
+    compose(&mut r, "yun", normal);
+    let (_, _, frame) = key(&mut r, 0xBF, Some('/'), ctrl);
+    assert!(r.word_locate.is_none(), "高亮不是纯中文不进入");
+    assert!(
+        frame
+            .candidates
+            .items
+            .iter()
+            .any(|candidate| candidate.text == "cloud")
+    );
+
+    highlight_text(&mut r, "云朵");
+    let (_, _, frame) = key(&mut r, 0xBF, Some('/'), ctrl);
+    let texts: Vec<&str> = frame
+        .candidates
+        .items
+        .iter()
+        .map(|candidate| candidate.text.as_str())
+        .collect();
+    assert_eq!(texts, ["云", "朵"]);
+}
+
+/// 高亮候选只是单个汉字时不进入以词定字模式（至少要是两个字的词）。
+#[test]
+fn word_locate_does_not_enter_on_single_han_candidate() {
+    let normal = KeyModifiers::default();
+    let ctrl = KeyModifiers {
+        ctrl: true,
+        ..normal
+    };
+    let engine = Engine::new(Dictionary::parse("云\tyun\t100\n").unwrap());
+    let mut r = Router::new(
+        engine,
+        RouterConfig {
+            page_size: 9,
+            ..Default::default()
+        },
+    );
+    r.handle(ClientMessage::OpenSession {
+        session: SessionId(1),
+        app: None,
+        protocol: PROTOCOL_VERSION,
+    });
+    compose(&mut r, "yun", normal);
+    assert_eq!(r.self_drawn_frame().candidates.items[0].text, "云");
+    let (outcome, commit, frame) = key(&mut r, 0xBF, Some('/'), ctrl);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(commit, None);
+    assert!(r.word_locate.is_none(), "单个汉字候选不进入");
+    assert!(!frame.is_empty());
+    assert_eq!(frame.candidates.items[0].text, "云");
+    assert!(frame.tip_label.is_none());
+}
+
+/// 以词定字模式里退格 / 删除 / 回车保持原有文本编辑功能，且不关闭候选窗、不动原拼音组句。
+#[test]
+fn word_locate_keeps_backspace_delete_and_enter_editing() {
+    let normal = KeyModifiers::default();
+    let ctrl = KeyModifiers {
+        ctrl: true,
+        ..normal
+    };
+    let mut r = word_locate_router();
+    compose(&mut r, "yunduoshurufa", normal);
+    key(&mut r, 0xBF, Some('/'), ctrl);
+    assert!(r.word_locate.is_some());
+
+    // Backspace：删文本光标前一个字符。
+    let (outcome, commit, frame) = key(&mut r, 0x08, None, normal);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(commit, None);
+    assert_eq!(r.delete_before, 1);
+    assert_eq!(r.delete_after, 0);
+    assert!(r.word_locate.is_some());
+    assert_eq!(frame.candidates.items.len(), 5);
+    assert!(!frame.is_empty());
+    assert_eq!(r.engine.composition().text(), "yunduoshurufa");
+
+    // Delete：删文本光标后一个字符。
+    let (outcome, commit, frame) = key(&mut r, 0x2E, None, normal);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(commit, None);
+    assert_eq!(r.delete_before, 0);
+    assert_eq!(r.delete_after, 1);
+    assert!(r.word_locate.is_some());
+    assert_eq!(frame.candidates.items.len(), 5);
+    assert!(!frame.is_empty());
+    assert_eq!(r.engine.composition().text(), "yunduoshurufa");
+
+    // Enter：在文本光标处插入回车换行符。
+    let (outcome, commit, frame) = key(&mut r, 0x0D, Some('\r'), normal);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(commit.as_deref(), Some("\r\n"));
+    assert!(r.word_locate.is_some());
+    assert_eq!(frame.candidates.items.len(), 5);
+    assert!(!frame.is_empty());
+    assert!(frame.preedit.is_empty());
+    assert_eq!(r.engine.composition().text(), "yunduoshurufa");
+}
+
+/// 以词定字模式里开启智能符号：空格按智能符号规则变成标点（前一个字是汉字时出逗号）。
+#[test]
+fn word_locate_space_uses_smart_symbols_when_enabled() {
+    let normal = KeyModifiers::default();
+    let ctrl = KeyModifiers {
+        ctrl: true,
+        ..normal
+    };
+    let mut r = word_locate_router();
+    r.config.smart_symbols = true;
+    compose(&mut r, "yunduoshurufa", normal);
+    key(&mut r, 0xBF, Some('/'), ctrl);
+    let (_, commit, _) = key(&mut r, 0x31, Some('1'), normal);
+    assert_eq!(commit.as_deref(), Some("云"));
+    let (_, commit, frame) = key(&mut r, 0x20, Some(' '), normal);
+    assert_eq!(commit.as_deref(), Some("，"), "智能符号把空格换成逗号");
+    assert!(r.word_locate.is_some());
+    assert!(!frame.is_empty(), "空格上屏后候选窗仍保留");
+}
+
+/// 候选设置「输入字母串纠错显示」缺省关闭按原样显示；开启后按纠正后的拼音显示并把原错误字母标成
+/// `Corrected`（错误字母用删除线 / 额外内容色）。
+#[test]
+fn correction_display_setting_controls_struck_original_letters() {
+    let normal = KeyModifiers::default();
+    let router = |show: bool| {
+        let engine = Engine::new(
+            Dictionary::parse(
+                "你好吗\tni hao ma\t5000\n你好\tni hao\t9000\n你\tni\t90000\n好\thao\t80000\n吗\tma\t70000\n",
+            )
+            .unwrap(),
+        );
+        let mut r = Router::new(
+            engine,
+            RouterConfig {
+                page_size: 9,
+                correction_display: show,
+                ..Default::default()
+            },
+        );
+        r.handle(ClientMessage::OpenSession {
+            session: SessionId(1),
+            app: None,
+            protocol: PROTOCOL_VERSION,
+        });
+        compose(&mut r, "nihoama", normal);
+        r
+    };
+
+    let off = router(false).self_drawn_frame();
+    assert!(
+        off.preedit
+            .iter()
+            .all(|segment| segment.kind != cloudime_platform::protocol::PreeditKind::Corrected),
+        "缺省关闭时不画删除线：{:?}",
+        off.preedit
+    );
+
+    let on = router(true).self_drawn_frame();
+    assert!(
+        on.preedit.iter().any(|segment| {
+            segment.kind == cloudime_platform::protocol::PreeditKind::Corrected
+                && segment.text == "oa"
+        }),
+        "开启后换位前的错误字母 oa 标为 Corrected：{:?}",
+        on.preedit
+    );
+    let visible: String = on
+        .preedit
+        .iter()
+        .filter(|segment| segment.kind != cloudime_platform::protocol::PreeditKind::Corrected)
+        .map(|segment| segment.text.as_str())
+        .collect();
+    assert_eq!(visible, "ni'hao'ma");
+}
+
+/// 退格撤回已选候选时，拼音串光标要回到整串最右侧（不是停在撤回段的末尾）。
+#[test]
+fn backspace_retracting_a_selection_moves_the_cursor_to_the_end() {
+    let normal = KeyModifiers::default();
+    let engine = Engine::new(
+        Dictionary::parse(
+            "云朵\tyun duo\t9000\n输入法\tshu ru fa\t1000\n云\tyun\t100\n朵\tduo\t100\n",
+        )
+        .unwrap(),
+    );
+    let mut r = Router::new(
+        engine,
+        RouterConfig {
+            page_size: 9,
+            ..Default::default()
+        },
+    );
+    r.handle(ClientMessage::OpenSession {
+        session: SessionId(1),
+        app: None,
+        protocol: PROTOCOL_VERSION,
+    });
+    compose(&mut r, "yunduoshurufa", normal);
+    let frame = r.self_drawn_frame();
+    let index = frame
+        .candidates
+        .items
+        .iter()
+        .position(|candidate| candidate.text == "云朵")
+        .expect("云朵候选");
+    let (_, commit, _) = key(
+        &mut r,
+        0x31 + index as u32,
+        Some(char::from(b'1' + index as u8)),
+        normal,
+    );
+    assert_eq!(commit, None);
+    assert_eq!(r.engine.composition().text(), "shurufa");
+
+    let (_, commit, frame) = key(&mut r, 0x08, None, normal);
+    assert_eq!(commit, None);
+    assert_eq!(r.engine.composition().text(), "yunduoshurufa");
+    assert_eq!(
+        r.engine.composition().cursor(),
+        "yunduoshurufa".len(),
+        "撤回后光标回到整串最右侧"
+    );
+    let preedit_len: usize = frame
+        .preedit
+        .iter()
+        .map(|segment| segment.text.chars().count())
+        .sum();
+    assert_eq!(frame.cursor, preedit_len);
 }
 
 /// 隔音符真在起作用：同一串字母，敲不敲 `'` 决定分段（`xian` 出「先」，`xi'an` 出「西安」）。
@@ -1223,16 +1755,22 @@ fn current_frame_carries_the_special_window_extras() {
         Some("hello")
     );
 
-    // u 模式裸 u：按键提示 + 藏页码
+    // u 模式裸 u：提示放到辅助说明窗口（与 V 模式相同），不再走额外内容区
     let mut r = router(9);
     key(&mut r, 0x55, Some('u'), normal);
     let frame = r.current_frame();
-    assert!(frame.hide_page);
-    assert_eq!(frame.hints.len(), 2);
+    assert!(!frame.hide_page);
+    assert!(frame.hints.is_empty());
+    let help = frame.v_help.expect("U 模式说明");
+    assert_eq!(help.title, "U模式");
+    assert_eq!(help.paragraphs.len(), 4);
+    assert!(help.paragraphs.iter().any(|line| line.contains("u@")));
+    assert!(help.paragraphs.iter().any(|line| line.contains("u#")));
 
     // u 模式符号窗口：右侧键位映射面板随帧下发（特殊窗口把辅助窗口合进来）
     key(&mut r, 0x20, Some(' '), normal);
     let frame = r.current_frame();
+    assert!(frame.v_help.is_none());
     let aux = frame.symbol_aux.expect("符号窗口键位映射");
     assert!(aux.symbol);
     assert_eq!(aux.rows.len(), 4);
@@ -1992,6 +2530,42 @@ fn smart_symbols_off_leaves_space_alone() {
 }
 
 #[test]
+fn full_width_chars_turn_plain_space_into_ideographic_space() {
+    let normal = KeyModifiers::default();
+    let mut r = router(5);
+    r.focused = Some(SessionId(1));
+    r.config.full_width_chars = true;
+    let (outcome, commit, _) = key(&mut r, 0x20, Some(' '), normal);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(commit.as_deref(), Some("\u{3000}"), "中文模式空格转全角");
+
+    let english = KeyModifiers {
+        english_mode: true,
+        ..normal
+    };
+    let (outcome, commit, _) = key(&mut r, 0x20, Some(' '), english);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(commit.as_deref(), Some("\u{3000}"), "英文模式空格转全角");
+}
+
+#[test]
+fn full_width_chars_turn_smart_symbol_plain_space_into_ideographic_space() {
+    let normal = KeyModifiers::default();
+    let mut r = smart_router(5);
+    r.focused = Some(SessionId(1));
+    r.config.full_width_chars = true;
+    surrounding(&mut r, "hello");
+    let (outcome, commit, _, delete_before) = key_details(&mut r, 0x20, Some(' '), normal);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(
+        commit.as_deref(),
+        Some("\u{3000}"),
+        "智能符号没命中时补全角空格"
+    );
+    assert_eq!(delete_before, 0);
+}
+
+#[test]
 fn smart_space_leaves_non_chinese_text_alone() {
     let normal = KeyModifiers::default();
     let mut r = smart_router(5);
@@ -2305,6 +2879,30 @@ fn smart_space_clears_after_non_ime_edit() {
         Some("hello"),
         "清空后再次输入开头不补空格"
     );
+}
+
+/// 刚补完一对后按了退格（TSF 走保留键、不经过 Server 的按键分派）：CaretChanged 要清掉待跳过的右半边，
+/// 否则下一次真敲右半边会被误判成快速连敲而跳过。
+#[test]
+fn caret_changed_clears_pending_pair_close() {
+    let normal = KeyModifiers::default();
+    let mut r = router(9);
+    r.focused = Some(SessionId(1));
+    r.config.full_width_punctuation = false;
+    r.config.pairwise_completion = 1; // `()`
+    let (_, commit, caret_shift, _) = key_details(&mut r, 0x39, Some('('), normal);
+    assert_eq!(commit.as_deref(), Some("()"));
+    assert_eq!(caret_shift, -1);
+    assert_eq!(r.pending_close, Some(')'));
+
+    r.handle(ClientMessage::CaretChanged {
+        session: SessionId(1),
+        context: 0,
+    });
+    assert_eq!(r.pending_close, None);
+    let (outcome, commit, caret_shift, _) = key_details(&mut r, 0x30, Some(')'), normal);
+    assert_eq!(outcome, KeyOutcome::Passthrough);
+    assert_eq!((commit, caret_shift), (None, 0));
 }
 
 /// 开关关闭、对应方案的中英文混合输入关闭、英文模式、非纯英文候选（如中英混合整句）都不补空格。
@@ -2769,37 +3367,46 @@ fn full_pinyin_u_starts_in_letter_mode_and_space_toggles_symbols() {
     let (outcome, commit, _) = key(&mut r, 0x55, Some('u'), normal);
     assert_eq!(outcome, KeyOutcome::Consumed);
     assert_eq!(commit, None);
-    assert!(!r.u_mode.expect("进了 u 模式").symbol_ui, "默认字母输入");
+    assert!(
+        !r.u_mode.as_ref().expect("进了 u 模式").is_symbol(),
+        "默认字母输入"
+    );
     let frame = r.self_drawn_frame();
     assert!(frame.tip.is_none(), "裸 u 不显示翻译 Tip");
-    assert!(frame.hide_page, "裸 u 不显示页码");
-    assert_eq!(
-        frame.hints,
-        vec!["按空格进入快速符号输入", "按Tab打开特殊字符输入器"]
-    );
+    assert!(!frame.hide_page, "提示不再挤占额外内容区，恢复页码");
+    assert!(frame.hints.is_empty(), "提示移到辅助说明窗口");
+    let help = frame.v_help.expect("U 模式说明");
+    assert_eq!(help.title, "U模式");
+    assert_eq!(help.paragraphs[0], "按空格进入快速符号输入");
+    assert_eq!(help.paragraphs[1], "按Tab打开特殊字符输入器");
+    assert!(help.paragraphs[2].contains("u@mumu"));
+    assert!(help.paragraphs[3].contains("u#20113"));
+    assert!(help.footer.is_none());
 
     // Space：切到符号输入，六类候选且不带序号。
     let (_, _, frame) = key(&mut r, 0x20, Some(' '), normal);
     assert_eq!(frame.candidates.items.len(), 6);
     assert_eq!(frame.candidates.items[0].text, "常用符号");
-    assert!(r.u_mode.expect("还在 u 模式").symbol_ui);
+    assert!(r.u_mode.as_ref().expect("还在 u 模式").is_symbol());
     let frame = r.self_drawn_frame();
     let tip = frame.tip.expect("符号输入提示");
     assert_eq!(tip.joined(), "按空格退出符号输入");
     assert!(frame.hints.is_empty());
+    assert!(frame.v_help.is_none(), "符号输入不用 U 模式提示");
     assert!(!frame.hide_page);
     let (_, commit, _) = key(&mut r, 0x51, Some('q'), normal);
     assert_eq!(commit.as_deref(), Some("◰"), "符号输入里字母按符号表上屏");
 
     // 再按 Space：回字母输入。
     let (_, _, _) = key(&mut r, 0x20, Some(' '), normal);
-    assert!(!r.u_mode.expect("还在 u 模式").symbol_ui);
+    assert!(!r.u_mode.as_ref().expect("还在 u 模式").is_symbol());
 
     let (_, _, frame) = key(&mut r, 0x4E, Some('n'), normal);
     assert_eq!(frame.preedit[0].text, "un");
     assert!(r.u_mode.is_some(), "字母输入仍留在 u 模式");
     let frame = r.self_drawn_frame();
     assert!(frame.hints.is_empty(), "多出字母后不再显示按键提示");
+    assert!(frame.v_help.is_none(), "多出字母后收起 U 模式说明");
     assert!(!frame.hide_page, "多出字母后恢复页码");
 }
 
@@ -2838,10 +3445,10 @@ fn u_mode_arrows_follow_reversed_vertical_candidates() {
         key(&mut r, 0x55, Some('u'), normal);
         key(&mut r, 0x20, Some(' '), normal);
         key(&mut r, 0x26, None, normal);
-        let category = r.u_mode.expect("u 模式").category_index();
+        let category = r.u_mode.as_ref().expect("u 模式").category_index();
         assert_eq!(category, up, "reversed={reversed} 时 UP 应到第 {up} 类");
         key(&mut r, 0x28, None, normal);
-        let category = r.u_mode.expect("u 模式").category_index();
+        let category = r.u_mode.as_ref().expect("u 模式").category_index();
         assert_eq!(
             category, down,
             "reversed={reversed} 时 DOWN 应回第 {down} 类"
@@ -2866,7 +3473,7 @@ fn u_mode_backspace_keeps_the_symbol_window_and_deletes_one_char() {
         PreeditMode::Window,
         "符号窗口不放行内组句"
     );
-    assert!(r.u_mode.expect("u 模式不该退出").symbol_ui);
+    assert!(r.u_mode.as_ref().expect("u 模式不该退出").is_symbol());
     assert_eq!(r.delete_before, 1, "由 DLL 删光标前一个字");
     let (outcome, _, _) = key(&mut r, 0x2E, None, normal);
     assert_eq!(outcome, KeyOutcome::Consumed);
@@ -2883,7 +3490,7 @@ fn space_after_more_letters_commits_instead_of_toggling_symbols() {
     let (outcome, _, frame) = key(&mut r, 0x20, Some(' '), normal);
     assert_eq!(outcome, KeyOutcome::Consumed);
     assert_ne!(frame.candidates.items.len(), 6, "不能切进六类符号");
-    assert!(!r.u_mode.is_some_and(|u| u.symbol_ui));
+    assert!(!r.u_mode.as_ref().is_some_and(|u| u.is_symbol()));
 }
 
 /// 真实英文词 `undo`：空格走普通上屏，不切符号。
@@ -2935,7 +3542,12 @@ fn u_mode_space_switch_keeps_the_candidate_window_shown() {
     let shows = recorded.shows.lock().unwrap();
     assert!(shows.len() >= 3, "切模式也要显示候选窗");
     assert_eq!(shows.last().unwrap().0.preedit[0].text, "u");
-    assert!(!r.u_mode.expect("还在 u 模式").symbol_ui);
+    assert!(!r.u_mode.as_ref().expect("还在 u 模式").is_symbol());
+    let help = recorded.u_mode_help.lock().unwrap();
+    assert!(
+        help.contains(&Some(UModeHelp::Letter)) && help.contains(&None),
+        "常规候选窗的 U 模式说明要随模式切换开 / 关：{help:?}"
+    );
 }
 
 /// 不支持中英混输时直接进符号输入，字母键按符号表上屏。
@@ -2948,7 +3560,7 @@ fn u_mode_without_mixture_input_goes_straight_to_symbols() {
     assert!(r.self_drawn_frame().tip.is_none(), "没有混输不显示切换提示");
     let (_, commit, frame) = key(&mut r, 0x4E, Some('n'), normal);
     assert_eq!(commit.as_deref(), Some("≠"));
-    assert!(r.u_mode.expect("还在 u 模式").symbol_ui);
+    assert!(r.u_mode.as_ref().expect("还在 u 模式").is_symbol());
     assert_eq!(frame.candidates.items.len(), 6);
     assert_eq!(frame.preedit[0].text, "u");
 }
@@ -3011,6 +3623,249 @@ fn ctrl_alt_u_and_v_enter_modes_in_both_schemes() {
     key(&mut dual, 0x1B, None, normal);
     key(&mut dual, 0x56, Some('\u{16}'), hotkey);
     assert!(dual.engine.expression_mode(), "非全拼 Ctrl+Alt+V");
+}
+
+/// `u#` 十进制 Unicode 码点：`u#20113` → 云，数字始终是码点串而不是选词数字。
+#[test]
+fn u_sharp_decimal_unicode_input_commits_the_character() {
+    let normal = KeyModifiers::default();
+    let shift = KeyModifiers {
+        shift: true,
+        ..KeyModifiers::default()
+    };
+    let mut r = router(9);
+    key(&mut r, 0x55, Some('u'), normal);
+    let (outcome, commit, frame) = key(&mut r, 0x33, Some('#'), shift);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(commit, None);
+    assert_eq!(frame.preedit[0].text, "u#");
+    assert!(!frame.hide_page, "码点提示改在辅助窗口后保留页码");
+    let help = frame.v_help.expect("u# 辅助说明");
+    assert_eq!(help.title, "U模式");
+    assert_eq!(help.paragraphs, ["输入十进制 Unicode 码点，空格上屏"]);
+    assert!(frame.hints.is_empty());
+    for c in "20113".chars() {
+        let (_, commit, frame) = key(&mut r, c as u32, Some(c), normal);
+        assert_eq!(commit, None, "输入码点数字时不选词");
+        assert!(frame.candidates.items.len() <= 1, "{c}: {frame:?}");
+    }
+    let frame = r.self_drawn_frame();
+    assert_eq!(frame.preedit[0].text, "u#20113");
+    let candidate = &frame.candidates.items[0];
+    assert_eq!(candidate.text, "云");
+    assert_eq!(candidate.display.as_deref(), Some("云 U+4E91"));
+    assert_eq!(candidate.kind, CandidateKind::Shortcut);
+    assert!(candidate.syllables.is_empty(), "拆字 / 码点不记学习");
+
+    // 数字仍然是码点串的一部分，再按 1 不会把候选选走。
+    let (_, commit, frame) = key(&mut r, 0x31, Some('1'), normal);
+    assert_eq!(commit, None);
+    assert_eq!(frame.preedit[0].text, "u#201131");
+
+    // Backspace 删一位；删空后回到裸 u 的字母输入态。
+    let (_, _, frame) = key(&mut r, 0x08, None, normal);
+    assert_eq!(frame.preedit[0].text, "u#20113");
+    for _ in 0..5 {
+        key(&mut r, 0x08, None, normal);
+    }
+    let (_, _, frame) = key(&mut r, 0x08, None, normal);
+    assert_eq!(frame.preedit[0].text, "u");
+    assert!(r.u_mode.as_ref().is_some_and(|u| u.is_letter()));
+
+    // Enter 也能上屏，且不记词频 / 选择学习。
+    for c in "#20113".chars() {
+        key(&mut r, c as u32, Some(c), normal);
+    }
+    let (_, commit, frame) = key(&mut r, 0x0D, None, normal);
+    assert_eq!(commit.as_deref(), Some("云"));
+    assert!(frame.is_empty());
+    assert!(r.u_mode.is_none());
+    assert_eq!(r.engine.learner().weight("云"), 0);
+    assert_eq!(r.engine.learner().choice_weight("u", "云"), 0);
+
+    // 代理区和越界码点都不出候选。
+    key(&mut r, 0x55, Some('u'), normal);
+    key(&mut r, 0x33, Some('#'), shift);
+    for c in "55296".chars() {
+        key(&mut r, c as u32, Some(c), normal);
+    }
+    assert!(r.self_drawn_frame().candidates.items.is_empty());
+    let (_, commit, _) = key(&mut r, 0x20, Some(' '), normal);
+    assert_eq!(commit, None, "没有候选时 Space 不上屏");
+    key(&mut r, 0x1B, None, normal);
+    assert!(r.u_mode.is_none());
+    assert!(!r.composing());
+}
+
+/// `u@` 部件拆字：`u@mumu` → 林，支持隔音符、混输笔画与数字选字。
+#[test]
+fn u_at_chaizi_finds_and_commits_characters() {
+    let normal = KeyModifiers::default();
+    let shift = KeyModifiers {
+        shift: true,
+        ..KeyModifiers::default()
+    };
+    let mut r = router(9);
+    key(&mut r, 0x55, Some('u'), normal);
+    let (_, commit, frame) = key(&mut r, 0x32, Some('@'), shift);
+    assert_eq!(commit, None);
+    assert_eq!(frame.preedit[0].text, "u@");
+    assert!(frame.candidates.items.is_empty());
+    let help = frame.v_help.expect("u@ 辅助说明");
+    assert_eq!(help.title, "U模式");
+    assert_eq!(
+        help.paragraphs,
+        [
+            "输入笔画（横和提h / 竖和竖勾s / 撇p / 捺和点n / 折z），如“u@hhzn”",
+            "输入部件，如“u@ji'mu”"
+        ]
+    );
+    assert!(frame.hints.is_empty());
+    assert!(!frame.hide_page);
+
+    for c in "mumu".chars() {
+        key(&mut r, c as u32, Some(c), normal);
+    }
+    let frame = r.self_drawn_frame();
+    assert_eq!(frame.preedit[0].text, "u@mumu");
+    let lin = &frame.candidates.items[0];
+    assert_eq!(lin.text, "林");
+    assert_eq!(lin.display.as_deref(), Some("林 lin"));
+    assert_eq!(lin.kind, CandidateKind::Shortcut);
+    assert!(lin.syllables.is_empty(), "只做拆字查询，不记学习");
+    assert!(frame.candidates.items.iter().any(|c| c.text == "森"));
+
+    // 数字键选候选：1 选林并退出 u 模式。
+    let (outcome, commit, frame) = key(&mut r, 0x31, Some('1'), normal);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(commit.as_deref(), Some("林"));
+    assert!(frame.is_empty());
+    assert!(r.u_mode.is_none());
+
+    assert_eq!(r.engine.learner().weight("林"), 0);
+    assert_eq!(r.engine.learner().choice_weight("u", "林"), 0);
+
+    // 隔音符手动切分部件 → 森；笔画混输 hes zh → 和。
+    key(&mut r, 0x55, Some('u'), normal);
+    key(&mut r, 0x32, Some('@'), shift);
+    for c in "mu'mu'mu".chars() {
+        key(
+            &mut r,
+            if c == '\'' { 0xDE } else { c as u32 },
+            Some(c),
+            normal,
+        );
+    }
+    assert_eq!(r.self_drawn_frame().candidates.items[0].text, "森");
+    let (_, commit, _) = key(&mut r, 0x20, Some(' '), normal);
+    assert_eq!(commit.as_deref(), Some("森"));
+
+    // 部件别名 koumu → 困；整字笔顺 hspn → 木；弱匹配不出候选。
+    for (query, expected) in [("mu'mu", "林"), ("koumu", "困"), ("hspn", "木")] {
+        key(&mut r, 0x55, Some('u'), normal);
+        key(&mut r, 0x32, Some('@'), shift);
+        for c in query.chars() {
+            key(
+                &mut r,
+                if c == '\'' { 0xDE } else { c as u32 },
+                Some(c),
+                normal,
+            );
+        }
+        let frame = r.self_drawn_frame();
+        assert_eq!(frame.candidates.items[0].text, expected, "{query}");
+        key(&mut r, 0x1B, None, normal);
+    }
+    for query in ["deadbeef", "mumuxing"] {
+        key(&mut r, 0x55, Some('u'), normal);
+        key(&mut r, 0x32, Some('@'), shift);
+        for c in query.chars() {
+            key(&mut r, c as u32, Some(c), normal);
+        }
+        assert!(
+            r.self_drawn_frame().candidates.items.is_empty(),
+            "{query} 不该出候选"
+        );
+        key(&mut r, 0x1B, None, normal);
+    }
+
+    // 方向键移动高亮后 Space 上屏；`u@yanshe` → 话 / 谢。
+    let (_, _, frame) = key(&mut r, 0x1B, None, normal);
+    assert!(frame.is_empty());
+    key(&mut r, 0x55, Some('u'), normal);
+    key(&mut r, 0x32, Some('@'), shift);
+    for c in "heszh".chars() {
+        key(&mut r, c as u32, Some(c), normal);
+    }
+    assert_eq!(r.self_drawn_frame().candidates.items[0].text, "和");
+    key(&mut r, 0x1B, None, normal);
+
+    key(&mut r, 0x55, Some('u'), normal);
+    key(&mut r, 0x32, Some('@'), shift);
+    for c in "yanshe".chars() {
+        key(&mut r, c as u32, Some(c), normal);
+    }
+    let frame = r.self_drawn_frame();
+    assert_eq!(frame.candidates.items[0].text, "话");
+    assert_eq!(frame.candidates.items[1].text, "谢");
+    let (_, _, frame) = key(&mut r, 0x27, None, normal);
+    assert_eq!(frame.highlight, 1);
+    let (_, commit, _) = key(&mut r, 0x0D, None, normal);
+    assert_eq!(commit.as_deref(), Some("谢"));
+
+    // Backspace 把查询串删空后回到字母输入态，Esc 退出。
+    key(&mut r, 0x55, Some('u'), normal);
+    key(&mut r, 0x32, Some('@'), shift);
+    key(&mut r, 0x4D, Some('m'), normal);
+    let (_, _, frame) = key(&mut r, 0x08, None, normal);
+    assert_eq!(frame.preedit[0].text, "u@", "先删掉查询串的 m");
+    let (_, _, frame) = key(&mut r, 0x08, None, normal);
+    assert_eq!(frame.preedit[0].text, "u", "再退格回到裸 u");
+    assert!(r.u_mode.as_ref().is_some_and(|u| u.is_letter()));
+    key(&mut r, 0x1B, None, normal);
+    assert!(r.u_mode.is_none());
+    assert!(!r.composing());
+}
+
+/// 关闭混输直接进符号态时，裸 `u` 后紧跟 `@` / `#` 仍能进入拆字 / 码点模式。
+#[test]
+fn u_input_modes_work_when_mixture_input_is_off() {
+    let normal = KeyModifiers::default();
+    let shift = KeyModifiers {
+        shift: true,
+        ..KeyModifiers::default()
+    };
+    let mut r = router(9);
+    r.engine.set_mixture_input(false);
+    key(&mut r, 0x55, Some('u'), normal);
+    assert!(r.u_mode.as_ref().is_some_and(|u| u.is_symbol()));
+    assert!(r.self_drawn_frame().symbol_aux.is_some());
+    key(&mut r, 0x32, Some('@'), shift);
+    assert!(
+        r.self_drawn_frame().symbol_aux.is_none(),
+        "拆字模式不再挂符号窗"
+    );
+    for c in "mumu".chars() {
+        key(&mut r, c as u32, Some(c), normal);
+    }
+    assert_eq!(r.self_drawn_frame().candidates.items[0].text, "林");
+    // 查询串删空 → 回到符号输入态，符号窗口重新出现。
+    for _ in 0..4 {
+        key(&mut r, 0x08, None, normal);
+    }
+    let (_, _, frame) = key(&mut r, 0x08, None, normal);
+    assert_eq!(frame.preedit[0].text, "u");
+    assert!(frame.symbol_aux.is_some());
+    key(&mut r, 0x1B, None, normal);
+
+    let mut r = router(9);
+    r.engine.set_mixture_input(false);
+    key(&mut r, 0x55, Some('u'), normal);
+    key(&mut r, 0x33, Some('#'), shift);
+    for c in "20113".chars() {
+        key(&mut r, c as u32, Some(c), normal);
+    }
+    assert_eq!(r.self_drawn_frame().candidates.items[0].text, "云");
 }
 
 /// 写一个脚本文件：`dir` 是 `Scripts\` 根目录，入口文件放进 `<文件名去后缀>/` 文件夹。
@@ -3454,6 +4309,9 @@ fn script_window_event(
         date: None,
         color: None,
         font: None,
+        files: Vec::new(),
+        path: None,
+        message: None,
         delta: None,
         ctrl: false,
         alt: false,
@@ -4924,6 +5782,137 @@ fn shengbi_symbols_and_digits_are_code_keys() {
     let (_, commit, _) = key(&mut r, 0x31, Some('1'), normal);
     assert_eq!(commit, None, "第二个数字不该选候选");
     assert_eq!(r.engine.composition().text(), "01");
+}
+
+#[test]
+fn slash_toggles_wubi_special_input_without_level_one_or_phrases() {
+    let normal = KeyModifiers::default();
+    let mut r = wubi_special_router();
+    compose(&mut r, "f", normal);
+    let first = r.engine.query().unwrap().candidates.items[0].clone();
+    assert_eq!(first.text, "发");
+    assert_eq!(
+        first.auxiliary.as_deref(),
+        Some("①"),
+        "普通五笔单键有一级简码"
+    );
+    let (outcome, commit, _) = key(&mut r, 0xBF, Some('/'), normal);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(commit, None);
+    assert!(r.engine.special_input(), "五笔按 / 打开特殊输入模式");
+    let items = r.engine.query().unwrap().candidates.items;
+    assert!(
+        items.iter().all(|candidate| {
+            candidate.text.chars().count() == 1 && candidate.auxiliary.as_deref() != Some("①")
+        }),
+        "特殊输入模式禁用一级简码和多字词：{items:?}"
+    );
+
+    // 再按一次退出，恢复普通五笔（一级简码回来）。
+    key(&mut r, 0xBF, Some('/'), normal);
+    assert!(!r.engine.special_input());
+    let first = r.engine.query().unwrap().candidates.items[0].clone();
+    assert_eq!(first.auxiliary.as_deref(), Some("①"));
+
+    // 声笔虽然同属形码，不走五笔的特殊输入模式。
+    let mut shengbi = shengbi_router();
+    shengbi.config.special_input = true;
+    compose(&mut shengbi, "be", normal);
+    key(&mut shengbi, 0xBF, Some('/'), normal);
+    assert!(!shengbi.engine.special_input(), "声笔不支持逐字特殊输入");
+}
+
+#[test]
+fn wubi_special_input_selects_one_character_per_space() {
+    let normal = KeyModifiers::default();
+    let mut r = wubi_special_router();
+    compose(&mut r, "f", normal);
+    key(&mut r, 0xBF, Some('/'), normal);
+    assert!(r.engine.special_input());
+    compose(&mut r, "cu;msu;", normal);
+    assert_eq!(r.engine.composition().scope(), "fcu;msu;");
+
+    let (outcome, commit, frame) = key_down(&mut r, 0x20, Some(' '), normal);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(commit, None, "还有 msu 没选");
+    assert_eq!(r.engine.composition().selected_text(), "云");
+    assert_eq!(r.engine.composition().scope(), "msu;");
+    assert_eq!(
+        frame.candidates.items[0].text, "朵",
+        "空格选中云后进入下一字"
+    );
+    let (_, commit, _) = key_down(&mut r, 0x20, Some(' '), normal);
+    assert_eq!(commit.as_deref(), Some("云朵"));
+    assert!(!r.engine.special_input(), "整段选完自动关闭特殊输入模式");
+
+    // 满 4 码自动分段：abcdfcu; → 天 + 云。
+    let mut r = wubi_special_router();
+    compose(&mut r, "a", normal);
+    key(&mut r, 0xBF, Some('/'), normal);
+    compose(&mut r, "bcdfcu;", normal);
+    assert_eq!(r.engine.composition().scope(), "abcdfcu;");
+    assert_eq!(r.engine.query().unwrap().candidates.items[0].text, "天");
+    let (_, commit, _) = key_down(&mut r, 0x20, Some(' '), normal);
+    assert_eq!(commit, None);
+    assert_eq!(r.engine.composition().selected_text(), "天");
+    assert_eq!(r.engine.composition().scope(), "fcu;");
+    assert_eq!(r.engine.query().unwrap().candidates.items[0].text, "云");
+    let (_, commit, _) = key_down(&mut r, 0x20, Some(' '), normal);
+    assert_eq!(commit.as_deref(), Some("天云"));
+
+    // 单引号手动分段：fcu'abcd → 云 + 天。
+    let mut r = wubi_special_router();
+    compose(&mut r, "f", normal);
+    key(&mut r, 0xBF, Some('/'), normal);
+    compose(&mut r, "cu'abcd", normal);
+    assert_eq!(r.engine.composition().scope(), "fcu'abcd");
+    assert_eq!(r.engine.query().unwrap().candidates.items[0].text, "云");
+    let (_, commit, _) = key_down(&mut r, 0x20, Some(' '), normal);
+    assert_eq!(commit, None);
+    assert_eq!(r.engine.composition().scope(), "abcd");
+    assert_eq!(r.engine.query().unwrap().candidates.items[0].text, "天");
+    let (_, commit, _) = key_down(&mut r, 0x20, Some(' '), normal);
+    assert_eq!(commit.as_deref(), Some("云天"));
+}
+
+#[test]
+fn shengbi_ctrl_digit_selects_and_commits_candidates() {
+    let normal = KeyModifiers::default();
+    let ctrl = KeyModifiers {
+        ctrl: true,
+        ..normal
+    };
+    // 普通数字进编码；Ctrl+1 选中首位候选并上屏，不是杀词。
+    let mut r = shengbi_router();
+    for c in "be".chars() {
+        key(&mut r, c as u32, Some(c), normal);
+    }
+    let (outcome, commit, frame) = key(&mut r, 0x31, Some('\u{1}'), ctrl);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(commit.as_deref(), Some("把"));
+    assert!(frame.notice.is_none(), "声笔 Ctrl+数字 不做杀词提示");
+    assert!(!r.composing());
+
+    // dy 的前两位是「调 / 顶」，Ctrl+2 选择第二位并上屏。
+    let mut r = shengbi_router();
+    for c in "dy".chars() {
+        key(&mut r, c as u32, Some(c), normal);
+    }
+    let candidates: Vec<String> = r
+        .engine
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .iter()
+        .map(|candidate| candidate.text.clone())
+        .collect();
+    assert_eq!(&candidates[..2], ["调", "顶"]);
+    let (outcome, commit, frame) = key(&mut r, 0x32, Some('\u{2}'), ctrl);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(commit.as_deref(), Some("顶"));
+    assert!(frame.notice.is_none());
+    assert!(!r.composing());
 }
 
 #[test]

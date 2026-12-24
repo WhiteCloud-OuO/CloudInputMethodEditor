@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
+use super::super::rescoring::WakeSlot;
 use super::worker::ChoiceWorker;
 use super::{CharTable, ChoiceModel, ChoiceRequest, ComposeRequest};
 
@@ -28,9 +29,9 @@ pub(crate) struct ChoiceRanker {
 }
 
 impl ChoiceRanker {
-    pub fn new(model: Arc<dyn ChoiceModel>) -> Self {
+    pub fn new(model: Arc<dyn ChoiceModel>, wake: WakeSlot) -> Self {
         Self {
-            worker: ChoiceWorker::spawn(model.clone()),
+            worker: ChoiceWorker::spawn(model.clone(), wake),
             model,
             scored: RefCell::new(None),
             wanted: RefCell::new(None),

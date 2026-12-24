@@ -80,7 +80,7 @@
           {
             "type": "hint_box",
             "name": "hint-script-hotkeys",
-            "hint_text": "通过 TSF 把脚本声明的组合快捷键注册为全局热键，只在中文输入状态抢占；英文或禁用输入时放行按键，不吞键。修改后重启输入法服务生效。"
+            "hint_text": "通过 TSF 把脚本声明的组合快捷键注册为全局热键，只在中文输入状态抢占；英文或禁用输入时放行按键，不吞键。脚本清单里写了 system_hotkey = true 的组合键走 Windows 系统级热键，不受这个开关影响。修改后重启输入法服务生效。"
           },
           { "type": "flex_spacer" },
           { "type": "switch", "name": "script-global-hotkeys", "value": "{{script_hotkeys}}" }

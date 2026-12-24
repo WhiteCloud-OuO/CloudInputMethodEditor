@@ -58,28 +58,31 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
     VK_CONTROL, VK_SHIFT,
 };
+use windows::Win32::UI::Shell::{
+    DragAcceptFiles, DragFinish, DragQueryFileW, DragQueryPoint, HDROP,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CS_DBLCLKS, CreateCaret, CreateIconFromResourceEx, CreateWindowExW, DefWindowProcW,
-    DestroyIcon, DestroyWindow, DispatchMessageW, GWL_EXSTYLE, GetClientRect, GetCursorPos,
-    GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, HICON, HTBOTTOM, HTBOTTOMLEFT,
-    HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
-    HTTRANSPARENT, HideCaret, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_IBEAM, IDC_SIZENESW, IDC_SIZENS,
-    IDC_SIZENWSE, IDC_SIZEWE, IMAGE_ICON, IsIconic, IsWindowVisible, IsZoomed, KillTimer,
-    LR_DEFAULTCOLOR, LR_LOADFROMFILE, LoadCursorW, LoadImageW, MA_NOACTIVATE, MINMAXINFO, MSG,
-    MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW, PostMessageW,
-    PostQuitMessage, QS_ALLINPUT, RegisterWindowMessageW, SC_MOVE, SC_SIZE, SIZE_MINIMIZED,
-    SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
-    SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW,
-    SetCaretPos, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_IME_CHAR, WM_IME_COMPOSITION,
-    WM_IME_ENDCOMPOSITION, WM_IME_NOTIFY, WM_IME_STARTCOMPOSITION, WM_INPUTLANGCHANGE, WM_KEYDOWN,
-    WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
-    WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_PAINT, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP,
-    WM_SETCURSOR, WM_SETFOCUS, WM_SETICON, WM_SHOWWINDOW, WM_SIZE, WM_SYSCOMMAND, WM_TIMER,
-    WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_MAXIMIZEBOX,
-    WS_MINIMIZEBOX, WS_POPUP, WS_THICKFRAME,
+    CS_DBLCLKS, ChangeWindowMessageFilterEx, CreateCaret, CreateIconFromResourceEx,
+    CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, GWL_EXSTYLE,
+    GetClientRect, GetCursorPos, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, HICON,
+    HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
+    HTTOPRIGHT, HTTRANSPARENT, HideCaret, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_IBEAM, IDC_SIZENESW,
+    IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IMAGE_ICON, IsIconic, IsWindowVisible, IsZoomed,
+    KillTimer, LR_DEFAULTCOLOR, LR_LOADFROMFILE, LoadCursorW, LoadImageW, MA_NOACTIVATE,
+    MINMAXINFO, MSG, MSGFLT_ALLOW, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE,
+    PeekMessageW, PostMessageW, PostQuitMessage, QS_ALLINPUT, RegisterWindowMessageW, SC_MOVE,
+    SC_SIZE, SIZE_MINIMIZED, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_HIDE, SW_MAXIMIZE,
+    SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SendMessageW, SetCaretPos, SetCursor, SetForegroundWindow, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WM_CAPTURECHANGED, WM_CHAR,
+    WM_CLOSE, WM_COPYDATA, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_EXITSIZEMOVE,
+    WM_GETMINMAXINFO, WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_NOTIFY,
+    WM_IME_STARTCOMPOSITION, WM_INPUTLANGCHANGE, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_MOVE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
+    WM_PAINT, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETICON,
+    WM_SHOWWINDOW, WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_THICKFRAME,
 };
 use windows::core::ComObject;
 use windows::core::{HSTRING, PCWSTR, Result, w};
@@ -288,7 +291,7 @@ impl WindowOptions {
     }
 }
 
-/// 独立窗口里的一次输入 / 尺寸变化。
+/// 独立窗口里的一次输入 / 尺寸变化 / 文件拖放。
 #[derive(Debug, Clone)]
 pub enum AppEvent {
     /// 客户区尺寸变化（点）。
@@ -385,6 +388,10 @@ pub enum AppEvent {
 
     /// 窗口获得 / 失去焦点。
     Focused(bool),
+
+    /// 外部文件被拖放进窗口（`WM_DROPFILES`）：`(x, y)` 是客户区内容坐标（点），
+    /// `paths` 是拖入的文件 / 目录路径。`AppLayout` 用坐标命中 `basket` 控件。
+    FilesDropped { x: f32, y: f32, paths: Vec<PathBuf> },
 }
 
 /// 主窗口客户区可用的鼠标指针形状。
@@ -1518,6 +1525,13 @@ fn create_window(
     };
 
     let icons = apply_window_icon(hwnd, options.icon.as_ref());
+    // 接收资源管理器 / 其它程序拖进来的文件；提权窗口也要放行这三条消息，否则高完整性下拖不进来。
+    unsafe {
+        DragAcceptFiles(hwnd, true);
+    }
+    for message in [WM_DROPFILES, WM_COPYDATA, 0x0049] {
+        let _ = unsafe { ChangeWindowMessageFilterEx(hwnd, message, MSGFLT_ALLOW, None) };
+    }
 
     let painter: SharedPainter = Rc::new(RefCell::new(None));
     Painter::configure(&painter, &options.render_settings);
@@ -2873,6 +2887,43 @@ unsafe extern "system" fn wndproc(
         }
         WM_TIMER if wparam.0 == CARET_TIMER_ID => {
             with_window(hwnd, |window| window.redraw(hwnd));
+            LRESULT(0)
+        }
+        WM_DROPFILES => {
+            let hdrop = HDROP(wparam.0 as *mut core::ffi::c_void);
+            let mut point = POINT::default();
+            let has_point = unsafe { DragQueryPoint(hdrop, &mut point).as_bool() };
+            let count = unsafe { DragQueryFileW(hdrop, u32::MAX, None) };
+            let mut paths = Vec::with_capacity(count as usize);
+            for index in 0..count {
+                let length = unsafe { DragQueryFileW(hdrop, index, None) };
+                if length == 0 {
+                    continue;
+                }
+                let mut buffer = vec![0u16; length as usize + 1];
+                let written = unsafe { DragQueryFileW(hdrop, index, Some(buffer.as_mut_slice())) };
+                buffer.truncate(written as usize);
+                paths.push(PathBuf::from(String::from_utf16_lossy(&buffer)));
+            }
+            unsafe {
+                DragFinish(hdrop);
+            }
+            if !paths.is_empty() {
+                let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+                let scale = dpi as f32 / 96.0;
+                let margin = with_window_value(hwnd, |window| window.margin(hwnd)).unwrap_or(0);
+                let (x, y) = if has_point {
+                    (
+                        (point.x - margin) as f32 / scale,
+                        (point.y - margin) as f32 / scale,
+                    )
+                } else {
+                    (0.0, 0.0)
+                };
+                with_window(hwnd, |window| {
+                    window.push(hwnd, AppEvent::FilesDropped { x, y, paths });
+                });
+            }
             LRESULT(0)
         }
         WM_SIZE => {

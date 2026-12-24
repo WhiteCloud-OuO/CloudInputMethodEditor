@@ -79,6 +79,62 @@ fn accepted_correction_reading_aligns_and_records_the_typo() {
     assert_eq!(engine.learner().typo_count("hoa", "hao"), 1);
 }
 
+/// 「输入字母串纠错显示」开启时，拼音行按纠正后的拼写显示，原错误字母作为 `Corrected` 段插在原位；
+/// 关闭时仍按敲的字母原样显示。
+#[test]
+fn correction_display_shows_struck_original_letter_when_enabled() {
+    let dictionary = Dictionary::parse(
+        "你好吗\tni hao ma\t5000\n你好\tni hao\t9000\n你\tni\t90000\n好\thao\t80000\n吗\tma\t70000\n",
+    )
+    .unwrap();
+    let mut engine = Engine::new(dictionary);
+    engine.set_input("nihoama");
+    let query = engine.query().unwrap();
+    assert!(
+        query.correction.is_none(),
+        "候选池仍在，Query::correction 保持为空"
+    );
+    assert_eq!(
+        query
+            .display_correction
+            .as_ref()
+            .map(|c| c.corrected.as_str()),
+        Some("nihaoma")
+    );
+    let plain: String = query
+        .marked_segments()
+        .iter()
+        .map(|segment| segment.text.as_str())
+        .collect();
+    assert!(
+        query
+            .marked_segments()
+            .iter()
+            .all(|segment| segment.kind != MarkedKind::Corrected),
+        "缺省关闭时不产生 Corrected 段：{plain}"
+    );
+    let shown = query.marked_segments_with(true);
+    let struck: Vec<&str> = shown
+        .iter()
+        .filter(|segment| segment.kind == MarkedKind::Corrected)
+        .map(|segment| segment.text.as_str())
+        .collect();
+    assert_eq!(struck, ["oa"], "原错误字母（换位前的 oa）加 Corrected 段");
+    let visible: String = shown
+        .iter()
+        .filter(|segment| segment.kind != MarkedKind::Corrected)
+        .map(|segment| segment.text.as_str())
+        .collect();
+    assert_eq!(visible, "ni'hao'ma", "去掉删除线原字母后是纠正后的拼写");
+    let expected_cursor = shown
+        .iter()
+        .filter(|segment| segment.kind != MarkedKind::Rest)
+        .map(|segment| segment.text.chars().count())
+        .sum::<usize>();
+    assert_eq!(query.segments_cursor_with(true), expected_cursor);
+    assert_eq!(shown, query.marked_segments_with(true));
+}
+
 /// 纠错读法只进同一个候选池，不替换原样读法；拼音行按敲的字母显示，不画删除线。
 #[test]
 fn correction_readings_join_the_pool_without_replacing_the_original() {

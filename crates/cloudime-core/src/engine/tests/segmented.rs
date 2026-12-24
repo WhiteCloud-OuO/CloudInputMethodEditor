@@ -67,14 +67,14 @@ fn backspace_retracts_the_last_selection_and_restores_its_pinyin() {
     let kaifa = find(&mut engine, "开发");
     engine.commit(&kaifa);
     assert_eq!(engine.composition().text(), "zhe");
-    // 退格先撤回选择：中文还原成拼音，光标落在还原段之后
+    // 退格先撤回选择：中文还原成拼音，光标回到整串拼音最右侧
     assert!(engine.backspace());
     assert!(!engine.composition().has_selected());
     assert_eq!(engine.composition().text(), "kaifazhe");
-    assert_eq!(engine.composition().cursor(), "kaifa".len());
-    // 光标停在未选拼音中间时，退格照旧删一个字符（不再撤回选择）
+    assert_eq!(engine.composition().cursor(), "kaifazhe".len());
+    // 再退格就从末尾删一个字符（不再撤回选择）
     assert!(engine.backspace());
-    assert_eq!(engine.composition().text(), "kaifzhe");
+    assert_eq!(engine.composition().text(), "kaifazh");
 }
 
 #[test]

@@ -27,9 +27,12 @@
 - 不做跨平台；
 - 不在这一轮迁辅助窗口 / 内置对话框以外的 IME 资产（可作为后续阶段）。
 
-## 2. 现状与所有者
+## 2. 迁移前现状与所有者（历史基线）
 
-| 位置 | 当前职责 |
+> 下表是 2026-12-14 迁移前的模块职责，其中 `page_layout.rs` 与 `crates/cloudime-ui/src/script_window/` 均已删除；
+> 中间各节的「剩余」条目已由末尾「兼容残留清理」完成。
+
+| 位置 | 当时职责 |
 |---|---|
 | `crates/cloudime-script/src/window.rs` | Lua 参数 → `WindowRequest` / `Document`；窗口句柄方法 |
 | `crates/cloudime-script/src/page_layout.rs` | 脚本 v2 页面树 → `Document`（本次迁移后退役） |

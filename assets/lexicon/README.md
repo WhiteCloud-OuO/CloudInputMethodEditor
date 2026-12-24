@@ -26,8 +26,8 @@ cargo run --release -p cloudime-dict-convert -- word-bank --chinese data/generat
 | `05_english/` | 英文词库源数据与说明（总表约 11.5 万词形；常用 / 扩展 / 专名缩写 / 词形变化 / 误拼对照 / 显示形式，`05_tech/` 技术词，`sources/` 来源与许可） |
 | `english.tsv` | 打包用的英文词表（`词\t编码\t词频`，由 `05_english/` + 词频脚本生成） |
 | `english-frequency.tsv` | 英文词频表 |
-| `brand.tsv` | 品牌词（云朵输入法）：`lexicon --extra-words` 并入基础词库 |
-| `mixed_words.tsv` | 中英混杂词（C盘 / B站 / U盘 / T恤）：`lexicon --extra-words` 并入，语言模型走 `bigram --brand` |
+| `brand.tsv` | 品牌词（云朵输入法）：`word-bank` 默认并入基础词库 |
+| `mixed_words.tsv` | 中英混杂词（C盘 / B站 / U盘 / T恤）：`word-bank` 默认并入（`Dict.db` 的 `words_mixed`），语言模型走 `bigram --brand` |
 | `WANXIANG.md` / `LICENSE-CC-BY-4.0.txt` | 中文词库来源、署名、修改说明与 CC BY 4.0 全文 |
 | `LANGUAGE-MODEL.md` / `LICENSE-CC-BY-SA-4.0.txt` | 语言模型语料（维基 / LCCC）来源、署名与 CC BY-SA 4.0 全文 |
 | `UNIHAN.md` / `LICENSE-Unicode-3.0.txt` | 汉字读音来源与 Unicode License V3 全文 |

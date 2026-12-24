@@ -8,6 +8,8 @@
 # 随包的中文音节纠错表：只放这一份，其他 data/ 产物仍不进仓库
 !/data/proofreading/
 !/data/proofreading/**
+!/data/chaizi/
+!/data/chaizi/**
 .playwright-mcp/
 /.idea
 /WordBank

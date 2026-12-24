@@ -244,7 +244,7 @@ padding 后有效位置也**逐位一致**（logits / char_logits 差都是 0）
 - 固定桶 + padaware 在 DML 上**不能直接用**，没有启用；
 - `OnnxForward` 加了启动探测：GPU 与 CPU 的 logits / `char_logits` 差超过 5e-3，或 GPU 比 CPU 慢 2 倍，
   就回退 CPU。当前 int8 模型在这台 RTX 3060 上会被探测拒绝；
-- `[debugging] prefer_gpu_model` 仍然保留，换模型 / 换 GPU / 以后解决数值问题后可以重新启用。
+- 当时保留了 `[debugging] prefer_gpu_model` 以便以后换模型 / 换 GPU 时重新启用；2026-12-13 起该开关与 DirectML 路径已移除，模型只走 CPU。
 DML 固定维度的速度参考（只说明性能，不代表能直接用）：64 / 128 / 256 / 320 约
 6.6 / 8.5 / 13.3 / 16.6 ms，仍比 CPU 的 9.4 / 16.6 / 35.5 / 47.4 ms 快 2–3 倍。
 
@@ -282,7 +282,7 @@ f32 模型显存约 +230 MB。fp16 更快更省，但 `score` 差会到 2.6e-2�
    动态维度约 97 ms（CPU 4 线程约 17 ms）。
 3. **固定桶 + padaware** 在 DML 上不可用（padding 后 char 差约 10），除非先解决 DML 对动态量化的数值问题。
 
-在数值问题解决前不要把 `prefer_gpu_model` 设为默认；`CLOUDIME_ZHIYI_DML_FORCE=1` 只用于开发验证。
+该 GPU / DirectML 路径已于 2026-12-13 移除（`prefer_gpu_model`、`CLOUDIME_ZHIYI_DML_FORCE` 与启动探测均不再存在），上面方向仅作历史记录。
 
 ## 只读打点：按键 → 编辑会话 → 候选窗（2026-11-08）
 

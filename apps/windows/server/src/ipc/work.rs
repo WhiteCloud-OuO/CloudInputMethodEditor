@@ -20,4 +20,10 @@ pub enum Work {
 
     /// UI 线程发来的脚本窗口鼠标操作（点击 / 悬停）：派给脚本的 `window` 事件。
     ScriptWindow(Box<cloudime_script::ScriptWindowEvent>),
+
+    /// UI 线程收到 `WM_HOTKEY`：脚本清单声明的系统级热键触发了。
+    SystemHotkey { modifiers: u8, virtual_key: u32 },
+
+    /// 本地模型后台线程算完了：叫醒工人循环收结果，不必等下一次轮询。
+    Wake,
 }

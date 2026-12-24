@@ -15,7 +15,7 @@ use std::sync::Arc;
 use crate::candidate::{Candidate, CandidateKind};
 use crate::sentence::{self, LanguageModel};
 
-use super::{Engine, SENTENCE_CANDIDATES, take_last_chars};
+use super::{ALTERNATE_MIN_SYLLABLES, Engine, SENTENCE_CANDIDATES, take_last_chars};
 
 pub use char_table::CharTable;
 pub use model::ChoiceModel;
@@ -98,7 +98,8 @@ fn keep_word_candidate_near_top(items: &mut Vec<Candidate>, text: &str) {
 impl Engine {
     /// 接上或卸掉选词模型（后台线程随之起停）。
     pub fn set_choice_model(&mut self, model: Option<Arc<dyn ChoiceModel>>) {
-        self.choice = model.map(ChoiceRanker::new);
+        let wake = self.wake.clone();
+        self.choice = model.map(|model| ChoiceRanker::new(model, wake));
         self.choice_done.set(0);
     }
 
@@ -140,9 +141,13 @@ impl Engine {
         };
         let english = self.english_mode;
         // 英文模式只比英文补全，和敲的一样的那个词留在原位；中文模式只比中文，夹在里面的英文词、快捷候选不动。
-        let mut whole: Vec<(usize, Vec<u32>)> = Vec::new();
-        for (index, candidate) in items.iter().enumerate().take(self.choice_tier.window()) {
-            let units = match candidate.kind {
+        //
+        // 整句在重排前最多放 16 条供模型挑，会在重排后按长度截断。为避免这 16 条在
+        // Balanced（window=9）/ Saver（window=5）下把紧跟整句块后的全覆盖词库词挤出窗口，
+        // 这里先预留紧随整句块后的可对齐词级候选。
+        let window = self.choice_tier.window();
+        let align_candidate = |candidate: &Candidate| -> Option<Vec<u32>> {
+            match candidate.kind {
                 CandidateKind::English if english && !candidate.text.eq_ignore_ascii_case(keys) => {
                     Some(choice.model.letter_units(keys))
                 }
@@ -150,10 +155,57 @@ impl Engine {
                     choice.model.align(keys, &candidate.syllables)
                 }
                 _ => None,
-            };
-            if let Some(units) = units {
-                whole.push((index, units));
             }
+        };
+        let mut whole: Vec<(usize, Vec<u32>)> = Vec::new();
+        if english {
+            for (index, candidate) in items.iter().enumerate().take(window) {
+                if let Some(units) = align_candidate(candidate) {
+                    whole.push((index, units));
+                }
+            }
+        } else {
+            let mut extra_chinese: Vec<(usize, Vec<u32>)> = Vec::new();
+            let trailing_words_start = items
+                .iter()
+                .position(|candidate| candidate.kind == CandidateKind::Sentence)
+                .and_then(|first_sentence| {
+                    items[first_sentence..]
+                        .iter()
+                        .position(|candidate| candidate.kind != CandidateKind::Sentence)
+                        .map(|offset| first_sentence + offset)
+                });
+            let lead_syllables = items
+                .iter()
+                .find(|candidate| {
+                    matches!(
+                        candidate.kind,
+                        CandidateKind::Chinese | CandidateKind::Sentence
+                    )
+                })
+                .map_or(0, |candidate| candidate.syllables.len());
+            if let Some(start) = trailing_words_start
+                && start >= window
+            {
+                for (offset, candidate) in items[start..].iter().take(window).enumerate() {
+                    if candidate.kind == CandidateKind::Chinese
+                        && candidate.syllables.len() == lead_syllables
+                        && let Some(units) = align_candidate(candidate)
+                    {
+                        extra_chinese.push((start + offset, units));
+                        if extra_chinese.len() >= 3.min(window.saturating_sub(1)) {
+                            break;
+                        }
+                    }
+                }
+            }
+            let lead_budget = window.saturating_sub(extra_chinese.len());
+            for (index, candidate) in items.iter().enumerate().take(lead_budget) {
+                if let Some(units) = align_candidate(candidate) {
+                    whole.push((index, units));
+                }
+            }
+            whole.extend(extra_chinese);
         }
         // 短语输入的整句备选很容易把模型窗口占满，正确的词根本没进比较；把第一个盖住
         // 整段输入的词候选补进去，让模型能给它打分（保底只负责显示，这里才可能改 Top1）。
@@ -199,11 +251,45 @@ impl Engine {
             return;
         }
         let log_probs = log_softmax(&logits);
+        let lead = &items[whole[0].0];
+        let aligned = |k: usize| whole[k].1 == request.typed;
+        let has_peers = (1..whole.len()).any(aligned);
+        let multi_sentence_pool = lead.syllables.len() >= ALTERNATE_MIN_SYLLABLES;
+        // 1–2 音节后台只有单条整句，沿用「仅当另一读法词库词拿到过半概率时按词尺度比较」的规则，
+        // 避免 1–2 字组句的负语言模型分翻倍压给同音词库词；3 音节及以上多路径池里有词库词
+        // 与组句混排时统一按 1.0 尺度公平比较。
+        let compare_as_words = !multi_sentence_pool
+            && lead.kind == CandidateKind::Sentence
+            && !has_peers
+            && whole
+                .iter()
+                .zip(&log_probs)
+                .any(|((index, units), probability)| {
+                    *units != request.typed
+                        && units.len() == request.typed.len()
+                        && items[*index].kind == CandidateKind::Chinese
+                        && *probability > -std::f64::consts::LN_2
+                });
+        let all_sentences = !english
+            && whole
+                .iter()
+                .all(|(index, _)| items[*index].kind == CandidateKind::Sentence);
+        let sent_display_cap = if english {
+            WINDOW
+        } else {
+            crate::engine::query::sentence_display_limit(lead.syllables.len())
+        };
+        let sentence_count_before = |target_index: usize| {
+            items[..target_index]
+                .iter()
+                .filter(|candidate| candidate.kind == CandidateKind::Sentence)
+                .count()
+        };
         let model = &*self.language_model;
         let previous = (!english)
             .then(|| last_word(&request.context, model))
             .flatten();
-        let scores: Vec<f64> = (0..whole.len())
+        let parts: Vec<(f64, f64, f64)> = (0..whole.len())
             .map(|k| {
                 let rank = whole[k].0;
                 let (language_model, prior) = if english {
@@ -216,18 +302,39 @@ impl Engine {
                         LM_WEIGHT * text_log_prob(previous.as_deref(), &request.texts[k], model);
                     let scale = if Some(rank) == added_fallback {
                         FALLBACK_TERMS_SCALE
-                    } else if items[rank].kind == CandidateKind::Sentence {
+                    } else if multi_sentence_pool {
+                        if all_sentences {
+                            SENTENCE_TERMS_SCALE
+                        } else {
+                            1.0
+                        }
+                    } else if lead.kind == CandidateKind::Sentence
+                        && items[rank].kind == CandidateKind::Sentence
+                        && !(k == 0 && compare_as_words)
+                    {
                         SENTENCE_TERMS_SCALE
                     } else {
                         1.0
                     };
+                    // 后台整句池超出前台展示上限的部分不占真实展示位置：紧随其后的词级候选
+                    // 先验按截断后的位置算，而不是按 16 条池尾算。
+                    let prior_rank = if items[rank].kind == CandidateKind::Chinese {
+                        let excess = sentence_count_before(rank).saturating_sub(sent_display_cap);
+                        rank.saturating_sub(excess)
+                    } else {
+                        rank
+                    };
                     (
                         scale * lm,
-                        scale * RANK_WEIGHT * CHINESE_RANK_LOG_PROB[rank.min(WINDOW - 1)],
+                        scale * RANK_WEIGHT * CHINESE_RANK_LOG_PROB[prior_rank.min(WINDOW - 1)],
                     )
                 };
-                log_probs[k] + language_model + prior
+                (log_probs[k], language_model, prior)
             })
+            .collect();
+        let scores: Vec<f64> = parts
+            .iter()
+            .map(|&(model_score, language_model, prior)| model_score + language_model + prior)
             .collect();
         // 短语输入（4–8 音节）重排前最好的词候选：整句备选常把正确的词挤到第 4 位
         // （`不差毫厘` / `同一时间`），重排后至少把它保在前 3 条里。
@@ -243,9 +350,24 @@ impl Engine {
                     .map(|candidate| candidate.text.clone())
             })
             .flatten();
-        let best = (0..scores.len())
-            .max_by(|&a, &b| scores[a].total_cmp(&scores[b]))
-            .unwrap_or(0);
+        let compare = |&a: &usize, &b: &usize| scores[a].total_cmp(&scores[b]);
+        let mut best = (0..scores.len()).max_by(compare).unwrap_or(0);
+        // 只保护已经敲全、有多个同音候选的词库读法。组内仍按原分挑词，跨读法才合并
+        // 同音词分摊的选词概率。补全词需要同时赢过该读法的模型概率和融合分。
+        if !aligned(best)
+            && has_peers
+            && lead.kind == CandidateKind::Chinese
+            && lead.syllables.concat() == keys
+        {
+            let group = || (0..scores.len()).filter(|&k| aligned(k));
+            let preferred = group().max_by(compare).unwrap_or(0);
+            let mass = group().map(|k| log_probs[k].exp()).sum::<f64>().ln();
+            let (_, language_model, prior) = parts[preferred];
+            let combined = mass + language_model + prior;
+            if log_probs[best] <= mass || scores[best] <= combined {
+                best = preferred;
+            }
+        }
         if best != 0 {
             let candidate = items.remove(whole[best].0);
             items.insert(whole[0].0, candidate);

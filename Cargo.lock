@@ -816,7 +816,7 @@ dependencies = [
 
 [[package]]
 name = "cloudime-windows-server"
-version = "0.2.1-alpha"
+version = "0.2.2"
 dependencies = [
  "cloud-ui",
  "cloud-ui-render",
@@ -848,7 +848,7 @@ dependencies = [
 
 [[package]]
 name = "cloudime-windows-settings"
-version = "0.2.1-alpha"
+version = "0.2.2"
 dependencies = [
  "cloud-ui",
  "cloud-ui-render",
@@ -876,6 +876,7 @@ dependencies = [
  "cloud-ui-render",
  "cloudime-platform",
  "embed-manifest",
+ "serde_json",
  "tracing",
  "tracing-subscriber",
  "windows",
@@ -884,7 +885,7 @@ dependencies = [
 
 [[package]]
 name = "cloudime-windows-tsf"
-version = "0.2.1-alpha"
+version = "0.2.2"
 dependencies = [
  "cloudime-core",
  "cloudime-platform",

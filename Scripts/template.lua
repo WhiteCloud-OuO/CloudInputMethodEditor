@@ -13,11 +13,14 @@
 --   3. 清单里 api / trigger_condition / sync / handover / timeout / on_error 必写；budget 只能比全局上限小。
 --   4. 不许改 cloudime 表；脚本自己的持久状态用 cloudime.saved_path(...) 写到
 --      当前脚本文件夹的 saved\ 下（可再建子目录），不要写安装目录其它位置。
---   5. 唯一允许的「等」是 cloudime.http_get 与 cloudime.http_post（异步；时限必给，且不能超过清单里的 timeout）。
+--   5. 唯一允许的「等」是异步 HTTP（cloudime.http_get / cloudime.http_post）与异步 MCP 调用（cloudime.mcp.start / stop / tools / call）；时限必给，且不能超过清单里的 timeout。
 --   6. 建脚本窗口时默认把控件布局写进 JSON 布局文件（放当前脚本文件夹的 layouts\，用 cloudime.layout_path）；
 --      独立窗口只支持 Cloud UI AppLayout（顶层 window + page，{{...}} 绑定数据）；
 --      每个脚本窗口与 window 事件都带 script_instance（这一次运行的实例编号；每个脚本最多只有 1 个运行实例）；
 --      旧 v1 元素表 / set_content 已退役（窗口内容只写 AppLayout JSON）。
+--      篮子控件在布局里写 type = "basket"；Lua 用 win:basket("名字") 取句柄读写（files / pick_up / read_file /
+--      save_file / synchronize / discard / clear 等），收下文件收 window 事件 files_dropped（event.files），
+--      忽略文件收 basket_warning（event.path / event.message），完整说明见 lua.md。
 --
 -- 目录约定（都在安装目录 \Scripts\ 下；一个脚本一个文件夹，文件夹名就是脚本名）：
 --   <脚本名>\<脚本名>.lua = 入口（根部只能有一个 .lua，可加载、可在设置页看到）；
@@ -51,6 +54,7 @@ cloudime.script{
     --       Shift+反引号 / Ctrl+Alt+空格 / Ctrl+Alt+, . / Ctrl+Alt+V、U、I（预留给 v/u/i 模式）
     combination_modifiers = "ctrl+alt",
     keys                  = { "j" },
+    -- system_hotkey      = true,  -- 可选：注册成 Windows 系统级热键（不在编辑焦点也能触发）；必须带修饰键且 trigger_condition = "combination_key"，缺省 false
 
     -- ③ 换别的触发方式时，把 ① 的 trigger_condition 改掉、再把对应的这一行取消注释
     --   （不需要的项别留两行）：
@@ -76,7 +80,8 @@ cloudime.script{
 --    time_range        → cloudime.on("time", …)
 --    candidate_context → cloudime.on("candidates", …)
 --    focus_app         → cloudime.on("focus", …)
---    （startup 与 HTTP 回调不受触发条件限制，随时可以登记）
+--    manual            → cloudime.on("manual", …)
+--    （startup / window / caret / HTTP / MCP 回调不受触发条件限制，随时可以登记）
 --
 -- 返回一张表就是「要改的东西」：commit / passthrough / notice / order / display / adjust /
 -- online / theme，详见 lua.md 第 5 节。

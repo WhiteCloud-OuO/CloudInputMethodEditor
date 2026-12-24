@@ -16,8 +16,8 @@
 
 实际使用的脚本（小牛候选翻译、小牛整句翻译窗口、在线查询）在
 [CloudIME_ScriptWarehouse](https://github.com/WhiteCloud-OuO/CloudIME_ScriptWarehouse) 的 `src\` 下；
-本仓库源码的 `Scripts\examples` 只保留示例。**安装包只装 `Scripts\template.lua`**，
-示例、共享模块和实际脚本都不随包，需要时自己下载到对应脚本文件夹。
+本仓库源码的 `Scripts\examples` 只保留示例。**`Scripts\` 下安装包只装 `Scripts\template.lua`**；
+示例、共享模块和实际脚本都不随包，需要时自己下载到对应脚本文件夹。脚本文档 `lua.md` 随安装包装在安装目录根部。
 
 ## 目录
 
@@ -54,7 +54,7 @@
 **不在 TSF DLL 里** —— DLL 被加载进每一个应用，逻辑只留一份在 Server。
 
 **最重要的一条**：Server 是**一个进程、一条工人线程服务所有应用**。脚本卡住不是「某个应用卡」，
-而是**全都不打字**。所以有一套闸门（见[第 8 节](#8-稳定性闸门)），以及「只允许用异步 HTTP 等」这条硬规矩。
+而是**全都不打字**。所以有一套闸门（见[第 8 节](#8-稳定性闸门)），以及「只允许用异步 HTTP / MCP 等」这条硬规矩。
 
 **风险自担**：设置页「脚本」页顶部的原文声明是：
 
@@ -116,14 +116,15 @@ end)
 | 字段 | 必写 | 类型 | 语义 |
 |---|---|---|---|
 | `api` | **是** | 整数 | 面向的脚本 API 版本，现在只有 `2`。不认识 → 无效（`1` 是触发条件改版前的旧版，已不再接受） |
-| `trigger_condition` | **是** | 字符串 | **由什么触发**，五选一：`"combination_key"` 按下组合键（收 `key`）；`"time_range"` 某个时间段（收 `time`，每段只触发一次）；`"candidate_context"` 候选窗口出现且拼音串等于指定内容（收 `candidates`）；`"focus_app"` 编辑光标位于指定程序（收 `focus`）；`"manual"` 手动触发（i 模式预留，永不自动派发）。写别的 → 无效 |
+| `trigger_condition` | **是** | 字符串 | **由什么触发**，五选一：`"combination_key"` 按下组合键（收 `key`）；`"time_range"` 某个时间段（收 `time`，每段只触发一次）；`"candidate_context"` 候选窗口出现且拼音串等于指定内容（收 `candidates`）；`"focus_app"` 编辑光标位于指定程序（收 `focus`）；`"manual"` 手动触发（列在 i 模式里，运行时收 `manual` 事件；不会自动派发）。写别的 → 无效 |
 | `combination_modifiers` | `combination_key` 时**是** | 字符串 | 要哪一套**修饰键**，11 选一：`"none"`（不按修饰键，单键）/ `"ctrl"` / `"ctrl+alt"` / `"ctrl+shift"` / `"alt+shift"` / `"alt"` / `"win+ctrl"` / `"win+alt"` / `"win+shift"` / `"win+alt+ctrl"` / `"win+ctrl+shift"`（`+` 连接的顺序随意）。**精确匹配**，多按一个修饰键就不算 |
 | `keys` | `combination_key` 时**是** | 字符串数组 | 要哪几个键：`"enter"` / `"tab"` / `"space"` / `"backspace"` / `"delete"` / `"esc"` / `"left"` / `"up"` / `"right"` / `"down"` / `"home"` / `"end"` / `"pageup"` / `"pagedown"` / `"f1"`…`"f12"`，或单个字母 / 数字 / 标点（`a`–`z`、`0`–`9`、`` ` - = [ ] \ ; ' , . / ``）。可写多个；去重、忽略大小写与首尾空白。有一个不认识 → 整个脚本无效 |
+| `system_hotkey` | 否 | 布尔 | `true` = 把这套组合键用 Windows 系统级热键（`RegisterHotKey`）注册：即使光标不在输入框、没有编辑焦点也能触发。缺省 `false`。为 `true` 时必须同时写 `trigger_condition = "combination_key"`、`combination_modifiers`（不能是 `"none"`）与 `keys`，否则整个脚本无效。系统热键已被系统从应用手里截走：脚本返回 `commit` 才吃掉，否则输入法把组合键重放回前台应用 |
 | `time_range` | `time_range` 时**是** | 表 | `{ from = "20:00", to = "06:00" }`（本地时间，左闭右开；`from > to` 表示跨夜）。**每个时间段窗口只触发一次** |
 | `candidate_pinyin` | `candidate_context` 时**是** | 字符串 | 候选窗口出现且拼音串等于它才触发；比较时忽略 `'` 与空白、不区分大小写（`Ni'Hao` = `nihao`） |
 | `needs_context` | 否 | 布尔 | `true` = 每次派发前刷新 `cloudime.context`（按键前多读一次光标前文）；读前文的脚本要写它 |
 | `show_in_i_mode` | 否 | 布尔 | 手动触发脚本要不要也列进 **i 模式**；缺省 `false`，不写不报错。只对带修饰键的组合键脚本有意义（`manual` 本来就在 i 模式里）；自动触发脚本写了会忽略并记警告 |
-| `sync` | **是** | 布尔 | `true` = 同步（处理函数算完就返回）；`false` = 只用异步回调（配 `http_get` / `http_post`） |
+| `sync` | **是** | 布尔 | `true` = 同步（处理函数算完就返回）；`false` = 只用异步回调（配 `http_get` / `http_post` 或 MCP 异步调用） |
 | `handover` | **是** | 字符串 | `"return"` / `"callback"`，**必须与 `sync` 一致**（`true`↔`"return"`、`false`↔`"callback"`） |
 | `timeout` | **是** | 整数 | 单次调用的**墙钟上限**（毫秒，`1`–`60000`）：同步处理函数与异步回调都按它算，到点视作运行期异常（该脚本被销毁） |
 | `on_error` | **是** | 函数 / `false` | 形式 `function(event, message)`：这个脚本运行期出错时先调它，随后提示异常并销毁脚本。写 `false` = 不调它，仍提示异常并销毁脚本 |
@@ -150,18 +151,26 @@ end)
 - **不许改 `cloudime` 表**：脚本拿到的是只读代理，写会报错。脚本自己的状态放普通全局变量里。
 - **持久状态写当前脚本文件夹的 `saved\`**：用 `cloudime.saved_path(...)` 拿路径（会自动建子目录）；
   不要写安装目录其它位置，也别忘了**卸载会删掉安装目录整棵**（脚本和 saved 数据记得备份）。
-- **不许长时间占住工人线程**：唯一允许的「等」是两个**异步** HTTP（时限必给）。
-- `apps` 除了当 `focus_app` 的触发条件，还会过滤 `key` / `candidates` / `time`（都按当时聚焦的程序）；
-  `startup` 早于任何应用、异步回调在请求发出时就已经判过。
+- **不许长时间占住工人线程**：唯一允许的「等」是**异步** HTTP（`http_get` / `http_post`）与异步 MCP 调用
+  （`mcp.start` / `stop` / `tools` / `call`，时限必给）。
+- `apps` 除了当 `focus_app` 的触发条件，还会过滤 `key` / `candidates` / `time` / `manual` / `caret` / `window`
+  （都按当时聚焦的程序）；`startup` 早于任何应用、异步回调在请求发出时就已经判过。
 - **一个脚本只有一个触发条件**（清单的 `trigger_condition`）：Server 只把对应的事件派给它 ——
   `combination_key` 收 `key`、`candidate_context` 收 `candidates`、`focus_app` 收 `focus`、
-  `time_range` 收 `time`，`manual` 一个都不收；`startup` / `window` / HTTP 回调不受它限制。
+  `time_range` 收 `time`、`manual` 收 `manual`；`startup` / `window` / `caret` / HTTP / MCP 回调不受它限制。
 - **组合键脚本**（`combination_key`）：修饰键 + 键都要声明，**精确匹配**（`ctrl` 与 `ctrl+shift`
   是两套）。**不管候选窗口开没开都收**：输入法让 DLL 在没组句时也走 TSF 的按键路径先问一趟 Server
   （脚本不吃就**重放回应用**，见 `replay_to_app`）；修饰键**本身**（`Ctrl` / `Alt` / `Shift` / `Win`）
   不会被动。`key` 载荷里的 `ctrl` / `alt` / `shift` / `win` 就是那一刻按着的修饰键。
   设置页「脚本 → 为脚本提供全局热键」打开后，带修饰键的组合还会注册成 TSF 全局热键；
   只在中文状态抢占，英文 / 禁用输入时放行，修改后自动热加载生效。
+  - **系统级热键**：清单里写 `system_hotkey = true` 时，这套组合键改由 Windows `RegisterHotKey`
+    注册，**不需要**打开设置页那个「为脚本提供全局热键」开关，也不受中文 / 英文状态限制；
+    没有编辑焦点（桌面、游戏、不支持 TSF 的窗口）也能触发。`key` 载荷在此时没有 TSF 会话：
+    `app` 取前台窗口的进程名（取不到再退回当前聚焦会话）；未组句时 `composing = false`、`highlight = ""`。
+    已被注册成系统热键的组合如果被其它程序占用，注册会失败并记日志，这个脚本不会触发。
+    脚本返回 `commit` 时：正在组句就走正常上屏会话写进文档，否则直接向前台窗口注入文本；
+    没返回 `commit`（包括返回 `passthrough` 或空表）时输入法把组合键重放回前台应用。
   ⚠️ `Alt+Tab` / `Alt+F4` / `Win+L` / `Win+D` 这类**系统 / 外壳自己会处理的**组合，输入法根本收不到，
   声明了也没用；`AltGr` 就是 `Ctrl+Alt`（打字用），声明 `ctrl+alt` 要当心吃掉它。
 - **单个键**（比如「光按 Enter」）：`combination_modifiers = "none"` + `keys = { "enter" }`。
@@ -186,9 +195,10 @@ end)
 | `candidates` | **引擎排完之后**（只有 `candidate_context` 脚本收；拼音串要对得上清单的 `candidate_pinyin`） | `order` / `display` / `notice` / `adjust` / `online` / `theme`；`passthrough` / `commit` 给了只记日志 |
 | `focus` | 焦点**切进**清单 `apps` 里的程序（前台程序报 `SyncMode` / 第一次按键时更新；同一程序里换输入框不重复派） | `order` / `display` / `notice` / `adjust` / `online` / `theme`；载荷 `{ app }` |
 | `time` | 本地时间第一次进入清单 `time_range` 那个时间段（只有 `time_range` 脚本收；**每段只触发一次**） | `order` / `display` / `notice` / `adjust` / `online` / `theme`；`passthrough` / `commit` 给了只记日志。载荷同 `cloudime.get_time()`，另加 `app`（那一刻前台程序） |
-| `window` | 脚本窗口上的鼠标 / 滚轮 / 焦点动作（`click` / `right_click` / `hover` / `leave` / `wheel` / `focus` / `blur`）与窗口几何动作（`moved` / `resized`） | 同 `candidates`：`order` / `display` / `notice` / `adjust` / `online` / `theme`；窗口要 `interactive`（辅助窗口还要 `aux:focus(true)`）才接鼠标 |
+| `manual` | i 模式选中脚本后调用（只有 `manual` 脚本收；`show_in_i_mode` 的组合键脚本走 `key` 事件） | 同 `candidates`；`commit` 直接上屏并结束 i 模式，`notice` / `online` / `theme` / `adjust` / 窗口请求照常生效。载荷 `{ app, file = 脚本文件夹名, entry = 入口文件名, source = "i_mode" }` |
+| `window` | 脚本窗口上的鼠标 / 滚轮 / 焦点 / 控件动作（如 `clicked` / `double_clicked` / `text_changed` / `selected_index_changed` / `value_changed` / `key_pressed` / `focused` / `unfocused` / `scroll_changed`）与窗口几何动作（`moved` / `resized`）；篮子的 `files_dropped` / `basket_warning` | 同 `candidates`：`order` / `display` / `notice` / `adjust` / `online` / `theme`；窗口要 `interactive`（辅助窗口还要 `aux:focus(true)`）才接鼠标 |
 | `caret` | 脚本调过 `cloudime.caret()`，DLL 量到插入点之后（见下面「光标位置与安装目录」） | 同 `candidates`；载荷是插入点的屏幕矩形 + 所在显示器工作区（屏幕坐标 / 点） |
-| 异步回调 | HTTP 结果回来那一拍（**所有脚本**） | 同 `candidates`；`passthrough` / `commit` 给了只记日志 |
+| 异步回调 | HTTP / MCP 结果回来那一拍（**所有脚本**） | 同 `candidates`；`passthrough` / `commit` 给了只记日志 |
 
 主运行时与后台实例的 Lua 都跑在各自的脚本线程上：`key` / `candidates` / i 模式 `manual` 当拍同步等脚本结果，
 `focus` / `caret` / `window` / `time` / `cloudime.every` / HTTP / MCP 回调异步执行，结果由下一次 tick 落地。
@@ -203,7 +213,7 @@ Lua 状态（脚本自己的全局变量不会和别的脚本共享）；多个�
 | `app` | 字符串 / `nil` | 宿主应用 exe 名（用来按应用分支） |
 | `vk` | 整数 | 虚拟键码（如 `84` = `T`、`0xDE` = `'`、`13` = 回车） |
 | `char` | 字符串 / `nil` | 这一键产生的字符（没有则 `nil`） |
-| `ctrl` `alt` `shift` `caps` `english_mode` | 布尔 | 修饰键状态 |
+| `ctrl` `alt` `shift` `win` `caps` `english_mode` | 布尔 | 修饰键状态 |
 | `composing` | 布尔 | 是不是在组句（**这一拍是「引擎处理之前」，所以反映的是上一拍**） |
 | `mode` | 字符串 | `"chinese"` / `"english"` / `"disabled"` |
 | `highlight` | 字符串 | 这一刻**高亮候选的文本**（按键那一刻窗口里高亮的那条；没有候选时是空串）—— 想自己翻它就用它 |
@@ -218,7 +228,7 @@ Windows 11 记事本不给光标前的文字，那里 `cloudime.context` 一直�
 
 ### `candidates` 的载荷
 
-一张 **1 起**的数组（`list[1]` 是第一个候选），另有一个 `app` 字段：
+一张 **1 起**的数组（`list[1]` 是第一个候选），另有 `app`（宿主 exe 名）与 `pinyin`（本次组句拼音串）两个字段：
 
 ```lua
 cloudime.on("candidates", function(list)
@@ -292,7 +302,7 @@ cloudime.v_mode.register(前缀, 候选表)      -- 登记 V 模式静态候选�
 
 - `前缀`：`v` 之后要敲的串，1–16 位小写字母 `a-z`；不能是 `rq` / `sj` / `xq` / `xz`；
 - `候选表`：1–128 条，每条 `{ text = "上屏文本", display = "显示文本", priority = 10 }`，
-  只有 `text` 必填；`priority` 越大越靠前，缺省 `0`；
+  只有 `text` 必填；`priority` 越大越靠前，缺省 `0`（范围 `-1000`–`1000`，超出会夹到边界）；
 - 返回 `true` / `false`（被拒绝时写日志，不影响脚本本身）；
 - 同一前缀只能注册一次（先注册者生效）；敲 `v` + 前缀时，脚本候选排在内置候选之后；
 - 查询只读静态表，不执行 Lua；全键 / 双键 / 形码的 V 模式都接，但只认 `body == prefix` 精确匹配；
@@ -311,7 +321,7 @@ cloudime.v_mode.register(前缀, 候选表)      -- 登记 V 模式静态候选�
 | `cloudime.clipboard.gettext()` | 读剪贴板里的文本 → 字符串；里面没有文本（图片 / 文件 / 空）给 `nil`；打不开**报错** |
 | `cloudime.keyboard.press(组合键)` | 模拟一次组合键，例如 `"ctrl+c"` / `"ctrl+enter"`；支持 `ctrl` / `alt` / `shift` / `win` + 一个普通键。发送前会短暂等待当前按住的修饰键松开，再发给前台窗口 |
 | `cloudime.run(命令)` | 起外部程序，**启动就返回、不等子进程**（等同 `os.execute`） |
-| `cloudime.every(间隔毫秒, 回调)` | **加载期**登记一个周期回调（`1`–`60000` 毫秒）；工人循环每个 tick 检查一次，到点调 `回调()`。回调按登记它的脚本清单上紧 `budget` / `timeout`，返回的动作表按「没有按键的那一拍」处理 |
+| `cloudime.every(间隔毫秒, 回调)` | **加载期**登记一个周期回调（`1`–`60000` 毫秒）；工人循环按最近定时器期限唤醒，到点调 `回调()`。回调按登记它的脚本清单上紧 `budget` / `timeout`，返回的动作表按「没有按键的那一拍」处理 |
 | `cloudime.caret()` | 请求一次**光标位置**：DLL 在下一次按键处理完之后量插入点，结果以 **`caret` 事件**送来（不是返回值，见下） |
 | `cloudime.install_dir()` | 安装目录的绝对路径（`Scripts\` / `Images\` 的上一级）；测试 / 没有安装目录时给 `nil` |
 | `cloudime.install_path(相对路径)` | 安装目录里的文件绝对路径（如 `"Images/SVG/打叉.svg"`）；文件不存在给 `nil`，`..` 跑出安装目录**报错** |
@@ -328,7 +338,7 @@ cloudime.v_mode.register(前缀, 候选表)      -- 登记 V 模式静态候选�
 `cloudime.every(间隔毫秒, 回调)`：
 
 - 只能在**加载期**登记（与 `cloudime.on` 同一个时机）；运行期再调会报错。
-- 工人循环每个 tick 检查一次（通常约 1 秒），所以实际触发时间可能比间隔晚不到 1 秒；
+- 工人循环按最近定时器期限唤醒，实际触发时间通常接近设定间隔；若线程正在处理其他同步事件则顺延。
   回调执行太久时按“现在 + 间隔”排下一次，不会补跑、也不会连着触发。
 - 回调不需要参数；要改窗口 / 候选 / 提示就照常调用对应 API。返回动作表时按「没有按键的那一拍」
   处理：认 `notice` / `adjust` / `online` / `theme` / `order` / `display`，需要立即重算或改候选窗尺寸时
@@ -539,7 +549,7 @@ local box = cloudime.ui.truncate(文本, 行宽 [, 选项])   -- → { text, lin
 手动 / 组合键脚本加载进主运行时；i 模式运行（含 `Shift+数字`）复用这一个实例，重复运行不会再开第二份。
 自动触发脚本各自是后台脚本池里的**常驻实例**（独立 Lua 状态，监听自己的时间段 / 候选 / 焦点 / 单键事件并持续保留
 自己的状态与窗口），不会随一次事件结束；窗口事件、`cloudime.every` 定时器和 HTTP / MCP 异步回调都继续交给同一个实例。
-后台脚本池为每个常驻自动触发实例各预留一个 worker 线程（池的线程预算受 `[script] worker_threads` 配置约束）。
+后台脚本池为每个常驻自动触发实例各预留一个 worker 线程（常驻实例另占线程，不占 `[script] worker_threads` 留给后台 / 手动实例的槽位）。
 后台实例调用 `cloudime.caret()` 的请求、定时器 / 异步回调返回的候选动作（`notice` / `adjust` / `online` / `theme` /
 `order` / `display`）以及 `cloudime.candidate.redraw()` / `set_*` 都和主运行时一样落到当前候选状态；
 后台 HTTP / MCP 回调的第二个参数同样拿到主运行时当前这一屏候选（候选表 + `app` / `pinyin`）。
@@ -607,8 +617,10 @@ aux:show()
   宿主会把处理器名放进 `event.handler`；按钮是 `clicked`，文本是 `text_changed`，列表选中是
   `selected_index_changed`，开关 / 复选 / 滑轨 / 下拉 / 日历 / 颜色 / 字体是 `value_changed`。
   日历 / 颜色 / 字体事件分别额外带 `event.date`（`YYYY-MM-DD`）、`event.color`（`#AARRGGBB`）、
-  `event.font`（`字体名, 字号,代码`）。`TextPreedit`、`ActivePanelChanged` / `ActivePanelLayerChanged`、
-  `ControlActivated` 目前只记宿主 debug 日志，不转发到 Lua。
+  `event.font`（`字体名, 字号,代码`）；篮子拖放收下文件是 `files_dropped`（`event.files` 列表），
+  忽略文件时的警告是 `basket_warning`（`event.path` / `event.message`）。
+  `TextPreedit`、`ActivePanelChanged` / `ActivePanelLayerChanged`、`ControlActivated` 目前只记宿主 debug 日志，
+  不转发到 Lua。
 - AppLayout 的 `text` / `items` 绑定 `{{...}}` 时，**数据是唯一来源**：优先用 `set_data` 改；
   `set_text` / `set_list_items` 是一次性写入，下一次 `set_data` / 数据变化会覆盖它。
 
@@ -635,6 +647,47 @@ aux:show()
 | `win:set_selected_index(name, index)` | 设置 `list_box` 选中项（0 起下标，`-1` 清空） |
 | `win:get_scroll_offset(name)` | 读 `list_box` 最近一次滚动偏移 |
 | `win:list_box(name)` | `list_box` 句柄：属性 `selected_index` / `scroll_offset`（可读，`selected_index` 可写）；`scroll_to(index)` 当前报错，请用 `set_scroll` 或数据绑定 |
+| `win:basket(name)` | `basket` 句柄：`files()` / `picked()` 与整理、读写、同步方法；见下面「篮子（`basket`）」 |
+
+**篮子（`basket`）**：布局里写 `{ "type": "basket", "name": "drop", "max_capacity": 1, "filter": ["txt"] }`。
+句柄由 `win:basket(name)` 取得，方法同步转到 CloudUI 宿主线程执行；失败抛 Lua 异常（如文件被删除 / 移动后
+`synchronize` 抛「文件未找到」，可用 `pcall` 捕获）：
+
+```lua
+local basket = win:basket("drop")
+local files = basket:files()          -- { { id = "file-1", path = "C:\\...", name = "a.txt" }, ... }
+basket:pick_up("file-1")              -- read_file / save_file 之前要先拿出一个文件
+local text = basket:read_file("text") -- "text" / "binary" 返回 Lua 字符串；"stream" 返回数据流对象
+basket:save_file("text", "改后的内容") -- 只改内存，不落盘
+basket:synchronize("file-1")          -- 核对路径仍是原文件后写回磁盘
+basket:discard("file-1", true)        -- 丢弃并释放占用；第二个参数 true = 先保存（缺省 false）
+```
+
+| 方法 | 说明 |
+|---|---|
+| `basket:files()` | 当前文件列表（按拖入顺序）：每项 `{ id, path, name }` |
+| `basket:picked()` | 当前拿出的文件标识符；没有时 `nil` |
+| `basket:pick_up(id)` | 拿出（选中）文件，供 `read_file` / `save_file` 使用 |
+| `basket:read_file(mode)` | 读取当前拿出的文件；`mode` 是 `"stream"` / `"text"` / `"binary"` |
+| `basket:save_file(mode, data)` | 写当前拿出的文件（只改内存）；`text` 要字符串、`binary` 要字符串（可含任意字节）、`stream` 要字符串或数据流对象 |
+| `basket:synchronize(id)` | 把该文件的内存更改写回文件系统；路径被删除 / 移动 / 替换成别的文件时报「文件未找到」 |
+| `basket:reload(id)` | 取消内存更改并重新从文件读取 |
+| `basket:clone_to_file(id, absolute_path)` | 按当前逻辑内容复制副本到绝对路径（不改变原文件与占用） |
+| `basket:discard(id, save?)` | 丢弃文件并释放占用；`save` 缺省 `false`，`true` 时先同步到磁盘 |
+| `basket:clear(save?)` | 清空篮子；`save` 缺省 `false`，`true` 时先逐个同步（任一失败则全部保留并抛异常） |
+
+`read_file("stream")` 返回的数据流对象带内存缓冲和游标：`stream:read(count?)`（缺省读完剩余）、
+`stream:write(bytes)`、`stream:seek(offset, whence?)`（`whence`：`"set"` 缺省 / `"current"` / `"end"`）、
+`stream:position()`、`stream:set_position(pos)`、`stream:bytes()`（取整段缓冲）。`save_file("stream", stream)`
+保存的是整段缓冲。
+
+篮子事件走 `window` 事件：
+
+- 拖入并收下文件：`event.action == "files_dropped"`，`event.control` 是篮子名，`event.files` 是本次新收下的
+  `{ id, path, name }` 数组；布局节点可写 `"events": { "files_dropped": "on_files_dropped" }`，处理器名在
+  `event.handler`。
+- 文件被其它程序占用等被忽略：`event.action == "basket_warning"`，`event.control` 是篮子名，`event.path` 与
+  `event.message` 给出被忽略的文件和说明；布局节点可写 `"events": { "basket_warning": "on_basket_warning" }`。
 
 **同步对话框**（仍可用）：`message_dialog{…}` / `text_input_dialog{…}` 返回实例，属性（`font`、`text_size`、
 `title_size`、`background`、`title_color`、`text_color`、`button_background`、`button_text_color`）与内容字段
@@ -649,7 +702,7 @@ aux:show()
   辅助窗口置顶并随宿主关闭。候选窗口始终在脚本窗口上面，编辑文字时不会被脚本窗口遮住。
 - `window` 事件载荷字段保持：`window` / `id` / `script_instance` / `action` / `x` / `y` / `window_x` / `window_y` / `width` / `height` /
   `element` / `region` / `control` / `subpage` / `instance` / `item_index` / `item_key` / `control_path` / `handler` / `text` / `index` /
-  `child_action` / `key` / `modifier` / `value` / `date` / `color` / `font` / `delta` / `ctrl` / `alt` / `shift`。
+  `child_action` / `key` / `modifier` / `value` / `date` / `color` / `font` / `files` / `path` / `message` / `delta` / `ctrl` / `alt` / `shift`。
 - `moved` / `resized` 在窗口拖动 / 缩放后派发（最大化期间不发），载荷带 `window_x` / `window_y`（内容区左上角屏幕坐标，点）与 `width` / `height`（内容区尺寸，点）；配合 `create{ width, height }` 与 `win:show{ x, y }` 可恢复上次的位置和尺寸（云朵记事本写在脚本 `saved/window.json`）。
 - `key` 载荷在脚本窗口拿到焦点时多带 `window` / `window_id`；能收到哪些键仍由清单的组合键配置决定。
 - `cloudime.image.load`、`set_content`、`text_list`、`update_content`、`combine_region` / `prune_region`、
@@ -687,7 +740,7 @@ aux:show()
 然后用 message dialog 提示异常内容，并把这只脚本从脚本池销毁（关闭它名下的窗口、撤回它的处理函数 / 定时器 / V 模式候选）；
 同一进程里的其他脚本继续运行。
 
-**允许的「等」只有 `cloudime.http_get`、`cloudime.http_post` 与 `cloudime.mcp.tools` / `cloudime.mcp.call`**
+**允许的「等」只有 `cloudime.http_get`、`cloudime.http_post` 与 `cloudime.mcp.start` / `stop` / `tools` / `call`**
 （都在自己的线程或 sidecar 进程里跑、时限必给）。在同步处理函数里自己等 = 卡住所有应用。
 
 已知的残余风险（没法在 Lua 层便宜地堵）：`io.open` 打开**设备 / 管道路径**（`\\.\pipe\…`、`COM1:`）
@@ -731,8 +784,8 @@ end
 - **脚本列表**：脚本名称（清单里的 `name`，扫文本取出来、不执行脚本；没写就显示文件夹名）/
   介绍（`description`，没写就显示名称）/ 启用开关 + 「删除此脚本」（删整个文件夹）+ 「编辑此脚本」（用记事本打开入口 `.lua`）。
 - **打开脚本目录**：在资源管理器里打开 `Scripts\`；建文件夹、放入口 `.lua` 都自己来，`template.lua` 可作参考。
-- 开关写进配置 `[script] disabled = ["niutrans-window"]`（**文件夹名，不带 `.lua`**；`config.toml`），Server **启动时**按它跳过；
-  禁用只是不加载，文件还在。
+- 开关写进配置 `[script] disabled = ["niutrans-window"]`（**文件夹名，不带 `.lua`**；`config.toml`），Server 启动时按它跳过，
+  运行中修改后约 1 秒内热加载卸载 / 装载；禁用只是不加载，文件还在。
 - 列表**不显示 `template.lua`**。
 - **卸载会删掉 `{app}` 整棵**，包括 `Scripts\` —— 自己的脚本记得在别处留一份。
 
@@ -762,7 +815,7 @@ end
 | `cloudime.context` 一直是空串、自动序号没反应 | 这个宿主不把光标**前**的文字给输入法（Windows 11 记事本实测：TSF 上下文按选区 / 组句圈成局部，读不到前面的字）—— 与「整篇读不到」同源；换 Firefox / 多数编辑器就正常 |
 | 候选窗尺寸改了没反应 | 尺寸只在**本次组句**内有效、组句结束就回配置值 |
 | 在游戏里按 `Ctrl` 组合没反应 | 清单里没声明这一组（`combination_modifiers` + `keys`，要精确对上）；声明了的话**组句与否都先到脚本**，不吃就返回 `passthrough = true`。输入法自己占用的组合脚本抢不走：`Ctrl+数字` / `Ctrl+Enter` / `Ctrl+反引号` / `Shift+反引号` / `Ctrl+Alt+空格` / `Ctrl+Alt+,` `.`，以及预留给 v/u/i 模式的 `Ctrl+Alt+V` / `U` / `I`（写了这些的脚本判无效） |
-| `key` 触发的脚本收不到某个键 | `keys` 里没声明它 / 修饰键对不上（声明的是**精确组合**；单键要 `combination_modifiers = "none"`）；键名拼错时整个脚本判无效，日志里有原因；或那一键被系统 / 外壳先拿走了（`Alt+Tab` 之类） |
+| `key` 触发的脚本收不到某个键 | `keys` 里没声明它 / 修饰键对不上（声明的是**精确组合**；单键要 `combination_modifiers = "none"`）；键名拼错时整个脚本判无效，日志里有原因；`system_hotkey = true` 时组合被其它程序占用（日志有「注册系统热键失败」）；或那一键被系统 / 外壳先拿走了（`Alt+Tab` 之类） |
 
 ## 12. 示例集
 
@@ -945,7 +998,7 @@ end)
 -- （清单永远要写在文件最前面；这里单独贴出来只为看写法）
 cloudime.script{
     name        = "编辑器辅助",
-    api         = 1,
+    api         = 2,
     timeout     = 300,
     apps        = { "Code.exe", "notepad.exe" },      -- exe 文件名，大小写不敏感
     sync        = true,
@@ -1060,6 +1113,6 @@ cloudime.v_mode.register("unit", {
   `saved\` 数据不变）；也可以手动重启输入法服务。
 - **还没做的**（设计文档里记着）：
   改组句里「已选文本」的内容、把翻译 Tip 交给脚本写（现在是内置的本地词典 Tip + 独立的 `online` 行）、
-  脚本窗口里的多行编辑 / 富文本（单行 `text_edit`、IME、选区、剪贴板已支持）。
+  脚本窗口里的富文本（`text_edit` / `text_box`、IME、选区、剪贴板与多行编辑已支持）。
 - **没有脚本时不付代价**：`Scripts\` 不存在或里面没有可加载的脚本文件夹时，不启动主脚本线程也不建 Lua 状态，
   按键路径上一次查表就返回，行为与「没有脚本功能」时逐字节一致。

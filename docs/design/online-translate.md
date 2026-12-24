@@ -26,8 +26,8 @@
 签名、表单编码、抠 `tgtText`、写 `online` 都写好了，按文本里有没有中文字符自动中译英 / 英译中；
 两个文件夹各自带一份 `md5.lua`（纯 Lua MD5）供签名用。窗口版 `niutrans-window.lua` 用 `Ctrl+Alt+Y`
 复制选中文本、在光标旁开多行翻译窗口，静态布局是同目录的 `niutrans-window.json`。
-在「设置 → 脚本 → 在线获取脚本」里点「获取」，会装进 `Scripts\niutrans-candidate\` /
-`Scripts\niutrans-window\`；填自己的 appId / apikey、重启输入法服务就生效。
+在「设置 → 脚本 → 在线脚本」辅助窗口里点「获取」，会装进 `Scripts\niutrans-candidate\` /
+`Scripts\niutrans-window\`；填自己的 appId / apikey 后保存即热加载（也可点「重启输入法服务」立刻生效）。
 
 安装包只装 `Scripts\template.lua`，不再带示例、共享工具或这两份小牛翻译脚本；
 它们也都不会自动加载：每个实际脚本单独一个文件夹（例如 `Scripts\niutrans-window\`），入口 `.lua` 在
@@ -110,6 +110,6 @@ DLL 先把它们送进 Server 问一趟，脚本想接管就接管，没人接�
 
 ## 还没做
 
-- **随包就生效的翻译脚本**：现在只给 `lib\` 下的示例（要用户自己拷 + 填凭据）。
+- **随包就生效的翻译脚本**：安装包只带 `Scripts\template.lua`，不带可直接生效的翻译脚本；示例在 `Scripts\examples\` 与脚本仓库，用户通过「在线脚本」获取并填凭据。
 - **JSON 解析**：示例用最朴素的字符串匹配抠 `tgtText`（要更稳就自己加个解析）。
 - **缓存 / 批量**：每次按都是一次新请求（脚本想缓存就自己在 Lua 里存表）。

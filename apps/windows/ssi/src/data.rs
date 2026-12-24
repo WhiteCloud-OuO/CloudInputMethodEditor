@@ -1,7 +1,7 @@
 //! 字符页数据：`assets/pages.tsv` / `glyphs.tsv` / `styles.tsv`，编译期嵌进 exe。
 //!
 //! 数据来自旧 VFB 工程（`legacy/forms/Form2..Form8.frm`）：前 6 页 546 个字符的
-//! 原始坐标（28×28 按钮、步长 31，分组靠坐标空开），第 7 页是 14 种字母样式。
+//! 原始坐标（28×28 按钮、步长 31，分组靠坐标空开），第 7 页是 13 种字母样式。
 
 /// 一个符号按钮：旧工程里的左上角坐标 + 要注入的文本（个别是两字，如「浊゛」）。
 #[derive(Debug, Clone, PartialEq)]
@@ -72,7 +72,7 @@ pub fn load() -> Vec<Page> {
     pages
 }
 
-/// 14 种字母样式，每种 52 个字符（A–Z + a–z）。
+/// 13 种字母样式，每种 52 个字符（A–Z + a–z）。
 pub fn load_styles() -> Vec<Vec<char>> {
     let mut styles: Vec<Vec<char>> = Vec::new();
     for line in STYLES.lines() {
@@ -152,11 +152,23 @@ mod tests {
     }
 
     #[test]
-    fn reads_fourteen_alphabet_styles() {
+    fn reads_thirteen_alphabet_styles() {
         let styles = load_styles();
-        assert_eq!(styles.len(), 14);
+        assert_eq!(styles.len(), 13);
         assert!(styles.iter().all(|style| style.len() == 52));
-        assert_eq!(styles[10][0], '𝐀');
-        assert_eq!(styles[10][51], '𝐳');
+        assert_eq!(styles[9][0], '𝐀');
+        assert_eq!(styles[9][51], '𝐳');
+    }
+
+    #[test]
+    fn common_symbols_replace_rosette_with_florette() {
+        let pages = load();
+        let texts: Vec<&str> = pages[0]
+            .glyphs
+            .iter()
+            .map(|glyph| glyph.text.as_str())
+            .collect();
+        assert!(texts.contains(&"✿"));
+        assert!(!texts.contains(&"۞"));
     }
 }

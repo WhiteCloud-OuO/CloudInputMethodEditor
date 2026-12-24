@@ -232,10 +232,39 @@ impl TextService_Impl {
         }
     }
 
-    /// 停用时撤掉保留键登记（切换键与两个内置热键）。
+    /// 按当前状态登记 / 撤销「空对成对符号退格双删」的瞬态退格保留键。
+    pub(super) fn sync_pair_backspace_preserved_key(&self) {
+        let want = !self.shared.composing() && self.shared.pair_backspace_armed();
+        if want == self.pair_backspace_preserved.get() {
+            return;
+        }
+        let Some(thread_mgr) = self.thread_mgr.borrow().clone() else {
+            return;
+        };
+        let Ok(keystroke) = thread_mgr.cast::<ITfKeystrokeMgr>() else {
+            return;
+        };
+        if want {
+            match preserved::register_pair_backspace(&keystroke, self.client_id.get()) {
+                Ok(()) => {
+                    self.pair_backspace_preserved.set(true);
+                    log("空对退格双删：已登记瞬态退格保留键");
+                }
+                Err(error) => log(&format!("登记瞬态退格保留键失败: {error}")),
+            }
+        } else {
+            preserved::unregister_pair_backspace(&keystroke);
+            self.pair_backspace_preserved.set(false);
+        }
+    }
+
+    /// 停用时撤掉保留键登记（切换键、两个内置热键与瞬态退格保留键）。
     pub(super) fn drop_switch_preserved_key(&self, keystroke: &ITfKeystrokeMgr) {
         self.unregister_script_hotkeys(keystroke);
         self.script_hotkeys_synced.set(false);
+        if self.pair_backspace_preserved.replace(false) {
+            preserved::unregister_pair_backspace(keystroke);
+        }
         if self.switch_preserved.replace(false) {
             preserved::unregister_switch_mode(keystroke);
         }

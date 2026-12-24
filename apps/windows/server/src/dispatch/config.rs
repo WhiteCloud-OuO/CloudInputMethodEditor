@@ -1,7 +1,8 @@
 use std::path::PathBuf;
 
 use cloudime_platform::{
-    Config, ItemNumberStyle, LayoutMode, MouseWordSelection, PreeditMode, SimpTrad, StatusTipMode,
+    Config, FullHalfPunctuation, ItemNumberStyle, LayoutMode, MouseWordSelection, PreeditMode,
+    SimpTrad, StatusTipMode,
     protocol::{MAX_SCRIPT_HOTKEYS, ScriptHotkey},
 };
 
@@ -53,6 +54,10 @@ pub struct RouterConfig {
     /// 拼音显示位置（`[candidate] preedit`）。
     pub preedit: PreeditMode,
 
+    /// 输入字母串纠错显示（`[candidate] correction_display`）：开启时拼音行按纠错后的拼写显示，
+    /// 错误字母加删除线并用额外内容颜色。
+    pub correction_display: bool,
+
     /// 「展示更多候选项」（`[candidate] show_more_candidate_items`）：组句里 Tab 把候选窗展开成
     /// 一屏（竖排 5 列 / 横排 5 行）；关掉时 Tab 吃掉但什么也不做。
     pub show_more_candidate_items: bool,
@@ -101,6 +106,10 @@ pub struct RouterConfig {
 
     /// 名单里被设置页开关关掉的程序（`[candidate] in_process_disabled`）。
     pub in_process_disabled: Vec<String>,
+
+    /// `[input] full_half_punctuation_marks_toggle`：设置页的标点全 / 半角选项。
+    /// 热加载时对比它判断用户是否改了这项设置，改了就把下面两份会话内状态按新选项重置。
+    pub full_half_punctuation: FullHalfPunctuation,
 
     /// 中文模式下不在组句时的标点转全角；不进配置文件，状态条 / 右键菜单可切，会话内有效、重启回缺省（开）。
     /// 初值来自 `[input] full_half_punctuation_marks_toggle`（follow 中文全角、英文半角）。
@@ -185,8 +194,7 @@ pub struct RouterConfig {
     /// 当前输入方案（全键拼音 / 双键拼音 / 形码输入）：键位映射参考的版面按它选。
     pub input_scheme: cloudime_platform::InputScheme,
 
-    /// 当前输入方案支持逐音节特殊输入模式（全拼 / 双拼）：右 Alt 在候选窗口显示时切换；
-    /// 形码等方案的右 Alt 原样交给应用，不吞键。
+    /// 当前输入方案支持特殊输入模式（全拼 / 双拼逐音节，五笔逐字；声笔不支持）：候选窗口显示时用 `/` 切换。
     pub special_input: bool,
 
     /// 形码「四码唯一时自动上屏」（方案目录 `use_input_scheme.cfg` 的 `unique_commit`，缺省开）。
@@ -471,6 +479,7 @@ impl From<&Config> for RouterConfig {
             min_width_pixels: candidate.candidate_box_minimum_width as f32,
             max_cell_width: candidate.candidate_item_maximum_width as f32,
             preedit: candidate.preedit,
+            correction_display: candidate.correction_display,
             show_more_candidate_items: candidate.show_more_candidate_items,
             mouse_word_selection: candidate.mouse_word_selection,
             candidate_brackets_page: candidate.candidate_brackets_page,
@@ -495,6 +504,7 @@ impl From<&Config> for RouterConfig {
             in_process_programs: candidate.in_process_programs.clone(),
             in_process_disabled: candidate.in_process_disabled.clone(),
             // 「标点全 / 半角」的初值：follow 中文全角、英文半角，full / half 一律；之后还能用状态条那一格会话内切
+            full_half_punctuation: punctuation,
             full_width_punctuation: punctuation.full_width(false),
             english_full_width_punctuation: punctuation.full_width(true),
             full_width_chars: false,
@@ -522,6 +532,7 @@ impl From<&Config> for RouterConfig {
                 input.input_schemes,
                 cloudime_platform::InputScheme::FullPinyin
                     | cloudime_platform::InputScheme::DualKeyPinyin
+                    | cloudime_platform::InputScheme::ShapeCode
             ),
             shape_unique_commit: shape_options.unique_commit,
             shape_fifth_key_commit: shape_options.fifth_key_commit,

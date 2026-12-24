@@ -26,6 +26,8 @@ pub mod app_layout;
 pub mod auxiliary;
 #[cfg(windows)]
 pub mod auxiliary_window_template;
+#[cfg(windows)]
+pub mod basket;
 mod clipboard;
 #[cfg(windows)]
 mod current;
@@ -74,6 +76,11 @@ pub use app_layout::{
     ActivePanelOptions, AppLayout, BindingError, LayoutError, LayoutEvent, PanelLayoutSnapshot,
     PanelSnapshot,
 };
+#[cfg(windows)]
+pub use basket::{
+    Basket, BasketDropResult, BasketError, BasketFileData, BasketFileInfo, BasketIoMode,
+    BasketStream, BasketWarning,
+};
 pub use cloud_ui_core::{
     Align, Axis, Constraints, Edges, GridTrack, Insets, Justify, LayoutKind, LayoutResult, Node,
     NodeId, NodeKind, PageTree, Point, Position, Rect, Size, SizeSpec,
@@ -91,15 +98,16 @@ pub use render_settings::RenderSettings;
 pub use text_field::TextEditField;
 #[cfg(windows)]
 pub use view::{
-    ButtonSlideRailStyle, ButtonStyle, CLOSE_ACTION, CalendarBox, CalendarDate, CalendarStyle,
-    CheckBoxStyle, ComboBox, ComboBoxStyle, DropDownButtonStyle, FontSelection, GridStyle,
-    IconButtonStyle, LabelStyle, ListBoxState, ListBoxStyle, ListItem, MAXIMIZE_ACTION,
-    MINIMIZE_ACTION, NumericSlideRailStyle, PanelStyle, QuickColorBox, QuickFontBox,
-    RadioButtonStyle, Rgba, ScrollablePageMetrics, ScrollablePageState, ScrollablePageStyle,
-    SelfDrawingPanelContext, SelfDrawingPanelStyle, SelfDrawingPanelStyledText,
-    SelfDrawingPanelText, StackStyle, SwitchStyle, Table, TableRow, TableStyle, TextAccessibility,
-    TextBlockStyle, TextEditStyle, TextListState, Theme, TitleBarButtons, TitleBarIcons,
-    TitleBarStyle, View, Weekday, format_date_iso, format_month_zh, format_year_zh,
+    BasketFont, BasketFontStyle, BasketStyle, ButtonSlideRailStyle, ButtonStyle, CLOSE_ACTION,
+    CalendarBox, CalendarDate, CalendarStyle, CheckBoxStyle, ComboBox, ComboBoxStyle,
+    DropDownButtonStyle, FontSelection, GridStyle, IconButtonStyle, LabelStyle, ListBoxState,
+    ListBoxStyle, ListItem, MAXIMIZE_ACTION, MINIMIZE_ACTION, NumericSlideRailStyle, PanelStyle,
+    QuickColorBox, QuickFontBox, RadioButtonStyle, Rgba, ScrollablePageMetrics,
+    ScrollablePageState, ScrollablePageStyle, SelfDrawingPanelContext, SelfDrawingPanelStyle,
+    SelfDrawingPanelStyledText, SelfDrawingPanelText, StackStyle, SwitchStyle, Table, TableRow,
+    TableStyle, TextAccessibility, TextBlockStyle, TextEditStyle, TextListState, Theme,
+    TileGridStyle, TileItem, TileKind, TileSlot, TitleBarButtons, TitleBarIcons, TitleBarStyle,
+    View, Weekday, format_date_iso, format_month_zh, format_year_zh,
 };
 #[cfg(windows)]
 pub use window_anchor::{AnchorPoint, WindowRect, WindowTarget};

@@ -39,6 +39,10 @@ pub struct Scored<'a> {
 
     /// 中文音节纠错表里的规则下标；`None` 是普通候选。用来给候选加标注、并在上屏时跳过学习。
     pub proofreading: Option<usize>,
+
+    /// 这条候选来自哪一条一处编辑纠错读法（查询里 `display_corrections` 的下标）；
+    /// 原样 / 模糊音 / 音节级纠错等不是一处编辑纠错读法时为 `None`。
+    pub correction_id: Option<usize>,
 }
 
 impl<'a> Scored<'a> {

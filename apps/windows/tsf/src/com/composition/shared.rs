@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -21,6 +22,44 @@ struct CandidateWindowOptions {
     excluded: bool,
     /// 画法样式。
     style: CandidateStyle,
+}
+
+/// 方向键挪光标（`SendInput`）落到应用并回传 TSF 选区前的防竞态窗口。
+/// 快速连敲 `（` 紧接退格时用它直接双删，避免读到左移前的旧位置只删左半边。
+const RECENT_INJECTED_LEFT_TTL: Duration = Duration::from_millis(250);
+
+#[derive(Default)]
+struct RecentLefts {
+    deadlines: VecDeque<Instant>,
+}
+
+impl RecentLefts {
+    fn record(&mut self, count: u32, now: Instant) {
+        self.prune(now);
+        let deadline = now + RECENT_INJECTED_LEFT_TTL;
+        for _ in 0..count {
+            self.deadlines.push_back(deadline);
+        }
+    }
+
+    fn take(&mut self, now: Instant) -> bool {
+        self.prune(now);
+        self.deadlines.pop_front().is_some()
+    }
+
+    fn clear(&mut self) {
+        self.deadlines.clear();
+    }
+
+    fn prune(&mut self, now: Instant) {
+        while self
+            .deadlines
+            .front()
+            .is_some_and(|deadline| now > *deadline)
+        {
+            self.deadlines.pop_front();
+        }
+    }
 }
 
 /// `TextService`、编辑会话、组句 sink、轮询定时器之间共享的组句状态（STA 单线程，`Rc` 传递）。
@@ -68,7 +107,31 @@ pub(crate) struct Shared {
 
     /// 最近一次进程内候选窗的锚点（滚轮翻页后按它重摆）。
     candidate_anchor: Cell<Option<ScreenRect>>,
+
+    /// 这一段最近量到的候选窗锚点（含组句写前量到的段首种子）；之后量不到时沿用它。
+    anchor: Cell<Option<ScreenRect>>,
+
+    /// 上一拍报位置时没量到可信矩形：由轮询定时器隔一拍补量。
+    anchor_retry: Cell<bool>,
+
+    /// 本键已补报的次数：避免对始终不给光标的宿主持续重试。
+    anchor_retries: Cell<u8>,
+
+    /// 最近一次补全成对符号的时间与左右半边，供空对退格双删判断。
+    last_pair_insert: Cell<Option<Instant>>,
+
+    /// 刚补完一对空成对符号、尚未按下其他键：驱动瞬态退格保留键。
+    pair_backspace_armed: Cell<bool>,
+
+    /// 刚补完的那一对 `(opener, closer)`；退格保留键命中时取走。
+    pair_chars: Cell<Option<(char, char)>>,
+
+    /// 刚经 `SendInput` 发出的左方向键（250ms 内），供紧跟的空对退格双删防竞态。
+    recent_injected_lefts: RefCell<RecentLefts>,
 }
+
+/// 每一键的候选锚点补报上限：轮询一拍 80ms，六次约半秒，够等到宿主算完排版。
+const MAX_ANCHOR_RETRIES: u8 = 6;
 
 impl Shared {
     pub(crate) fn new(client: SharedClient) -> Rc<Self> {
@@ -87,7 +150,100 @@ impl Shared {
             candidate_options: RefCell::new(CandidateWindowOptions::default()),
             candidate_window: RefCell::new(None),
             candidate_anchor: Cell::new(None),
+            anchor: Cell::new(None),
+            anchor_retry: Cell::new(false),
+            anchor_retries: Cell::new(0),
+            last_pair_insert: Cell::new(None),
+            pair_backspace_armed: Cell::new(false),
+            pair_chars: Cell::new(None),
+            recent_injected_lefts: RefCell::new(RecentLefts::default()),
         })
+    }
+
+    /// 记下刚经 `SendInput` 发出的左方向键次数，供随后紧跟的空对退格防竞态。
+    pub(crate) fn note_injected_left(&self, count: u32) {
+        self.recent_injected_lefts
+            .borrow_mut()
+            .record(count, Instant::now());
+    }
+
+    /// 刚刚（[`RECENT_INJECTED_LEFT_TTL`] 内）发过左方向键：消费一次记录并返回 `true`。
+    pub(crate) fn take_recent_injected_left(&self) -> bool {
+        self.recent_injected_lefts.borrow_mut().take(Instant::now())
+    }
+
+    /// 本段最近量到的候选锚点。
+    pub(crate) fn anchor(&self) -> Option<ScreenRect> {
+        self.anchor.get()
+    }
+
+    pub(crate) fn set_anchor(&self, anchor: Option<ScreenRect>) {
+        self.anchor.set(anchor);
+    }
+
+    /// 上一拍是否没量到可信矩形、待轮询补报。
+    pub(crate) fn anchor_retry(&self) -> bool {
+        self.anchor_retry.get()
+    }
+
+    pub(crate) fn set_anchor_retry(&self, value: bool) {
+        self.anchor_retry.set(value);
+    }
+
+    /// 每键重新计数。
+    pub(crate) fn reset_anchor_retry(&self) {
+        self.anchor_retry.set(false);
+        self.anchor_retries.set(0);
+    }
+
+    /// 记一次补报；超过上限返回 `false`。
+    pub(crate) fn count_anchor_retry(&self) -> bool {
+        let next = self.anchor_retries.get() + 1;
+        if next > MAX_ANCHOR_RETRIES {
+            return false;
+        }
+        self.anchor_retries.set(next);
+        true
+    }
+
+    /// 记下刚补全了一对成对符号的时间，并挂起瞬态退格保留键（所有宿主都走它）。
+    pub(crate) fn note_pair_insert(&self, opener: char, closer: char) {
+        self.last_pair_insert.set(Some(Instant::now()));
+        self.pair_chars.set(Some((opener, closer)));
+        if !self.pair_backspace_armed.replace(true) {
+            crate::com::service::on_pair_backspace_changed();
+        }
+    }
+
+    /// 是否需要保持瞬态退格保留键（刚补完空对且尚未按下别的键）。
+    pub(crate) fn pair_backspace_armed(&self) -> bool {
+        self.pair_backspace_armed.get()
+    }
+
+    /// 取走刚补完的一对符号。
+    pub(crate) fn take_pair_chars(&self) -> Option<(char, char)> {
+        self.pair_chars.replace(None)
+    }
+
+    /// 撤掉瞬态退格保留键（保留 `last_pair_insert` 给紧随的异步会话判短窗口）。
+    pub(crate) fn disarm_pair_backspace(&self) {
+        if self.pair_backspace_armed.replace(false) {
+            crate::com::service::on_pair_backspace_changed();
+        }
+    }
+
+    /// 清除最近一次补全成对符号的记录并撤掉瞬态退格保留键。
+    pub(crate) fn clear_pair_insert(&self) {
+        self.last_pair_insert.set(None);
+        self.pair_chars.set(None);
+        self.disarm_pair_backspace();
+    }
+
+    /// 消费最近一次补全成对符号的时间记录，返回是否仍在短窗口内。
+    pub(crate) fn take_recent_pair_insert_within(&self, window: Duration) -> bool {
+        self.last_pair_insert
+            .take()
+            .is_some_and(|at| at.elapsed() <= window)
     }
 
     pub(crate) fn foreground(&self) -> bool {
@@ -153,6 +309,11 @@ impl Shared {
     /// 只读最新帧（UIElement getter 用；不 clone 整帧）。
     pub(crate) fn with_ui_frame<R>(&self, f: impl FnOnce(&Frame) -> R) -> R {
         f(&self.ui_element.borrow().frame)
+    }
+
+    /// 新回包和上一帧是不是完全相同（无效按键被吞掉时 Server 回的是同一帧）。
+    pub(crate) fn frame_unchanged(&self, frame: &Frame) -> bool {
+        self.with_ui_frame(|previous| previous == frame)
     }
 
     /// 宿主这次激活是不是 UI-less 线程。
@@ -425,11 +586,19 @@ impl Shared {
         self.composing.get()
     }
 
+    /// 组句中但 Server 把拼音行藏起来了（以词定字模式）：目标窗口没有行内 preedit，
+    /// 但帧里仍有候选。此时空格要按「未组句」走智能符号的按下 / 松开两拍。
+    pub(crate) fn hides_inline_preedit(&self) -> bool {
+        self.with_ui_frame(|frame| frame.preedit.is_empty() && !frame.candidates.items.is_empty())
+    }
+
     pub(crate) fn set_composing(&self, value: bool) {
         self.composing.set(value);
-        // 组句结束：下一段重新报输入框状态。
+        // 组句结束：下一段重新报输入框状态，上一段的候选锚点与补报也作废。
         if !value {
             self.context_reported.set(false);
+            self.anchor.set(None);
+            self.reset_anchor_retry();
         }
     }
 
@@ -455,7 +624,7 @@ impl Shared {
     }
 
     /// clone 出来再用，别把 `borrow()` 挂在 match 上（分支里再 `borrow_mut` 会 panic）。
-    pub(super) fn composition(&self) -> Option<ITfComposition> {
+    pub(crate) fn composition(&self) -> Option<ITfComposition> {
         self.composition.borrow().clone()
     }
 
@@ -470,6 +639,9 @@ impl Shared {
     /// 组句结束（应用终止组句 / 断线 / 失焦上屏）：不再当作在组句，并让 Server 收候选窗口。
     pub(crate) fn end_composing(&self) {
         self.composing.set(false);
+        self.anchor.set(None);
+        self.reset_anchor_retry();
+        self.clear_pair_insert();
         self.hide_in_process_candidates();
         self.hide_candidates();
     }
@@ -478,10 +650,12 @@ impl Shared {
     pub(crate) fn reset(&self) {
         self.set_composition(None);
         self.set_last_context(None);
+        self.recent_injected_lefts.borrow_mut().clear();
         self.ui_element.borrow_mut().reset();
         *self.pending_ui_commit.borrow_mut() = None;
         *self.candidate_window.borrow_mut() = None;
         self.end_composing();
+        self.clear_pair_insert();
     }
 
     /// 组句被应用强行终止：本地清掉，并记下 Server 的缓冲还没清。

@@ -13,7 +13,7 @@
 - **一个候选词只显示一种辅助语言。** 用户配置 Primary Language + 单个 Learning Language。不要设计成 `translations: Vec<Translation>` 或
   `HashMap<Lang, String>` 这类多语言并列的数据结构，那会在 API 层面把「一次只学一种语言」这条产品原则给破坏掉。翻译是候选词的 annotation（可选、单条）。
 - **输入优先于学习。** 任何为学习功能增加的延迟、弹窗、UI 干扰都是设计错误。翻译查询不能阻塞候选生成，Core 必须能在翻译尚未就绪时先返回候选。
-- **显示面自绘、控件面原生。** 候选窗、拼音行、状态条这类显示面由渲染器出位图、壳只贴图（主题靠它）；设置程序、菜单、安装器用原生控件。见 [design/rendering.md](design/rendering.md)。
+- **界面统一走 Cloud UI 自绘。** 候选窗、拼音行、状态条、设置程序、脚本窗口、IDS 与 SSI 都由 `cloud-ui` / `cloud-ui-render` 出位图或自绘窗口；系统菜单、安装器与系统文件对话框用原生实现。界面库改动先回 CloudUI 主仓库验证。见 [design/rendering.md](design/rendering.md)。
 
 ## 代码组织
 

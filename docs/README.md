@@ -15,20 +15,22 @@ README.md 只介绍项目，所有技术内容放在这里，分四类：前三�
 | [design/architecture.md](design/architecture.md) | Core 与平台层的划分、crate 结构、必须遵守的架构约束、`.qj` 数据容器 |
 | [design/candidate-ui.md](design/candidate-ui.md) | 候选窗口与按键约定的设计 |
 | [design/landscape.md](design/landscape.md) | 同类项目（水杉、Rime）、可用数据源及其许可 |
-| [design/rendering.md](design/rendering.md) | UI 与自绘渲染器（2026-09-13）：显示面与控件面的区分、Flutter / Avalonia / WebView 的调研结论、主题的两条路、tiny-skia + cosmic-text 的 spike 结果与 Windows 接入 |
+| [design/rendering.md](design/rendering.md) | UI 与自绘渲染器（2026-09-13，后续更新：候选窗 / 状态条 / 脚本窗口 / 设置程序均已统一走 Cloud UI 渲染）：调研结论、主题的两条路、tiny-skia + cosmic-text 的 spike 结果与 Windows 接入 |
 | [design/theme.md](design/theme.md) | 主题（2026-10-09）：三个窗口的 21 个颜色收进一份 JSON，两个目录的优先级、从改色到热加载这条链、设置页「主题」页，以及还没做的（字体 / 布局 / 注解色） |
-| [design/script.md](design/script.md) | 用户脚本（2026-10-07）：脚本目录（一个脚本一个文件夹）、清单（manifest）与硬规则、没脚本就走老路、有脚本在固定四处跑、调用链路（一次按键走一遍）、能给脚本看到什么 / 改什么，以及出错、稳定性闸门与风险怎么兜；在线获取用的 `index.json` 格式与安装规则 |
-| [design/ui-layout.md](design/ui-layout.md) | 前台 UI 布局文件（2026-10-18）：JSON 控件格式、与 `set_content` 元素表的字段对应、动态控件 / 区域的 `events` 响应、`create{ layout = … }` 与 `load_layout` 接口 |
-| [design/cloud-ui-app.md](design/cloud-ui-app.md) | cloud-ui 独立应用宿主（2026-10-28）：普通窗口 + 消息循环 + Document 渲染，独立 exe 的分层、缺口与阶段 |
+| [design/script.md](design/script.md) | 用户脚本（2026-10-07，2026-12 更新）：脚本目录（一个脚本一个文件夹）、清单（manifest）与硬规则、主脚本线程与自动触发脚本池、固定事件点运行、调用链路、能给脚本看到什么 / 改什么，以及出错、单实例、稳定性闸门与风险怎么兜；在线获取用的 `index.json` 格式与安装规则 |
+| [design/ui-layout.md](design/ui-layout.md) | 前台 UI 布局文件（2026-10-18 设计，已退役，历史记录）：JSON 控件格式、与 `set_content` 元素表的字段对应、动态控件 / 区域的 `events` 响应、`create{ layout = … }` 与 `load_layout` 接口；现仅支持 Cloud UI AppLayout |
+| [design/cloud-ui-app.md](design/cloud-ui-app.md) | cloud-ui 独立应用宿主（2026-10-28 设计，历史记录；现行 Cloud UI 以 CloudUI 主仓库文档为准）：普通窗口 + 消息循环 + Document 渲染，独立 exe 的分层、缺口与阶段 |
 | [design/text-box.md](design/text-box.md) | 多行编辑框 `text_box`（2026-10-18 设计，历史记录）：背景 / 文本区 / 内部滚动条、自动换行、行距；当前文本编辑已改为自绘，细节以 crate-notes「文本编辑宿主」为准 |
 | [design/edit-todo.md](design/edit-todo.md) | 自绘文本编辑器（已完成 2026-12-08，历史记录）：去 Windowless RichEdit / `EDIT` 的可行性结论、目标架构、TSF composition 风险与分阶段任务 |
-| [design/online-translate.md](design/online-translate.md) | 在线翻译（2026-10-07）：输入法里**没有**这个功能 —— 它只给 `http_get` / `http_post` 与候选窗底部那一行（`online` 动作），翻什么、按哪个键、怎么签名全由脚本自己实现；随包一份小牛翻译的完整示例 |
-| [design/input-modes.md](design/input-modes.md) | v / u / i 模式（2026-10-19）：进入方式（全拼裸键 / 非全拼 `Ctrl+Alt`）、u 模式六类符号、符号输入窗口与按键、日文假名 Tab、中英混输规则，以及脚本注册 V 模式候选的入口 |
+| [design/online-translate.md](design/online-translate.md) | 在线翻译（2026-10-07）：输入法里**没有**这个功能 —— 它只给 `http_get` / `http_post` 与候选窗底部那一行（`online` 动作），翻什么、按哪个键、怎么签名全由脚本自己实现；安装包只装 `Scripts\template.lua`，示例在脚本仓库或通过「设置 → 脚本 → 在线脚本」获取 |
+| [design/input-modes.md](design/input-modes.md) | v / u / i 模式与以词定字模式（2026-10-19，2026-12-21 补 u@ 拆字 / u# 码点、以词定字模式）：进入方式（全拼裸键 / 非全拼 `Ctrl+Alt`）、u 模式六类符号、符号输入窗口与按键、拆字与 Unicode 码点输入、以词定字模式拆字 / 标点 / 智能符号、日文假名 Tab、中英混输规则，以及脚本注册 V 模式候选的入口 |
 | [design/v-mode-scripts.md](design/v-mode-scripts.md) | V 模式脚本扩展（2026-11-27）：`cloudime.v_mode.register` 的字段与校验、注册表从脚本层到 Core 的数据流、内置 / 脚本候选的冲突与排序、只对拼音 V 模式生效的边界 |
 | [design/english-correction.md](design/english-correction.md) | 英文拼写纠错（2026-11-27）：只在中英混合输入下生效、`english-typos.tsv` 的生成与分发、三档配置、精确词 → 补全 → 纠错的排序与折扣、技术词底值与评测 |
-| [design/input-schemes.md](design/input-schemes.md) | 输入方案（2026-10-10）：三种方案单选、**永不混输**；双键拼音的方案文件格式（INI/TOML 双格式与「同名认 toml」、目录与 `use_input_scheme.cfg`、Info / Auxiliary / Shengmu / Exchange / Remapping 五节、零声母写死在 `[Shengmu]` 里、按键变换流水线、校验与报错）与内置样例（首道 / 小鹤 / 自然码） |
+| [design/input-schemes.md](design/input-schemes.md) | 输入方案（2026-10-10，2026-12-16 更新双键简拼与英文智能空格）：三种方案单选、**永不混输**；双键拼音的方案文件格式（INI/TOML 双格式与「同名认 toml」、目录与 `use_input_scheme.cfg`、Info / Auxiliary / Shengmu / Exchange / Remapping 五节、零声母写死在 `[Shengmu]` 里、按键变换流水线、校验与报错）、双键拼音简拼与整句多读法、英文单词智能空格、内置样例（首道 / 小鹤 / 自然码） |
 | [design/windows.md](design/windows.md) | Server 侧自绘窗口的模型（2026-10-14）：两类窗口（独立窗口 / 辅助窗口）、所有者唯一且不转移、桥接（bridging）、焦点（focus，2026-10-17：一组里任何时刻恰好一个 / 默认不具备焦点 / 允许获取焦点 / 指定资产获取焦点 / 同一所有者的两件资产经桥接转移 / 聚焦与失焦 / 归还给所有者 / 克隆窃取来的不抢焦点）、画法：渲染（rendering）与取舍、资产克隆与资产窃取（暂不用，先定规则）、两个模板与实现落点 |
-| [design/game-compat-tsf-uielement.md](design/game-compat-tsf-uielement.md) | 游戏兼容（2026-11-10 设计，未实施）：P1 TSF UI-less（`ITfTextInputProcessorEx` / `ITfUIElement` / `ITfCandidateListUIElement` 与 Behavior、复用 DLL 的 Frame 缓存、状态/动作两条新协议、`host_drawn_candidates` per-app opt-in、本地测试宿主）；P2 系统目录部署 + 签名（**仅签名版**提供「推荐安装 / 完整安装」选择，完整安装才写 `System32\IME\CloudIME` / `SysWOW64\` 并注册，Program Files 兜底、`InstallDir`、安装/升级/卸载、杀软误报门槛、CS2 Trusted Mode）；Dota 2 兼容名不做 |
+| [design/game-compat-tsf-uielement.md](design/game-compat-tsf-uielement.md) | 游戏兼容（2026-11-10 设计，P1 已实现、P2 安装器与签名接入）：P1 TSF UI-less（`ITfTextInputProcessorEx` / `ITfUIElement` / `ITfCandidateListUIElement` 与 Behavior、复用 DLL 的 Frame 缓存、状态/动作两条新协议、`host_drawn_candidates` per-app opt-in、本地测试宿主）；P2 系统目录部署 + 签名（**仅签名版**提供「推荐安装 / 完整安装」选择，完整安装才写 `System32\IME\CloudIME` / `SysWOW64\` 并注册，Program Files 兜底、`InstallDir`、安装/升级/卸载、杀软误报门槛、CS2 Trusted Mode）；Dota 2 兼容名不做 |
+| [design/shape-code.md](design/shape-code.md) | 形码输入（五笔 86 与声笔输入分组）：方案目录、码表格式、输入与查询、V 模式取名 / 车牌 |
+| [design/shengbi.md](design/shengbi.md) | 声笔输入（飞单 / 飞天）：目录、方案字段、码表转换、顶功与候选能力 |
 | [design/in-process-candidate-window.md](design/in-process-candidate-window.md) | 进程内候选窗（2026-12-12）：在开始菜单 / 搜索 / Shell 浮层这类高 z-band 宿主与名单内全屏游戏里，由 TSF DLL 在宿主进程用 GDI 自绘分层窗，owner 跟宿主 HWND；协议 27 的 `CandidateStyle`、`in_process_candidates` / `in_process_programs`、与 UI-less P1 的优先级、失败回退 |
 | [plan/roadmap.md](plan/roadmap.md) | 分阶段路线图、各阶段的依赖关系与已完成项 |
 | [plan/todo.md](plan/todo.md) | 待办清单，按「从自用到能给别人用」排 |

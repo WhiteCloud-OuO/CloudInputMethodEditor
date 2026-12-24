@@ -786,3 +786,99 @@ fn pinyin_like_english_tail_competes_with_the_plain_reading() {
     assert_eq!(engine.commit(&mixed).as_deref(), Some("我的database"));
     assert!(engine.composition().is_empty());
 }
+
+/// 句末英文词与整段拼写纠错按得分竞争：4+ 字母英文尾赢过普通纠错；
+/// `shiide` / `yingagi` 这类纯敲错仍按纠错走。
+#[test]
+fn exact_english_tail_and_spelling_correction_compete() {
+    let dictionary = Dictionary::parse(concat!(
+        "会消耗多少\thui xiao hao duo shao\t10000\n我\two\t10\n啃\tken\t1\n",
+        "我想学好\two xiang xue hao\t10000\n是的\tshi de\t10000\n应该\tying gai\t10000\n",
+    ))
+    .unwrap();
+    let english = WordList::parse(
+        "token\ttoken\t5500\nrust\trust\t4500\nID\tid\t5000\nde\tde\t4000\nAGI\tagi\t4000\n",
+    )
+    .unwrap();
+    let mut engine = Engine::new(dictionary).with_english(english);
+    for (input, expected) in [
+        ("huixiaohaoduoshaotoken", "会消耗多少token"),
+        ("woxiangxuehaorust", "我想学好rust"),
+        ("shiide", "是的"),
+        ("yingagi", "应该"),
+    ] {
+        engine.set_input(input);
+        let query = engine.query().unwrap();
+        let first = query.candidates.items[0].clone();
+        assert_eq!(first.text, expected, "{input}");
+        assert_eq!(engine.commit(&first).as_deref(), Some(expected));
+        assert!(engine.composition().is_empty());
+    }
+}
+
+/// 非邻键替换（`c → w`）不劫持句末英文；全大写缩写 `ID` / `IP` 不被越界残缺拼音压过；
+/// 纯拼音吃尾首字母改写边界时额外扣分。
+#[test]
+fn non_adjacent_substitution_and_boundary_crossed_partial_do_not_hijack_english_tail() {
+    struct StaticLm;
+    impl LanguageModel for StaticLm {
+        fn log_prob(&self, previous: Option<&str>, word: &str) -> Option<f64> {
+            match (previous, word) {
+                (None, "看一下") => Some(-11.4),
+                (Some("看一下"), "我的") => Some(-5.0),
+                (None, "我的") => Some(-7.3),
+                (None, "我") => Some(-5.0),
+                (Some("我"), "的") => Some(-6.0),
+                (Some("我"), "得") => Some(-6.1),
+                (Some("得"), "得票") => Some(-12.6),
+                _ => None,
+            }
+        }
+    }
+    const DICT: &str = concat!(
+        "看一下\tkan yi xia\t50000\n",
+        "我的\two de\t500000\n",
+        "我\two\t900000\n",
+        "的\tde\t800000\n",
+        "得\tdei\t200000\n",
+        "多\tduo\t200000\n",
+        "得票\tdei piao\t100000\n",
+    );
+    let english = WordList::parse("code\tcode\t5080\nID\tid\t4610\nIP\tip\t4040\n").unwrap();
+    let mut engine = Engine::new(Dictionary::parse(DICT).unwrap())
+        .with_language_model(Box::new(StaticLm))
+        .with_english(english);
+
+    // 云朵英文候选缺省统一小写（反引号可轮换大小写），这里确认句末英文尾没被纠错或越界拼音抢走。
+    for (input, expected) in [
+        ("kanyixiacode", "看一下code"),
+        ("wodeid", "我的id"),
+        ("wodeip", "我的ip"),
+    ] {
+        engine.set_input(input);
+        let query = engine.query().unwrap();
+        assert_eq!(query.candidates.items[0].text, expected, "{input}");
+    }
+}
+
+/// 个人短词表里的 `in` 不应阻止整段纠错把 `douin` 纠成「抖音」。
+#[test]
+fn learned_short_english_tail_does_not_block_spelling_correction() {
+    struct StaticLm;
+    impl LanguageModel for StaticLm {
+        fn log_prob(&self, previous: Option<&str>, word: &str) -> Option<f64> {
+            match (previous, word) {
+                (None, "都") => Some(-2.0),
+                (Some("都"), "抖音") => Some(-3.0),
+                _ => None,
+            }
+        }
+    }
+    let dictionary = Dictionary::parse("都\tdou\t900000\n抖音\tdou yin\t100\n").unwrap();
+    let english = WordList::parse("in\tin\t7500\n").unwrap();
+    let mut engine = Engine::new(dictionary)
+        .with_language_model(Box::new(StaticLm))
+        .with_english(english);
+    engine.set_input("douin");
+    assert_eq!(engine.query().unwrap().candidates.items[0].text, "抖音");
+}

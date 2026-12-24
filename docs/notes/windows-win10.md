@@ -1,4 +1,8 @@
-# Windows 10 上的设置程序（2026-09-13）
+# Windows 10 上的设置程序（2026-09-13，历史记录）
+
+> **历史记录**：设置程序自 0.2.0 起已全部改用 Cloud UI 自绘窗口，不再依赖 Windows Reactor / WinUI 3，
+> 也不再需要随包携带 Windows App Runtime。下面保留的是当时 WinUI 3 自包含部署的排障记录；其中
+> `build.rs`、`settings-runtime` 与打包步骤均已不再适用于现行设置程序。
 
 ## 起因
 

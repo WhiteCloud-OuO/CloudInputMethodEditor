@@ -3,6 +3,37 @@
 use super::*;
 
 #[test]
+fn deleting_only_the_tail_and_choosing_a_replacement_corrects_the_suffix() {
+    let mut engine =
+        Engine::new(Dictionary::parse("开发者\tkai fa zhe\t9000\n这\tzhe\t9000\n").unwrap())
+            .with_learner(Box::new(CountingLearner(HashMap::new())));
+
+    engine.set_input("kaifazhe");
+    let first = engine.query().unwrap().candidates.items[0].clone();
+    assert_eq!(first.text, "开发者");
+    assert_eq!(engine.commit(&first).as_deref(), Some("开发者"));
+    assert_eq!(engine.learner().weight("开发者"), 1);
+    engine.note_backspace();
+
+    engine.set_input("zhe");
+    let replacement = engine
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .into_iter()
+        .find(|c| c.text == "这")
+        .unwrap();
+    engine.commit(&replacement);
+    assert_eq!(
+        engine.learner().weight("开发者"),
+        0,
+        "被替换掉的词尾学习应退回"
+    );
+    assert_eq!(engine.learner().weight("这"), 1);
+}
+
+#[test]
 fn erasing_the_last_commit_and_choosing_another_word_retracts_its_learning() {
     let mut engine = engine().with_learner(Box::new(CountingLearner(HashMap::new())));
     let pick = |engine: &mut Engine, input: &str, text: &str| {

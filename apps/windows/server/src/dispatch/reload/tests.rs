@@ -490,3 +490,128 @@ fn rare_items_load_lazily_from_main_dict() {
     drop(router);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[derive(Clone, Default)]
+struct RecordingStatus {
+    views: std::sync::Arc<std::sync::Mutex<Vec<crate::dispatch::StatusView>>>,
+    tips: std::sync::Arc<std::sync::Mutex<Vec<crate::dispatch::StatusItems>>>,
+}
+
+impl crate::dispatch::StatusSink for RecordingStatus {
+    fn show_status(&self, view: crate::dispatch::StatusView) {
+        self.views.lock().unwrap().push(view);
+    }
+
+    fn hide_status(&self) {}
+
+    fn show_status_tip(
+        &self,
+        _view: crate::dispatch::StatusView,
+        _caps: bool,
+        _anchor: cloudime_platform::protocol::ScreenRect,
+        items: crate::dispatch::StatusItems,
+    ) {
+        self.tips.lock().unwrap().push(items);
+    }
+}
+
+/// 设置页切「全角 / 半角标点符号」：热加载按新选项重置两份会话内状态，状态条图标跟着变，
+/// 开着状态切换提示时弹一次；之后再改无关配置，状态条会话内切换过的值不能被冲掉。
+#[test]
+fn punctuation_mode_setting_reload_syncs_status_and_tip() {
+    use crate::dispatch::{StatusEvent, StatusItems};
+    use cloudime_platform::FullHalfPunctuation;
+
+    let dir = std::env::temp_dir().join(format!(
+        "cloudime-reload-punctuation-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let config_path = dir.join("config.toml");
+    let write_config = |toggle: &str, page_size: Option<usize>| {
+        let mut text = format!(
+            "[input]\nfull_half_punctuation_marks_toggle = \"{toggle}\"\nshow_status_change_tip = \"switched\"\n"
+        );
+        if let Some(page_size) = page_size {
+            text.push_str(&format!("\n[candidate]\ncandidate_count = {page_size}\n"));
+        }
+        std::fs::write(&config_path, text).unwrap();
+    };
+    write_config("follow", None);
+    modified_at(&config_path, 100);
+    let config = Config::load(&config_path).unwrap();
+    assert_eq!(
+        config.input.full_half_punctuation_marks_toggle,
+        FullHalfPunctuation::Follow
+    );
+
+    let mut router = Router::new(
+        Engine::new(Dictionary::default()),
+        RouterConfig::from(&config),
+    );
+    router.watch_config(&config, config_path.clone(), DataDirs::default());
+    let recorder = RecordingStatus::default();
+    router.set_status_sink(Box::new(recorder.clone()));
+    router.ime_active = true;
+    router.in_text_input = true;
+    router.last_caret = Some(cloudime_platform::protocol::ScreenRect {
+        left: 100,
+        top: 200,
+        right: 104,
+        bottom: 220,
+    });
+    router.reconcile_status();
+    assert!(
+        recorder
+            .views
+            .lock()
+            .unwrap()
+            .last()
+            .is_some_and(|view| view.full_width_punctuation),
+        "缺省 follow：中文状态条是全角标点图标"
+    );
+    assert!(recorder.tips.lock().unwrap().is_empty());
+
+    // 设置页切到「强制半角」：两份会话内状态都变半角，状态条刷新，状态切换提示只亮标点那一格。
+    write_config("half", None);
+    modified_at(&config_path, 200);
+    poll(&mut router);
+    assert_eq!(
+        router.config.full_half_punctuation,
+        FullHalfPunctuation::Half
+    );
+    assert!(!router.config.full_width_punctuation);
+    assert!(!router.config.english_full_width_punctuation);
+    assert!(
+        recorder
+            .views
+            .lock()
+            .unwrap()
+            .last()
+            .is_some_and(|view| !view.full_width_punctuation),
+        "状态条图标同步成半角标点"
+    );
+    assert_eq!(
+        recorder.tips.lock().unwrap().as_slice(),
+        [StatusItems::PUNCTUATION],
+        "开着状态切换提示时弹标点那一格"
+    );
+
+    // 状态条上再切回全角（会话内状态，不写配置文件）。
+    router.handle_status_event(StatusEvent::TogglePunctuation);
+    assert!(router.config.full_width_punctuation);
+    let tip_count = recorder.tips.lock().unwrap().len();
+
+    // 只改无关配置：标点设置仍是 half，但会话内切过的全角状态要保留，也不额外弹提示。
+    write_config("half", Some(5));
+    modified_at(&config_path, 300);
+    poll(&mut router);
+    assert_eq!(router.config.page_size, 5);
+    assert!(router.config.full_width_punctuation, "保留会话内切换");
+    assert!(!router.config.english_full_width_punctuation);
+    assert_eq!(recorder.tips.lock().unwrap().len(), tip_count);
+
+    drop(router);
+    let _ = std::fs::remove_dir_all(&dir);
+}

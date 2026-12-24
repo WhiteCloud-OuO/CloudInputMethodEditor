@@ -4,7 +4,9 @@
 //! 上下文禁了键盘（密码框，见 [`context`](crate::com::context)）时没在组句的键一律放行。
 
 use windows::Win32::Foundation::{FALSE, LPARAM, TRUE, WPARAM};
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CAPITAL, VK_ESCAPE, VK_INSERT, VK_SPACE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VK_BACK, VK_CAPITAL, VK_ESCAPE, VK_INSERT, VK_SPACE,
+};
 use windows::Win32::UI::TextServices::{ITfContext, ITfKeyEventSink_Impl};
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 use windows::core::{BOOL, GUID, Interface, Ref, Result};
@@ -42,6 +44,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         // 刚补发的退格 / 删除键：这是给应用自己的，别再吃一遍（否则会递归）。
         if self.shared.is_injected_key(vk as u16) {
             return Ok(FALSE);
+        }
+        if vk != u32::from(VK_BACK.0) && !is_modifier_key(vk) {
+            self.shared.disarm_pair_backspace();
         }
         self.note_key_down(vk, lparam);
         if self.keyboard_disabled(&pic) {
@@ -97,6 +102,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         if self.shared.take_injected_key(vk as u16) {
             return Ok(FALSE);
         }
+        if vk != u32::from(VK_BACK.0) && !is_modifier_key(vk) {
+            self.shared.disarm_pair_backspace();
+        }
         self.note_key_down(vk, lparam);
         if self.keyboard_disabled(&pic) {
             return Ok(FALSE);
@@ -111,9 +119,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         // 只有「没组句时的智能符号空格」要靠松开那一拍决定出符号还是空格本身；
         // 组句里的空格在按下那一拍就已经选词上屏，不需要再转发 key up。
         let smart_space = vk == u32::from(VK_SPACE.0)
-            && smart_space_key(
+            && smart_space_key_for(
                 &event,
                 self.shared.composing(),
+                self.shared.hides_inline_preedit(),
                 self.input_settings
                     .borrow()
                     .as_ref()
@@ -186,6 +195,34 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         log(&format!("保留键命中 guid={guid:?}"));
         if self.keyboard_disabled(&pic) || self.mode_state.disabled() {
             return Ok(FALSE);
+        }
+        // 刚补完一对空成对符号时的瞬态退格：核对光标前后正是这一对就左右一起删，否则按普通退格。
+        if guid == preserved::GUID_PAIR_BACKSPACE {
+            self.shared.disarm_pair_backspace();
+            let Some((opener, closer)) = self.shared.take_pair_chars() else {
+                self.shared.clear_pair_insert();
+                self.inject_single_backspace();
+                return Ok(TRUE);
+            };
+            let Ok(context) = pic.ok() else {
+                self.shared.clear_pair_insert();
+                self.inject_single_backspace();
+                return Ok(TRUE);
+            };
+            // 退格没经过 Server，顺手让它清掉 pending_close，免得下一次敲右半边被误判成跳过。
+            self.notify_caret_changed(context.as_raw() as u64);
+            if let Err(error) = crate::com::edit::request_pair_backspace(
+                context,
+                self.client_id.get(),
+                self.shared.clone(),
+                opener,
+                closer,
+            ) {
+                log(&format!("请求空对退格会话失败: {error}"));
+                self.shared.clear_pair_insert();
+                self.inject_single_backspace();
+            }
+            return Ok(TRUE);
         }
         // 脚本全局热键：只在中文输入状态抢占；英文状态放行给应用。
         if let Some(hotkey) = self
@@ -386,6 +423,13 @@ impl TextService_Impl {
         self.forward_key(pic, event)
     }
 
+    /// 退格保留键命中但核实/会话没走成时，回退为一次普通退格交给应用。
+    fn inject_single_backspace(&self) {
+        if !crate::com::composition::inject_edit_keys(&self.shared, &[(VK_BACK, false)]) {
+            log("空对退格：回退普通退格没送进");
+        }
+    }
+
     /// 通知 Server 清掉本地光标前文（不等待回包；引擎正被别处借着就算了，下一条消息补上）。
     fn notify_caret_changed(&self, context: u64) {
         if let Ok(mut guard) = self.engine.try_borrow_mut()
@@ -448,6 +492,7 @@ impl TextService_Impl {
             match response {
                 Ok(response) => {
                     want_caret = response.want_caret;
+                    let frame_unchanged = self.shared.frame_unchanged(&response.frame);
                     // UIElement getter 读这份最新帧；与是否自绘候选窗无关，先缓存再处理。
                     self.shared.set_last_frame(response.frame.clone());
                     frame_updated = true;
@@ -459,9 +504,17 @@ impl TextService_Impl {
                     };
                     self.shared.set_composing(!response.frame.is_empty());
                     let consumed = matches!(response.outcome, KeyOutcome::Consumed);
+                    // 无效按键（例如以词定字模式里的字母 / 超出候选范围的数字）被 Server 吞掉：
+                    // 帧完全没变也没有上屏 / 删字 / 挪光标，别白跑一次编辑会话上报光标，否则候选窗会被带着动。
+                    let skip_update = consumed
+                        && frame_unchanged
+                        && response.commit.is_none()
+                        && response.caret_shift == 0
+                        && response.delete_before == 0
+                        && response.delete_after == 0;
                     let m = event.modifiers;
                     log(&format!(
-                        "收键 vk={} ctrl={} alt={} shift={} caps={} en={} char={:?} candidates={} preedit={preedit:?} consumed={consumed}",
+                        "收键 vk={} ctrl={} alt={} shift={} caps={} en={} char={:?} candidates={} preedit={preedit:?} consumed={consumed} skip_update={skip_update}",
                         event.virtual_key,
                         m.ctrl,
                         m.alt,
@@ -478,6 +531,7 @@ impl TextService_Impl {
                         delete_before: response.delete_before,
                         delete_after: response.delete_after,
                         consumed,
+                        skip_update,
                     }
                 }
                 Err(error) => {
@@ -536,22 +590,25 @@ impl TextService_Impl {
                     caret_shift,
                     delete_before,
                     delete_after,
+                    skip_update,
                     ..
                 },
                 _,
             ) => {
-                self.update_document(
-                    pic,
-                    Update {
-                        commit,
-                        preedit,
-                        caret_shift,
-                        delete_before,
-                        delete_after,
-                        sync_pair: false,
-                        caret_by_tsf: false,
-                    },
-                );
+                if !skip_update {
+                    self.update_document(
+                        pic,
+                        Update {
+                            commit,
+                            preedit,
+                            caret_shift,
+                            delete_before,
+                            delete_after,
+                            sync_pair: false,
+                            caret_by_tsf: false,
+                        },
+                    );
+                }
                 true
             }
             (Next::Abort, _) => false,
@@ -631,6 +688,17 @@ fn smart_space_key(event: &KeyEvent, composing: bool, smart_symbols: bool) -> bo
         && event.virtual_key == u32::from(VK_SPACE.0)
 }
 
+/// 组句里 Server 把 `preedit` 藏起来时（以词定字模式）目标窗口没有行内组句，空格要按未组句处理：
+/// 按下先记 Pending / 吞掉，松开再转给 Server 的 `release_smart_space`，否则智能符号永远不生效。
+fn smart_space_key_for(
+    event: &KeyEvent,
+    composing: bool,
+    hides_inline_preedit: bool,
+    smart_symbols: bool,
+) -> bool {
+    smart_space_key(event, composing && !hides_inline_preedit, smart_symbols)
+}
+
 /// 这个键是不是脚本声明要的（`InputSettings.script_keys` 位图，见清单的 `keys`）：
 /// 是就**没组句也先问一趟 Server**（脚本不吃就重放回应用）。
 ///
@@ -686,8 +754,9 @@ fn is_modifier_key(vk: u32) -> bool {
 ///   没按 Shift）」才吃。英文模式是纯直通、
 ///   Caps 只管大小写，这两种字母都归应用。`⇧C` 接 `pan` 出「C盘」靠的是后面这条；
 ///   组句一开始，后面的 Shift 字母本来就被 `composing` 兜住；
-///   状态条「全角 / 半角」打着（`full_width_chars`）时字母一律吃：得送来 Server 换成全角形再上屏，
-///   英文模式本来送都不送，不吃就转不了；
+///   状态条「全角 / 半角」打着（`full_width_chars`）时字母与未组句的空格一律吃：
+///   得送来 Server 换成全角形再上屏（空格换成 U+3000），英文模式本来送都不送，不吃就转不了；
+///   `Shift + Space` 是翻转全角 / 半角的保留热键，不吃；
 /// - 组句中功能键 / 方向键 / 可打印字符都吃；
 /// - 没在组句时数字 / 标点也先「测吃」送去转全角（中英各有一份开关），Server 不转的回 Passthrough 再放行。
 fn eats_key(
@@ -748,6 +817,10 @@ fn eats_key(
     if composing {
         return is_edit(vk) || is_nav(vk) || event.character.is_some_and(|c| !c.is_control());
     }
+    // 全角字符开着时未组句的空格也要送来 Server 转全角空格；`Shift + Space` 是翻转开关的热键，不抢。
+    if full_width_chars && !modifiers.shift && vk == u32::from(VK_SPACE.0) {
+        return true;
+    }
     event
         .character
         .is_some_and(|c| c.is_ascii_punctuation() || c.is_ascii_digit())
@@ -760,7 +833,7 @@ mod tests {
 
     use super::{
         caret_invalidates_local_before, eats_without_server, is_modifier_key, is_replay,
-        smart_space_key, wants_declared_key, wants_script_key,
+        smart_space_key, smart_space_key_for, wants_declared_key, wants_script_key,
     };
     use crate::com::key::event::to_key_event;
 
@@ -1180,6 +1253,46 @@ mod tests {
     }
 
     #[test]
+    fn composing_eats_ctrl_slash_for_word_locate() {
+        let ctrl_slash = KeyEvent::new(
+            0xBF,
+            Some('/'),
+            KeyModifiers {
+                ctrl: true,
+                ..KeyModifiers::default()
+            },
+        );
+        assert!(
+            eats(&ctrl_slash, true, false, false),
+            "组句里 Ctrl+/ 要送来 Server 切换以词定字模式"
+        );
+        assert!(
+            !eats(&ctrl_slash, false, false, false),
+            "没组句时 Ctrl+/ 归应用"
+        );
+    }
+
+    #[test]
+    fn composing_eats_shift_enter_for_selected_only_commit() {
+        let shift_enter = KeyEvent::new(
+            0x0D,
+            None,
+            KeyModifiers {
+                shift: true,
+                ..KeyModifiers::default()
+            },
+        );
+        assert!(
+            eats(&shift_enter, true, false, false),
+            "组句里 Shift+Enter 要送来 Server，当作只上屏已选文本的 Insert"
+        );
+        assert!(
+            !eats(&shift_enter, false, false, false),
+            "没组句时 Shift+Enter 归应用（换行）"
+        );
+    }
+
+    #[test]
     fn full_width_chars_eat_letters_in_every_mode() {
         // 状态条「全角 / 半角」打着：字母一律先送来 Server 转全角，英文模式 / Caps / Shift 都不例外
         let english = KeyModifiers {
@@ -1218,6 +1331,25 @@ mod tests {
             false,
             true
         ));
+        // 空格也要送来 Server 转全角空格（中英模式都算）
+        let space = KeyEvent::new(0x20, Some(' '), KeyModifiers::default());
+        assert!(eats(&space, false, false, true), "全角字符：空格送来转全角");
+        assert!(
+            !eats(&space, false, false, false),
+            "没开全角字符：空格归应用"
+        );
+        let shifted_space = with_modifiers(
+            0x20,
+            ' ',
+            KeyModifiers {
+                shift: true,
+                ..KeyModifiers::default()
+            },
+        );
+        assert!(
+            !eats(&shifted_space, false, false, true),
+            "Shift+Space 是翻转全角 / 半角的热键，不吃"
+        );
     }
 
     #[test]
@@ -1237,6 +1369,14 @@ mod tests {
             "没开智能符号：归应用"
         );
         assert!(!smart_space_key(&space, true, true), "组句里空格照旧选候选");
+        assert!(
+            !smart_space_key_for(&space, true, false, true),
+            "正常组句里空格照旧选候选"
+        );
+        assert!(
+            smart_space_key_for(&space, true, true, true),
+            "以词定字模式隐藏了行内拼音串时，空格要走智能符号的按下 / 松开两拍"
+        );
         for (name, modifiers) in [
             (
                 "shift",

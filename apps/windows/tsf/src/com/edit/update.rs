@@ -70,6 +70,15 @@ pub(crate) fn request_update(
     shared: Rc<Shared>,
     mut update: Update,
 ) -> Result<()> {
+    // 刚补完一对成对符号：在会话排队前就挂好瞬态退格保留键，用户马上按退格也来得及。
+    if let Some(text) = update.commit.as_deref()
+        && update.caret_shift < 0
+    {
+        let mut chars = text.chars();
+        if let (Some(opener), Some(closer), None) = (chars.next(), chars.next(), chars.next()) {
+            shared.note_pair_insert(opener, closer);
+        }
+    }
     // 成对补全在 Chromium / Electron 宿主（QQ、VS Code、飞书、OpenCode 等）里必须**在按键上下文同步提交**：
     // 异步会话只更新 TSF 选区，宿主的插入点不跟着走，下一次上屏就会从符号左边插入。
     // 非 Chromium 仍走异步（Win11 记事本的跨进程文本存区同步读写会让 textinputhandler.dll 崩溃）。

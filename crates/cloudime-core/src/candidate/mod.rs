@@ -53,4 +53,48 @@ impl Candidate {
     pub fn display_text(&self) -> &str {
         self.display.as_deref().unwrap_or(&self.text)
     }
+
+    /// 把 `display` 拆成正文与尾部提示：`display` 是「正文 + 空格 + `reading`」时，尾部提示单独按角标样式画。
+    /// 普通候选（含 `reading` 标注但没有拼进 `display` 的中文候选）返回整段与 `None`。
+    pub fn display_and_hint(&self) -> (&str, Option<&str>) {
+        if let Some(display) = self.display.as_deref()
+            && let Some(reading) = self
+                .reading
+                .as_deref()
+                .filter(|reading| !reading.is_empty())
+            && let Some(main) = display.strip_suffix(reading)
+            && let Some(main) = main.strip_suffix(' ')
+        {
+            return (main, Some(reading));
+        }
+        (self.display_text(), None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Candidate, CandidateKind};
+
+    fn candidate(text: &str, display: Option<&str>, reading: Option<&str>) -> Candidate {
+        Candidate {
+            text: text.to_owned(),
+            display: display.map(str::to_owned),
+            kind: CandidateKind::Shortcut,
+            syllables: Vec::new(),
+            reading: reading.map(str::to_owned),
+            syllable_correction: None,
+            auxiliary: None,
+            auxiliary_typed: None,
+        }
+    }
+
+    #[test]
+    fn display_hint_splits_only_when_reading_is_appended() {
+        let hinted = candidate("林", Some("林 lin"), Some("lin"));
+        assert_eq!(hinted.display_and_hint(), ("林", Some("lin")));
+        let plain = candidate("林", None, Some("lin"));
+        assert_eq!(plain.display_and_hint(), ("林", None));
+        let custom = candidate("云", Some("云 U+4E91"), None);
+        assert_eq!(custom.display_and_hint(), ("云 U+4E91", None));
+    }
 }

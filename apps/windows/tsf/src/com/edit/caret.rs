@@ -14,7 +14,7 @@ use windows::Win32::UI::TextServices::{
 use windows::core::{Error, Result, implement};
 
 use crate::com::composition::{Shared, position_candidates_now};
-use crate::com::edit::anchor::{caret_anchor, insertion_rect};
+use crate::com::edit::anchor::{insertion_rect, measured_candidate};
 use crate::com::log::log;
 use crate::com::service::SharedClient;
 
@@ -77,16 +77,22 @@ impl ITfEditSession_Impl for CandidateAnchorSession_Impl {
             if !self.shared.composing() {
                 return;
             }
-            match caret_anchor(&self.context, ec) {
+            let range = self
+                .shared
+                .composition()
+                .and_then(|composition| unsafe { composition.GetRange() }.ok());
+            match measured_candidate(&self.context, ec, range.as_ref()) {
                 Some(rect) => {
                     position_candidates_now(&self.shared, &self.engine, &self.context, rect);
+                    self.shared.set_anchor(Some(rect));
+                    self.shared.set_anchor_retry(false);
                     super::anchor::clear_pending_candidate();
                     log(&format!(
-                        "候选锚点：异步会话量到选区插入点 l={} t={} r={} b={}",
+                        "候选锚点：异步会话量到可信矩形 l={} t={} r={} b={}",
                         rect.left, rect.top, rect.right, rect.bottom
                     ));
                 }
-                None => log("候选锚点：异步会话仍量不到选区插入点"),
+                None => log("候选锚点：异步会话仍量不到可信矩形"),
             }
         }));
         if result.is_err() {

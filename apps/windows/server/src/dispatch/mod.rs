@@ -7,9 +7,10 @@ mod clipboard;
 mod composed;
 mod config;
 mod document;
+mod foreground;
 mod i_mode;
 mod key;
-mod keyboard;
+pub(crate) mod keyboard;
 mod message;
 mod reload;
 mod rescore;
@@ -20,8 +21,10 @@ mod script_pool;
 mod script_worker;
 mod session;
 mod status;
+mod system_hotkey;
 mod translate;
 mod u_mode;
+mod word_locate;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -41,7 +44,9 @@ use crate::ui::MeasureService;
 use document::Document;
 use key::smart_symbol::Pending as SmartSpacePending;
 
-pub use self::candidates::{CandidateEvent, CandidateSink, NoopSink, RenderSettings, VModeScheme};
+pub use self::candidates::{
+    CandidateEvent, CandidateSink, NoopSink, RenderSettings, UModeHelp, VModeScheme,
+};
 use self::composed::Composed;
 pub use self::config::RouterConfig;
 use self::reload::ConfigReload;
@@ -57,8 +62,10 @@ use self::script_worker::{
 };
 use self::session::SessionInfo;
 pub use self::status::{NoopStatusSink, StatusEvent, StatusItems, StatusSink, StatusView};
+pub use self::system_hotkey::{NoopSystemHotkeySink, SystemHotkeySink};
 use self::translate::Translate;
 use self::u_mode::UMode;
+use self::word_locate::WordLocate;
 
 /// 学习数据落盘间隔；Server 没有定时器，借消息节拍看时间。
 const LEARNING_FLUSH_INTERVAL: Duration = Duration::from_secs(60);
@@ -82,6 +89,10 @@ pub struct Router {
 
     /// u 模式状态；`Some` 时候选窗口固定显示六类符号，旁边挂符号输入窗口。
     u_mode: Option<UMode>,
+
+    /// 以词定字模式（Ctrl + 主键盘 `/`）：`Some` 时候选窗口显示拆出来的单字，
+    /// 原拼音组句保留在 Engine 里，直到退出模式或 Esc。
+    word_locate: Option<WordLocate>,
 
     /// 键位映射参考当前是不是被 u / i / v 面板临时收起（退出面板后恢复用户配置）。
     key_map_suppressed: bool,
@@ -127,6 +138,12 @@ pub struct Router {
 
     /// 悬浮状态条输出端；Windows 上由 [`crate::ui`] 注入。
     status: Box<dyn StatusSink>,
+
+    /// 系统级热键输出端（脚本清单 `system_hotkey = true`）；Windows 上由 [`crate::ui`] 注入。
+    system_hotkeys: Box<dyn SystemHotkeySink>,
+
+    /// 上一次发给 UI 线程的系统级热键列表（没变就不重复发）。
+    sent_system_hotkeys: Option<Vec<(u8, u32)>>,
 
     /// 脚本窗口输出端（`cloudime.window.*`）；Windows 上由 [`crate::ui`] 注入，测试里是空实现。
     /// 后台 worker 的同步对话框也共用这一份（跨线程，所以是 `Arc<Mutex<…>>`）。
@@ -400,6 +417,7 @@ impl Router {
             focused: None,
             composed: None,
             u_mode: None,
+            word_locate: None,
             key_map_suppressed: false,
             i_mode: false,
             notice: None,
@@ -414,6 +432,8 @@ impl Router {
             reload: None,
             candidates: Box::new(NoopSink),
             status: Box::new(NoopStatusSink),
+            system_hotkeys: Box::new(NoopSystemHotkeySink),
+            sent_system_hotkeys: None,
             script_windows,
             script_windows_ready: false,
             pending_script_windows: Vec::new(),
@@ -616,6 +636,13 @@ impl Router {
 
     pub fn set_status_sink(&mut self, sink: Box<dyn StatusSink>) {
         self.status = sink;
+    }
+
+    /// 装上系统级热键的输出端（Windows 上由 [`crate::ui`] 注入）：装好时把当前脚本要的组合键同步过去。
+    pub fn set_system_hotkey_sink(&mut self, sink: Box<dyn SystemHotkeySink>) {
+        self.system_hotkeys = sink;
+        self.sent_system_hotkeys = None;
+        self.sync_system_hotkeys();
     }
 
     /// 装上脚本窗口的输出端（`cloudime.window.*`）：Windows 上由 `ui::UiHandle` 注入，

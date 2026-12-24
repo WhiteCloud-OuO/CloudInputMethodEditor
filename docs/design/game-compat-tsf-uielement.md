@@ -1,7 +1,9 @@
 # 游戏兼容：TSF UI-less 与系统目录部署（2026-11-10 设计）
 
-> 状态：设计已确认，**尚未实施**。P0（全屏独占收窗 + 强制行内编码）已落地
-> （`3b5e0d6` / `39b0570` / `02758b1`），本文覆盖 P1（TSF UI-less）与 P2（系统目录 + 签名）。
+> 状态：P0（全屏独占收窗 + 强制行内编码）已落地（`3b5e0d6` / `39b0570` / `02758b1`）；
+> P1（TSF UI-less：`ITfUIElement`、`UiElementState` / `UiElementAction`、`host_drawn_candidates`、本地测试宿主）已实现；
+> P2 安装器的「推荐 / 完整安装」与 Certum 签名流程已接入，未配置签名证书时仍只提供推荐安装。
+> 设计时协议为 v24，当前 `PROTOCOL_VERSION` 已升到 30；真实 CS2 / Valorant 验收仍待签名证书。
 >
 > 相关：`docs/design/architecture.md`、`docs/notes/crate-notes.md`、
 > `apps/windows/installer/README.md`、外部参考 WindInput 的
@@ -127,7 +129,7 @@ ui_suppressed_by_host() =
 配置：`[candidate] host_drawn_candidates = []`（exe 文件名列表，缺省空，大小写不敏感）。
 先只做配置文件键，不加设置页；配置模板里写清「IMM32 桥接读取候选串的宿主才需要」。
 
-### 2.6 协议 v24
+### 2.6 协议 v24（历史版本号；当前协议 30）
 
 `PROTOCOL_VERSION` 23 → 24。新增：
 
@@ -175,8 +177,8 @@ enum CandidateAction {
 
 **前置门槛：系统目录部署只对签名版启用。**
 
-- 现状：发布包没有代码签名（`release.yml` 仍是 `CLOUDIME_UIACCESS=0`，`docs/notes/release.md`
-  写着 Certum 证书办下来后再接 signtool）；
+- 现状：正式签名链路已于 2026-11-11 接入 `release.yml`（`CLOUDIME_CERT_PFX` / `CLOUDIME_CERT_PFX_PASSWORD`，
+  Certum 证书 + RFC 3161 时间戳）；未配置证书时 CI 回退为无签名内测包并只提供推荐安装；
 - 风险：“未签名 DLL + 系统目录 + 注册成文本服务（加载进每个进程）”是杀软启发式最敏感的组合之一。
   公开先例：小狼毫 `weasel.dll` 被 Windows Defender 误杀（rime/weasel#922），早期 NOD32 误报
   `imm32.dll` 导致输入法全挂。**不能保证不误报**；
@@ -305,7 +307,7 @@ DLL 从系统目录加载后 `GetModuleFileName` 指向 System32，不能再按�
 | “完整安装” 写入 / 注册失败 | 退回推荐布局（注册 `{app}` 副本），安装日志写明 |
 | 签名版仍被杀软误报 | 发版前提交 Microsoft / 主流杀软申诉；保留 `{app}` 兜底安装路径 |
 | 自签证书 CS2 不认 | 开发环境先用真证书验证；发版必须 Certum |
-| 老 DLL / 新 Server | 协议 v24，两端同源；安装器与 `push-local` 一起换 |
+| 老 DLL / 新 Server | 设计时为协议 v24，当前协议 30；两端必须同源编译，安装器与 `push-local` 一起换 |
 
 ## 5. 验收
 
@@ -341,7 +343,7 @@ P1：
   `com/service/key_sink.rs` / `document.rs`（写帧缓存）、`com/composition/shared.rs`（`last_frame`）；
 - `apps/windows/server/src/dispatch/{candidates,composed,status_tip}/mod.rs`、
   `dispatch/session/info.rs`、`dispatch/message.rs`；
-- `crates/cloudime-platform/src/protocol/{client,server,mod}.rs`（v24）；
+- `crates/cloudime-platform/src/protocol/{client,server,mod}.rs`（引入时为 v24，当前 30）；
 - `crates/cloudime-platform/src/config/candidate.rs`（`host_drawn_candidates`）；
 - `apps/windows/tools/cloudime-uiless-host/`（新 crate）。
 

@@ -17,21 +17,29 @@ C:\Program Files\CloudIME\
     cloudime_tsf_x64.dll          TSF 文本服务（64 位；被加载进每个应用进程；按位数起固定名，不带版本号）
     cloudime_tsf_x86.dll          同上的 32 位版（企业微信 / WPS / 32 位 QQ 这类 32 位应用只能加载它）
     cloudime-server.exe       输入内核 Server（跑在应用进程外）
-    cloudime-settings.exe     设置界面
+    cloudime-settings.exe     设置界面（Cloud UI 自绘窗口，不依赖 Windows App Runtime）
     cloudime-dict-convert.exe 词库转换（设置页「导入词库」把 .qj / .tsv / .txt / Rime .yaml / 搜狗 .scel / 百度 .bcd 转成云朵 .db）
+    cloudime-ids.exe          组字查字工具（状态条「工具 → 组字查字」起的独立窗口，数据在 data\generated\ids.qj）
+    SpecialSymbolsInserter.exe 特殊字符输入器（随包带的独立小工具，悬浮状态条「特殊字符」按钮起它）
     cloudime-mcp-server.exe   只读 stdio MCP Server（供外部 AI 客户端按需拉起，不开机启动）
     cloudime-mcp-client.exe   MCP Client sidecar（脚本显式 cloudime.mcp.start 时由 Server 启动）
-    Microsoft.UI.Xaml.dll …   设置程序自带的 Windows App Runtime（自包含部署，见下节；约 53 MB / 35 个文件）
     cloudime.ico              开始菜单 / 启动项快捷方式的图标（exe 里也嵌了一份）
+    LICENSE                   项目许可证
     tutorial.md               使用手册（键盘、鼠标、候选窗的全部用法；随仓库根目录的 tutorial.md，发版前同步）
     lua.md                    脚本作者的技术文档（清单、事件与载荷、动作、cloudime 表、示例；随仓库根目录的 lua.md）
     thanks.md                 致谢清单（第三方数据、模型、字体与个人 / 组织；随仓库根目录的 thanks.md，发版前同步）
-    SpecialSymbolsInserter.exe 特殊字符输入器（随包带的独立小工具，悬浮状态条「特殊字符」按钮起它）
+    Images\                   随包图片资源（SVG 图标等，脚本窗口 / 设置页从 exe 同级目录读）
+    Themes\                   随包默认主题（用户主题与编辑结果在 %APPDATA%\CloudIME\Themes\）
     LocalDictionary\          本地词典（翻译 Tip 用）：dictionaries.list（一行「显示名=文件名」）+ glossary-*.qj / *.db；
                               「设置 → 翻译 → 本地词典」的选项就是清单里的显示名，Server 与设置程序都从这儿读（约 50 MB，按需要留哪几份）
     tools\                    工具目录：cwt-gui.exe（词库转换工具，GUI）+ cwt.exe（同上的命令行版）+ tools.list（悬浮状态条「工具」按钮的菜单清单）
-    data\generated\           lm.qj（语言模型；英文词表已在 Dict.db 里，不再单独装）
+    data\generated\           lm.qj（语言模型；英文词表已在 Dict.db 里，不再单独装）、ids.qj（组字索引）、
+                              english-typos.tsv（英文误拼表）；英文词表已在 Dict.db 里
+    data\plates.qj            车牌对照表
     data\proofreading\        中文音节纠错表（中文音节纠错.tsv：词 / 正确读音 / 错误读音）
+                              u@ 拆字表（chaizi.tsv / stroke.tsv / parts.tsv）不另装文件，编进 cloudime-core；
+                              来源、许可与哈希见仓库 data/chaizi/README.md
+    data\names\               取名数据（姓氏大全.tsv / 名字大全.tsv）
     Models\                   本地模型统一放在这里：
       hanzhang-zhiwei-small.qjm  含章（基本档）整句模型
       laya-zhen-long-l12-int8g\  知意（增强/混合档）模型：laya.int8g.onnx、tokenizer.json、unified_vocab.json、许可证；
@@ -39,7 +47,8 @@ C:\Program Files\CloudIME\
     onnxruntime.dll           知意使用的 ONNX Runtime（CPU，动态加载）
     WordBank\                 Dict.db（8 张表：中文普通组（含 `words_mixed`）/ 稀有组 + 英文）与用户导入的附加词库（本目录对普通用户可写，导入 / 删除词库走它）；
                               ShapeCode\<方案>\user-words.tsv 是各形码方案自己学的用户词（运行时生成，按方案分家）；
-                              WANXIANG.md / LICENSE-CC-BY-4.0.txt 是中文词库（万象拼音 CC BY 4.0）的说明与许可证，跟 Dict.db 一起装
+                              WANXIANG.md / LICENSE-CC-BY-4.0.txt 是中文词库（万象拼音 CC BY 4.0）的说明与许可证，
+                              LANGUAGE-MODEL.md / UNIHAN.md / ENGLISH.md / english\ 是语言模型、读音与英文词表来源说明
     Phrases\Phrase.db         自定义短语库（user 与 cloudime_default 两张表；本目录对普通用户可写，「设置 → 短语」页走它；
                               随仓库带一份成品，升级不覆盖用户短语）
     data\phrase-default.db    内置短语的同步源（与上面同一份文件换个名字，每次升级都覆盖；Server 启动时把它的
@@ -53,7 +62,7 @@ C:\Program Files\CloudIME\
     data\icons\*.svg          那些按钮的图标（20×20）
     InputSchemes\             输入方案目录（本目录对普通用户可写）：
                               DoubleKeysPinyin\ 双键拼音（*.toml / .ini 与 AuxiliaryCodes\ 辅助码表；随包只建目录，
-                              方案由程序首次运行写出；辅助码表由程序从 assets\auxiliary\ 播种，同名已有就不动）；
+                              方案由程序首次运行写出；安装包不随附默认辅助码表，需用户自行把 .tsv / .txt 放进 AuxiliaryCodes\）；
                               ShapeCode\ 形码（wubi\ 里是 scheme.toml / config.toml / table.tsv / level1.tsv /
                               roots.tsv / roots_pua.tsv / zigen.ttf / OFL.txt / NOTICE.md /
                               LICENSE-wubi86-jidian.txt；shengbi\ 是分组配置 config.toml 与
@@ -63,7 +72,7 @@ C:\Program Files\CloudIME\
                               NOTICE.md 与 LICENSE-wubi86-jidian.txt 必须跟它同目录分发；
                               zigen.ttf 是字根字体，漏了它别的机器上字根会退回普通汉字；
                               use_input_scheme.cfg / wubi\config.toml / shengbi\config.toml 只在没有时铺一份，保住用户选项）
-    assets\                   sample\（兜底样例词库）、auxiliary\（随包辅助码表，首次运行播种进 InputSchemes\）
+    assets\                   sample\（兜底样例词库）、auxiliary\README.md（只装说明，不随附 *.tsv 辅助码表）
 ```
 
 完整安装（仅签名版可选用，见下文「安装方式」）另外在这两处各放一份同样的 DLL，`InprocServer32` 指向它们；
@@ -162,20 +171,14 @@ Inno 缺省的 `CloseApplications` 用 Restart Manager 找出所有占用者要�
 - 已开着的应用继续用进程里的旧 DLL 直到重启，Server 两个版本都服务（`OpenSession` 带协议版本，对不上只记警告）；
 - 装完删旧 DLL（`cloudime_tsf*.dll` 里不是刚装那两个的），删不掉的登记成重启后删。
 
-## 设置程序自带 Windows App Runtime
+## 设置程序与 Cloud UI
 
-设置界面用 Windows Reactor（WinUI 3）写，而它的框架依赖引导只有 Windows 11 走得通：要 Windows 11 才有的
-AppModel API 把框架包加进进程包图，Windows 10 上没有那两个函数（定位见 `docs\notes\windows-win10.md`）。
-所以设置程序用**自包含部署**——`apps\windows\settings\build.rs` 让 `windows-reactor-setup` 把 Windows App Runtime
-铺到 `target\release\`，打包时按 `settings-runtime.txt` 挑进 `target\installer\settings-runtime`，本目录的
-`cloudime.iss` 再整个目录装到 `{app}` 下、与 `cloudime-settings.exe` 同级。
+设置程序在 0.2.0 起已全部改用 Cloud UI（`crates/cloud-ui` + `cloud-ui-render`，`AppLayout` + `app.json` / `pages/*.json`）
+自绘窗口，不再依赖 Windows Reactor / WinUI 3，也不再需要随包携带 Windows App Runtime（`settings-runtime`）。
+Server、TSF DLL、IDS、SSI 与设置程序使用同一套 Cloud UI；装机体积的大头是随包数据。
+历史上的 WinUI 3 / Windows App Runtime 排障记录见 `docs\notes\windows-win10.md`（仅作历史参考）。
 
-- 这些文件是运行时必需：少一件（或层级装错）设置窗口就起不来，`build.ps1` 发现缺文件会直接失败。
-- **不做多语言**：`settings-runtime.txt` 的语言资源只列简体中文（`zh-cn`，两个 `.mui`），界面文案本身就是中文；
-  原先列了 86 个语言目录、185 个文件，现在是 35 个（约 53 MB）。系统语言不是中文时由资源里的默认语言兜底。
-- 升级 `windows-reactor` / `windows-reactor-setup` 时，照新版 crate 的 `assets/runtime.txt` 核对 `settings-runtime.txt`。
-- Server 与 TSF DLL 不依赖它；装机体积的大头仍是随包数据。
-- `windows-reactor-setup` 在 `cargo build` 时用系统 `curl.exe` 从 NuGet 下运行时包（无校验，失败只打印），缓存在 `%LOCALAPPDATA%\windows-reactor-setup`；CI 的 runner 每次都会重下一遍。下载失败的后果由 `build.ps1` 的缺项检查兜住。
+> 迁移遗留：当前打包脚本 `build.ps1`、`build-installer.ps1` 与 `cloudime.iss` 里可能仍残留旧的 `settings-runtime` 暂存 / 安装步骤，发布前需清理，避免在干净构建机上因缺少旧运行时文件失败。
 
 ## 打包（在编译机上）
 
@@ -189,7 +192,7 @@ AppModel API 把框架包加进进程包图，Windows 10 上没有那两个函�
 powershell -ExecutionPolicy Bypass -File apps\windows\installer\build.ps1
 ```
 
-脚本 release 构建三个产物、从 `apps\windows\server\Cargo.toml` 读版本（版本号的源头是仓库根 `version.txt`，由 `cargo-build.ps1` 同步进三个壳）、找 `ISCC.exe`、编 `cloudime.iss`，
+脚本 release 构建本次发布所需产物（Server / TSF / 设置程序 / IDS / 特殊字符输入器 / 词库转换 / MCP / 词库转换 GUI 等，另编 32 位 TSF DLL）、从 `apps\windows\server\Cargo.toml` 读版本（版本号的源头是仓库根 `version.txt`，由 `cargo-build.ps1` 同步进三个壳）、找 `ISCC.exe`、编 `cloudime.iss`，
 成品在 `target\installer\cloudime-<版本>-windows-x86_64-setup.exe`。改了数据 / 脚本但二进制没变时加 `-SkipBuild`；
 `-Sign` 签产物并开 uiAccess（uiAccess 要求 Server 签名 + 装 Program Files）：不带 `-CertThumbprint` 就是用本机自签证书
 （只有编译机信任，仅供本机真机测）；带指纹（或环境变量 `CLOUDIME_CERT_THUMBPRINT`）就用已装好的正式证书并加时间戳，
@@ -204,7 +207,7 @@ $env:CLOUDIME_CERT_THUMBPRINT = '证书指纹'; powershell -File apps\windows\in
 
 发版由 `release.yml` 自动做：配了 `CLOUDIME_CERT_PFX` 就导入证书、带 `-Sign -SystemDeploy` 打包，否则打内测包。
 
-也可手动：`iscc /DAppVersion=0.1.1 apps\windows\installer\cloudime.iss`。
+也可手动：`iscc /DAppVersion=<版本> apps\windows\installer\cloudime.iss`。
 
 ### 只打包（产物已经编好）
 

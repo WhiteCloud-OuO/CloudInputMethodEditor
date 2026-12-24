@@ -323,6 +323,7 @@ impl SettingsApp {
             "candidate_preedit_both": self.candidate.preedit == 0,
             "candidate_preedit_inline": self.candidate.preedit == 1,
             "candidate_preedit_window": self.candidate.preedit == 2,
+            "candidate_correction_display": self.candidate.correction_display,
             "candidate_auto_reverse": self.candidate.auto_reverse,
             "candidate_compact": self.candidate.compact,
             "candidate_count": self.candidate.count,
@@ -488,6 +489,11 @@ impl SettingsApp {
             }
             LayoutEvent::SwitchChanged { name, value } if name == "candidate-show-more" => {
                 self.candidate.set_show_more(value);
+            }
+            LayoutEvent::SwitchChanged { name, value }
+                if name == "candidate-correction-display" =>
+            {
+                self.candidate.set_correction_display(value);
             }
             LayoutEvent::SwitchChanged { name, value } if name == "candidate-in-process" => {
                 self.candidate.set_in_process(value);
@@ -756,7 +762,8 @@ impl SettingsApp {
                         dialog.style.button_background_hovered = Some(crate::ui_theme::ACCENT);
                         dialog.style.button_text_color_hovered =
                             Some(crate::ui_theme::BUTTON_TEXT_COLOR_HOVERED);
-                        dialog.style.button_border_hovered = Some(crate::ui_theme::BUTTON_BORDER);
+                        dialog.style.button_border_hovered =
+                            Some(crate::ui_theme::BUTTON_BORDER_HOVERED);
                         let name = dialog.show();
                         let name = name.trim();
                         if !name.is_empty() {
@@ -785,7 +792,7 @@ impl SettingsApp {
                             dialog.style.button_text_color_hovered =
                                 Some(crate::ui_theme::BUTTON_TEXT_COLOR_HOVERED);
                             dialog.style.button_border_hovered =
-                                Some(crate::ui_theme::BUTTON_BORDER);
+                                Some(crate::ui_theme::BUTTON_BORDER_HOVERED);
                             if dialog.show() == 1 {
                                 self.theme.status = match self.theme.delete_selected() {
                                     Ok(message) => message,

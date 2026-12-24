@@ -1,5 +1,7 @@
 # 知意固定维度：padding 感知的动态量化
 
+> 历史实验记录；DirectML / GPU 路径已于 2026-12-13 移除，现行模型只走 CPU。
+
 知意模型（`laya.int8g.onnx`）里的 64 个 `DynamicQuantizeLinear` 是按**整个激活张量**算
 scale / zero point 的。直接把它 padding 到固定 `seq_len`，即使 `attention_mask` 标对、编码器
 mask 也确实是 `-inf`，量化 scale 仍会被 padding 拉开，候选分会变。

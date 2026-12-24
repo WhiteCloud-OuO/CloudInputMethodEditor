@@ -6,6 +6,7 @@
 
 pub mod auxiliary;
 pub mod candidate;
+pub mod chaizi;
 pub mod char_width;
 pub mod composition;
 pub mod correction;
@@ -37,8 +38,9 @@ pub use engine::{
     CharTable, ChoiceModel, ChoiceTier, CommitEntry, Engine, EngineSession, Forgotten,
     INPUT_LOG_VERSION, InputLogEntry, InputLogger, InputSource, Learner, MarkedKind, MarkedSegment,
     NEURAL_MARGIN, NEURAL_WEIGHT, NoInputLogger, NoLearner, NoUsageMeter, NoVocabularyTracker,
-    Query, RESCORE_CONTEXT_CHARS, RawPreedit, Timings, Usage, UsageMeter, UsageSummary,
-    VocabularySummary, VocabularyTracker,
+    Query, RESCORE_CONTEXT_CHARS, RESCORE_DEBOUNCE, RESCORE_MAX_WAIT, RESCORE_POLL_INTERVAL,
+    RawPreedit, SkippedDelta, Timings, Usage, UsageMeter, UsageSummary, VocabularySummary,
+    VocabularyTracker, Wake,
 };
 pub use fuzzy::FuzzyRules;
 pub use history::{DEFAULT_FRESH_SECONDS, InputHistory};

@@ -4,14 +4,11 @@
 
 use std::time::{Duration, Instant};
 
-/// 停键多久才请求重排：比一般的击键间隔短，连着敲时不请求。
-pub(super) const DEBOUNCE: Duration = Duration::from_millis(80);
-
-/// 轮询间隔：模型一次几十毫秒。
-pub(super) const POLL_INTERVAL: Duration = Duration::from_millis(20);
-
-/// 最长等多久；后台线程卡住时兜底。
-pub(super) const MAX_WAIT: Duration = Duration::from_secs(2);
+/// 全平台桌面壳共用同一份节拍常量（唯一事实源在 `cloudime-core`）。
+pub(super) use cloudime_core::{
+    RESCORE_DEBOUNCE as DEBOUNCE, RESCORE_MAX_WAIT as MAX_WAIT,
+    RESCORE_POLL_INTERVAL as POLL_INTERVAL,
+};
 
 /// 重排的进行态。
 #[derive(Debug, Default)]

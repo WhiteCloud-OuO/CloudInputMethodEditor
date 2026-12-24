@@ -40,6 +40,7 @@ b,a\t报纸\t1
 b,aa\t班级\t1
 0\t零\t1
 z\t走\t1
+zre\t做\t1
 ";
     let options = crate::shape::TableOptions {
         alphabet: crate::shape::CodeAlphabet::new("abcdefghijklmnopqrstuvwxyz';,./0123456789")
@@ -153,10 +154,19 @@ fn shengbi_symbols_and_digits_are_code_keys() {
 fn shengbi_z_is_a_literal_code_not_a_mode() {
     let mut engine = shengbi_engine();
     engine.set_input("z");
-    assert_eq!(candidates(&engine), ["走"]);
+    assert_eq!(candidates(&engine), ["走", "做"]);
     assert!(!engine.shape_z_mode(), "声笔关闭 z 模式");
     engine.set_input("zyun");
     assert!(!engine.shape_z_mode(), "z 开头也不进 z 模式");
+    engine.set_input("zre");
+    let query = engine.query().unwrap();
+    assert_eq!(
+        query.marked_text(),
+        "zre",
+        "声笔的 z 是普通编码，不能显示成通配符"
+    );
+    assert_eq!(query.typed_display.as_deref(), Some("zre"));
+    assert_eq!(query.candidates.items[0].text, "做");
 }
 
 #[test]
@@ -940,4 +950,89 @@ fn long_phrase_codes_use_first_three_plus_last_in_shape_mode() {
         .unwrap();
     engine.set_input("wubx");
     assert!(engine.query().is_err());
+}
+
+/// 五笔特殊输入模式：逐字按单字码选，禁用一级简码 / 多字词；`;` 空码和 `'` 手动分段，
+/// 满 4 码自动进入下一字；开启「特殊输入模式时造词」时把整段收进形码用户词库。
+#[test]
+fn shape_special_input_walks_one_character_code_segments() {
+    let learner = WordLearner::default();
+    let mut engine =
+        Engine::new(Dictionary::parse("云\tyun\t100\n").unwrap()).with_learner(Box::new(learner));
+    // 五笔特殊输入模式造词权重沿用“Z 模式自动造词权重”，与 z_auto_learn 开关本身无关。
+    engine.set_shape_z_auto_learn(false, 3456);
+    let (mut table, problems) = crate::shape::Table::parse(
+        "fcu\t云\t100\nfcu\t芸\t80\nmsu\t朵\t100\nabcd\t天\t100\nf\t发\t100\nfcms\t云彩\t90\n",
+        4,
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    assert!(table.load_level_one("f\t发\n").is_empty());
+    engine.set_shape(Some(table));
+
+    // 普通五笔单键有一级简码；特殊输入模式禁用一级简码，只按单字码查。
+    engine.set_input("f");
+    let normal = engine.query().unwrap().candidates.items[0].clone();
+    assert_eq!(normal.text, "发");
+    assert_eq!(normal.auxiliary.as_deref(), Some("①"));
+    engine.set_special_input(true);
+    let special = engine.query().unwrap().candidates.items;
+    assert!(
+        special.iter().all(|candidate| {
+            candidate.kind == CandidateKind::Chinese
+                && candidate.text.chars().count() == 1
+                && candidate.auxiliary.as_deref() != Some("①")
+        }),
+        "特殊输入模式只出单字且禁用一级简码：{special:?}"
+    );
+
+    // 多字词被过滤：`fc` 只出单字，不出 `fcms 云彩`。
+    engine.set_input("fc");
+    let items = engine.query().unwrap().candidates.items;
+    assert!(
+        items
+            .iter()
+            .all(|candidate| candidate.text.chars().count() == 1),
+        "特殊输入模式不出多字词：{items:?}"
+    );
+
+    // 3 码字用 `;` 补空码：`fcu;msu;` → 云 + 朵；空格逐字选，整段上屏并造形码用户词。
+    engine.set_special_input_word(true);
+    engine.set_input("fcu;msu;");
+    assert_eq!(engine.composition().scope(), "fcu;msu;");
+    let yun = engine.query().unwrap().candidates.items[0].clone();
+    assert_eq!(yun.text, "云");
+    assert_eq!(engine.commit(&yun), None);
+    assert_eq!(engine.composition().selected_text(), "云");
+    assert_eq!(engine.composition().scope(), "msu;");
+    let duo = engine.query().unwrap().candidates.items[0].clone();
+    assert_eq!(duo.text, "朵");
+    assert_eq!(engine.commit(&duo).as_deref(), Some("云朵"));
+    assert!(engine.composition().is_empty());
+    let words = engine.learner().shape_words().expect("形码用户词");
+    assert_eq!(
+        words.weight_of("fcms", "云朵"),
+        Some(3456),
+        "特殊输入模式造词权重取 Z 模式自动造词权重"
+    );
+
+    // 满 4 码自动进入下一个字：`abcdfcu;` → 天 + 云。
+    engine.set_special_input_word(false);
+    engine.set_input("abcdfcu;");
+    let tian = engine.query().unwrap().candidates.items[0].clone();
+    assert_eq!(tian.text, "天");
+    assert_eq!(engine.commit(&tian), None);
+    assert_eq!(engine.composition().scope(), "fcu;");
+    let yun = engine.query().unwrap().candidates.items[0].clone();
+    assert_eq!(yun.text, "云");
+    assert_eq!(engine.commit(&yun).as_deref(), Some("天云"));
+
+    // 手写 `'` 分段：`fcu'abcd` → 云 + 天。
+    engine.set_input("fcu'abcd");
+    let yun = engine.query().unwrap().candidates.items[0].clone();
+    assert_eq!(yun.text, "云");
+    assert_eq!(engine.commit(&yun), None);
+    assert_eq!(engine.composition().scope(), "abcd");
+    let tian = engine.query().unwrap().candidates.items[0].clone();
+    assert_eq!(tian.text, "天");
+    assert_eq!(engine.commit(&tian).as_deref(), Some("云天"));
 }

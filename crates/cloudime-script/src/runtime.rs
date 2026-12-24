@@ -305,8 +305,8 @@ fn parse_combination_modifiers(text: &str) -> mlua::Result<u8> {
 ///
 /// 分三类：
 /// - 现有的输入法操作：`Ctrl+Enter`（原样上屏）、`Ctrl+反引号`（翻译 Tip）/ `Shift+反引号`（发音）、
-///   `Ctrl+数字`（主键盘 / 小键盘，杀词 / 选词）、`Ctrl+Alt+Space`（中英切换的可选组合）、
-///   `Ctrl+Alt+,` / `Ctrl+Alt+.`（简繁与标点，TSF 保留键）；
+///   `Ctrl+数字`（主键盘 / 小键盘，杀词 / 选词）、`Ctrl+主键盘 /`（以词定字模式）、
+///   `Ctrl+Alt+Space`（中英切换的可选组合）、`Ctrl+Alt+,` / `Ctrl+Alt+.`（简繁与标点，TSF 保留键）；
 /// - **预留给非全拼模式**：`Ctrl+Alt+V` / `Ctrl+Alt+U` / `Ctrl+Alt+I`（v/u/i 模式，2026-10-17 起）；
 /// - 按「精确匹配」：`Ctrl+Alt+V/U/I` 只要 Ctrl+Alt 按着（带不带 Shift 都算），别的组合键按清单那一套。
 ///
@@ -319,8 +319,8 @@ pub fn is_reserved_combination(modifiers: u8, virtual_key: u32) -> bool {
 
     // 现有的输入法操作 ------------------------------------------------------
     if modifiers & CTRL != 0 && modifiers & (ALT | WIN) == 0 {
-        // Ctrl + Enter / 反引号；Ctrl + 主键盘 / 小键盘数字
-        if matches!(virtual_key, 0x0D | 0xC0) {
+        // Ctrl + Enter / 反引号 / 主键盘 `/`；Ctrl + 主键盘 / 小键盘数字
+        if matches!(virtual_key, 0x0D | 0xC0 | 0xBF) {
             return true;
         }
         if (0x30..=0x39).contains(&virtual_key) || (0x60..=0x69).contains(&virtual_key) {
@@ -500,6 +500,9 @@ pub struct ScriptInfo {
     /// `combination_key` 声明的那几个键（虚拟键码）；i 模式运行组合键脚本时取第一个。
     pub wanted_keys: Vec<u32>,
 
+    /// 清单的 `system_hotkey`（缺省 false）：是否通过 Windows `RegisterHotKey` 注册为系统级热键。
+    pub system_hotkey: bool,
+
     /// 会不会出现在 i 模式：`manual` 脚本恒为真；组合键脚本看 `show_in_i_mode`；
     /// 自动触发脚本恒为假。
     pub i_mode: bool,
@@ -590,6 +593,10 @@ struct Manifest {
 
     /// `combination_key` 要的那些键（虚拟键码）；其余触发条件是空。
     wanted_keys: Vec<u32>,
+
+    /// 清单的 `system_hotkey`（缺省 false）：`true` 时这套组合键由 Server 用 Windows
+    /// `RegisterHotKey` 注册成系统级热键，不再走 TSF 的按键路径。
+    system_hotkey: bool,
 
     /// `candidate_context` 要比对的拼音串（已规范化：去掉分隔符 / 空白、转小写）。
     candidate_pinyin: Option<String>,
@@ -814,6 +821,10 @@ pub type MessageDialogHook = Rc<dyn Fn(&window::MessageDialogRequest) -> u8>;
 /// （[`Runtime::set_text_input_dialog_hook`]）。工人线程在这里阻塞，等 UI 线程同步返回文本。
 pub type TextInputDialogHook = Rc<dyn Fn(&window::TextInputDialogRequest) -> String>;
 
+/// 窗口里篮子句柄（`win:basket(name)`）背后的实现：由 Server 装
+/// （[`Runtime::set_basket_hook`]），工人线程在这里阻塞，等 UI 线程同步执行并返回结果。
+pub type BasketHook = Rc<dyn Fn(&window::BasketRequest) -> Result<window::BasketResult, String>>;
+
 /// 脚本要的候选窗尺寸（`cloudime.candidate.set_*`）。
 ///
 /// 每一项都是「这次有没有提 / 提了什么」：`None` = 没提，`Some(None)` = 恢复默认（配置 / 滚轮），
@@ -983,6 +994,9 @@ pub struct Runtime {
     /// 同步文本输入对话框（`cloudime.window.text_input_dialog`）：Server 装进来。
     text_input_dialog_hook: Rc<RefCell<Option<TextInputDialogHook>>>,
 
+    /// 窗口里篮子句柄的同步调用（`win:basket(name).*`）：Server 装进来。
+    basket_hook: Rc<RefCell<Option<BasketHook>>>,
+
     /// `cloudime` 表本体：脚本只拿到只读代理，运行时自己写 `context` 这类刷新值。
     host: Rc<RefCell<Option<Table>>>,
 
@@ -1046,6 +1060,7 @@ impl Runtime {
             app_hook: Rc::new(RefCell::new(None)),
             message_dialog_hook: Rc::new(RefCell::new(None)),
             text_input_dialog_hook: Rc::new(RefCell::new(None)),
+            basket_hook: Rc::new(RefCell::new(None)),
             host: Rc::new(RefCell::new(None)),
             window_requests: Rc::new(RefCell::new(Vec::new())),
             window_ids: Rc::new(RefCell::new(Box::new({
@@ -1281,6 +1296,7 @@ impl Runtime {
                 trigger: manifest.trigger,
                 combination_modifiers: manifest.combination_modifiers,
                 wanted_keys: manifest.wanted_keys.clone(),
+                system_hotkey: manifest.system_hotkey,
                 i_mode: match manifest.trigger {
                     TriggerCondition::Manual => true,
                     TriggerCondition::CombinationKey => {
@@ -1651,7 +1667,7 @@ impl Runtime {
     pub fn wanted_keys(&self) -> Vec<u32> {
         let mut keys = Vec::new();
         for manifest in self.manifests.borrow().iter() {
-            if manifest.trigger == TriggerCondition::CombinationKey {
+            if manifest.trigger == TriggerCondition::CombinationKey && !manifest.system_hotkey {
                 keys.extend(manifest.wanted_keys.iter().copied());
             }
         }
@@ -1660,12 +1676,33 @@ impl Runtime {
         keys
     }
 
-    /// 脚本声明的「修饰键 + 键」配对（只含带修饰键的组合键），给 DLL 注册 TSF 保留键。
-    /// `combination_modifiers = "none"` 的单键仍走 `script_keys` / 按键 sink，不在这里抢占。
+    /// 脚本声明的「修饰键 + 键」配对（只含带修饰键的组合键，且不含 `system_hotkey = true`），
+    /// 给 DLL 注册 TSF 保留键。`combination_modifiers = "none"` 的单键仍走 `script_keys` / 按键 sink。
     pub fn combination_hotkeys(&self) -> Vec<(u8, u32)> {
         let mut hotkeys = Vec::new();
         for manifest in self.manifests.borrow().iter() {
             if manifest.trigger != TriggerCondition::CombinationKey
+                || manifest.combination_modifiers == 0
+                || manifest.system_hotkey
+            {
+                continue;
+            }
+            for key in &manifest.wanted_keys {
+                hotkeys.push((manifest.combination_modifiers, *key));
+            }
+        }
+        hotkeys.sort_unstable();
+        hotkeys.dedup();
+        hotkeys
+    }
+
+    /// `system_hotkey = true` 的脚本声明的「修饰键 + 键」配对：Server 用 Windows `RegisterHotKey`
+    /// 注册成系统级热键（只含带修饰键的组合，按修饰键 + 键排序去重）。
+    pub fn system_hotkeys(&self) -> Vec<(u8, u32)> {
+        let mut hotkeys = Vec::new();
+        for manifest in self.manifests.borrow().iter() {
+            if !manifest.system_hotkey
+                || manifest.trigger != TriggerCondition::CombinationKey
                 || manifest.combination_modifiers == 0
             {
                 continue;
@@ -1679,7 +1716,7 @@ impl Runtime {
         hotkeys
     }
 
-    /// 组合键脚本们要的那几套修饰键（清单 `combination_modifiers` 的并集）：
+    /// 组合键脚本们要的那几套修饰键（清单 `combination_modifiers` 的并集，不含 `system_hotkey`）：
     /// 返回值的第 N 位置位 = 「修饰键位图 N」这套组合键要送上来（bit0 ctrl / bit1 alt / bit2 shift / bit3 win）。
     /// `0` = 一个带修饰键的组合键脚本都没有，DLL 那边按键路径与以前逐字节一致。
     pub fn combination_key_masks(&self) -> u16 {
@@ -1689,6 +1726,7 @@ impl Runtime {
             .fold(0u16, |masks, manifest| {
                 if manifest.trigger != TriggerCondition::CombinationKey
                     || manifest.combination_modifiers == 0
+                    || manifest.system_hotkey
                 {
                     masks
                 } else {
@@ -1808,6 +1846,11 @@ impl Runtime {
     /// 装同步文本输入对话框的实现（`cloudime.window.text_input_dialog`）。没有 UI 线程时不装。
     pub fn set_text_input_dialog_hook(&self, hook: TextInputDialogHook) {
         *self.text_input_dialog_hook.borrow_mut() = Some(hook);
+    }
+
+    /// 装窗口里篮子句柄的实现（`win:basket(name).*`）。没有 UI 线程时不装。
+    pub fn set_basket_hook(&self, hook: BasketHook) {
+        *self.basket_hook.borrow_mut() = Some(hook);
     }
 
     /// 装一个量尺：脚本调 `cloudime.ui.measure` / `measure_tip` 时用它量文字宽度（单位点）。
@@ -2484,6 +2527,7 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
     let create_requests = runtime.window_requests.clone();
     let create_ids = runtime.window_ids.clone();
     let create_texts = runtime.window_texts.clone();
+    let create_basket = runtime.basket_hook.clone();
     let create_manifest = manifest.clone();
     window_table.set(
         "create",
@@ -2537,6 +2581,7 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 (Some(spec.width), Some(spec.height)),
                 create_requests.clone(),
                 create_texts.clone(),
+                create_basket.clone(),
                 layout.as_ref().map(PathBuf::from),
                 data,
             )
@@ -2545,6 +2590,7 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
     let auxiliary_requests = runtime.window_requests.clone();
     let auxiliary_ids = runtime.window_ids.clone();
     let auxiliary_texts = runtime.window_texts.clone();
+    let auxiliary_basket = runtime.basket_hook.clone();
     let auxiliary_manifest = manifest.clone();
     window_table.set(
         "create_auxiliary",
@@ -2598,6 +2644,7 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 (spec.width, spec.height),
                 auxiliary_requests.clone(),
                 auxiliary_texts.clone(),
+                auxiliary_basket.clone(),
                 layout.as_ref().map(PathBuf::from),
                 data,
             )
@@ -3392,6 +3439,24 @@ fn parse_manifest(
             ));
         }
     };
+    // `system_hotkey`（可选，缺省 false）：为 true 时必须是带修饰键的组合键，走 Windows
+    // `RegisterHotKey`；裸键不适合全局抢占，`combination_modifiers = "none"` 判无效。
+    let system_hotkey = match options.raw_get::<mlua::Value>("system_hotkey")? {
+        mlua::Value::Nil => false,
+        mlua::Value::Boolean(value) => value,
+        value => {
+            return Err(mlua::Error::RuntimeError(format!(
+                "清单的 system_hotkey 必须是布尔值（true / false），实际是 {}",
+                value.type_name()
+            )));
+        }
+    };
+    if system_hotkey && trigger != TriggerCondition::CombinationKey {
+        return Err(mlua::Error::RuntimeError(
+            "清单里 system_hotkey = true 时 trigger_condition 必须是 \"combination_key\""
+                .to_owned(),
+        ));
+    }
     // `combination_key`：修饰键（可 "none"）+ 具体键（`keys`）。
     let (combination_modifiers, wanted_keys) = if trigger == TriggerCondition::CombinationKey {
         let text = options
@@ -3407,6 +3472,12 @@ fn parse_manifest(
     } else {
         (0, Vec::new())
     };
+    if system_hotkey && combination_modifiers == 0 {
+        return Err(mlua::Error::RuntimeError(
+            "清单里 system_hotkey = true 时需要带修饰键的组合（combination_modifiers 不能是 \"none\"）"
+                .to_owned(),
+        ));
+    }
     // `time_range`：`{ from = "20:00", to = "06:00" }`（跨夜也行，只触发一次）。
     let time_range = if trigger == TriggerCondition::TimeRange {
         let range = options.get::<Option<Table>>("time_range")?.ok_or_else(|| {
@@ -3511,6 +3582,7 @@ fn parse_manifest(
         time_fired: Cell::new(None),
         combination_modifiers,
         wanted_keys,
+        system_hotkey,
         candidate_pinyin,
         needs_context,
         show_in_i_mode,
@@ -3625,6 +3697,7 @@ fn manifest_script_info(manifest: &Manifest) -> ScriptInfo {
         trigger: manifest.trigger,
         combination_modifiers: manifest.combination_modifiers,
         wanted_keys: manifest.wanted_keys.clone(),
+        system_hotkey: manifest.system_hotkey,
         i_mode: manifest_i_mode(manifest),
         priority: manifest.priority,
     }
@@ -5149,6 +5222,73 @@ error('boom')\n"
         );
     }
 
+    /// `system_hotkey = true`：必须是带修饰键的组合键，进 `system_hotkeys()`（给 Server 注册系统热键），
+    /// 不再走 TSF 的 `wanted_keys` / `combination_hotkeys` / `combination_key_masks`。
+    #[test]
+    fn system_hotkeys_are_collected_separately_from_tsf_combos() {
+        let dir = script_dir("system-hotkey-valid");
+        write_raw_script(
+            &dir,
+            "normal.lua",
+            "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'ctrl+alt', keys = { 'n' }, \
+             budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+             cloudime.on('key', function() return {} end)\n",
+        );
+        write_raw_script(
+            &dir,
+            "system.lua",
+            "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'ctrl+shift', keys = { 'J', 'k' }, \
+             system_hotkey = true, budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+             cloudime.on('key', function() return {} end)\n",
+        );
+        let runtime = Runtime::load(&dir, &[]);
+        assert_eq!(runtime.scripts().len(), 2);
+        let infos = runtime.script_infos();
+        let normal = infos.iter().find(|info| info.id == "normal").unwrap();
+        let system = infos.iter().find(|info| info.id == "system").unwrap();
+        assert!(!normal.system_hotkey, "缺省 false");
+        assert!(system.system_hotkey);
+        assert_eq!(
+            runtime.system_hotkeys(),
+            vec![(0b0101, 0x4A), (0b0101, 0x4B)],
+            "ctrl+shift + J/K"
+        );
+        assert_eq!(
+            runtime.combination_hotkeys(),
+            vec![(0b0011, 0x4E)],
+            "系统热键不再交给 TSF 保留键"
+        );
+        assert_eq!(
+            runtime.combination_key_masks(),
+            1u16 << 0b0011,
+            "系统热键的修饰键集合不再发给 DLL"
+        );
+        assert_eq!(
+            runtime.wanted_keys(),
+            vec![0x4E],
+            "系统热键不进 TSF 按键位图"
+        );
+    }
+
+    /// `system_hotkey` 写错（触发条件不是组合键、裸键、类型不对）都判无效。
+    #[test]
+    fn system_hotkey_requires_a_modifier_combination() {
+        for source in [
+            "cloudime.script{ api = 2, trigger_condition = 'manual', system_hotkey = true, \
+             budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\n",
+            "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'none', \
+             keys = { 'a' }, system_hotkey = true, budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\n",
+            "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'ctrl', \
+             keys = { 'a' }, system_hotkey = 'yes', budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\n",
+        ] {
+            let dir = script_dir("system-hotkey-invalid");
+            write_raw_script(&dir, "bad.lua", source);
+            let runtime = Runtime::load(&dir, &[]);
+            assert!(runtime.scripts().is_empty(), "应该判无效：{source}");
+            assert!(runtime.system_hotkeys().is_empty());
+        }
+    }
+
     /// `cloudime.foreground_app`：走 Server 装的接口；没装时报错。
     #[test]
     fn foreground_app_goes_through_the_host() {
@@ -5947,6 +6087,148 @@ error('boom')\n"
     }
 
     /// 装好宿主 API 之后再换窗口编号分配器也生效（worker 加载脚本后才装共享分配器）。
+    /// `win:basket(name)`：同步方法经钩子转到 UI 线程，返回值 / 异常原样回到 Lua。
+    #[test]
+    fn basket_handle_methods_round_trip_through_the_hook() {
+        let dir = script_dir("window-basket");
+        write_script(
+            &dir,
+            "basket.lua",
+            "local win = cloudime.window.create{ name = '篮子', width = 200, height = 120, interactive = true }\n\
+             cloudime.on('startup', function()\n\
+                 local basket = win:basket('drop')\n\
+                 local files = basket:files()\n\
+                 basket_files = #files\n\
+                 basket_id = files[1].id\n\
+                 basket_path = files[1].path\n\
+                 basket_pick_up = basket:picked()\n\
+                 basket:pick_up(files[1].id)\n\
+                 basket_text = basket:read_file('text')\n\
+                 basket_binary = basket:read_file('binary')\n\
+                 local stream = basket:read_file('stream')\n\
+                 basket_stream_read = stream:read(2)\n\
+                 stream:write('XY')\n\
+                 basket_stream_position = stream:position()\n\
+                 basket_stream_bytes = stream:bytes()\n\
+                 basket:save_file('text', 'changed')\n\
+                 basket:save_file('binary', string.char(0, 255))\n\
+                 basket:save_file('stream', stream)\n\
+                 basket:clone_to_file(files[1].id, 'C:\\\\tmp\\\\copy.txt')\n\
+                 basket:reload(files[1].id)\n\
+                 local ok, message = pcall(function() basket:synchronize(files[1].id) end)\n\
+                 basket_sync_ok = ok\n\
+                 basket_sync_message = tostring(message)\n\
+                 basket:discard(files[1].id, true)\n\
+                 basket:clear(true)\n\
+                 return {}\n\
+             end)\n",
+        );
+        let runtime = Runtime::load(&dir, &[]);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let recorded = seen.clone();
+        runtime.set_basket_hook(Rc::new(move |request| {
+            recorded.borrow_mut().push(request.clone());
+            Ok(match &request.method {
+                window::BasketMethod::Files => {
+                    window::BasketResult::Files(vec![window::BasketFileInfo {
+                        id: "file-1".to_owned(),
+                        path: PathBuf::from(r"C:\tmp\a.txt"),
+                        name: "a.txt".to_owned(),
+                    }])
+                }
+                window::BasketMethod::Picked => {
+                    window::BasketResult::Picked(Some("file-1".to_owned()))
+                }
+                window::BasketMethod::ReadFile {
+                    mode: window::BasketIoMode::Text,
+                } => window::BasketResult::Data(window::BasketData::Text("hello".to_owned())),
+                window::BasketMethod::ReadFile {
+                    mode: window::BasketIoMode::Binary,
+                } => window::BasketResult::Data(window::BasketData::Binary(vec![0, 1, 255])),
+                window::BasketMethod::ReadFile {
+                    mode: window::BasketIoMode::Stream,
+                } => window::BasketResult::Data(window::BasketData::Stream(b"hello".to_vec())),
+                window::BasketMethod::Synchronize { .. } => {
+                    return Err(r"文件未找到：C:\tmp\a.txt".to_owned());
+                }
+                _ => window::BasketResult::Unit,
+            })
+        }));
+        let payload = runtime.lua().create_table().unwrap();
+        runtime.dispatch("startup", payload, None);
+
+        let globals = runtime.lua().globals();
+        assert_eq!(globals.get::<i64>("basket_files").unwrap(), 1);
+        assert_eq!(globals.get::<String>("basket_id").unwrap(), "file-1");
+        assert_eq!(
+            globals.get::<String>("basket_path").unwrap(),
+            r"C:\tmp\a.txt"
+        );
+        assert_eq!(globals.get::<String>("basket_pick_up").unwrap(), "file-1");
+        assert_eq!(globals.get::<String>("basket_text").unwrap(), "hello");
+        assert_eq!(
+            globals
+                .get::<mlua::LuaString>("basket_binary")
+                .unwrap()
+                .as_bytes()
+                .as_ref(),
+            &[0u8, 1, 255]
+        );
+        assert_eq!(globals.get::<String>("basket_stream_read").unwrap(), "he");
+        assert_eq!(globals.get::<i64>("basket_stream_position").unwrap(), 4);
+        assert_eq!(
+            globals.get::<String>("basket_stream_bytes").unwrap(),
+            "heXYo"
+        );
+        assert!(!globals.get::<bool>("basket_sync_ok").unwrap());
+        assert!(
+            globals
+                .get::<String>("basket_sync_message")
+                .unwrap()
+                .contains("文件未找到")
+        );
+
+        let methods: Vec<String> = seen
+            .borrow()
+            .iter()
+            .map(|request| match &request.method {
+                window::BasketMethod::Files => "files".to_owned(),
+                window::BasketMethod::Picked => "picked".to_owned(),
+                window::BasketMethod::Discard { .. } => "discard".to_owned(),
+                window::BasketMethod::Reload { .. } => "reload".to_owned(),
+                window::BasketMethod::Clear { .. } => "clear".to_owned(),
+                window::BasketMethod::CloneToFile { .. } => "clone_to_file".to_owned(),
+                window::BasketMethod::PickUp { .. } => "pick_up".to_owned(),
+                window::BasketMethod::ReadFile { mode } => {
+                    format!("read_file:{}", mode.as_str())
+                }
+                window::BasketMethod::SaveFile { mode, .. } => {
+                    format!("save_file:{}", mode.as_str())
+                }
+                window::BasketMethod::Synchronize { .. } => "synchronize".to_owned(),
+            })
+            .collect();
+        assert_eq!(
+            methods,
+            [
+                "files",
+                "picked",
+                "pick_up",
+                "read_file:text",
+                "read_file:binary",
+                "read_file:stream",
+                "save_file:text",
+                "save_file:binary",
+                "save_file:stream",
+                "clone_to_file",
+                "reload",
+                "synchronize",
+                "discard",
+                "clear",
+            ]
+        );
+    }
+
     #[test]
     fn window_ids_use_the_replaced_allocator() {
         let dir = script_dir("window-ids-allocator");
@@ -6685,6 +6967,7 @@ error('boom')\n"
         for (mask, vk) in [
             (0b0001, 0x0D), // Ctrl+Enter
             (0b0001, 0xC0), // Ctrl+`
+            (0b0001, 0xBF), // Ctrl+/（以词定字模式）
             (0b0001, 0x31), // Ctrl+1
             (0b0001, 0x61), // Ctrl+小键盘 1
             (0b0100, 0xC0), // Shift+`

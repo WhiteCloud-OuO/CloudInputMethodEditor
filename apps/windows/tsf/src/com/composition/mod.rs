@@ -23,10 +23,13 @@ use cloudime_platform::protocol::{Frame, PreeditKind, ScreenRect};
 
 pub(crate) use self::shared::Shared;
 use self::sink::CompositionSink;
-use super::edit::{InputContext, candidate_anchor, input_context};
+use super::edit::{InputContext, candidate_anchor, input_context, measured_candidate};
 use super::service::SharedClient;
 
 /// 内联要显示的拼音行（跳过被纠错划掉的原字母）；空串表示没有组句内容。
+///
+/// 以词定字模式期间 Server 会把 `preedit` 置空、只保留候选：这里返回空串，`apply` 会调
+/// `end_composition` 收掉目标窗口的行内拼音；帧本身仍非空，组句状态（`set_composing`）与候选窗口保留。
 pub(crate) fn preedit_string(frame: &Frame) -> String {
     frame
         .preedit
@@ -96,6 +99,7 @@ pub(crate) fn apply(
     let context_started = Instant::now();
     let input = report_input.then(|| input_context(context, ec, super::service::want_document()));
     let context_us = context_started.elapsed().as_micros();
+    shared.reset_anchor_retry();
 
     match update.commit.as_deref() {
         Some(text) => commit_text(
@@ -129,6 +133,23 @@ pub(crate) fn apply(
         }
         None if update.caret_shift != 0 => shift_caret(shared, context, ec, update.caret_shift)?,
         None => {}
+    }
+    // 段首种子：组句文字还没写进文档时先量一次插入点，作为本段的初始锚点。
+    // Firefox 的文本存区在组句刚建立、文字刚插入的那一拍对 `GetTextExt` 返回 `TF_E_NOLAYOUT`，
+    // 此时插入点还没落进改动区，可以正常量到。
+    if update.commit.is_none()
+        && update.caret_shift == 0
+        && update.delete_before == 0
+        && update.delete_after == 0
+        && !update.preedit.is_empty()
+        && !shared.has_composition()
+        && let Some(rect) = measured_candidate(context, ec, None)
+    {
+        super::log::log(&format!(
+            "候选锚点：种子 l={} t={} r={} b={}",
+            rect.left, rect.top, rect.right, rect.bottom
+        ));
+        shared.set_anchor(Some(rect));
     }
     let preedit = &update.preedit;
     if preedit.is_empty() {
@@ -203,10 +224,16 @@ fn report_caret(shared: &Shared, engine: &SharedClient, context: &ITfContext, ec
         None if shared.composing() => None,
         None => return,
     };
-    // 量不到光标、系统 IME 小窗也还没出现时先不报位置（候选窗保持原样），轮询定时器稍后补报。
-    let Some(rect) = candidate_anchor(context, ec, range.as_ref()) else {
+    // 量不到光标时沿用本段先前锚点 / 系统 IME 小窗 / 上次位置；量到的矩形先过形状判据，
+    // 没量到可信矩形时交给轮询隔拍补量。都没有且小窗没出现时先不报位置（轮询稍后补报）。
+    let anchor = candidate_anchor(context, ec, range.as_ref(), shared.anchor());
+    shared.set_anchor_retry(anchor.retry);
+    let Some(rect) = anchor.rect else {
         return;
     };
+    if !anchor.retry {
+        shared.set_anchor(Some(rect));
+    }
     // 引擎正被别处借着（罕见）就跳过这拍，Server 保持上次位置。
     position_candidates_now(shared, engine, context, rect);
 }
@@ -362,7 +389,11 @@ fn nudge_caret_by_key(shared: &Shared, steps: i32, defer: bool) -> bool {
         super::log::log(&format!("方向键延后到修饰键抬起 shift={steps}"));
         return true;
     }
-    send_caret_keys(steps)
+    let sent = send_caret_keys(steps);
+    if sent && steps < 0 {
+        shared.note_injected_left(steps.unsigned_abs());
+    }
+    sent
 }
 
 /// 修饰键抬起后执行延后的方向键；由按键 sink 的抬起回调调用。
@@ -371,7 +402,11 @@ pub(crate) fn flush_pending_caret_shift(shared: &Shared) {
         return;
     }
     let steps = shared.take_pending_caret_shift();
-    if !send_caret_keys(i32::from(steps)) {
+    let sent = send_caret_keys(i32::from(steps));
+    if sent && steps < 0 {
+        shared.note_injected_left(steps.unsigned_abs().into());
+    }
+    if !sent {
         super::log::log(&format!("延后的方向键没送进，光标留在末尾 shift={steps}"));
     }
 }
@@ -446,6 +481,57 @@ fn inject_key(shared: &Shared, key: VIRTUAL_KEY) -> bool {
         super::log::log(&format!(
             "补发按键 vk={} 失败（只送进 {sent} 个输入）",
             key.0
+        ));
+        false
+    }
+}
+
+/// 原子补发一组编辑键（如空对退格的 `VK_BACK + VK_DELETE`）。
+///
+/// 发之前先抬起还按着的 Shift，免得快敲 `（` 紧接退格时把 `VK_DELETE` 变成 `Shift + Delete`（剪切），
+/// 发完再恢复；发送失败时撤掉注入标记，让调用方退回单删左半边。
+pub(crate) fn inject_edit_keys(shared: &Shared, keys: &[(VIRTUAL_KEY, bool)]) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+        KEYEVENTF_KEYUP, SendInput, VK_LSHIFT, VK_RSHIFT,
+    };
+    let held: Vec<VIRTUAL_KEY> = [VK_LSHIFT, VK_RSHIFT]
+        .into_iter()
+        .filter(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0)
+        .collect();
+    let input = |key: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: key,
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    };
+    let mut inputs = Vec::new();
+    inputs.extend(held.iter().map(|key| input(*key, KEYEVENTF_KEYUP)));
+    for &(key, extended) in keys {
+        let base = if extended {
+            KEYEVENTF_EXTENDEDKEY
+        } else {
+            KEYBD_EVENT_FLAGS(0)
+        };
+        inputs.push(input(key, base));
+        inputs.push(input(key, base | KEYEVENTF_KEYUP));
+    }
+    inputs.extend(held.iter().map(|key| input(*key, KEYBD_EVENT_FLAGS(0))));
+    if let Some(&(vk, _)) = keys.iter().find(|(vk, _)| *vk == VK_BACK) {
+        shared.mark_injected_key(vk.0);
+    }
+    let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+    if sent == inputs.len() as u32 {
+        true
+    } else {
+        shared.clear_injected_key();
+        super::log::log(&format!(
+            "补发编辑键失败（只送进 {sent} / {} 个输入）",
+            inputs.len()
         ));
         false
     }
@@ -794,4 +880,47 @@ fn set_selection(context: &ITfContext, ec: u32, caret: ITfRange) -> Result<()> {
     let result = unsafe { context.SetSelection(ec, std::slice::from_ref(&selection)) };
     drop(ManuallyDrop::into_inner(selection.range));
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use cloudime_core::{Candidate, CandidateKind, CandidateList};
+    use cloudime_platform::protocol::{Frame, PreeditKind, PreeditSegment};
+
+    use super::preedit_string;
+
+    fn candidate(text: &str) -> Candidate {
+        Candidate {
+            text: text.to_owned(),
+            display: None,
+            kind: CandidateKind::Chinese,
+            syllables: Vec::new(),
+            reading: None,
+            syllable_correction: None,
+            auxiliary: None,
+            auxiliary_typed: None,
+        }
+    }
+
+    #[test]
+    fn empty_preedit_frame_hides_inline_preedit_but_keeps_candidates() {
+        let word_locate = Frame {
+            preedit: Vec::new(),
+            candidates: CandidateList {
+                items: vec![candidate("云")],
+            },
+            ..Frame::default()
+        };
+        assert!(preedit_string(&word_locate).is_empty());
+        assert!(!word_locate.is_empty(), "候选仍在，不算组句结束");
+
+        let normal = Frame {
+            preedit: vec![PreeditSegment {
+                text: "yun".to_owned(),
+                kind: PreeditKind::Typed,
+            }],
+            ..word_locate
+        };
+        assert_eq!(preedit_string(&normal), "yun");
+    }
 }

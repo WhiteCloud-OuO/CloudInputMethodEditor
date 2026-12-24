@@ -5,6 +5,22 @@ use crate::candidate::Candidate;
 use crate::sentence::{Context, UserNgram};
 use crate::shape::ShapeWordList;
 
+/// 一次跳过首位用户词触发的隐式降权差值，供退格撤回时精确恢复。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SkippedDelta {
+    /// 从当前输入串选择记忆扣掉的次数。
+    pub choice_delta: u32,
+
+    /// 从词频表扣掉的次数。
+    pub count_delta: u32,
+}
+
+impl SkippedDelta {
+    pub fn is_empty(self) -> bool {
+        self.choice_delta == 0 && self.count_delta == 0
+    }
+}
+
 /// 用户词频学习。
 pub trait Learner: Send {
     /// 用户上屏了某个候选。
@@ -53,6 +69,29 @@ pub trait Learner: Send {
     /// 记一个词库里没有的词（自动造词、云联想），带全拼音节与初始用户权重；下次直接从本地出。
     /// `weight` 是它的用户权重，实现里当词频用（见 [`Self::rank_weight`]）。
     fn learn_word(&mut self, _text: &str, _syllables: &[String], _weight: f64) {}
+
+    /// 记一个系统自动合成的低意图用户词（跨段自动拼词）：权重更低，被复用满阈值后自动转正。
+    fn learn_auto_word(&mut self, text: &str, syllables: &[String], weight: f64) {
+        self.learn_word(text, syllables, weight);
+    }
+
+    /// 该词是否是尚未转正的低意图系统自动造词。
+    fn is_auto_user_word(&self, _text: &str) -> bool {
+        false
+    }
+
+    /// 该文本是否已是用户词（手动或自动）。
+    fn has_user_word(&self, _text: &str) -> bool {
+        false
+    }
+
+    /// 轻量隐式负反馈：同一输入串下用户跳过了首位的用户词改选别的候选。
+    fn penalize_skipped(&mut self, _input: &str, _text: &str) -> SkippedDelta {
+        SkippedDelta::default()
+    }
+
+    /// 撤销一次 [`Self::penalize_skipped`]。
+    fn restore_skipped(&mut self, _input: &str, _text: &str, _delta: SkippedDelta) {}
 
     /// 记一个自造的英文词（Ctrl + 回车 记够两次），带初始权重；整串大小写不敏感地匹配。
     fn learn_english_word(&mut self, _text: &str, _weight: f64) {}

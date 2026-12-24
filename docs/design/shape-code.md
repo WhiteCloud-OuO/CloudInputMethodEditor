@@ -55,7 +55,7 @@ InputSchemes/ShapeCode/
       extended.tsv
       reverse.tsv / strokes.tsv / hints.tsv
       NOTICE.md
-  cangjie/                  以后的方案（现在空目录，不算方案）
+  cangjie/                  预留名称，当前未建目录、不算方案
 ```
 
 `config.toml` 是标准 TOML，键名小写、大小写不敏感读取；布尔写成 `true` / `false`（旧的 `on` / `off` 字符串仍认）：
@@ -249,6 +249,9 @@ RootFontFamily = "云朵字根"
 4. 最多回 `SHAPE_MAX_CANDIDATES = 500` 条（一键的前缀能命中几千条，够翻很多页了）。
 5. **单键先放一级简码**（§3.2）；英文混输开着时再在中文候选后面追加英文词（§4.4）。
 
+`[Shape] DigitsAsCode = true` 的方案（声笔飞单 / 飞天）把数字作为编码字符，普通数字键直接进入编码；壳层用
+`Ctrl+数字` 选择并上屏对应候选，不走杀词路径。
+
 ### 4.2 通配键 `z`
 
 > 本节与 §4.3 只适用于 `[Shape] ZModes` / `Wildcard` 为 `true` 的方案（五笔）。声笔这类方案两项都写 `false`，`z` 是普通编码键，不进 z 模式、不当通配。
@@ -305,6 +308,19 @@ z 模式反查码只在这种候选上填（`Candidate::auxiliary`）；纯五�
   末字第一码；任一个字没有编码就放弃；
 - 权重用 `z_auto_learn_weight`（10–65535，缺省 2000），写入形码用户词库；上屏仍走普通拼音的消耗路径。
 
+### 4.7 特殊输入模式（`/` 逐字选）
+
+五笔进入特殊输入模式后按单字编码逐字输入（`Table::supports_special_input()`；声笔不支持）：
+
+- `shape_special_segment` 把作用域切成每字最多 4 个码位（字母或 `;` 空码）的码段：
+  满 4 个码位自动进入下一字，`'` 手动结束当前字；`;` 只占位、不进入实际查询编码；
+- `query_shape` 只用当前码段查单字候选（过滤多字词、禁用一级简码、跳过用户词 / extended / 英文混输 / 提示）；
+- 选中候选时 `consumed_by` 只消耗当前码段（含 `;` 与后面的 `'`），空格 / 数字走正常 `commit_index`，
+  还有下一段时留在组句，整段选完一起上屏；
+- `marked_parts` 把当前码段标成 `Typed`、后续码段标成 `Rest`（角标色）；
+- 开启 `special_input_word` 时，整段选完后 `create_special_word` 按五笔词组规则算码，
+  未在静态码表里的文字以 `shape_z_auto_learn_weight`（「Z 模式自动造词权重」，缺省 2000）收进形码用户词库。
+
 ## 5. 上屏与学习
 
 - 纯五笔候选是 `CandidateKind::Chinese`，`syllables` 只有一项：候选命中的那条完整编码
@@ -339,7 +355,8 @@ z 模式反查码只在这种候选上填（`Candidate::auxiliary`）；纯五�
 - 形码与双键拼音不会同时挂（`[input] input_schemes` 只有一个值）；都挂着时双键拼音优先。
 - `Engine::expression_mode` 见到形码码表返回 `false`；`v` 是普通编码键。
 - 拼音行显示**敲的编码原文**：Shift / Caps Lock 敲的大写按原样显示，匹配按小写算；通配 `z` 显示成 `*`。
-- 特殊输入模式（`/` 逐字选）只给全 / 双拼用；`RouterConfig::special_input` 对形码是 `false`。
+- 特殊输入模式（`/` 逐字选）：全 / 双拼按音节；形码里只有五笔（固定 4 码）支持逐字，声笔输入由
+  `Router::special_input_supported` 按 `Table::supports_special_input()` 挡掉（`/` 仍是普通按键）。
 - 简拼、模糊音、整句转换、辅助码与键位映射参考都不参与纯五笔查询；
   软件默认词库 / 用户词库 / 第三方词库 / 短语库只在 z 模式下使用。
 - 本地模型只作用于拼音查询：纯五笔不接（码表顺序固定），z 模式仍是拼音查询，模型照常生效。
@@ -369,4 +386,4 @@ z 模式反查码只在这种候选上填（`Candidate::auxiliary`）；纯五�
 - **字根提示**：`wubi86_chaizi.txt` 的拆字列可以做成候选右侧的字根提示（需要 `HeiTiZiGen.ttf`）。
 - **五笔扩展 / 用户码表**：`wubi86_jidian_extra.dict.yaml`（877 条 emoji / 网络词）与用户自定义
   五笔词没有并进方案目录；现在纯五笔只认 `table.tsv`。
-- **仓颉 / 声笔**：目录已留好，码表、方案文件与一级简码还没做。
+- **仓颉**：未做；声笔输入（飞单 / 飞天）已实现，见 [shengbi.md](shengbi.md) 与 §5.4、§5.5。

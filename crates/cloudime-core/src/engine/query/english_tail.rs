@@ -14,9 +14,16 @@ pub(crate) struct EnglishTail {
     /// 见 [`Engine::mixed_beats_plain`]；整段根本切不成拼音的（`wodeid` 的 i、`woyongvim` 的 v）直接按英文读。
     pub competes: bool,
 
+    /// 全拼下可与整段纠错比分：至少四个字母，或为随包词表里的全大写缩写。
+    pub competes_with_correction: bool,
+
     /// 这个英文词的 log 概率（按词表词频估），比分用。
     pub log_prob: f64,
 }
+
+/// 纯拼音读法靠吃掉英文尾首字母改写头段边界、且末尾仍留下落单残缺音节时
+/// （如 `wodeid` → `wo dei d…` 我得多）与 4+ 字母 / 全大写缩写英文尾比分时的附加省略代价。
+const BOUNDARY_CROSSED_TRAILING_PARTIAL_PENALTY: f64 = 10.0;
 
 /// wordfreq 的 Zipf 频率（词表里 ×1000 存）换成 log 概率：Zipf z 是每十亿词里 10^z 次，即 log P = (z − 9)·ln 10。
 /// 没有词频的（个人表里的词、`kubectl` 这类技术词）按 Zipf 3（百万分之一）算。
@@ -59,22 +66,18 @@ impl Engine {
         let full = parser::segment_with(scope, self.use_jian_pin).ok();
         let unlikely = correction::unlikely_pinyin(full.as_ref().and_then(|s| s.first()), "")
             || correction::trailing_single_letter(full.as_ref().and_then(|s| s.first()));
-        if full.is_none() || unlikely {
-            // 拼写纠错能把整段纠成通顺的拼音（`shiide` → 是的，`yingagi` → 应该）：那是敲错，不是英文
-            if self.has_correction(scope) {
-                return None;
-            }
-            if scope.len() >= MIN_COMPLETION_LETTERS
-                && lists
-                    .iter()
-                    .any(|words| !words.complete(scope, 1).is_empty())
-            {
-                return None;
-            }
+        if (full.is_none() || unlikely)
+            && scope.len() >= MIN_COMPLETION_LETTERS
+            && lists
+                .iter()
+                .any(|words| !words.complete(scope, 1).is_empty())
+        {
+            return None;
         }
         let personal = self.learner.user_english();
+        let bundled = self.english.as_ref();
         let longest = scope.len() - MIN_ENGLISH_TAIL_HEAD_LETTERS;
-        (MIN_ENGLISH_TAIL_LETTERS..=longest).rev().find_map(|len| {
+        let tail = (MIN_ENGLISH_TAIL_LETTERS..=longest).rev().find_map(|len| {
             let head_len = scope.len() - len;
             let tail = &scope[head_len..];
             let words = lists.iter().find(|words| words.get(tail).is_some())?;
@@ -90,13 +93,73 @@ impl Engine {
             if !parser::is_fully_segmentable(&scope[..head_len]) {
                 return None;
             }
+            let long_tail = len >= MIN_PINYIN_LIKE_TAIL_LETTERS;
+            let competes_with_correction = long_tail
+                || bundled
+                    .and_then(|words| words.get(tail))
+                    .is_some_and(|word| word.bytes().all(|b| b.is_ascii_uppercase()));
             Some(EnglishTail {
                 head_len,
                 word: word.to_owned(),
                 competes: full.is_some(),
-                log_prob: english_log_prob(words.frequency(tail)),
+                competes_with_correction,
+                // 词频只问随包表：个人表存的是使用次数，当 Zipf×1000 读会一律塌到兜底。
+                log_prob: english_log_prob(bundled.and_then(|words| words.frequency(tail))),
             })
-        })
+        })?;
+        // 拼写纠错能把整段纠成通顺的拼音（`shiide` → 是的，`yingagi` → 应该）：纠错胜出时不当英文；
+        // 但 4+ 字母或全大写缩写英文尾与整段纠错按静态分竞争，句末英文足够合理时仍按混输读。
+        if self.has_correction(scope) {
+            let correction = self
+                .best_correction_score(scope)
+                .unwrap_or(f64::NEG_INFINITY);
+            let mixed = self
+                .mixed_score_against_correction(scope, &tail)
+                .unwrap_or(f64::NEG_INFINITY);
+            if !tail.competes_with_correction || mixed <= correction {
+                return None;
+            }
+        }
+        Some(tail)
+    }
+
+    /// 头段整句的静态路径分加英文词概率减切到英文的代价；与整段纠错比分用。
+    fn mixed_score_against_correction(&self, scope: &str, tail: &EnglishTail) -> Option<f64> {
+        if self.shuangpin.is_some() {
+            return None;
+        }
+        let segmentations =
+            parser::segment_with(&scope[..tail.head_len], self.use_jian_pin).ok()?;
+        let head = self.convert_sentence_with(&segmentations.first()?.patterns(), false)?;
+        if head.has_placeholder() {
+            return None;
+        }
+        Some(head.static_score - head.penalty + tail.log_prob - ENGLISH_SWITCH_PENALTY)
+    }
+
+    /// 句末英文比分里，纯拼音靠吃掉英文尾首字母改写头段边界、且末尾只留下单个落单残缺音节时的附加省略代价；
+    /// 末尾多个连续声母简拼（如 `bujiuss` → 不就是说）不扣。
+    fn boundary_crossed_partial_penalty(
+        &self,
+        segmentation: &Segmentation,
+        head_len: usize,
+    ) -> f64 {
+        if self.shuangpin.is_some()
+            || segmentation.incomplete_count() != 1
+            || !segmentation.last_is_partial()
+        {
+            return 0.0;
+        }
+        let mut offset = 0;
+        let respects_head_boundary = segmentation.syllables.iter().any(|syllable| {
+            offset += syllable.text.len();
+            offset == head_len
+        });
+        if respects_head_boundary {
+            0.0
+        } else {
+            BOUNDARY_CROSSED_TRAILING_PARTIAL_PENALTY
+        }
     }
 
     /// 整段也能读成拼音时两种读法比分：头段整句的得分加英文词的 log 概率、扣掉切到英文的代价，高过整段按拼音读的整句就按英文读。
@@ -106,9 +169,11 @@ impl Engine {
     pub(super) fn mixed_beats_plain(&self, scope: &str, tail: &EnglishTail) -> bool {
         let convert = |text: &str, whole: bool| {
             let segmentations = parser::segment_with(text, self.use_jian_pin).ok()?;
-            self.convert_sentence_with(&segmentations.first()?.patterns(), whole)
+            let segmentation = segmentations.first()?.clone();
+            let conversion = self.convert_sentence_with(&segmentation.patterns(), whole)?;
+            Some((segmentation, conversion))
         };
-        let (Some(head), Some(plain)) = (
+        let (Some((_, head)), Some((plain_segmentation, plain))) = (
             convert(&scope[..tail.head_len], false),
             convert(scope, true),
         ) else {
@@ -117,7 +182,23 @@ impl Engine {
         if head.has_placeholder() {
             return false;
         }
-        head.score + tail.log_prob - ENGLISH_SWITCH_PENALTY > plain.score
+        let boundary_penalty = if tail.competes_with_correction {
+            self.boundary_crossed_partial_penalty(&plain_segmentation, tail.head_len)
+        } else {
+            0.0
+        };
+        let comparable = |conversion: &Conversion| conversion.static_score - conversion.penalty;
+        let mixed = comparable(&head) + tail.log_prob - ENGLISH_SWITCH_PENALTY;
+        let plain_score = comparable(&plain) - boundary_penalty;
+        tracing::debug!(
+            word = %tail.word,
+            head = %head.text, head_score = comparable(&head),
+            plain = %plain.text, plain_score, boundary_penalty,
+            tail_log_prob = tail.log_prob, mixed,
+            wins = mixed > plain_score,
+            "句末英文与拼音整句比分"
+        );
+        mixed > plain_score
     }
 
     /// 头段拼音转成的汉字加上英文尾段：候选的音节是头段的全拼音节加上敲的尾段字母（上屏按它们消耗拼音）。

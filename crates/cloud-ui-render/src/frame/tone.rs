@@ -22,4 +22,7 @@ pub enum Tone {
 
     /// 在线翻译那一行（`Ctrl+T`）：与本地 Tip 分开着色，一眼能看出是网上来的。
     Online,
+
+    /// 候选项文本色（以词定字模式的底部标签用）。
+    CandidateText,
 }

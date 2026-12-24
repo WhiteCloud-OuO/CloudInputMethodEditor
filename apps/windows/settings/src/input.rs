@@ -744,7 +744,7 @@ impl InputPage {
         }
     }
 
-    /// 选分组方案（声笔输入）下的子方案：写 `shengbi/config.toml` 的 `scheme`。
+    /// 选分组方案（声笔输入）下的子方案：写 `shengbi/config.toml` 的 `scheme`，写好后自动应用方案。
     pub(crate) fn select_shape_sub(&mut self, index: usize) {
         let Some(entry) = self.shape.selected_entry() else {
             self.notice = "还没有选中的形码方案。".to_owned();
@@ -753,12 +753,9 @@ impl InputPage {
         let Some(leaf) = entry.leaves.get(index) else {
             return;
         };
-        let (dir, id, label) = (entry.dir.clone(), leaf.id.clone(), leaf.label());
+        let (dir, id) = (entry.dir.clone(), leaf.id.clone());
         match input_schemes::set_shape_leaf_current(&dir, &id) {
-            Ok(()) => {
-                self.shape.refresh();
-                self.notice = format!("声笔方案已记下「{label}」；点「应用方案」生效。");
-            }
+            Ok(()) => self.apply_shape(),
             Err(error) => self.notice = format!("写 config.toml 失败：{error}"),
         }
     }

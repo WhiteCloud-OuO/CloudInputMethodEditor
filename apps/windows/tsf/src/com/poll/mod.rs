@@ -119,6 +119,7 @@ fn poll_once(context: &PollContext) {
     super::service::with_active(|service| service.flush_held_space());
     if !context.shared.composing() {
         clear_pending_candidate();
+        context.shared.set_anchor_retry(false);
         // UIElement 的 Finalize 把上屏文本挂在这里：等这一拍再写文档，不在元素回调里开编辑会话。
         if let Some((frame, commit)) = context.shared.take_ui_commit() {
             super::service::with_active(|service| {
@@ -135,10 +136,15 @@ fn poll_once(context: &PollContext) {
         }
         return;
     }
-    // Firefox 的 GetTextExt 在按键编辑会话里返回 TF_E_NOLAYOUT，布局完成后才量得到；
-    // 先申请异步只读会话补量选区插入点（成功后会直接摆候选窗）。
+    // Firefox 的 GetTextExt 在按键编辑会话里返回 TF_E_NOLAYOUT、AutoCAD 返回屏幕角残片，
+    // 布局完成后才量得到；先申请异步只读会话补量（成功后会直接摆候选窗）。
     // **必须在借引擎之前申请**：会话回调里要借引擎给 Server 发位置，这里正拿着借用就会把位置吞掉。
-    if pending_candidate()
+    let anchor_retry = context.shared.anchor_retry();
+    let retry_allowed = !anchor_retry || context.shared.count_anchor_retry();
+    if anchor_retry && !retry_allowed {
+        context.shared.set_anchor_retry(false);
+    }
+    if (pending_candidate() || anchor_retry && retry_allowed)
         && let Some(active) = context.shared.last_context()
     {
         super::edit::request_candidate_anchor_now(

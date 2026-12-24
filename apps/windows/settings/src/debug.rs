@@ -276,7 +276,7 @@ fn style_dialog(dialog: &mut MessageDialog) {
     dialog.style.button_text_color = Some(crate::ui_theme::BUTTON_TEXT_COLOR);
     dialog.style.button_background_hovered = Some(crate::ui_theme::ACCENT);
     dialog.style.button_text_color_hovered = Some(crate::ui_theme::BUTTON_TEXT_COLOR_HOVERED);
-    dialog.style.button_border_hovered = Some(crate::ui_theme::BUTTON_BORDER);
+    dialog.style.button_border_hovered = Some(crate::ui_theme::BUTTON_BORDER_HOVERED);
 }
 
 fn success_dialog(title: &str, text: String) -> MessageDialog {

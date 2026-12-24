@@ -398,7 +398,7 @@ return page
 - 未开 `virtualize` 时列表项仍受 `max_instances` 限制；开了虚拟化后只挂可见窗口，但 `set_data`
   仍整份重建可见实例，keyed diff 与自动触底加载待接入。
 
-## 7. v1 兼容
+## 7. v1 兼容（历史格式，已不再读入）
 
 - 没有 `version` 或 `version: 1`：按现有绝对坐标格式解析，行为不变。
 - 顶层 `controls` / `elements` / 控件数组、`panel.children`、`x` / `y` / `w` / `h` 均保持原语义。
@@ -430,9 +430,10 @@ return page
 - 子页面路径搜索顺序与 v1 的兼容细节。
 - 布局失败时的日志字段与错误码。
 
-## 附录 A：v1 当前契约（仍生效）
+## 附录 A：v1 历史契约（已失效）
 
-`layout_file.rs` 仍按这一节解析旧 v1 JSON 元素表；旧 v2 页面树已退役，读取时会报错。
+`layout_file.rs` 曾经按这一节解析旧 v1 JSON 元素表；旧 v1 元素表与 v2 页面树均已删除，现行读取只接受 Cloud UI AppLayout，
+遇到旧 v1 / v2 会直接报错。以下内容仅作历史记录。
 
 - 顶层是对象（也可以直接是控件数组）；`controls` 与 `elements` 等价，根数组等价于只有控件、
   尺寸用窗口缺省。
@@ -440,8 +441,8 @@ return page
   同一份布局里区分大小写唯一；不能是 Rust 关键字。
 - `width` / `height` 可省：`win:load_layout` 用句柄上的尺寸，`create{ layout = … }` 用创建参数；
   文件里写了就覆盖。
-- `regions` 与 `set_content` 的 `regions` 同义；`drag` 缺省 `true`。
-- 路径字段（`svg_path` / `img.path`）先按布局文件所在目录找，再逐级向上找；放在 `Scripts/<脚本>/layouts/`
+- 旧 `regions` 与 `set_content` 的 `regions` 同义（历史接口，均已删除）；`drag` 缺省 `true`。
+- 路径字段（旧 `svg_path` / `img.path`，历史）先按布局文件所在目录找，再逐级向上找；放在 `Scripts/<脚本>/layouts/`
   的布局可以直接引用安装根目录的 `Images/...`。
 - 文件上限 4 MB；控件数量、文字长度、图片像素等沿用 `script.md` 的内容限额。
 - 动态控件（`flat_svg_button` / `text_edit` / `text_box` / `hscroll_bar` / `vscroll_bar`）和区域条目
@@ -454,7 +455,7 @@ return page
   win:load_layout(cloudime.layout_path("main.json"))
   ```
 
-- `load_layout` 与 `set_content` 一样只排队一个请求；失败时本次调用报 Lua 错误，窗口保持原样。
+- 旧 `load_layout` / `set_content` 的排队语义为历史描述；现行 `load_layout` 只接受 AppLayout，失败时报 Lua 错误且窗口保持原样。
 - 布局文件不监听变化；改文件后重新调用或重启 Server。
 - 辅助窗口同样支持 `create_auxiliary{ layout = … }` / `aux:load_layout(...)`。
 - 布局文件中的窗口级选项（`interactive` / `shadow` / `background`）仍在 Lua 创建时给。

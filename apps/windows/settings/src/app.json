@@ -84,7 +84,16 @@
             "height": "{{page_height}}",
             "layout": { "direction": "column", "gap": 12 },
             "children": [
-              { "type": "label", "text": "预览", "weight": 600 },
+              {
+                "type": "stem",
+                "width": "100%",
+                "layout": { "direction": "row", "gap": 8, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "预览", "weight": 600 },
+                  { "type": "flex_spacer" },
+                  { "type": "label", "text": "{{theme_status}}", "style": "muted" }
+                ]
+              },
               {
                 "type": "stem",
                 "layout": { "type": "responsive", "min_item_width": 180, "gap": 12 },
@@ -127,7 +136,7 @@
                 "height": 1,
                 "grow": 1,
                 "scrollbar": true,
-                "padding": 0,
+                "padding": 6,
                 "subpage": "pages/theme.json"
               }
             ]

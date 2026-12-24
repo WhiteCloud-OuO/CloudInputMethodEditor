@@ -14,6 +14,38 @@ fn candidate(text: &str) -> Candidate {
 }
 
 #[test]
+fn auto_words_are_layered_and_promoted_after_three_uses() {
+    let mut learner = FrequencyLearner::default();
+    let syllables = vec!["yun".to_owned(), "duo".to_owned()];
+    learner.learn_auto_word("云朵", &syllables, 9000.0);
+    assert!(learner.is_auto_user_word("云朵"));
+    assert!(learner.has_user_word("云朵"));
+    maybe_assert_low_weight(&learner);
+    for _ in 0..3 {
+        learner.record(&candidate("云朵"));
+    }
+    assert!(!learner.is_auto_user_word("云朵"), "复用满 3 次应转正");
+
+    // 手动造词不会被自动造词降级为低意图。
+    learner.learn_word("开发", &["kai".into(), "fa".into()], 9000.0);
+    learner.learn_auto_word("开发", &["kai".into(), "fa".into()], 9000.0);
+    assert!(!learner.is_auto_user_word("开发"));
+}
+
+fn maybe_assert_low_weight(learner: &FrequencyLearner) {
+    let dictionary = learner.user_words().expect("用户词库");
+    let hits = dictionary.lookup(&["yun", "duo"], false);
+    assert!(hits.iter().any(|hit| hit.text == "云朵"));
+    // 自动造词按低权重收录，明显低于原名的手动造词基准。
+    let bank = learner.bank.get("云朵").expect("自造词库");
+    assert!(
+        bank.weight() <= 20.0,
+        "自动造词权重应压低，实际 {}",
+        bank.weight()
+    );
+}
+
+#[test]
 fn records_and_round_trips_through_tsv() {
     let mut learner = FrequencyLearner::default();
     learner.record(&candidate("开发"));

@@ -40,7 +40,7 @@ pub(crate) use self::render_data::RenderData;
 use super::key_map::KeyMapWindow;
 use super::v_mode::VModeHelpWindow;
 use super::{CandidateEvents, Viewport};
-use crate::dispatch::{CandidateEvent, RenderSettings, VModeScheme};
+use crate::dispatch::{CandidateEvent, RenderSettings, UModeHelp, VModeScheme};
 use cloud_ui::auxiliary::{Bridge, DesignatedAssetToGetFocus, Host};
 use cloud_ui::independent_window_template::IndependentWindowTemplate;
 use cloud_ui::layered;
@@ -264,6 +264,9 @@ pub(crate) struct CandidateWindow {
     /// V 模式说明窗口按哪种输入方案写文案（拼音 / 双拼 / 形码）。
     v_mode_scheme: Rc<Cell<VModeScheme>>,
 
+    /// u 模式辅助说明窗口当前显示哪一页提示（与 V 模式共用辅助窗口）。
+    u_mode_help: Rc<Cell<Option<UModeHelp>>>,
+
     /// 高级数学计算界面的说明窗口是否该显示。
     calculator_help: Rc<Cell<bool>>,
 
@@ -320,12 +323,14 @@ impl CandidateWindow {
         }
         let v_mode_help = Rc::new(Cell::new(false));
         let v_mode_scheme = Rc::new(Cell::new(VModeScheme::Pinyin));
+        let u_mode_help = Rc::new(Cell::new(None));
         let calculator_help = Rc::new(Cell::new(false));
         match VModeHelpWindow::new(
             painter.clone(),
             template.hwnd(),
             v_mode_help.clone(),
             v_mode_scheme.clone(),
+            u_mode_help.clone(),
             calculator_help.clone(),
         ) {
             Ok(asset) => template.assets_mut().add(Box::new(asset)),
@@ -359,6 +364,7 @@ impl CandidateWindow {
             reversed,
             v_mode_help,
             v_mode_scheme,
+            u_mode_help,
             calculator_help,
             content_rect: Cell::new(None),
             suppressed: Cell::new(false),
@@ -553,6 +559,12 @@ impl CandidateWindow {
         self.sync_assets();
     }
 
+    /// u 模式提示：`Some` 时在辅助说明窗口（和 V 模式共用）显示对应页，`None` 收起。
+    pub(crate) fn set_u_mode_help(&self, mode: Option<UModeHelp>) {
+        self.u_mode_help.set(mode);
+        self.sync_assets();
+    }
+
     /// 高级数学计算界面的说明窗口：计算面板开着时显示。
     pub(crate) fn set_calculator_help(&self, on: bool) {
         self.calculator_help.set(on);
@@ -605,6 +617,7 @@ impl CandidateWindow {
         self.suppressed.set(false);
         self.reversed.store(false, Ordering::Relaxed);
         self.v_mode_help.set(false);
+        self.u_mode_help.set(None);
         self.calculator_help.set(false);
         // 忘掉 anchor 与上一帧的位置：下次重新弹出时即使内容碰巧一样，也不该跟上次的高亮位置做滑动。
         self.anchor.set(None);

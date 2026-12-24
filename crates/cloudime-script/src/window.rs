@@ -8,6 +8,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::io::{Cursor, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -100,6 +101,132 @@ pub(crate) fn observe_list_box_event(payload: &mlua::Table) {
 /// 脚本侧看到的编辑框文本缓存：`(窗口编号, 控件名) → 最近一次文本`。
 /// UI 线程通过 `text_changed` 事件刷新，`get_text` 直接读它（不阻塞工人线程）。
 pub(crate) type TextCache = Rc<RefCell<HashMap<(WindowId, String), String>>>;
+
+/// 篮子里的一个文件：唯一标识符、路径与文件名。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BasketFileInfo {
+    /// 篮子分配的唯一标识符。
+    pub id: String,
+
+    /// 文件路径。
+    pub path: PathBuf,
+
+    /// 文件名（不含目录）。
+    pub name: String,
+}
+
+/// 篮子的三种读写形式（Lua 里写 `stream` / `text` / `binary`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BasketIoMode {
+    /// 数据流。
+    Stream,
+
+    /// 纯文本（UTF-8）。
+    Text,
+
+    /// 二进制字节。
+    Binary,
+}
+
+impl BasketIoMode {
+    /// 解析 Lua / 配置里的写法。
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "stream" => Some(Self::Stream),
+            "text" => Some(Self::Text),
+            "binary" => Some(Self::Binary),
+            _ => None,
+        }
+    }
+
+    /// 规范名称。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stream => "stream",
+            Self::Text => "text",
+            Self::Binary => "binary",
+        }
+    }
+}
+
+/// 篮子读写的载荷：数据流字节、纯文本或二进制字节。
+#[derive(Debug, Clone)]
+pub enum BasketData {
+    /// 数据流的整段字节（游标由 Lua 侧 `BasketStream` 维护）。
+    Stream(Vec<u8>),
+
+    /// 纯文本。
+    Text(String),
+
+    /// 二进制字节。
+    Binary(Vec<u8>),
+}
+
+/// 脚本窗口里对篮子的一次同步调用。
+#[derive(Debug, Clone)]
+pub struct BasketRequest {
+    /// 篮子所在的窗口。
+    pub window: WindowId,
+
+    /// 篮子控件名。
+    pub name: String,
+
+    /// 调用哪个方法。
+    pub method: BasketMethod,
+}
+
+/// 篮子句柄上的方法。
+#[derive(Debug, Clone)]
+pub enum BasketMethod {
+    /// 当前文件列表。
+    Files,
+
+    /// 当前拿出的文件标识符。
+    Picked,
+
+    /// 丢弃文件并释放占用。
+    Discard { id: String, save: bool },
+
+    /// 取消内存更改并重新加载。
+    Reload { id: String },
+
+    /// 清空篮子。
+    Clear { save: bool },
+
+    /// 按当前逻辑内容复制副本到绝对路径。
+    CloneToFile { id: String, path: String },
+
+    /// 拿出（选中）文件。
+    PickUp { id: String },
+
+    /// 读取当前拿出的文件。
+    ReadFile { mode: BasketIoMode },
+
+    /// 写当前拿出的文件（只改内存）。
+    SaveFile {
+        mode: BasketIoMode,
+        data: BasketData,
+    },
+
+    /// 把内存更改写回文件系统。
+    Synchronize { id: String },
+}
+
+/// 篮子同步调用的返回值。
+#[derive(Debug, Clone)]
+pub enum BasketResult {
+    /// 没有返回值（操作成功）。
+    Unit,
+
+    /// 文件列表。
+    Files(Vec<BasketFileInfo>),
+
+    /// 当前拿出的文件标识符。
+    Picked(Option<String>),
+
+    /// 读取到的内容。
+    Data(BasketData),
+}
 
 /// AppLayout 窗口的布局来源：布局文件路径 + `{{...}}` 数据绑定。
 ///
@@ -325,6 +452,7 @@ pub(crate) fn handle(
     size: (Option<f32>, Option<f32>),
     requests: Rc<RefCell<Vec<Request>>>,
     texts: TextCache,
+    basket_hook: Rc<RefCell<Option<crate::runtime::BasketHook>>>,
     initial_layout: Option<PathBuf>,
     initial_data: serde_json::Value,
 ) -> mlua::Result<mlua::Table> {
@@ -645,6 +773,14 @@ pub(crate) fn handle(
         })?,
     )?;
 
+    let basket_lookup = basket_hook;
+    handle.set(
+        "basket",
+        lua.create_function(move |lua, (_this, name): (mlua::Table, String)| {
+            basket_handle(lua, id, name, basket_lookup.clone())
+        })?,
+    )?;
+
     let hide_requests = requests.clone();
     handle.set(
         "hide",
@@ -694,6 +830,342 @@ pub(crate) fn handle(
         })?,
     )?;
     Ok(handle)
+}
+
+/// `win:basket(name)` 返回的篮子句柄：文件与读写方法都同步转到 UI 线程执行。
+fn basket_handle(
+    lua: &mlua::Lua,
+    window: WindowId,
+    name: String,
+    hook: Rc<RefCell<Option<crate::runtime::BasketHook>>>,
+) -> mlua::Result<mlua::Table> {
+    let handle = lua.create_table()?;
+    handle.set("name", name.clone())?;
+
+    let files_hook = hook.clone();
+    let files_name = name.clone();
+    handle.set(
+        "files",
+        lua.create_function(move |lua, _this: mlua::Table| {
+            match call_basket(&files_hook, window, &files_name, BasketMethod::Files)? {
+                BasketResult::Files(files) => basket_files_table(lua, &files),
+                other => Err(unexpected_basket_result("files", other)),
+            }
+        })?,
+    )?;
+
+    let picked_hook = hook.clone();
+    let picked_name = name.clone();
+    handle.set(
+        "picked",
+        lua.create_function(move |_, _this: mlua::Table| {
+            match call_basket(&picked_hook, window, &picked_name, BasketMethod::Picked)? {
+                BasketResult::Picked(id) => Ok(id),
+                other => Err(unexpected_basket_result("picked", other)),
+            }
+        })?,
+    )?;
+
+    let discard_hook = hook.clone();
+    let discard_name = name.clone();
+    handle.set(
+        "discard",
+        lua.create_function(
+            move |_, (_this, id, save): (mlua::Table, String, Option<bool>)| {
+                let result = call_basket(
+                    &discard_hook,
+                    window,
+                    &discard_name,
+                    BasketMethod::Discard {
+                        id,
+                        save: save.unwrap_or(false),
+                    },
+                )?;
+                expect_basket_unit(result, "discard")
+            },
+        )?,
+    )?;
+
+    let reload_hook = hook.clone();
+    let reload_name = name.clone();
+    handle.set(
+        "reload",
+        lua.create_function(move |_, (_this, id): (mlua::Table, String)| {
+            let result = call_basket(
+                &reload_hook,
+                window,
+                &reload_name,
+                BasketMethod::Reload { id },
+            )?;
+            expect_basket_unit(result, "reload")
+        })?,
+    )?;
+
+    let clear_hook = hook.clone();
+    let clear_name = name.clone();
+    handle.set(
+        "clear",
+        lua.create_function(move |_, (_this, save): (mlua::Table, Option<bool>)| {
+            let result = call_basket(
+                &clear_hook,
+                window,
+                &clear_name,
+                BasketMethod::Clear {
+                    save: save.unwrap_or(false),
+                },
+            )?;
+            expect_basket_unit(result, "clear")
+        })?,
+    )?;
+
+    let clone_hook = hook.clone();
+    let clone_name = name.clone();
+    handle.set(
+        "clone_to_file",
+        lua.create_function(move |_, (_this, id, path): (mlua::Table, String, String)| {
+            let result = call_basket(
+                &clone_hook,
+                window,
+                &clone_name,
+                BasketMethod::CloneToFile { id, path },
+            )?;
+            expect_basket_unit(result, "clone_to_file")
+        })?,
+    )?;
+
+    let pick_hook = hook.clone();
+    let pick_name = name.clone();
+    handle.set(
+        "pick_up",
+        lua.create_function(move |_, (_this, id): (mlua::Table, String)| {
+            let result = call_basket(&pick_hook, window, &pick_name, BasketMethod::PickUp { id })?;
+            expect_basket_unit(result, "pick_up")
+        })?,
+    )?;
+
+    let read_hook = hook.clone();
+    let read_name = name.clone();
+    handle.set(
+        "read_file",
+        lua.create_function(
+            move |lua, (_this, mode): (mlua::Table, String)| -> mlua::Result<mlua::Value> {
+                let mode = parse_basket_mode(&mode, "read_file")?;
+                let result = call_basket(
+                    &read_hook,
+                    window,
+                    &read_name,
+                    BasketMethod::ReadFile { mode },
+                )?;
+                let BasketResult::Data(data) = result else {
+                    return Err(unexpected_basket_result("read_file", result));
+                };
+                match data {
+                    BasketData::Stream(bytes) => Ok(mlua::Value::UserData(
+                        lua.create_userdata(BasketStreamHandle::new(bytes))?,
+                    )),
+                    BasketData::Text(text) => {
+                        Ok(mlua::Value::String(lua.create_string(text.as_bytes())?))
+                    }
+                    BasketData::Binary(bytes) => {
+                        Ok(mlua::Value::String(lua.create_string(&bytes)?))
+                    }
+                }
+            },
+        )?,
+    )?;
+
+    let save_hook = hook.clone();
+    let save_name = name.clone();
+    handle.set(
+        "save_file",
+        lua.create_function(
+            move |_, (_this, mode, data): (mlua::Table, String, mlua::Value)| {
+                let mode = parse_basket_mode(&mode, "save_file")?;
+                let data = parse_basket_data(mode, data)?;
+                let result = call_basket(
+                    &save_hook,
+                    window,
+                    &save_name,
+                    BasketMethod::SaveFile { mode, data },
+                )?;
+                expect_basket_unit(result, "save_file")
+            },
+        )?,
+    )?;
+
+    let sync_hook = hook;
+    handle.set(
+        "synchronize",
+        lua.create_function(move |_, (_this, id): (mlua::Table, String)| {
+            let result = call_basket(&sync_hook, window, &name, BasketMethod::Synchronize { id })?;
+            expect_basket_unit(result, "synchronize")
+        })?,
+    )?;
+
+    Ok(handle)
+}
+
+fn call_basket(
+    hook: &Rc<RefCell<Option<crate::runtime::BasketHook>>>,
+    window: WindowId,
+    name: &str,
+    method: BasketMethod,
+) -> mlua::Result<BasketResult> {
+    let hook = hook.borrow().clone().ok_or_else(|| {
+        mlua::Error::RuntimeError("篮子操作需要 UI 线程（没有安装脚本窗口后端）".to_owned())
+    })?;
+    hook(&BasketRequest {
+        window,
+        name: name.to_owned(),
+        method,
+    })
+    .map_err(mlua::Error::RuntimeError)
+}
+
+fn basket_files_table(lua: &mlua::Lua, files: &[BasketFileInfo]) -> mlua::Result<mlua::Table> {
+    let table = lua.create_table()?;
+    for (index, file) in files.iter().enumerate() {
+        let entry = lua.create_table()?;
+        entry.set("id", file.id.clone())?;
+        entry.set("path", file.path.to_string_lossy().into_owned())?;
+        entry.set("name", file.name.clone())?;
+        table.set(index + 1, entry)?;
+    }
+    Ok(table)
+}
+
+fn parse_basket_mode(text: &str, method: &str) -> mlua::Result<BasketIoMode> {
+    BasketIoMode::parse(text).ok_or_else(|| {
+        mlua::Error::RuntimeError(format!(
+            "{method} 的读写形式只支持 stream / text / binary，写的是 {text}"
+        ))
+    })
+}
+
+fn parse_basket_data(mode: BasketIoMode, value: mlua::Value) -> mlua::Result<BasketData> {
+    match mode {
+        BasketIoMode::Text => {
+            let mlua::Value::String(text) = value else {
+                return Err(mlua::Error::RuntimeError(
+                    "save_file(\"text\") 需要字符串".to_owned(),
+                ));
+            };
+            let text = text
+                .to_str()
+                .map_err(|_| {
+                    mlua::Error::RuntimeError(
+                        "save_file(\"text\") 需要合法的 UTF-8 文本".to_owned(),
+                    )
+                })?
+                .to_string();
+            Ok(BasketData::Text(text))
+        }
+        BasketIoMode::Binary => match value {
+            mlua::Value::String(bytes) => Ok(BasketData::Binary(bytes.as_bytes().to_vec())),
+            _ => Err(mlua::Error::RuntimeError(
+                "save_file(\"binary\") 需要字符串（Lua 字符串可含任意字节）".to_owned(),
+            )),
+        },
+        BasketIoMode::Stream => match value {
+            mlua::Value::String(bytes) => Ok(BasketData::Stream(bytes.as_bytes().to_vec())),
+            mlua::Value::UserData(userdata) => {
+                let stream = userdata.borrow::<BasketStreamHandle>().map_err(|_| {
+                    mlua::Error::RuntimeError(
+                        "save_file(\"stream\") 需要字符串或 read_file(\"stream\") 返回的数据流"
+                            .to_owned(),
+                    )
+                })?;
+                Ok(BasketData::Stream(stream.bytes().to_vec()))
+            }
+            _ => Err(mlua::Error::RuntimeError(
+                "save_file(\"stream\") 需要字符串或 read_file(\"stream\") 返回的数据流".to_owned(),
+            )),
+        },
+    }
+}
+
+fn expect_basket_unit(result: BasketResult, method: &str) -> mlua::Result<()> {
+    match result {
+        BasketResult::Unit => Ok(()),
+        other => Err(unexpected_basket_result(method, other)),
+    }
+}
+
+fn unexpected_basket_result(method: &str, result: BasketResult) -> mlua::Error {
+    mlua::Error::RuntimeError(format!("{method} 返回了意外的结果：{result:?}"))
+}
+
+/// `read_file("stream")` 返回的数据流：内存字节缓冲 + 游标。
+struct BasketStreamHandle {
+    cursor: Cursor<Vec<u8>>,
+}
+
+impl BasketStreamHandle {
+    fn new(bytes: Vec<u8>) -> Self {
+        Self {
+            cursor: Cursor::new(bytes),
+        }
+    }
+
+    fn bytes(&self) -> &[u8] {
+        self.cursor.get_ref()
+    }
+}
+
+impl mlua::UserData for BasketStreamHandle {
+    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_method_mut("read", |lua, this, count: Option<usize>| {
+            let data = this.cursor.get_ref();
+            let start = (this.cursor.position() as usize).min(data.len());
+            let count = count.unwrap_or(data.len() - start).min(data.len() - start);
+            let chunk = data[start..start + count].to_vec();
+            this.cursor.set_position((start + count) as u64);
+            lua.create_string(&chunk)
+        });
+
+        methods.add_method_mut("write", |_, this, data: mlua::LuaString| {
+            this.cursor
+                .write_all(&data.as_bytes())
+                .map_err(|error| mlua::Error::RuntimeError(format!("写入数据流失败：{error}")))?;
+            Ok(())
+        });
+
+        methods.add_method_mut(
+            "seek",
+            |_, this, (offset, whence): (i64, Option<String>)| {
+                let target = match whence.as_deref().unwrap_or("set") {
+                    "set" | "start" | "begin" => {
+                        let offset = u64::try_from(offset).map_err(|_| {
+                            mlua::Error::RuntimeError("seek 的绝对位置不能是负数".to_owned())
+                        })?;
+                        SeekFrom::Start(offset)
+                    }
+                    "cur" | "current" => SeekFrom::Current(offset),
+                    "end" => SeekFrom::End(offset),
+                    other => {
+                        return Err(mlua::Error::RuntimeError(format!(
+                            "seek 的 whence 只支持 set / current / end，写的是 {other}"
+                        )));
+                    }
+                };
+                this.cursor
+                    .seek(target)
+                    .map(|position| position as i64)
+                    .map_err(|error| mlua::Error::RuntimeError(format!("定位数据流失败：{error}")))
+            },
+        );
+
+        methods.add_method("position", |_, this, ()| Ok(this.cursor.position() as i64));
+
+        methods.add_method_mut("set_position", |_, this, position: u64| {
+            this.cursor.set_position(position);
+            Ok(())
+        });
+
+        methods.add_method("bytes", |lua, this, ()| {
+            lua.create_string(this.cursor.get_ref().as_slice())
+        });
+    }
 }
 
 fn sequence_items(table: &mlua::Table) -> mlua::Result<Vec<String>> {
@@ -1347,6 +1819,12 @@ pub enum WindowAction {
 
     /// 滚动条的值变了；`event.value`。
     ValueChanged,
+
+    /// 篮子的 `files_dropped`：收下了拖入的文件（`event.files` 是文件列表）。
+    FilesDropped,
+
+    /// 篮子的 `basket_warning`：有文件被忽略（`event.path` / `event.message`）。
+    BasketWarning,
 }
 
 impl WindowAction {
@@ -1380,6 +1858,8 @@ impl WindowAction {
             Self::Focused => "focused",
             Self::Unfocused => "unfocused",
             Self::ValueChanged => "value_changed",
+            Self::FilesDropped => "files_dropped",
+            Self::BasketWarning => "basket_warning",
         }
     }
 
@@ -1416,6 +1896,8 @@ impl WindowAction {
             "unfocused" => Self::Unfocused,
             "on_unfocused" | "onUnfocused" => Self::Unfocused,
             "value_changed" | "on_value_changed" | "onValueChanged" => Self::ValueChanged,
+            "files_dropped" | "on_files_dropped" => Self::FilesDropped,
+            "basket_warning" | "on_basket_warning" | "warning" => Self::BasketWarning,
             _ => return None,
         })
     }
@@ -1504,6 +1986,15 @@ pub struct ScriptWindowEvent {
     /// `font_box` 变更时的字体摘要（`字体名, 字号,代码`）。
     pub font: Option<String>,
 
+    /// `files_dropped` 时本次收下的文件。
+    pub files: Vec<BasketFileInfo>,
+
+    /// `basket_warning` 时被忽略的文件路径。
+    pub path: Option<String>,
+
+    /// `basket_warning` 时的警告说明。
+    pub message: Option<String>,
+
     /// 滚轮量（只有 `Wheel` 有）。
     pub delta: Option<i32>,
 
@@ -1565,6 +2056,13 @@ pub fn event_payload(lua: &mlua::Lua, event: &ScriptWindowEvent) -> mlua::Result
     payload.set("date", event.date.clone())?;
     payload.set("color", event.color.clone())?;
     payload.set("font", event.font.clone())?;
+    if matches!(event.action, WindowAction::FilesDropped) {
+        payload.set("files", basket_files_table(lua, &event.files)?)?;
+    } else {
+        payload.set("files", mlua::Value::Nil)?;
+    }
+    payload.set("path", event.path.clone())?;
+    payload.set("message", event.message.clone())?;
     payload.set("delta", event.delta)?;
     payload.set("ctrl", event.ctrl)?;
     payload.set("alt", event.alt)?;
@@ -1597,6 +2095,73 @@ mod tests {
         );
         assert_eq!(parse_hex_color("#12345"), None);
         assert_eq!(parse_hex_color("gggggg"), None);
+    }
+
+    #[test]
+    fn basket_events_carry_files_and_warnings() {
+        let lua = mlua::Lua::new();
+        let mut event = ScriptWindowEvent {
+            script_instance: ScriptInstanceId::from_raw(1),
+            window: 2,
+            name: "篮子窗口".to_owned(),
+            action: WindowAction::FilesDropped,
+            x: 0.0,
+            y: 0.0,
+            window_x: None,
+            window_y: None,
+            width: None,
+            height: None,
+            element: None,
+            region: None,
+            control: Some("drop".to_owned()),
+            instance: None,
+            index: None,
+            item_key: None,
+            child_action: None,
+            handler: Some("on_files_dropped".to_owned()),
+            text: None,
+            key: None,
+            modifier: None,
+            value: None,
+            date: None,
+            color: None,
+            font: None,
+            files: vec![BasketFileInfo {
+                id: "file-1".to_owned(),
+                path: PathBuf::from(r"C:\tmp\a.txt"),
+                name: "a.txt".to_owned(),
+            }],
+            path: None,
+            message: None,
+            delta: None,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        };
+        let payload = event_payload(&lua, &event).unwrap();
+        assert_eq!(payload.get::<String>("action").unwrap(), "files_dropped");
+        let files: mlua::Table = payload.get("files").unwrap();
+        assert_eq!(files.len().unwrap(), 1);
+        let file: mlua::Table = files.get(1).unwrap();
+        assert_eq!(file.get::<String>("id").unwrap(), "file-1");
+        assert_eq!(file.get::<String>("name").unwrap(), "a.txt");
+        assert_eq!(file.get::<String>("path").unwrap(), r"C:\tmp\a.txt");
+
+        event.action = WindowAction::BasketWarning;
+        event.files.clear();
+        event.path = Some(r"C:\tmp\locked.txt".to_owned());
+        event.message = Some("文件正被其它程序占用，已跳过".to_owned());
+        let payload = event_payload(&lua, &event).unwrap();
+        assert_eq!(payload.get::<String>("action").unwrap(), "basket_warning");
+        assert!(matches!(
+            payload.get::<mlua::Value>("files").unwrap(),
+            mlua::Value::Nil
+        ));
+        assert_eq!(payload.get::<String>("path").unwrap(), r"C:\tmp\locked.txt");
+        assert_eq!(
+            payload.get::<String>("message").unwrap(),
+            "文件正被其它程序占用，已跳过"
+        );
     }
 
     #[test]
@@ -1653,6 +2218,9 @@ mod tests {
             date: Some("2026-12-14".to_owned()),
             color: Some("#FF112233".to_owned()),
             font: Some("微软雅黑, 12,B".to_owned()),
+            files: Vec::new(),
+            path: None,
+            message: None,
             delta: Some(120),
             ctrl: true,
             alt: false,

@@ -1,4 +1,7 @@
-# 短语层（2026-09-12）
+# 短语层（2026-09-12，历史记录）
+
+> **历史记录**：旧的 `lexicon` / `mine` / `phrases` 链路已于 2026-10-03 移除；现行中文词库由 `dict-convert wanxiang` 生成，
+> 再通过 `word-bank` 打包为 `WordBank\Dict.db`（见 `docs/notes/crate-notes.md` 与 `assets/lexicon/WANXIANG.md`）。下面保留当时的短语层调研记录。
 
 ## 起因
 

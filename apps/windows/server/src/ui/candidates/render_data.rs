@@ -46,7 +46,7 @@ pub(crate) struct RenderData {
     /// 底部 Tip 下面**单独一行**的在线翻译（`Ctrl+T`），没按过 / 已收起时为空。
     pub(super) online: Vec<TipSegment>,
 
-    /// 「额外内容」区的按键提示（u 模式）：每句一行，逐行画在 Tip / 在线翻译下面。
+    /// 「额外内容」区的通用按键提示：每句一行，逐行画在 Tip / 在线翻译下面。
     pub(super) extra: Vec<TipSegment>,
 }
 
@@ -124,8 +124,8 @@ impl RenderData {
             }
         }
         // 页码一直显示（只有一页也显示 `1/1`）：底部那一行（翻译 Tip 在左）的位置总在。
-        // 释义选择那一屏不是候选页，没有页码（也就没有底部那一行）；u 模式的按键提示
-        // 也把页码藏掉（`hide_page`），免得和「额外内容」挤在一起。
+        // 释义选择那一屏不是候选页，没有页码（也就没有底部那一行）；通用额外提示需要时也可以用
+        // `hide_page` 把页码藏掉，免得和「额外内容」挤在一起。
         self.footer = (frame.tip_choices.is_none() && !frame.hide_page)
             .then(|| format!("{}/{}", frame.page + 1, frame.page_count));
         self.notice = frame.notice.clone();
@@ -190,7 +190,11 @@ fn chooser_row(index: usize, sense: &Sense, style: ItemNumberStyle) -> Row {
 }
 
 /// 底部那一行左侧的翻译 Tip 的段落：词性斜体、释义常规（颜色按词条学没学会）、词性与分隔符最浅。
+/// 有 `tip_label`（以词定字模式）时优先显示标签，用候选项文本色。
 fn tip_segments(frame: &Frame) -> Vec<TipSegment> {
+    if let Some(label) = frame.tip_label.as_deref().filter(|label| !label.is_empty()) {
+        return vec![TipSegment::new(label, Tone::CandidateText, false)];
+    }
     let Some(tip) = frame.tip.as_ref() else {
         return Vec::new();
     };
@@ -239,7 +243,7 @@ fn online_segments(frame: &Frame) -> Vec<TipSegment> {
     ]
 }
 
-/// 「额外内容」区的按键提示（u 模式）：多个句子拼成一段、用换行分行，逐行左对齐。
+/// 「额外内容」区的通用按键提示：多个句子拼成一段、用换行分行，逐行左对齐。
 fn hint_segments(frame: &Frame) -> Vec<TipSegment> {
     if frame.hints.is_empty() {
         return Vec::new();
@@ -287,7 +291,7 @@ mod tests {
         assert!(window_preedit(&frame(PreeditMode::Inline)).is_empty());
     }
 
-    /// u 模式的按键提示：藏页码，两句话进「额外内容」。
+    /// 通用额外按键提示：藏页码，两句话进「额外内容」。
     #[test]
     fn hints_hide_the_page_and_fill_the_extra_area() {
         let frame = Frame {
@@ -319,5 +323,33 @@ mod tests {
             cloud_ui_render::Tone::Online,
             "提示用额外内容的颜色"
         );
+    }
+
+    /// 以词定字模式：`tip_label` 顶替翻译 Tip，用候选项文本色；两行提示进额外内容。
+    #[test]
+    fn tip_label_prefers_the_mode_label_with_candidate_text_color() {
+        let frame = Frame {
+            tip_label: Some("以词定字模式".to_owned()),
+            hints: vec![
+                "按Ctrl+主键盘/关闭".to_owned(),
+                "按Escape退出输入".to_owned(),
+            ],
+            ..Frame::default()
+        };
+        let mut data = RenderData::empty();
+        data.set(
+            &frame,
+            &[],
+            cloudime_platform::ItemNumberStyle::default(),
+            false,
+        );
+        let view = data.candidate_view(None, 0.0);
+        let tip = view.tip.expect("模式标签");
+        assert_eq!(tip.len(), 1);
+        assert_eq!(tip[0].text, "以词定字模式");
+        assert_eq!(tip[0].tone, cloud_ui_render::Tone::CandidateText);
+        let extra = view.extra.expect("额外内容");
+        assert_eq!(extra[0].text, "按Ctrl+主键盘/关闭\n按Escape退出输入");
+        assert_eq!(extra[0].tone, cloud_ui_render::Tone::Online);
     }
 }

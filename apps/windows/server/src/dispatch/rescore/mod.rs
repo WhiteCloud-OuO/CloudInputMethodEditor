@@ -1,8 +1,8 @@
 //! 本地整句模型：后台加载、停键后请求重排、结果到了重画当前页。
 //!
-//! 按键回调里永远只跑词级模型；模型的意见在停键 80 毫秒后请求、几十毫秒后到，只换候选窗口里的整句候选，
+//! 按键回调里永远只跑词级模型；模型的意见在停键 [`cloudime_core::RESCORE_DEBOUNCE`] 后请求、几十毫秒后到，只换候选窗口里的整句候选，
 //! 用户翻过页或动过高亮就不打扰。前文优先用应用里光标前的文字（DLL 起组句时随 `ClientMessage::Surrounding` 送来），没有退回本会话历史。
-//! 节拍由工人循环驱动：[`Router::next_tick`] 说下次多久来一次 [`Router::tick`]；DLL 组句期间每 80 ms 的 `Poll` 也顺带 tick。
+//! 节拍由工人循环驱动：[`Router::next_tick`] 说下次多久来一次 [`Router::tick`]；后台模型算完通过 `Work::Wake` 立即叫醒工人循环，DLL 组句期间每 80 ms 的 `Poll` 也顺带 tick。
 //! 加载在 [`loader`]，进行态在 [`state`]。
 
 mod loader;
@@ -356,6 +356,11 @@ impl Router {
         }
     }
 
+    /// 后台模型交了结果就调 `wake`（往工人循环投一条 [`crate::ipc::Work::Wake`]），收结果不必等轮询那一拍。
+    pub fn set_rescoring_wake(&self, wake: cloudime_core::Wake) {
+        self.engine.set_rescoring_wake(Some(wake));
+    }
+
     /// 组句结束：什么都不等了；应用前文也作废（下一段组句 DLL 会再送）。
     pub(super) fn stop_rescoring(&mut self) {
         self.rescore.stop();
@@ -527,10 +532,13 @@ impl Router {
             return;
         };
         *layout = CandidateLayout::new(query.candidates.items.clone(), page_size);
+        let special_shape = self.engine.special_input() && self.engine.shape().is_some();
         (*preedit, *cursor) = marked_parts(
             &query,
             self.engine.special_input(),
+            special_shape,
             self.engine.composition().last_selected_is_letters(),
+            self.config.correction_display,
         );
         self.mark_script_candidates_dirty();
         let frame = self.self_drawn_frame();

@@ -181,10 +181,14 @@ impl Router {
         )
     }
 
-    /// 普通空格：没有可换的符号时也要把这一下补成空格（按下那一拍已经被吞掉了）。
-    fn commit_plain_space(&mut self) -> Effect {
-        self.engine.commit_symbol(" ");
-        Effect::Changed(Some(" ".to_owned()))
+    /// 普通空格：没有可换的符号时也要把这一下补成空格（按下那一拍已经被吞掉了）；
+    /// 「全角字符」开着时补全角空格（U+3000）。
+    pub(crate) fn commit_plain_space(&mut self) -> Effect {
+        let text = self
+            .full_width_char(' ')
+            .map_or_else(|| " ".to_owned(), |c| c.to_string());
+        self.engine.commit_symbol(&text);
+        Effect::Changed(Some(text))
     }
 
     pub(crate) fn apply_smart_space(&mut self) -> Option<Effect> {

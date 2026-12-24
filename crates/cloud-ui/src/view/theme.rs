@@ -9,7 +9,8 @@ use cloud_ui_text::TextType;
 use super::{
     ButtonSlideRailStyle, ButtonStyle, CheckBoxStyle, DropDownButtonStyle, IconButtonStyle,
     LabelStyle, ListBoxStyle, NumericSlideRailStyle, PanelStyle, RadioButtonStyle,
-    ScrollablePageStyle, SwitchStyle, TextAccessibility, TextEditStyle, TitleBarStyle,
+    ScrollablePageStyle, SwitchStyle, TextAccessibility, TextEditStyle, TileGridStyle,
+    TitleBarStyle,
 };
 
 /// 独立应用的颜色与尺寸。
@@ -244,6 +245,11 @@ impl Theme {
             selected_item_color: self.text,
             enabled: true,
         }
+    }
+
+    /// 方格控件的缺省配色。
+    pub fn tile_grid(&self) -> TileGridStyle {
+        TileGridStyle::from_theme(self)
     }
 
     /// 下拉式按钮（text / editable / expanded 由调用方填）。

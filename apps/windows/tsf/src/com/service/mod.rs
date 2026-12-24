@@ -117,6 +117,9 @@ pub struct TextService {
     /// 两个固定内置热键（Ctrl + Alt + . 简繁、Ctrl + Alt + , 标点）是否已登记为保留键。
     hotkeys_preserved: Cell<bool>,
 
+    /// 刚补完一对空成对符号时的瞬态退格保留键是否已登记。
+    pair_backspace_preserved: Cell<bool>,
+
     /// 当前登记成 TSF 保留键的脚本组合热键（GUID + 虚拟键码）。
     script_preserved: RefCell<Vec<ScriptPreservedKey>>,
 
@@ -158,6 +161,11 @@ struct ScriptPreservedKey {
 /// Server 在一次同步里请我们下次带上整篇文本（脚本要用 `cloudime.text.*`）。
 pub(super) fn on_document_request(want: bool) {
     WANT_DOCUMENT.with(|cell| cell.set(want));
+}
+
+/// 组句 / 成对补全状态变了，同步瞬态退格保留键的登记。
+pub(super) fn on_pair_backspace_changed() {
+    with_active(TextService_Impl::sync_pair_backspace_preserved_key);
 }
 
 /// 现在要不要读整篇：起组句时问一次（读了就随光标前文一起送走）。
@@ -262,6 +270,7 @@ impl TextService {
             profile_cookie: Cell::new(None),
             switch_preserved: Cell::new(false),
             hotkeys_preserved: Cell::new(false),
+            pair_backspace_preserved: Cell::new(false),
             script_preserved: RefCell::new(Vec::new()),
             script_hotkeys_synced: Cell::new(false),
             input_settings: RefCell::new(None),

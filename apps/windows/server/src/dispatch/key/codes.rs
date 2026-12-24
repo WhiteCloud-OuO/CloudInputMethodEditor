@@ -2,12 +2,13 @@
 
 use cloudime_platform::protocol::KeyEvent;
 
-/// 主键盘正斜杠（VK_OEM_2）：组句里切换特殊输入模式。
+/// 主键盘正斜杠（VK_OEM_2）：组句里裸键切换特殊输入模式，`Ctrl + /` 切换以词定字模式。
 /// 小键盘的除号是 `VK_DIVIDE`（0x6F），不在这里，避免误触。
 pub(crate) const SLASH: u32 = 0xBF;
 
 pub(crate) const BACK: u32 = 0x08;
 pub(crate) const TAB: u32 = 0x09;
+/// 回车（Shift+Enter 只上屏已选文本，同 Insert）。
 pub(crate) const RETURN: u32 = 0x0D;
 pub(crate) const ESCAPE: u32 = 0x1B;
 
@@ -17,7 +18,7 @@ pub(crate) const DELETE: u32 = 0x2E;
 /// 空格：组句里选中高亮候选；多释义选择里选高亮那条译文。
 pub(crate) const SPACE: u32 = 0x20;
 
-/// Insert：上屏组句里已选的部分、丢掉未选的拼音。
+/// Insert（以及 Shift+Enter）：上屏组句里已选的部分、丢掉未选的拼音。
 pub(crate) const INSERT: u32 = 0x2D;
 pub(crate) const PRIOR: u32 = 0x21;
 pub(crate) const NEXT: u32 = 0x22;

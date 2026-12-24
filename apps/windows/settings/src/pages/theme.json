@@ -1,7 +1,7 @@
 {
   "version": 2,
   "page": {
-    "layout": { "direction": "column", "gap": 12 },
+    "layout": { "direction": "column", "gap": 10 },
     "children": [
       {
         "type": "stem",
@@ -30,217 +30,235 @@
           { "type": "text_button", "name": "theme-export", "text": "导出当前主题" }
         ]
       },
-      { "type": "label", "text": "{{theme_status}}", "style": "muted" },
-      { "type": "spacer", "height": 6 },
-
       {
         "type": "stem",
         "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "layout": { "direction": "row", "gap": 0, "align": "center" },
         "children": [
           { "type": "label", "text": "候选窗口背景颜色", "width": 330 },
           { "type": "flex_spacer" },
-          { "type": "color_box", "name": "theme-color-0", "color": "{{theme_colors.0}}", "use_opacity": true, "width": 200 }
+          { "type": "color_box", "name": "theme-color-0", "color": "{{theme_colors.0}}", "use_opacity": true, "width": 200 },
+          { "type": "spacer", "width": 2 }
         ]
       },
       {
         "type": "stem",
         "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "layout": { "direction": "row", "gap": 0, "align": "center" },
         "children": [
           { "type": "label", "text": "候选窗口高亮条颜色", "width": 330 },
           { "type": "flex_spacer" },
-          { "type": "color_box", "name": "theme-color-1", "color": "{{theme_colors.1}}", "use_opacity": true, "width": 200 }
+          { "type": "color_box", "name": "theme-color-1", "color": "{{theme_colors.1}}", "use_opacity": true, "width": 200 },
+          { "type": "spacer", "width": 2 }
         ]
       },
       {
         "type": "stem",
         "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "layout": { "direction": "row", "gap": 0, "align": "center" },
         "children": [
           { "type": "label", "text": "候选窗口阴影颜色", "width": 330 },
           { "type": "flex_spacer" },
-          { "type": "color_box", "name": "theme-color-2", "color": "{{theme_colors.2}}", "use_opacity": true, "width": 200 }
+          { "type": "color_box", "name": "theme-color-2", "color": "{{theme_colors.2}}", "use_opacity": true, "width": 200 },
+          { "type": "spacer", "width": 2 }
         ]
       },
       {
         "type": "stem",
         "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "layout": { "direction": "row", "gap": 0, "align": "center" },
         "children": [
-          { "type": "label", "text": "候选窗口拼音串颜色", "width": 330 },
+          { "type": "label", "text": "候选窗口输入字母串颜色", "width": 330 },
           { "type": "flex_spacer" },
-          { "type": "color_box", "name": "theme-color-3", "color": "{{theme_colors.3}}", "use_opacity": true, "width": 200 }
+          { "type": "color_box", "name": "theme-color-3", "color": "{{theme_colors.3}}", "use_opacity": true, "width": 200 },
+          { "type": "spacer", "width": 2 }
         ]
       },
       {
         "type": "stem",
         "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "layout": { "direction": "row", "gap": 0, "align": "center" },
         "children": [
-          { "type": "label", "text": "候选窗口拼音串光标颜色", "width": 330 },
+          { "type": "label", "text": "候选窗口输入字母串光标颜色", "width": 330 },
           { "type": "flex_spacer" },
-          { "type": "color_box", "name": "theme-color-4", "color": "{{theme_colors.4}}", "use_opacity": true, "width": 200 }
+          { "type": "color_box", "name": "theme-color-4", "color": "{{theme_colors.4}}", "use_opacity": true, "width": 200 },
+          { "type": "spacer", "width": 2 }
         ]
       },
       {
         "type": "stem",
         "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "layout": { "direction": "row", "gap": 0, "align": "center" },
         "children": [
           { "type": "label", "text": "候选窗口高亮候选项颜色", "width": 330 },
           { "type": "flex_spacer" },
-          { "type": "color_box", "name": "theme-color-5", "color": "{{theme_colors.5}}", "use_opacity": true, "width": 200 }
+          { "type": "color_box", "name": "theme-color-5", "color": "{{theme_colors.5}}", "use_opacity": true, "width": 200 },
+          { "type": "spacer", "width": 2 }
         ]
       },
       {
         "type": "stem",
         "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "layout": { "direction": "row", "gap": 0, "align": "center" },
         "children": [
           { "type": "label", "text": "候选窗口普通候选项颜色", "width": 330 },
           { "type": "flex_spacer" },
-          { "type": "color_box", "name": "theme-color-6", "color": "{{theme_colors.6}}", "use_opacity": true, "width": 200 }
+          { "type": "color_box", "name": "theme-color-6", "color": "{{theme_colors.6}}", "use_opacity": true, "width": 200 },
+          { "type": "spacer", "width": 2 }
         ]
       },
       {
         "type": "stem",
         "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "layout": { "direction": "row", "gap": 0, "align": "center" },
         "children": [
           { "type": "label", "text": "候选窗口高亮候选项序号颜色", "width": 330 },
           { "type": "flex_spacer" },
-          { "type": "color_box", "name": "theme-color-7", "color": "{{theme_colors.7}}", "use_opacity": true, "width": 200 }
+          { "type": "color_box", "name": "theme-color-7", "color": "{{theme_colors.7}}", "use_opacity": true, "width": 200 },
+          { "type": "spacer", "width": 2 }
         ]
       },
       {
         "type": "stem",
         "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "layout": { "direction": "row", "gap": 0, "align": "center" },
         "children": [
           { "type": "label", "text": "候选窗口普通候选项序号颜色", "width": 330 },
           { "type": "flex_spacer" },
-          { "type": "color_box", "name": "theme-color-8", "color": "{{theme_colors.8}}", "use_opacity": true, "width": 200 }
+          { "type": "color_box", "name": "theme-color-8", "color": "{{theme_colors.8}}", "use_opacity": true, "width": 200 },
+          { "type": "spacer", "width": 2 }
         ]
       },
       {
         "type": "stem",
         "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "layout": { "direction": "row", "gap": 0, "align": "center" },
         "children": [
           { "type": "label", "text": "候选窗口页码颜色", "width": 330 },
           { "type": "flex_spacer" },
-          { "type": "color_box", "name": "theme-color-9", "color": "{{theme_colors.9}}", "use_opacity": true, "width": 200 }
+          { "type": "color_box", "name": "theme-color-9", "color": "{{theme_colors.9}}", "use_opacity": true, "width": 200 },
+          { "type": "spacer", "width": 2 }
         ]
       },
       {
         "type": "stem",
         "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "layout": { "direction": "row", "gap": 0, "align": "center" },
         "children": [
           { "type": "label", "text": "候选窗口候选项角标颜色", "width": 330 },
           { "type": "flex_spacer" },
-          { "type": "color_box", "name": "theme-color-10", "color": "{{theme_colors.10}}", "use_opacity": true, "width": 200 }
+          { "type": "color_box", "name": "theme-color-10", "color": "{{theme_colors.10}}", "use_opacity": true, "width": 200 },
+          { "type": "spacer", "width": 2 }
         ]
       },
       {
         "type": "stem",
         "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "layout": { "direction": "row", "gap": 0, "align": "center" },
         "children": [
           { "type": "label", "text": "候选窗口候选项翻译Tip词性和分号颜色", "width": 330 },
           { "type": "flex_spacer" },
-          { "type": "color_box", "name": "theme-color-11", "color": "{{theme_colors.11}}", "use_opacity": true, "width": 200 }
+          { "type": "color_box", "name": "theme-color-11", "color": "{{theme_colors.11}}", "use_opacity": true, "width": 200 },
+          { "type": "spacer", "width": 2 }
         ]
       },
       {
         "type": "stem",
         "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "layout": { "direction": "row", "gap": 0, "align": "center" },
         "children": [
           { "type": "label", "text": "候选窗口候选项翻译Tip已学习释义颜色", "width": 330 },
           { "type": "flex_spacer" },
-          { "type": "color_box", "name": "theme-color-12", "color": "{{theme_colors.12}}", "use_opacity": true, "width": 200 }
+          { "type": "color_box", "name": "theme-color-12", "color": "{{theme_colors.12}}", "use_opacity": true, "width": 200 },
+          { "type": "spacer", "width": 2 }
         ]
       },
       {
         "type": "stem",
         "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "layout": { "direction": "row", "gap": 0, "align": "center" },
         "children": [
           { "type": "label", "text": "候选窗口候选项翻译Tip未学习释义颜色", "width": 330 },
           { "type": "flex_spacer" },
-          { "type": "color_box", "name": "theme-color-13", "color": "{{theme_colors.13}}", "use_opacity": true, "width": 200 }
+          { "type": "color_box", "name": "theme-color-13", "color": "{{theme_colors.13}}", "use_opacity": true, "width": 200 },
+          { "type": "spacer", "width": 2 }
         ]
       },
       {
         "type": "stem",
         "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "layout": { "direction": "row", "gap": 0, "align": "center" },
         "children": [
           { "type": "label", "text": "候选窗口候选项额外内容颜色", "width": 330 },
           { "type": "flex_spacer" },
-          { "type": "color_box", "name": "theme-color-14", "color": "{{theme_colors.14}}", "use_opacity": true, "width": 200 }
+          { "type": "color_box", "name": "theme-color-14", "color": "{{theme_colors.14}}", "use_opacity": true, "width": 200 },
+          { "type": "spacer", "width": 2 }
         ]
       },
       {
         "type": "stem",
         "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "layout": { "direction": "row", "gap": 0, "align": "center" },
         "children": [
           { "type": "label", "text": "悬浮工具栏背景颜色", "width": 330 },
           { "type": "flex_spacer" },
-          { "type": "color_box", "name": "theme-color-15", "color": "{{theme_colors.15}}", "use_opacity": true, "width": 200 }
+          { "type": "color_box", "name": "theme-color-15", "color": "{{theme_colors.15}}", "use_opacity": true, "width": 200 },
+          { "type": "spacer", "width": 2 }
         ]
       },
       {
         "type": "stem",
         "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "layout": { "direction": "row", "gap": 0, "align": "center" },
         "children": [
           { "type": "label", "text": "悬浮工具栏图标颜色", "width": 330 },
           { "type": "flex_spacer" },
-          { "type": "color_box", "name": "theme-color-16", "color": "{{theme_colors.16}}", "use_opacity": true, "width": 200 }
+          { "type": "color_box", "name": "theme-color-16", "color": "{{theme_colors.16}}", "use_opacity": true, "width": 200 },
+          { "type": "spacer", "width": 2 }
         ]
       },
       {
         "type": "stem",
         "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "layout": { "direction": "row", "gap": 0, "align": "center" },
         "children": [
           { "type": "label", "text": "悬浮工具栏阴影颜色", "width": 330 },
           { "type": "flex_spacer" },
-          { "type": "color_box", "name": "theme-color-17", "color": "{{theme_colors.17}}", "use_opacity": true, "width": 200 }
+          { "type": "color_box", "name": "theme-color-17", "color": "{{theme_colors.17}}", "use_opacity": true, "width": 200 },
+          { "type": "spacer", "width": 2 }
         ]
       },
       {
         "type": "stem",
         "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "layout": { "direction": "row", "gap": 0, "align": "center" },
         "children": [
           { "type": "label", "text": "状态切换提示背景颜色", "width": 330 },
           { "type": "flex_spacer" },
-          { "type": "color_box", "name": "theme-color-18", "color": "{{theme_colors.18}}", "use_opacity": true, "width": 200 }
+          { "type": "color_box", "name": "theme-color-18", "color": "{{theme_colors.18}}", "use_opacity": true, "width": 200 },
+          { "type": "spacer", "width": 2 }
         ]
       },
       {
         "type": "stem",
         "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "layout": { "direction": "row", "gap": 0, "align": "center" },
         "children": [
           { "type": "label", "text": "状态切换提示图标颜色", "width": 330 },
           { "type": "flex_spacer" },
-          { "type": "color_box", "name": "theme-color-19", "color": "{{theme_colors.19}}", "use_opacity": true, "width": 200 }
+          { "type": "color_box", "name": "theme-color-19", "color": "{{theme_colors.19}}", "use_opacity": true, "width": 200 },
+          { "type": "spacer", "width": 2 }
         ]
       },
       {
         "type": "stem",
         "width": "100%",
-        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "layout": { "direction": "row", "gap": 0, "align": "center" },
         "children": [
           { "type": "label", "text": "状态切换提示阴影颜色", "width": 330 },
           { "type": "flex_spacer" },
-          { "type": "color_box", "name": "theme-color-20", "color": "{{theme_colors.20}}", "use_opacity": true, "width": 200 }
+          { "type": "color_box", "name": "theme-color-20", "color": "{{theme_colors.20}}", "use_opacity": true, "width": 200 },
+          { "type": "spacer", "width": 2 }
         ]
       }
     ]

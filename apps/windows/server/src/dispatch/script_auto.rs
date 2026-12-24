@@ -225,6 +225,10 @@ impl AutoScriptManager {
         self.metadata.combination_hotkeys()
     }
 
+    pub(super) fn system_hotkeys(&self) -> Vec<(u8, u32)> {
+        self.metadata.system_hotkeys()
+    }
+
     pub(super) fn combination_masks(&self) -> u16 {
         self.metadata.combination_masks
     }
@@ -448,18 +452,32 @@ impl Drop for AutoScriptManager {
 
 /// 启动握手超时 / 失败时，用探针读到的清单信息拼一份保守的元数据，至少能把请求派给 worker。
 fn fallback_metadata(info: &ScriptInfo) -> RuntimeMetadata {
-    let (combination_hotkeys, combination_masks) =
-        if info.trigger == TriggerCondition::CombinationKey && info.combination_modifiers != 0 {
-            (
-                info.wanted_keys
-                    .iter()
-                    .map(|key| (info.combination_modifiers, *key))
-                    .collect(),
-                1u16 << info.combination_modifiers,
-            )
-        } else {
-            (Vec::new(), 0)
-        };
+    let (combination_hotkeys, combination_masks) = if info.trigger
+        == TriggerCondition::CombinationKey
+        && info.combination_modifiers != 0
+        && !info.system_hotkey
+    {
+        (
+            info.wanted_keys
+                .iter()
+                .map(|key| (info.combination_modifiers, *key))
+                .collect(),
+            1u16 << info.combination_modifiers,
+        )
+    } else {
+        (Vec::new(), 0)
+    };
+    let system_hotkeys = if info.system_hotkey
+        && info.trigger == TriggerCondition::CombinationKey
+        && info.combination_modifiers != 0
+    {
+        info.wanted_keys
+            .iter()
+            .map(|key| (info.combination_modifiers, *key))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let event = match info.trigger {
         TriggerCondition::CombinationKey => "key",
         TriggerCondition::TimeRange => "time",
@@ -468,9 +486,14 @@ fn fallback_metadata(info: &ScriptInfo) -> RuntimeMetadata {
         TriggerCondition::Manual => "manual",
     };
     let mut metadata = RuntimeMetadata {
-        wanted_keys: info.wanted_keys.clone(),
+        wanted_keys: if info.system_hotkey {
+            Vec::new()
+        } else {
+            info.wanted_keys.clone()
+        },
         combination_hotkeys,
         combination_masks,
+        system_hotkeys,
         wants_surrounding_text: info.trigger == TriggerCondition::CombinationKey,
         has_any_handlers: true,
         ..Default::default()

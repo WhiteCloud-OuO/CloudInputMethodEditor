@@ -1,4 +1,13 @@
 use super::Transition;
+use crate::engine::learning::SkippedDelta;
+
+/// 一次跳过首位用户词触发的隐式降权，退格撤回时按差值还原。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedPenalty {
+    pub input: String,
+    pub text: String,
+    pub delta: SkippedDelta,
+}
 
 /// 最近一次上屏记了哪些学习：用户把它退格删掉、再打同一段拼音换选别的词时，把这些记录退回去。
 /// 没记学习的上屏（英文词、标点、原样上屏）也留一条只有长度的记录，退格数过它才能数到更早的词。
@@ -12,6 +21,9 @@ pub struct LastCommit {
 
     /// 消耗掉的那段拼音（按输入串记选择用的键）。
     pub input: String,
+
+    /// 这次上屏候选的音节；只删了尾部、接着补选别的词时，用来对齐被删掉的那几个音节。
+    pub syllables: Vec<String>,
 
     /// 记过一次选择次数（`Learner::record`）与输入串选择（`record_choice`）的词；整句上屏没有。
     pub chosen: Option<String>,
@@ -30,6 +42,9 @@ pub struct LastCommit {
 
     /// 整段拼音分几次选完时记的「整段 → 合成词」选择（学习键, 合成词），撤销时一并退回。
     pub phrase: Option<(String, String)>,
+
+    /// 跳过首位用户词触发的隐式降权，退格撤回时还原。
+    pub skipped_penalty: Option<SkippedPenalty>,
 }
 
 impl LastCommit {
@@ -39,12 +54,14 @@ impl LastCommit {
             text: text.to_owned(),
             chars: text.chars().count(),
             input: String::new(),
+            syllables: Vec::new(),
             chosen: None,
             transitions: Vec::new(),
             typos: Vec::new(),
             erased: 0,
             log_id: 0,
             phrase: None,
+            skipped_penalty: None,
         }
     }
 

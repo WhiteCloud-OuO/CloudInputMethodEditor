@@ -249,6 +249,10 @@ pub struct CandidateConfig {
     /// 组句中的拼音显示在行内、候选窗口还是两处都显示。
     pub preedit: crate::config::PreeditMode,
 
+    /// 输入字母串纠错显示：开启后拼音行按纠正后的拼写显示，原错误字母加删除线并用额外内容颜色；
+    /// 关闭（缺省）时按敲的字母原样显示。
+    pub correction_display: bool,
+
     /// 候选框最小宽度（物理像素，竖排与横排都生效）。
     pub candidate_box_minimum_width: u32,
 
@@ -350,6 +354,7 @@ impl Default for CandidateConfig {
             japanese_font: DEFAULT_JAPANESE_FONT.to_owned(),
             item_number_style: ItemNumberStyle::default(),
             preedit: crate::config::PreeditMode::default(),
+            correction_display: false,
             candidate_box_minimum_width: DEFAULT_CANDIDATE_BOX_MINIMUM_WIDTH,
             show_more_candidate_items: false,
             mouse_word_selection: MouseWordSelection::default(),
@@ -471,6 +476,9 @@ mod tests {
         let config = CandidateConfig::default();
         assert!(!config.auto_reverse_candidate_order);
         assert!(!config.compact_candidate_window);
+        assert!(!config.correction_display, "输入字母串纠错显示缺省关闭");
+        let parsed: CandidateConfig = toml::from_str("correction_display = true\n").unwrap();
+        assert!(parsed.correction_display);
         assert!(
             !config.candidate_brackets_page,
             "缺省方括号移光标、减号等号翻页"

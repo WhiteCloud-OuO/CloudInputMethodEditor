@@ -15,8 +15,11 @@ pub(crate) fn from_candidate(
     candidate_auxiliary: bool,
 ) -> Row {
     let mut annotation = Vec::new();
-    // 候选右侧的辅助读音 / 注解；当前没有来源写入，字段保留。
-    if let Some(reading) = &candidate.reading {
+    let (text, hint) = candidate.display_and_hint();
+    // 候选右侧的辅助读音 / 注解；已经拼在 display 尾部当角标画的提示不再重复标一次。
+    if hint.is_none()
+        && let Some(reading) = &candidate.reading
+    {
         annotation.push((reading.clone(), Tone::Gloss));
     }
     // 候选项显示辅助码：Core 只把码填在候选里，画不画由这里的那道开关决定。
@@ -33,10 +36,10 @@ pub(crate) fn from_candidate(
         .flatten();
     Row {
         index: style.format(position + 1),
-        text: candidate.display_text().to_owned(),
+        text: text.to_owned(),
         inline: inline_spans(candidate),
         annotation,
-        badge: badge.map(String::from),
+        badge: hint.map(str::to_owned).or_else(|| badge.map(String::from)),
         auxiliary,
     }
 }
@@ -99,6 +102,27 @@ mod tests {
             auxiliary: None,
             auxiliary_typed: None,
         }
+    }
+
+    #[test]
+    fn display_hint_becomes_a_badge_style_hint() {
+        let hinted = Candidate {
+            text: "林".to_owned(),
+            display: Some("林 lin".to_owned()),
+            kind: cloudime_core::CandidateKind::Shortcut,
+            syllables: Vec::new(),
+            reading: Some("lin".to_owned()),
+            syllable_correction: None,
+            auxiliary: None,
+            auxiliary_typed: None,
+        };
+        let row = from_candidate(0, &hinted, None, ItemNumberStyle::Decimal, false);
+        assert_eq!(row.text, "林");
+        assert_eq!(row.badge.as_deref(), Some("lin"));
+        assert!(
+            row.annotation.is_empty(),
+            "提示已拼进 display，不再重复标读音"
+        );
     }
 
     #[test]

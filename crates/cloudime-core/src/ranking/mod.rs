@@ -193,6 +193,7 @@ mod tests {
             weight: 1.0 + f64::from(weight),
             correction,
             proofreading: None,
+            correction_id: None,
         }
     }
 
@@ -229,6 +230,7 @@ mod tests {
             weight: 1.0,
             correction: 1.0,
             proofreading: None,
+            correction_id: None,
         }
     }
 

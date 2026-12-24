@@ -1,5 +1,7 @@
 # 字级 Transformer 重打分：评测（2026-09-08）
 
+> 下文「只有 CLI `--neural` 接它」是 2026-09-08 调研期状态；壳内接入见下文「进壳」与 `docs/notes/crate-notes.md` 的本地模型章节（现行四档为 `[candidate] local_model`，模型在 `Models\`）。
+
 ## 做了什么
 
 - 训练：训练仓库 `../train`（私有，与本仓库并列放在 `~/Github/Projects/cloudime/` 下）在中文维基完整 dump + LCCC（12.7 亿 token、字表 19147）上训了两档字级 decoder：

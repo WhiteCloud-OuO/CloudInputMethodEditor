@@ -126,6 +126,10 @@ impl Router {
         }
         // u / i / v 面板里不显示「键位映射参考」（字根面板）：进入时收起，退出后恢复用户配置。
         self.sync_panel_auxiliary();
+        // 以词定字模式：除 Ctrl + / 与 Esc 外由它接管全部按键，候选窗保持显示。
+        if self.word_locate.is_some() {
+            return self.word_locate_key(event);
+        }
         // 多释义选择中（Ctrl + 反引号之后）：只有数字与 Esc 有效，别的键一律吃掉、拼音串不动
         if self.translate.choices().is_some() {
             return self.apply_choice_key(event);
@@ -156,8 +160,8 @@ impl Router {
         {
             return effect;
         }
-        if let Some(u_mode) = self.u_mode {
-            if u_mode.symbol_ui {
+        if let Some(u_mode) = self.u_mode.as_ref() {
+            if !u_mode.is_letter() {
                 return self.u_mode_key(event);
             }
             if let Some(effect) = self.u_mode_letter_key(event) {
@@ -179,6 +183,9 @@ impl Router {
         if let Some(effect) = self.shift_backquote(event) {
             return effect;
         }
+        if let Some(effect) = self.word_locate_toggle(event) {
+            return effect;
+        }
         if event.modifiers.has_command_key() {
             return Effect::Passthrough;
         }
@@ -193,6 +200,15 @@ impl Router {
         }
     }
 
+    /// 当前方案是否支持特殊输入模式：拼音都支持；形码只支持五笔这类固定 4 码的静态表。
+    pub(crate) fn special_input_supported(&self) -> bool {
+        self.config.special_input
+            && self
+                .engine
+                .shape()
+                .is_none_or(|table| table.supports_special_input())
+    }
+
     /// 主键盘 `/`：组句里切换特殊输入模式。模式本身由 Engine 记着，下次查询就只出单字。
     /// 只认主键盘的 VK_OEM_2 + 裸键；小键盘除号与带修饰键的组合不算。
     fn special_input_key(&mut self, event: &KeyEvent) -> Option<Effect> {
@@ -200,7 +216,10 @@ impl Router {
             && event.character == Some('/')
             && !event.modifiers.has_command_key()
             && !event.modifiers.shift;
-        if !slash || event.modifiers.english_mode || !self.composing() || !self.config.special_input
+        if !slash
+            || event.modifiers.english_mode
+            || !self.composing()
+            || !self.special_input_supported()
         {
             return None;
         }
@@ -227,6 +246,15 @@ impl Router {
         let digit = codes::digit_virtual_key(event.virtual_key)?;
         let index = self.slot_index(digit)?;
         let candidate = self.layout_candidate(index)?;
+        if self
+            .engine
+            .shape()
+            .is_some_and(|table| table.digits_as_code())
+        {
+            // 声笔输入这类把数字作为编码键的固定码表：普通数字键进编码，Ctrl+数字负责选候选上屏。
+            // 它们没有杀词语义，这里和直接按候选序号走同一条上屏路径。
+            return Some(Effect::Changed(self.commit_index(index)));
+        }
         if candidate.kind == CandidateKind::Custom {
             // 短语原样上屏，与敲它的序号一样
             return Some(Effect::Changed(self.engine.commit(&candidate)));
@@ -414,7 +442,7 @@ impl Router {
                 }
                 Effect::Changed(None)
             }
-            // Insert：已选的中文上屏，还没选的拼音丢掉（`云朵shurufa` → 上屏 `云朵`）
+            // Insert / Shift+Enter：已选的中文上屏，还没选的拼音丢掉（`云朵shurufa` → 上屏 `云朵`）
             codes::INSERT => Effect::Changed(self.engine.take_selected()),
             // 回车：表达式计算面板里算得出来就上屏「算式=结果」（`5*6` → `5*6=30`，算式里的 `v` 不算）；
             // 算不出来（或不在面板里）照旧把所敲内容原样上屏。
@@ -422,6 +450,10 @@ impl Router {
             // 回车输出 `c`、接着出 `pu` 的候选，再按输出 `p`；整段选完才交给应用。
             // 什么都没吃（只剩分隔符之类）才落回下面按原样上屏整串。
             codes::RETURN => {
+                // Shift+Enter 与 Insert 同义：只上屏已经选中的部分，剩余拼音直接丢掉。
+                if event.modifiers.shift {
+                    return Effect::Changed(self.engine.take_selected());
+                }
                 if self.engine.special_input() {
                     let before = self.engine.composition().scope().to_owned();
                     if let Some(text) = self.engine.commit_literal_letter() {
@@ -442,7 +474,10 @@ impl Router {
             codes::TAB => {
                 // 形码组合变换：Tab / Shift+Tab 把当前编码切成两段 / 三段；
                 // 切不出来才走「更多候选项」。
-                if !self.engine.calculator() && self.engine.shape().is_some() {
+                if !self.engine.calculator()
+                    && self.engine.shape().is_some()
+                    && !self.engine.special_input()
+                {
                     let separator = if event.modifiers.shift {
                         ShapeCombine::ShiftTab
                     } else {
@@ -557,6 +592,17 @@ impl Router {
     /// Caps Lock 亮着的字母仍然直通给应用（应用自己按大小写位插入；全角字符开着时由我们转全角）。
     /// 没在组句时的其他字符走全角标点与全角字符（组句中的标点仍进英文直输段）。
     fn apply_chinese(&mut self, c: char, event: &KeyEvent) -> Effect {
+        // 五笔特殊输入模式：每个字按单字码逐字拼（最多 4 码位，满 4 码自动进入下一字）。
+        // 字母直接进缓冲区、不走四码唯一 / 第五码顶字；`;` 是空码占位，`'` 手动结束当前字。
+        if self.engine.special_input()
+            && self.engine.shape().is_some()
+            && !self.engine.expression_mode()
+            && !self.engine.calculator()
+            && (c.is_ascii_alphabetic() || c == ';' || c == '\'')
+        {
+            self.engine.push(c);
+            return Effect::Changed(None);
+        }
         // 全拼在组句开始前直接按 i 进 i 模式；双拼 / 形码靠 Ctrl+Alt+I。
         if !self.composing()
             && self.config.full_pinyin
@@ -581,6 +627,7 @@ impl Router {
         // 切不出来就照常当编码键（声笔的字符集里有这两个键）。
         if self.composing()
             && self.engine.shape().is_some()
+            && !self.engine.special_input()
             && let Some(separator) = match c {
                 ';' => Some(ShapeCombine::Semicolon),
                 '\'' => Some(ShapeCombine::Apostrophe),
@@ -639,7 +686,7 @@ impl Router {
     /// 当前模式开着全角就让 Core 转标点（数字后的 `.` 与小键盘的键保持半角）；转不了的原样交给应用并告知 Core。
     /// 标点的全角 / 半角跟着模式走（英文模式半角、中文模式全角），Caps Lock 不参与；标点没转的再看「全角字符」。
     /// 中文模式先走配置里的符号映射（`[input] punctuation_marks_mapping`），小键盘的键只认里面的 `{kp}` 条目。
-    fn apply_punctuation(&mut self, c: char, event: &KeyEvent) -> Effect {
+    pub(crate) fn apply_punctuation(&mut self, c: char, event: &KeyEvent) -> Effect {
         let english = event.modifiers.english_mode;
         let keypad = codes::is_keypad(event.virtual_key);
         if !english && let Some(mapped) = self.engine.map_symbol(c, keypad) {
@@ -720,7 +767,7 @@ impl Router {
     }
 
     /// 「全角字符」开着时这个直通字符的全角形；关着或没有全角形为 `None`。
-    fn full_width_char(&self, c: char) -> Option<char> {
+    pub(super) fn full_width_char(&self, c: char) -> Option<char> {
         if self.config.full_width_chars {
             char_width::full_width(c)
         } else {
@@ -749,11 +796,13 @@ impl Router {
         }
         // 英文直输段（缓冲区里已有 `-` 这类字符）：可见字符一律追加，数字与翻页键也不再选词 / 翻页；
         // 空格整段原样上屏，空格本身也要在（`hello, world`）。
-        if self.engine.raw_mode() {
+        // 五笔特殊输入模式里的 `;` / `'` 只是码段分隔，不算英文直输段，空格仍按选候选处理。
+        if self.engine.raw_mode() && !(self.engine.special_input() && self.engine.shape().is_some())
+        {
             if c == ' ' {
                 let committed = self.finish_composition();
                 self.engine.note_passthrough(c);
-                return with_prefix(committed, Effect::Passthrough, c);
+                return with_prefix(committed, self.passthrough(c), c);
             }
             if c.is_ascii_graphic() {
                 self.engine.push(c);
@@ -807,6 +856,7 @@ impl Router {
         if c == ' '
             && event.modifiers.shift
             && self.engine.shape().is_some()
+            && !self.engine.special_input()
             && let Some(text) = self.engine.shape_combine(ShapeCombine::ShiftSpace)
         {
             return Effect::Changed(Some(text));
@@ -862,7 +912,7 @@ impl Router {
     }
 
     /// 数字键在当前页对应的格子下标；这一页没有这一格（`gpt6` 只有三个候选）返回 `None`，数字当内容进缓冲区。
-    fn slot_index(&self, digit: usize) -> Option<usize> {
+    pub(crate) fn slot_index(&self, digit: usize) -> Option<usize> {
         let page_size = self.page_size();
         let index = self.highlight / page_size * page_size + digit - 1;
         (digit <= page_size && index < self.candidate_count()).then_some(index)

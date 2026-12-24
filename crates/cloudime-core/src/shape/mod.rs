@@ -466,6 +466,14 @@ impl Table {
         self.options.digits_as_code
     }
 
+    /// 是否支持逐字特殊输入模式（五笔这类固定 4 码、启用 `z` 模式 / 通配的方案；声笔不支持）。
+    pub fn supports_special_input(&self) -> bool {
+        self.max_code_length == 4
+            && !self.options.digits_as_code
+            && self.options.z_modes
+            && self.options.wildcard
+    }
+
     /// 形码 V 模式是否接 `v#` / `v@`。
     pub fn name_plate(&self) -> bool {
         self.options.name_plate

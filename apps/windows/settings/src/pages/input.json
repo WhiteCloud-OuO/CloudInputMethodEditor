@@ -64,7 +64,10 @@
           {
             "type": "panel",
             "visible": "{{input_scheme_full}}",
-            "background": "#00000000",
+            "background": "#00000000",
+
+
+
             "padding": 0,
             "children": [
               { "type": "label", "text": "全键拼音", "weight": 600 },
@@ -237,7 +240,10 @@
           {
             "type": "panel",
             "visible": "{{input_scheme_dual}}",
-            "background": "#00000000",
+            "background": "#00000000",
+
+
+
             "padding": 0,
             "children": [
               { "type": "label", "text": "双键拼音", "weight": 600 },
@@ -591,7 +597,10 @@
           {
             "type": "panel",
             "visible": "{{input_scheme_shape}}",
-            "background": "#00000000",
+            "background": "#00000000",
+
+
+
             "padding": 0,
             "children": [
               { "type": "label", "text": "形码输入", "weight": 600 },
@@ -651,7 +660,7 @@
                       {
                         "type": "hint_box",
                         "name": "hint-shape-sub-scheme",
-                        "hint_text": "声笔输入下可选的子方案（声笔飞单 / 声笔飞天），放在 InputSchemes\\ShapeCode\\shengbi 的子目录里。选中记在 shengbi\\config.toml；换方案后点「应用方案」让输入法服务重读。"
+                        "hint_text": "声笔输入下可选的子方案（声笔飞单 / 声笔飞天），放在 InputSchemes\\ShapeCode\\shengbi 的子目录里。选中记在 shengbi\\config.toml；切换子方案会自动应用，让输入法服务重读。"
                       },
                       { "type": "flex_spacer" },
                       {

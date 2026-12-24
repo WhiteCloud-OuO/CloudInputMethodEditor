@@ -21,6 +21,10 @@ pub(super) enum Next {
 
         /// 这个键吃不吃。
         consumed: bool,
+
+        /// 这一键不需要写文档 / 上报光标（Server 回的帧完全没变、也没上屏或删字）；
+        /// 用来让无效按键不触发 `report_caret`，避免候选窗口位置跟着动。
+        skip_update: bool,
     },
 
     /// 转发出错、已断连：放行本键。

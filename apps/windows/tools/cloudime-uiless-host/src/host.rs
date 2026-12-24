@@ -17,8 +17,8 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
-    MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput, SetFocus, VIRTUAL_KEY, VK_A, VK_H, VK_I, VK_N,
-    VK_O, VK_SPACE,
+    MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput, SetFocus, VIRTUAL_KEY, VK_A, VK_BACK, VK_ESCAPE,
+    VK_H, VK_I, VK_N, VK_O, VK_RETURN, VK_SHIFT, VK_SPACE, VkKeyScanW,
 };
 use windows::Win32::UI::TextServices::{
     CLSID_TF_ThreadMgr, ITextStoreACP, ITfCandidateListUIElementBehavior, ITfContext,
@@ -50,6 +50,9 @@ thread_local! {
 
     /// 自动跑时是不是 `--auto-pick`：决定要不要发空格、以及要不要在打字后调宿主动作。
     static PICK_MODE: Cell<bool> = const { Cell::new(false) };
+
+    /// `--text` 给的自定义按键序列（ASCII），为空时还是原来的 `nihao`。
+    static TEXT_SEQUENCE: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 struct Host {
@@ -147,34 +150,68 @@ fn route_key(keystroke: &ITfKeystrokeMgr, msg: &MSG) -> bool {
     false
 }
 
-fn send_key(vk: VIRTUAL_KEY) {
+fn key_input(vk: VIRTUAL_KEY, up: bool) -> INPUT {
     let scan = unsafe { MapVirtualKeyW(u32::from(vk.0), MAPVK_VK_TO_VSC) } as u16;
-    let down = INPUT {
+    INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
                 wVk: vk,
                 wScan: scan,
-                dwFlags: KEYBD_EVENT_FLAGS(0),
+                dwFlags: if up {
+                    KEYEVENTF_KEYUP
+                } else {
+                    KEYBD_EVENT_FLAGS(0)
+                },
                 time: 0,
                 dwExtraInfo: 0,
             },
         },
-    };
-    let up = INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: vk,
-                wScan: scan,
-                dwFlags: KEYEVENTF_KEYUP,
-                time: 0,
-                dwExtraInfo: 0,
-            },
-        },
-    };
+    }
+}
+
+fn send_events(events: &[INPUT]) {
     unsafe {
-        SendInput(&[down, up], size_of::<INPUT>() as i32);
+        SendInput(events, size_of::<INPUT>() as i32);
+    }
+}
+
+fn send_key(vk: VIRTUAL_KEY) {
+    send_events(&[key_input(vk, false), key_input(vk, true)]);
+}
+
+fn send_key_with_shift(vk: VIRTUAL_KEY, shift: bool) {
+    if !shift {
+        send_key(vk);
+        return;
+    }
+    send_events(&[
+        key_input(VK_SHIFT, false),
+        key_input(vk, false),
+        key_input(vk, true),
+        key_input(VK_SHIFT, true),
+    ]);
+}
+
+fn type_text(text: &str) {
+    for ch in text.chars() {
+        match ch {
+            '\n' | '\r' => send_key(VK_RETURN),
+            '\u{8}' => send_key(VK_BACK),
+            '\u{1b}' => send_key(VK_ESCAPE),
+            _ => {
+                let scan = unsafe { VkKeyScanW(ch as u16) };
+                if scan == -1 {
+                    println!("[auto] 字符 {ch:?} 不在当前键盘布局里，跳过");
+                    continue;
+                }
+                let code = scan as u16;
+                let vk = VIRTUAL_KEY(code & 0xFF);
+                let shift = (code >> 8) & 1 != 0;
+                send_key_with_shift(vk, shift);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(90));
     }
 }
 
@@ -223,6 +260,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_TIMER if wparam.0 == AUTO_TIMER => {
             let _ = unsafe { KillTimer(Some(hwnd), AUTO_TIMER) };
             let pick = PICK_MODE.with(Cell::get);
+            let custom = TEXT_SEQUENCE.with(|sequence| sequence.borrow().clone());
+            if let Some(text) = custom {
+                println!("[auto] 输入 {text:?}");
+                type_text(&text);
+                let (timer, delay) = if pick {
+                    (AUTO_PICK_TIMER, 800)
+                } else {
+                    (AUTO_DONE_TIMER, 1500)
+                };
+                unsafe { SetTimer(Some(hwnd), timer, delay, None) };
+                return LRESULT(0);
+            }
             println!("[auto] 发送 nihao{}", if pick { "" } else { " + 空格" });
             type_auto(pick);
             let (timer, delay) = if pick {
@@ -254,9 +303,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 
 /// 跑测试宿主；`auto` 时窗口出现 1.2 秒后自动敲 `nihao`（默认再补空格）；
 /// `pick` 时不补空格，改为 0.8 秒后调 `SetSelection(1)` + `Finalize()`。
-pub fn run(auto: bool, pick: bool) {
+pub fn run(auto: bool, pick: bool, text: Option<String>) {
     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     PICK_MODE.with(|mode| mode.set(pick));
+    TEXT_SEQUENCE.with(|sequence| *sequence.borrow_mut() = text);
 
     let hinstance = unsafe { GetModuleHandleW(None) }.expect("GetModuleHandleW");
     let class = WNDCLASSW {
