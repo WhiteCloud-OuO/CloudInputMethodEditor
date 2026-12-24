@@ -441,6 +441,8 @@ impl SettingsApp {
             "shape_z_auto_supported": shape_caps.z_auto_learn,
             "shape_z_auto_learn": self.input.shape.options.z_auto_learn,
             "shape_z_auto_weight": self.input.shape.z_auto_weight,
+            "shape_extended_supported": shape_caps.extended_chars,
+            "shape_extended_chars": self.input.shape.options.extended_chars,
             "shape_key_map_options": [
                 self.input.shape.key_map_reference == 0,
                 self.input.shape.key_map_reference == 1,
@@ -878,6 +880,10 @@ impl SettingsApp {
             "shape-z-auto-learn" => {
                 self.input
                     .set_shape_option("z_auto_learn", value, "Z模式（临时拼音）自动造词");
+            }
+            "shape-extended-chars" => {
+                self.input
+                    .set_shape_option("extended_chars", value, "包括扩展区字符");
             }
             _ => self.set_debug_switch(name, value),
         }

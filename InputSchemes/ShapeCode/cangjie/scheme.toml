@@ -19,3 +19,6 @@ PinyinVModeShortcuts = false
 CandidateDedup = false
 PhraseEncoding = "cangjie5"
 Sentence = true
+
+[Options]
+ExtendedChars = true

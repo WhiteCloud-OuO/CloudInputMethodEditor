@@ -66,6 +66,7 @@ const KEY_FIFTH_KEY_COMMIT: &str = "fifth_key_commit";
 const KEY_REMAINING_CODES: &str = "remaining_codes";
 const KEY_Z_AUTO_LEARN: &str = "z_auto_learn";
 const KEY_Z_AUTO_LEARN_WEIGHT: &str = "z_auto_learn_weight";
+const KEY_EXTENDED_CHARS: &str = "extended_chars";
 const KEY_MAP_REFERENCE: &str = "key_map_reference";
 const KEY_MAP_HOTKEY: &str = "key_map_hotkey";
 const KEY_SCHEME: &str = "scheme";
@@ -106,6 +107,8 @@ pub struct ShapeCapabilities {
     pub remaining_codes: bool,
     /// 支持「Z 模式（临时拼音）自动造词」。
     pub z_auto_learn: bool,
+    /// 支持「包括扩展区字符」（仓颉五代；缺省关，关时只显示基本区）。
+    pub extended_chars: bool,
 }
 
 impl ShapeCapabilities {
@@ -118,6 +121,7 @@ impl ShapeCapabilities {
             && !self.english_correction
             && !self.remaining_codes
             && !self.z_auto_learn
+            && !self.extended_chars
     }
 }
 
@@ -141,6 +145,9 @@ pub struct ShapeOptions {
 
     /// Z 模式自动造词的默认权重（10–65535，缺省 2000）。
     pub z_auto_learn_weight: u32,
+
+    /// 仓颉是否包括扩展区字符（缺省**关**，关时只显示基本区）。
+    pub extended_chars: bool,
 }
 
 impl Default for ShapeOptions {
@@ -152,6 +159,7 @@ impl Default for ShapeOptions {
             remaining_codes: true,
             z_auto_learn: false,
             z_auto_learn_weight: DEFAULT_Z_AUTO_LEARN_WEIGHT,
+            extended_chars: false,
         }
     }
 }
@@ -919,6 +927,7 @@ fn capabilities(root: &toml::Value) -> ShapeCapabilities {
         english_correction: flag("EnglishCorrection"),
         remaining_codes: flag("RemainingCodes"),
         z_auto_learn: flag("ZModeAutoLearn"),
+        extended_chars: flag("ExtendedChars"),
     }
 }
 
@@ -1601,6 +1610,7 @@ pub fn read_options(dir: &Path) -> ShapeOptions {
         remaining_codes: flag(KEY_REMAINING_CODES, true),
         z_auto_learn: flag(KEY_Z_AUTO_LEARN, false),
         z_auto_learn_weight,
+        extended_chars: flag(KEY_EXTENDED_CHARS, false),
     }
 }
 
@@ -1619,6 +1629,7 @@ pub fn current_options() -> ShapeOptions {
     options.fifth_key_commit &= capabilities.fifth_key_commit;
     options.remaining_codes &= capabilities.remaining_codes;
     options.z_auto_learn &= capabilities.z_auto_learn;
+    options.extended_chars &= capabilities.extended_chars;
     options
 }
 
@@ -2057,7 +2068,8 @@ mod tests {
         assert!(!scheme.options.candidate_dedup);
         assert!(scheme.options.cangjie);
         assert!(scheme.options.cangjie_sentence);
-        assert!(scheme.capabilities.is_empty());
+        assert!(!read_options(&dir).extended_chars, "扩展区缺省关闭");
+        assert!(scheme.capabilities.extended_chars);
         assert_eq!(scheme.table.len(), 236_729);
         let hits = scheme.table.candidates("shik", 10);
         assert_eq!(
@@ -2333,10 +2345,12 @@ mod tests {
         assert!(options.unique_commit, "四码唯一缺省开");
         assert!(options.fifth_key_commit, "第五码顶字缺省开");
         assert!(options.remaining_codes, "剩余编码缺省开");
+        assert!(!options.extended_chars, "仓颉扩展区缺省关");
         assert_eq!(options.z_auto_learn_weight, 2000);
 
         set_option(&dir, "mixture_input", true).unwrap();
         set_option(&dir, "fifth_key_commit", false).unwrap();
+        set_option(&dir, "extended_chars", true).unwrap();
         set_z_auto_learn_weight(&dir, 1234).unwrap();
         set_key_map_reference(&dir, super::super::KeyMapReference::Always).unwrap();
         let hotkey = super::super::KeyMapHotkey {
@@ -2348,6 +2362,7 @@ mod tests {
         assert!(options.mixture_input);
         assert!(options.unique_commit);
         assert!(!options.fifth_key_commit);
+        assert!(options.extended_chars);
         assert_eq!(options.z_auto_learn_weight, 1234);
         assert_eq!(
             read_key_map_reference(&dir),
@@ -2359,6 +2374,7 @@ mod tests {
         assert!(text.contains("other = 1"), "{text}");
         assert!(text.contains("mixture_input = true"), "{text}");
         assert!(text.contains("fifth_key_commit = false"), "{text}");
+        assert!(text.contains("extended_chars = true"), "{text}");
         assert!(text.contains("z_auto_learn_weight = 1234"), "{text}");
         assert!(text.contains("key_map_reference = \"always\""), "{text}");
         assert!(text.contains("key_map_hotkey = \"ctrl+alt+f9\""), "{text}");

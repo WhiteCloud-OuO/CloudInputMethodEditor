@@ -161,6 +161,9 @@ pub struct Engine {
     /// 开着时把候选完整编码去掉已敲前缀后的那一段填进 `Candidate::auxiliary`，由候选窗按角标样式画。
     shape_remaining_codes: bool,
 
+    /// 仓颉「包括扩展区字符」（方案 `config.toml` 的 `extended_chars`，缺省关）：关时只显示基本区。
+    shape_include_extended: bool,
+
     /// 形码「Z 模式自动造词」（`use_input_scheme.cfg` 的 `z_auto_learn`，缺省关）：
     /// 开着时 Z 模式（临时拼音）上屏的词语按五笔词组规则加入形码用户词库。
     shape_z_auto_learn: bool,
@@ -472,6 +475,7 @@ impl Engine {
             shuangpin_mixture_input: true,
             shape_mixture_input: false,
             shape_remaining_codes: false,
+            shape_include_extended: false,
             shape_z_auto_learn: false,
             shape_z_auto_learn_weight: 2000,
             english_case: EnglishCase::Lower,

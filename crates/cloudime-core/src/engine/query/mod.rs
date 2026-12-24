@@ -771,8 +771,12 @@ impl Engine {
             *self.shape_keys.borrow_mut() = Some(keys.to_owned());
         }
         let started = Instant::now();
+        let basic_only = table.cangjie() && !self.shape_include_extended;
+        let keep_text = |text: &str| !basic_only || crate::shape::is_basic_cjk_text(text);
         let entries: Vec<&crate::shape::Entry> = table
-            .candidates(&pattern, crate::shape::MAX_CANDIDATES)
+            .candidates_filtered(&pattern, crate::shape::MAX_CANDIDATES, |text| {
+                keep_text(text)
+            })
             .into_iter()
             .filter(|entry| {
                 !table.filters_phrase(entry, keys.len())
@@ -786,6 +790,9 @@ impl Engine {
                 .shape_words()
                 .map(|words| words.candidates(keys))
                 .unwrap_or_default()
+                .into_iter()
+                .filter(|(_, text, _)| keep_text(text))
+                .collect::<Vec<_>>()
         };
         // 飞单大写词：第二码大写 → 4 字及以上；第三码大写 → 2–3 字。
         let uppercase: Vec<usize> = typed
@@ -911,7 +918,7 @@ impl Engine {
         }
         // 仓颉连续输入没有前缀命中时，按单字码自动拼成整句候选。
         if items.is_empty() && table.cangjie_sentence() && !has_wildcard && !special {
-            for sentence in table.cangjie_sentences(keys) {
+            for sentence in table.cangjie_sentences_filtered(keys, |text| keep_text(text)) {
                 let text = sentence.text;
                 weights.entry(text.clone()).or_insert(1.0);
                 items.push(Candidate {
@@ -947,6 +954,11 @@ impl Engine {
                     syllable_correction: None,
                 });
             }
+        }
+        if basic_only {
+            items.retain(|item| {
+                item.kind != CandidateKind::Chinese || crate::shape::is_basic_cjk_text(&item.text)
+            });
         }
         items.truncate(crate::shape::MAX_CANDIDATES);
         if items.is_empty() {

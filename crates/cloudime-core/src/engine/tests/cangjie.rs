@@ -39,6 +39,28 @@ fn texts(engine: &Engine) -> Vec<String> {
 }
 
 #[test]
+fn extended_characters_are_hidden_until_enabled() {
+    let options = crate::shape::TableOptions {
+        z_modes: false,
+        wildcard: false,
+        candidate_dedup: false,
+        cangjie: true,
+        cangjie_sentence: true,
+        ..crate::shape::TableOptions::default()
+    };
+    let (table, problems) =
+        crate::shape::Table::parse_with_options("efgh\t𠀀\t1\nefgi\t月\t1\n", 5, options);
+    assert!(problems.is_empty(), "{problems:?}");
+    let mut engine = Engine::new(Dictionary::default());
+    engine.set_shape(Some(table));
+    engine.set_input("efg");
+    assert_eq!(texts(&engine), ["月"], "缺省只显示基本区字符");
+
+    engine.set_shape_include_extended(true);
+    assert_eq!(texts(&engine), ["𠀀", "月"], "开启后包含扩展区字符");
+}
+
+#[test]
 fn same_character_keeps_every_cangjie_code() {
     let mut engine = engine();
     engine.set_input("ef");

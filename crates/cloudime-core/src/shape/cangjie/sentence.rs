@@ -36,6 +36,15 @@ impl Table {
     ///
     /// 先按「段数更少」选路径，同段数比权重和；同一码有多个重码字时按码表顺序取第一个。
     pub fn cangjie_sentences(&self, input: &str) -> Vec<CangjieSentence> {
+        self.cangjie_sentences_filtered(input, |_| true)
+    }
+
+    /// 同 [`Self::cangjie_sentences`]，但只使用 `keep(text)` 允许的单字（扩展区关闭时只留基本区）。
+    pub(crate) fn cangjie_sentences_filtered(
+        &self,
+        input: &str,
+        keep: impl Fn(&str) -> bool,
+    ) -> Vec<CangjieSentence> {
         if input.is_empty() || !input.bytes().all(|byte| byte.is_ascii_lowercase()) {
             return Vec::new();
         }
@@ -58,7 +67,7 @@ impl Table {
                 let Some(entry) = self
                     .exact(code)
                     .iter()
-                    .find(|entry| entry.text.chars().count() == 1)
+                    .find(|entry| entry.text.chars().count() == 1 && keep(&entry.text))
                 else {
                     continue;
                 };

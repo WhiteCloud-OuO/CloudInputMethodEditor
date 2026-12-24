@@ -132,6 +132,19 @@ impl Engine {
         self.shape_remaining_codes
     }
 
+    /// 仓颉「包括扩展区字符」（方案 `config.toml` 的 `extended_chars`，缺省关）：
+    /// 关时只显示 CJK 基本区字符；开着时才含扩展 A–J / 兼容区等。
+    pub fn set_shape_include_extended(&mut self, on: bool) {
+        if self.shape_include_extended != on {
+            self.forget_span_cache();
+        }
+        self.shape_include_extended = on;
+    }
+
+    pub fn shape_include_extended(&self) -> bool {
+        self.shape_include_extended
+    }
+
     /// 形码「Z 模式自动造词」与默认权重（方案目录 `use_input_scheme.cfg` 的
     /// `z_auto_learn` / `z_auto_learn_weight`，缺省关 / 2000）。
     pub fn set_shape_z_auto_learn(&mut self, on: bool, weight: u32) {

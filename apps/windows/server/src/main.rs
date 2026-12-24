@@ -335,6 +335,10 @@ fn main() {
             && cloudime_platform::input_schemes::current_shape_options().remaining_codes,
     );
     let shape_options = cloudime_platform::input_schemes::current_shape_options();
+    engine.set_shape_include_extended(
+        config.input.input_schemes == cloudime_platform::InputScheme::ShapeCode
+            && shape_options.extended_chars,
+    );
     engine.set_shape_z_auto_learn(
         config.input.input_schemes == cloudime_platform::InputScheme::ShapeCode
             && shape_options.z_auto_learn,

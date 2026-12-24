@@ -17,6 +17,7 @@ mod reverse;
 mod words;
 
 pub use cangjie::CangjieSentence;
+pub(crate) use cangjie::is_basic_cjk_text;
 pub use extended::ExtendedTable;
 pub use hints::HintTable;
 pub use reverse::{ReverseEntry, ReverseTable};
@@ -590,6 +591,16 @@ impl Table {
     /// 第四位是 `s` 的编码；没有 `*` 时就是普通前缀匹配。同一个文字在好几个编码下命中时只留一条：
     /// 优先权重高的，权重相同时取源文件里靠前的（五笔的一级简码通常排在前面）。
     pub fn candidates(&self, pattern: &str, limit: usize) -> Vec<&Entry> {
+        self.candidates_filtered(pattern, limit, |_| true)
+    }
+
+    /// 同 [`Self::candidates`]，但只保留 `keep(text)` 为真的条目（仓颉关闭扩展区时只留基本区）。
+    pub fn candidates_filtered<'a>(
+        &'a self,
+        pattern: &str,
+        limit: usize,
+        keep: impl Fn(&str) -> bool,
+    ) -> Vec<&'a Entry> {
         if pattern.is_empty() || limit == 0 {
             return Vec::new();
         }
@@ -606,7 +617,7 @@ impl Table {
                 if !entry.code.starts_with(prefix) {
                     break;
                 }
-                if !matches_pattern(&entry.code, pattern) {
+                if !matches_pattern(&entry.code, pattern) || !keep(&entry.text) {
                     continue;
                 }
                 let index = start + offset;
@@ -624,7 +635,7 @@ impl Table {
                 if !entry.code.starts_with(prefix) {
                     break;
                 }
-                if matches_pattern(&entry.code, pattern) {
+                if matches_pattern(&entry.code, pattern) && keep(&entry.text) {
                     all.push(start + offset);
                 }
             }

@@ -9,4 +9,7 @@ mod formula;
 mod sentence;
 
 pub(crate) use data::CangjieData;
+pub(crate) use filter::is_basic_cjk_text;
 pub use sentence::CangjieSentence;
+
+mod filter;
