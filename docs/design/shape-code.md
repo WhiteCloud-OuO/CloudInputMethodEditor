@@ -28,7 +28,7 @@
 | 当前方案 | 根目录 `use_input_scheme.cfg` 只记 `scheme = wubi` / `scheme = shengbi`；声笔选的子方案记在 `shengbi\config.toml` 的 `scheme` |
 | 缺省方案 | 根 `.cfg` 没写 / 指不到时取顶层目录名升序第一个可用方案并重建；分组子方案没写 / 指不到时取第一个可用子方案并写回 `shengbi\config.toml` |
 | 旧版迁移 | 根下旧的 `shengbi-feidan\` / `shengbi-feitian\` 自动搬进 `shengbi\`；根 `.cfg` 里旧选项搬到 `wubi\config.toml`，根 `.cfg` 只保留 `scheme`，旧的 `shengbi-feidan` 自动改成 `shengbi` + 子方案 |
-| 数据许可 | `wubi\NOTICE.md` 记码表来源与改动，`wubi\LICENSE-wubi86-jidian.txt` 是上游 MIT 全文；两者随方案目录一起装进安装包 |
+| 数据许可 | `wubi\NOTICE.md` / `cangjie\NOTICE.md` 记码表来源与改动，各自许可证全文随方案目录一起装进安装包（五笔 MIT、仓颉主表 MIT、尾锚 LGPL-3.0、短语为内部词库派生） |
 
 ```text
 InputSchemes/ShapeCode/
@@ -55,7 +55,8 @@ InputSchemes/ShapeCode/
       extended.tsv
       reverse.tsv / strokes.tsv / hints.tsv
       NOTICE.md
-  cangjie/                  预留名称，当前未建目录、不算方案
+  cangjie/                  仓颉五代：scheme.toml / table.tsv / stem.tsv / phrases.tsv /
+                            NOTICE.md / LICENSE-Cangjie5-MIT.txt / LICENSE-rime-cangjie-LGPL-3.0.txt
 ```
 
 `config.toml` 是标准 TOML，键名小写、大小写不敏感读取；布尔写成 `true` / `false`（旧的 `on` / `off` 字符串仍认）：
@@ -119,6 +120,11 @@ PhraseAbbreviation = true
 | `[Shape] CodeAlphabet` | 否 | 字符串 | 合法编码字符集；缺省 `a-z`。码表校验与输入层都用它 |
 | `[Shape] ZModes` | 否 | bool | 是否启用 `z` 开头 z 模式 / z 通配；缺省 `true`（五笔） |
 | `[Shape] Wildcard` | 否 | bool | 是否把 `z` 当通配一位；缺省 `true`（五笔） |
+| `[Shape] CandidateDedup` | 否 | bool | 前缀候选是否按文字去重；缺省 `true`（仓颉设 `false`，同一字多码全保留） |
+| `[Shape] PhraseEncoding` | 否 | 字符串 | 造词规则；目前只认 `cangjie5`，空 = 无 |
+| `[Shape] Sentence` | 否 | bool | 仓颉连续输入无前缀命中时按单字码自动组句；缺省 `false` |
+| `[Shape] Stem` | 否 | 字符串 | 仓颉尾锚表（`文字<TAB>尾锚码`），缺省不加载；文件不在就退回普通末码造词 |
+| `[Shape] Phrases` | 否 | 字符串 | 可选短语码表，跟主码表一起解析（仓颉自动造词生成） |
 | `[Shape] DigitsAsCode` | 否 | bool | 组句时数字键优先作为编码；缺省 `false` |
 | `[Shape] NamePlate` | 否 | bool | 形码 V 模式是否接 `v#` / `v@`；缺省 `true` |
 | `[Shape] PinyinVModeShortcuts` | 否 | bool | 形码 V 模式的日期 / 时间用拼音 `rq/sj/xq/xz`；缺省 `false`（五笔用五笔全码） |
@@ -321,6 +327,16 @@ z 模式反查码只在这种候选上填（`Candidate::auxiliary`）；纯五�
 - 开启 `special_input_word` 时，整段选完后 `create_special_word` 按五笔词组规则算码，
   未在静态码表里的文字以 `shape_z_auto_learn_weight`（「Z 模式自动造词权重」，缺省 2000）收进形码用户词库。
 
+### 4.8 仓颉五代
+
+`cangjie/` 是第五代仓颉方案（Jackchows `Cangjie5.txt` 一般排序，简体繁体共用；`table.tsv` 132,440 行 / 103,601 字，同一字多码全部保留；无增广过滤）：
+
+- **按键**：`a`–`z` 都是编码键，`x` = 難、`z` = 符 / 重；`ZModes` / `Wildcard` 关闭，`z` 不进 z 模式、不当通配；最长 5 码，不启用五笔的一级简码 / 四码唯一 / 第五码顶字 / 特殊输入；
+- **多码字符**：`CandidateDedup = false`，`Table::candidates` 与 `query_shape` 都不按文字去重（`髮` 的 `shike` / `shikk` 在 `shik` 下出两条）；
+- **自动造词**（`shape/cangjie/`）：`encode_cangjie_phrase` 按 Rime Cangjie5 公式编码 2–10 字词（2 字 `AaAzBaBbBz`、3 字 `AaAzBaBzCz`、4–10 字 `AaBzCaYzZz`），排除 `x` / `z` 开头的单字码，多码字组合去重后最多 32 个；`stem.tsv` 给包围结构字提供尾锚（`'` 前的码是尾码）；`phrases.tsv` 由现有云朵中文词库预编码生成（2–10 字、权重 ≥ 1000、最多 10 万词），上屏多字词时按同一规则写形码用户词（权重 1000）；
+- **自动组句**：普通前缀查表没有命中时（例如连续输入超过 5 码），`Table::cangjie_sentences` 按 1–5 码单字切片做 DP，优先段数少、其次权重和，拼出整句候选（`CandidateKind::Chinese`，占满整段输入；上屏后整句按造词规则收进用户词）；
+- **许可**：主码表 Jackchows Cangjie5（MIT）；尾锚表 Rime `cangjie5.stem.dict.yaml`（独立数据文件，保留 LGPL-3.0 全文）；短语表为内部词库派生；见 `cangjie/NOTICE.md`。
+
 ## 5. 上屏与学习
 
 - 纯五笔候选是 `CandidateKind::Chinese`，`syllables` 只有一项：候选命中的那条完整编码
@@ -365,7 +381,7 @@ z 模式反查码只在这种候选上填（`Candidate::auxiliary`）；纯五�
 
 「输入 → 输入方案 = 形码输入」那块面板：
 
-- **方案**下拉：列 `InputSchemes\ShapeCode\` 下的顶层方案（`wubi` → 五笔86、`shengbi` → 声笔输入；
+- **方案**下拉：列 `InputSchemes\ShapeCode\` 下的顶层方案（`wubi` → 五笔86、`shengbi` → 声笔输入、`cangjie` → 仓颉五代；
   顶层目录没有 `scheme.toml`、子目录有 `scheme.toml` 的是分组方案）；读不出来的红字列原因。
   选中写根 `use_input_scheme.cfg` 的 `scheme` 行；下面有 `[刷新方案] [应用方案] [打开方案目录]`。
 - **声笔方案**下拉：选中分组方案「声笔输入」时出现，列 `shengbi\` 下含 `scheme.toml` 的子目录
@@ -386,4 +402,4 @@ z 模式反查码只在这种候选上填（`Candidate::auxiliary`）；纯五�
 - **字根提示**：`wubi86_chaizi.txt` 的拆字列可以做成候选右侧的字根提示（需要 `HeiTiZiGen.ttf`）。
 - **五笔扩展 / 用户码表**：`wubi86_jidian_extra.dict.yaml`（877 条 emoji / 网络词）与用户自定义
   五笔词没有并进方案目录；现在纯五笔只认 `table.tsv`。
-- **仓颉**：未做；声笔输入（飞单 / 飞天）已实现，见 [shengbi.md](shengbi.md) 与 §5.4、§5.5。
+- **仓颉**：五代单字 / 多码保留 / 自动造词 / 自动组句已完成（§4.8）；三代码表、增广模式开关、字根键位图与更多 Rime 快打模式尚未做。

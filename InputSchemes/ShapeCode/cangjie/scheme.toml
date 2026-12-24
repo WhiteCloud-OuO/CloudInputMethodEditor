@@ -1,0 +1,21 @@
+# 形码输入方案：仓颉五代（简繁共用 · Jackchows Cangjie5）
+
+[Info]
+Name = "仓颉五代"
+Version = "1.0"
+Author = "朱邦復 / 倉頡之友·馬來西亞 / 倉頡五代補完計劃 / 云朵输入法"
+
+[Shape]
+Table = "table.tsv"
+Stem = "stem.tsv"
+Phrases = "phrases.tsv"
+MaxCodeLength = 5
+CodeAlphabet = "abcdefghijklmnopqrstuvwxyz"
+ZModes = false
+Wildcard = false
+DigitsAsCode = false
+NamePlate = false
+PinyinVModeShortcuts = false
+CandidateDedup = false
+PhraseEncoding = "cangjie5"
+Sentence = true

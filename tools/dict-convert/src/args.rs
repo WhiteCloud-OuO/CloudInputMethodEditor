@@ -85,6 +85,55 @@ pub enum Command {
         out: PathBuf,
     },
 
+    /// 仓颉五代码表：Jackchows/Cangjie5 的 Cangjie5.txt → 方案目录 table.tsv
+    Cangjie5 {
+        /// Jackchows/Cangjie5 仓库根目录（含 Cangjie5.txt）
+        #[arg(long)]
+        source: PathBuf,
+
+        /// 方案目录（写出 table.tsv）
+        #[arg(long, default_value = "InputSchemes/ShapeCode/cangjie")]
+        out: PathBuf,
+    },
+
+    /// 仓颉五代尾锚表：Rime 的 cangjie5.stem.dict.yaml → 方案目录 stem.tsv
+    Cangjie5Stem {
+        /// cangjie5.stem.dict.yaml 路径
+        #[arg(long)]
+        source: PathBuf,
+
+        /// 方案目录（写出 stem.tsv）
+        #[arg(long, default_value = "InputSchemes/ShapeCode/cangjie")]
+        out: PathBuf,
+    },
+
+    /// 仓颉五代短语表：从云朵中文词库 `.db` 按造词规则生成 phrases.tsv
+    Cangjie5Phrases {
+        /// 仓颉主码表 table.tsv
+        #[arg(long, default_value = "InputSchemes/ShapeCode/cangjie/table.tsv")]
+        table: PathBuf,
+
+        /// 仓颉尾锚表 stem.tsv
+        #[arg(long, default_value = "InputSchemes/ShapeCode/cangjie/stem.tsv")]
+        stem: PathBuf,
+
+        /// 云朵中文词库 `WordBank/Dict.db`
+        #[arg(long, default_value = "WordBank/Dict.db")]
+        words: PathBuf,
+
+        /// 方案目录（写出 phrases.tsv）
+        #[arg(long, default_value = "InputSchemes/ShapeCode/cangjie")]
+        out: PathBuf,
+
+        /// 词频下限
+        #[arg(long, default_value_t = 1000)]
+        min_weight: u32,
+
+        /// 最多取多少个词
+        #[arg(long, default_value_t = 100_000)]
+        max_phrases: usize,
+    },
+
     /// 声笔飞单：读 sbsrf 的 sbfd.dict.yaml + sbf.dict.yaml，写方案目录的 table.tsv
     ShengbiFeidan {
         /// sbsrf 目录（含 sbfd.dict.yaml / sbf.dict.yaml）

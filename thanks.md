@@ -30,6 +30,9 @@
 - **AMZXYZ**（ https://github.com/amzxyz ）：**[万象拼音](https://amzxyz.github.io/rime-wanxiang/)** 作者。内置中文词库来自 [`rime-wanxiang-data`](https://github.com/amzxyz/rime-wanxiang-data) 的 14 个中文拼音词库（CC BY 4.0，协议主页 <https://creativecommons.org/licenses/by/4.0/>）；云朵去除了声调、合并词库、清洗权重并补了 `哼 hng`。修改说明见安装目录 `WordBank\WANXIANG.md`，许可证全文见 `WordBank\LICENSE-CC-BY-4.0.txt`；仓库源文件在 `assets/lexicon/`。
 - **王永民**：五笔输入作者。
 - **朱邦复**：仓颉输入作者。
+- **倉頡五代補完計劃**（[Jackchows/Cangjie5](https://github.com/Jackchows/Cangjie5)，MIT）：仓颉五代码表 `table.tsv`（来自《五仓世纪》修订）；许可见 `InputSchemes/ShapeCode/cangjie/LICENSE-Cangjie5-MIT.txt`。
+- **Rime / 仓颉方案**（[rime/rime-cangjie](https://github.com/rime/rime-cangjie)，LGPL-3.0 / GPL）：仓颉尾锚表 `stem.tsv`；许可见 `InputSchemes/ShapeCode/cangjie/LICENSE-rime-cangjie-LGPL-3.0.txt`。
+- **仓颉之友·馬來西亞**（chinesecj.com）：《五仓世纪》仓颉码表来源。
 - **周志农**、**何海峰**：自然码双拼、小鹤双拼作者。
 - **首道双拼** https://github.com/shoudaoshuangpin ：首道双拼 / 首右Plus 作者。
 - **戴石麟（顶功）** https://github.com/sbxlmdsl ：声笔输入方案作者，授权了声笔输入。

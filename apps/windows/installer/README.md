@@ -65,11 +65,13 @@ C:\Program Files\CloudIME\
                               方案由程序首次运行写出；安装包不随附默认辅助码表，需用户自行把 .tsv / .txt 放进 AuxiliaryCodes\）；
                               ShapeCode\ 形码（wubi\ 里是 scheme.toml / config.toml / table.tsv / level1.tsv /
                               roots.tsv / roots_pua.tsv / zigen.ttf / OFL.txt / NOTICE.md /
-                              LICENSE-wubi86-jidian.txt；shengbi\ 是分组配置 config.toml 与
+                              LICENSE-wubi86-jidian.txt；cangjie\ 是仓颉五代：scheme.toml / table.tsv /
+                              stem.tsv / phrases.tsv / NOTICE.md / LICENSE-Cangjie5-MIT.txt /
+                              LICENSE-rime-cangjie-LGPL-3.0.txt / AUTHORS-rime-cangjie.txt；shengbi\ 是分组配置 config.toml 与
                               shengbi-feidan\、shengbi-feitian\ 两个子方案；
                               banks\ 里是用户导入的形码词库（可选，跟 table.tsv 合并读），
-                              随包安装并随版本覆盖；table.tsv 取自极点五笔社区词库（MIT），
-                              NOTICE.md 与 LICENSE-wubi86-jidian.txt 必须跟它同目录分发；
+                              随包安装并随版本覆盖；table.tsv 取自极点五笔社区词库（MIT）与
+                              Jackchows Cangjie5（MIT），NOTICE.md 与许可证全文必须跟码表同目录分发；
                               zigen.ttf 是字根字体，漏了它别的机器上字根会退回普通汉字；
                               use_input_scheme.cfg / wubi\config.toml / shengbi\config.toml 只在没有时铺一份，保住用户选项）
     assets\                   sample\（兜底样例词库）、auxiliary\README.md（只装说明，不随附 *.tsv 辅助码表）

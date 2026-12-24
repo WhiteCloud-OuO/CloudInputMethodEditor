@@ -287,7 +287,11 @@ impl Engine {
             if changed {
                 converted.insert(simplified.clone());
             }
-            if duplicate && (changed || converted.contains(&simplified)) {
+            let keep_all = self
+                .shape
+                .as_ref()
+                .is_some_and(crate::shape::Table::cangjie);
+            if !keep_all && duplicate && (changed || converted.contains(&simplified)) {
                 continue;
             }
             items.push(candidate);
@@ -871,8 +875,19 @@ impl Engine {
             });
         }
         for entry in &entries {
-            // 一级简码已经放过的字不再重复出
-            if items.iter().any(|candidate| *candidate.text == *entry.text) {
+            // 一级简码已经放过的字不再重复出；仓颉保留同一字的多码条目，但
+            // 已由用户词给出的同一编码 + 同一文字不再重复列一遍。
+            let same_code_text = items.iter().any(|candidate| {
+                *candidate.text == *entry.text
+                    && candidate
+                        .syllables
+                        .first()
+                        .is_some_and(|code| code.as_str() == entry.code.as_ref())
+            });
+            if same_code_text
+                || (table.candidate_dedup()
+                    && items.iter().any(|candidate| *candidate.text == *entry.text))
+            {
                 continue;
             }
             weights
@@ -893,6 +908,23 @@ impl Engine {
                 auxiliary_typed: None,
                 syllable_correction: None,
             });
+        }
+        // 仓颉连续输入没有前缀命中时，按单字码自动拼成整句候选。
+        if items.is_empty() && table.cangjie_sentence() && !has_wildcard && !special {
+            for sentence in table.cangjie_sentences(keys) {
+                let text = sentence.text;
+                weights.entry(text.clone()).or_insert(1.0);
+                items.push(Candidate {
+                    text,
+                    display: None,
+                    kind: CandidateKind::Chinese,
+                    syllables: vec![keys.to_owned()],
+                    reading: None,
+                    auxiliary: None,
+                    auxiliary_typed: None,
+                    syllable_correction: None,
+                });
+            }
         }
         // 英文混输：按敲的键给英文词，追加在五笔候选后面（不参与五笔的排序）。通配码不掺英文。
         // 单键的英文补全没有意义、还要扫几千个词，所以两键起才出。

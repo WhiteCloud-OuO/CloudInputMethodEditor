@@ -10,11 +10,13 @@
 
 use std::collections::HashMap;
 
+mod cangjie;
 mod extended;
 mod hints;
 mod reverse;
 mod words;
 
+pub use cangjie::CangjieSentence;
 pub use extended::ExtendedTable;
 pub use hints::HintTable;
 pub use reverse::{ReverseEntry, ReverseTable};
@@ -150,6 +152,15 @@ pub struct TableOptions {
     /// 词组过滤强度（3–6，0 = 不过滤）：二字 / 三字词的各字码长之和不超过它时，
     /// 还没敲全的词组不显示（飞天 4、飞单 6）。
     pub filter_strength: u8,
+
+    /// 前缀候选是否按文字去重（五笔 / 声笔 `true`；仓颉 `false`，同一字多码全部保留）。
+    pub candidate_dedup: bool,
+
+    /// 是否启用仓颉五代的自动造词与组句（`PhraseEncoding = "cangjie5"`）。
+    pub cangjie: bool,
+
+    /// 仓颉连续输入无前缀命中时，是否自动按单字码切分组成整句候选。
+    pub cangjie_sentence: bool,
 }
 
 impl Default for TableOptions {
@@ -167,6 +178,9 @@ impl Default for TableOptions {
             extended_always: false,
             numeric_hints: false,
             filter_strength: 0,
+            candidate_dedup: true,
+            cangjie: false,
+            cangjie_sentence: false,
         }
     }
 }
@@ -226,6 +240,9 @@ pub struct Table {
 
     /// 单字的最短编码长度（构词码长，至少 2）：过滤强度按各字之和算。
     char_lens: HashMap<Box<str>, u8>,
+
+    /// 仓颉方案的附加索引（单字多码与尾锚）；非仓颉方案为 `None`。
+    cangjie: Option<cangjie::CangjieData>,
 }
 
 impl Table {
@@ -332,6 +349,9 @@ impl Table {
                 .and_modify(|current| *current = (*current).min(length))
                 .or_insert(length);
         }
+        let cangjie = options
+            .cangjie
+            .then(|| cangjie::CangjieData::from_entries(&entries));
         (
             Self {
                 entries,
@@ -340,6 +360,7 @@ impl Table {
                 by_text,
                 level_one: HashMap::new(),
                 char_lens,
+                cangjie,
             },
             problems,
         )
@@ -514,6 +535,21 @@ impl Table {
         self.options.filter_strength
     }
 
+    /// 前缀候选是否按文字去重。
+    pub fn candidate_dedup(&self) -> bool {
+        self.options.candidate_dedup
+    }
+
+    /// 是否是仓颉五代方案（启用自动造词 / 组句）。
+    pub fn cangjie(&self) -> bool {
+        self.options.cangjie
+    }
+
+    /// 是否启用仓颉连续输入自动组句。
+    pub fn cangjie_sentence(&self) -> bool {
+        self.options.cangjie_sentence
+    }
+
     /// 这个词组是否要按过滤强度隐藏。
     ///
     /// 只看**还没敲全**的二字 / 三字词：各字的构词码长之和不超过强度时不出。
@@ -563,24 +599,37 @@ impl Table {
         let start = self
             .entries
             .partition_point(|entry| entry.code.as_ref() < prefix);
-        // 文字 → 选中的条目下标
-        let mut best: HashMap<&str, usize> = HashMap::new();
-        for (offset, entry) in self.entries[start..].iter().enumerate() {
-            if !entry.code.starts_with(prefix) {
-                break;
-            }
-            if !matches_pattern(&entry.code, pattern) {
-                continue;
-            }
-            let index = start + offset;
-            match best.get(entry.text.as_ref()) {
-                Some(&chosen) if !self.better(index, chosen) => {}
-                _ => {
-                    best.insert(entry.text.as_ref(), index);
+        let mut chosen: Vec<usize> = if self.options.candidate_dedup {
+            // 文字 → 选中的条目下标
+            let mut best: HashMap<&str, usize> = HashMap::new();
+            for (offset, entry) in self.entries[start..].iter().enumerate() {
+                if !entry.code.starts_with(prefix) {
+                    break;
+                }
+                if !matches_pattern(&entry.code, pattern) {
+                    continue;
+                }
+                let index = start + offset;
+                match best.get(entry.text.as_ref()) {
+                    Some(&chosen) if !self.better(index, chosen) => {}
+                    _ => {
+                        best.insert(entry.text.as_ref(), index);
+                    }
                 }
             }
-        }
-        let mut chosen: Vec<usize> = best.into_values().collect();
+            best.into_values().collect()
+        } else {
+            let mut all = Vec::new();
+            for (offset, entry) in self.entries[start..].iter().enumerate() {
+                if !entry.code.starts_with(prefix) {
+                    break;
+                }
+                if matches_pattern(&entry.code, pattern) {
+                    all.push(start + offset);
+                }
+            }
+            all
+        };
         chosen.sort_by(|&left, &right| {
             let left = &self.entries[left];
             let right = &self.entries[right];

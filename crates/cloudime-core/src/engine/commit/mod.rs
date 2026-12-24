@@ -144,12 +144,26 @@ impl Engine {
                 // 只认上一次查询确实是形码的候选（拼音反查 / 笔画反查的候选不记）。
                 if !proofread
                     && candidate.text.chars().count() >= 2
-                    && let Some(keys) = shape_keys
-                    && let Some(code) = candidate.syllables.first()
-                    && code.starts_with(&keys)
+                    && let Some(keys) = shape_keys.as_deref()
+                    && let Some(table) = self.shape.as_ref()
                 {
-                    self.learner
-                        .learn_shape_word(code, &candidate.text, SHAPE_USER_WORD_WEIGHT);
+                    if table.cangjie() {
+                        for code in table.encode_cangjie_phrase(&candidate.text) {
+                            self.learner.learn_shape_word(
+                                &code,
+                                &candidate.text,
+                                SHAPE_USER_WORD_WEIGHT,
+                            );
+                        }
+                    } else if let Some(code) = candidate.syllables.first()
+                        && code.starts_with(keys)
+                    {
+                        self.learner.learn_shape_word(
+                            code,
+                            &candidate.text,
+                            SHAPE_USER_WORD_WEIGHT,
+                        );
+                    }
                 }
                 // Z 模式（临时拼音）上屏的词语：按五笔词组规则造一条用户词，码表里已有就不造。
                 if !proofread && self.z_session.get() && self.shape_z_auto_learn {

@@ -473,6 +473,18 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
             .and_then(|shape| optional(shape, key))
             .map_or(default, |value| super::flag_of(&value))
     };
+    let phrase_encoding = shape
+        .and_then(|shape| optional(shape, "PhraseEncoding"))
+        .unwrap_or_default();
+    let cangjie = match phrase_encoding.trim() {
+        "" => false,
+        value if value.eq_ignore_ascii_case("cangjie5") => true,
+        value => {
+            return Err(ShapeSchemeError::Invalid(format!(
+                "PhraseEncoding = `{value}` 不支持：目前只认 `cangjie5`"
+            )));
+        }
+    };
     let options = TableOptions {
         alphabet,
         z_modes: flag("ZModes", true),
@@ -480,6 +492,9 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
         digits_as_code: flag("DigitsAsCode", false),
         name_plate: flag("NamePlate", true),
         pinyin_v_mode_shortcuts: flag("PinyinVModeShortcuts", false),
+        candidate_dedup: flag("CandidateDedup", true),
+        cangjie,
+        cangjie_sentence: flag("Sentence", false),
         phrase_abbreviation: section(&root, "Options")
             .ok()
             .and_then(|options| optional(options, "PhraseAbbreviation"))
@@ -511,6 +526,28 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
             path: table_path.clone(),
             source,
         })?;
+    // 可选短语表（仓颉自动造词生成）：跟主码表一起解析，权重照旧按第三列排。
+    if let Some(name) = shape
+        .and_then(|shape| optional(shape, "Phrases"))
+        .filter(|value| !value.trim().is_empty())
+    {
+        let path = dir.join(name.trim());
+        match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                if !source.ends_with('\n') {
+                    source.push('\n');
+                }
+                source.push_str(&text);
+                tracing::info!(path = %path.display(), "形码短语表已合并进码表");
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                tracing::debug!(path = %path.display(), "没有形码短语表");
+            }
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "形码短语表读不出来，已跳过");
+            }
+        }
+    }
     // `banks\` 是用户导入的形码词表：跟主码表一起解析，权重照旧按第三列排。
     let mut imported_banks = Vec::new();
     for path in bank_files(dir) {
@@ -556,6 +593,33 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
             "码表 {} 里一条能用的条目都没有",
             table_path.display()
         )));
+    }
+    // 仓颉方案的尾锚表可选：没写 `Stem` / 文件不在就退回普通末码造词。
+    if table.cangjie()
+        && let Some(name) = shape
+            .and_then(|shape| optional(shape, "Stem"))
+            .filter(|value| !value.trim().is_empty())
+    {
+        let stem_path = dir.join(name.trim());
+        match std::fs::read_to_string(&stem_path) {
+            Ok(source) => {
+                let problems = table.load_cangjie_stem(&source);
+                if !problems.is_empty() {
+                    tracing::warn!(
+                        path = %stem_path.display(),
+                        skipped = problems.len(),
+                        first = %problems[0],
+                        "仓颉尾锚表有格式不对的行，已跳过"
+                    );
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                tracing::warn!(path = %stem_path.display(), "没有仓颉尾锚表，造词使用普通末码");
+            }
+            Err(error) => {
+                tracing::warn!(%error, path = %stem_path.display(), "仓颉尾锚表读不出来，造词使用普通末码");
+            }
+        }
     }
     // 一级简码表可选：没写 `LevelOne` 就用 `level1.tsv`，文件不在就是没有一级简码。
     let level_one_name = shape
@@ -1982,12 +2046,52 @@ mod tests {
     }
 
     #[test]
+    fn the_bundled_cangjie_scheme_loads() {
+        let dir =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../InputSchemes/ShapeCode/cangjie");
+        let scheme = load(&dir).unwrap();
+        assert_eq!(scheme.name, "仓颉五代");
+        assert_eq!(scheme.max_code_length, 5);
+        assert!(!scheme.options.z_modes);
+        assert!(!scheme.options.wildcard);
+        assert!(!scheme.options.candidate_dedup);
+        assert!(scheme.options.cangjie);
+        assert!(scheme.options.cangjie_sentence);
+        assert!(scheme.capabilities.is_empty());
+        assert_eq!(scheme.table.len(), 236_729);
+        let hits = scheme.table.candidates("shik", 10);
+        assert_eq!(
+            hits.iter()
+                .filter(|entry| entry.text.as_ref() == "髮")
+                .count(),
+            2,
+            "同一字多码不去重：{hits:?}"
+        );
+        let phrase = scheme.table.candidates("haetu", 10);
+        assert!(
+            phrase.iter().any(|entry| entry.text.as_ref() == "香港"),
+            "短语码表应随方案加载：{phrase:?}"
+        );
+        assert!(
+            scheme
+                .table
+                .encode_cangjie_phrase("香港")
+                .iter()
+                .any(|code| code == "haetu"),
+            "自动造词码应与短语表一致"
+        );
+        let sentence = scheme.table.cangjie_sentences("shikeshike");
+        assert_eq!(sentence.len(), 1);
+        assert_eq!(sentence[0].text, "髮髮");
+    }
+
+    #[test]
     fn the_bundled_shape_code_has_wubi_and_shengbi_group() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../InputSchemes/ShapeCode");
         let entries = list(&root);
         let ids: Vec<&str> = entries.iter().map(|entry| entry.id.as_str()).collect();
-        assert_eq!(ids, ["shengbi", "wubi"]);
-        let shengbi = &entries[0];
+        assert_eq!(ids, ["cangjie", "shengbi", "wubi"]);
+        let shengbi = &entries[1];
         assert!(shengbi.grouped);
         assert_eq!(shengbi.label(), "声笔输入");
         let leaf_ids: Vec<&str> = shengbi.leaves.iter().map(|leaf| leaf.id.as_str()).collect();
@@ -1996,9 +2100,9 @@ mod tests {
             config_string(&shengbi.dir, KEY_SCHEME).as_deref(),
             Some("shengbi-feidan")
         );
-        assert_eq!(entries[1].label(), "五笔86");
+        assert_eq!(entries[2].label(), "五笔86");
         assert!(
-            read_key_map_reference(&entries[1].dir) == super::super::KeyMapReference::Always,
+            read_key_map_reference(&entries[2].dir) == super::super::KeyMapReference::Always,
             "wubi/config.toml 应带键位映射参考设置"
         );
         let cfg = std::fs::read_to_string(root.join(super::super::CURRENT_FILE)).unwrap();

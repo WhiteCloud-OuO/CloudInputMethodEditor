@@ -1,14 +1,14 @@
 ---
-title: 形码输入（五笔86）
+title: 形码输入（五笔86 / 声笔输入 / 仓颉五代）
 order: 6
-description: 按字形编码打字：五笔 86 与声笔输入（飞单 / 飞天）码表、一级简码、z 模式反查、通配符与自动上屏。
+description: 按字形编码打字：五笔 86、声笔输入（飞单 / 飞天）与仓颉五代码表、一级简码、z 模式反查、通配符、自动造词与自动组句。
 ---
 
 ## 形码输入（五笔86）
 
 在「设置 → 输入 → 输入方案」里选**形码输入**，按键就按字形编码解释，与拼音**互不混合**：
 不再走拼音切分与整句转换，`v` / `u` / `i` 也只是普通编码键（要那三种面板用 `Ctrl + Alt + V / U / I`）。
-唯一例外是 `z` 开头的 **z 模式**（临时拼音），见下面。
+唯一例外是五笔的 `z` 开头的 **z 模式**（临时拼音），见下面。
 
 当前内置的五笔 86 方案（极点五笔社区词库，单字 + 词组一张表）。打开输入法后照五笔的码打即可：
 
@@ -149,6 +149,17 @@ zyunduo → 云朵 [fcms]
 
 码表与方案说明在同目录的 `NOTICE.md`；来源、版本、作者授权见 `assets\lexicon\SHENGBI.md`。
 
+## 仓颉五代
+
+安装目录里还带**仓颉五代**方案（`cangjie\`）：在设置页「形码输入」面板的「方案」里选它，或根目录 `use_input_scheme.cfg` 写 `scheme = cangjie`。
+
+- **编码**：`a`–`z` 全部是编码键（`x` = 難、`z` = 符 / 重），单字最长 5 码；
+- **没有五笔专属行为**：`z` 不进 z 模式、不作通配；没有一级简码、四码唯一、第五码顶字、特殊输入模式或 V 模式取名 / 车牌；
+- **多码字**：主码表来自 Jackchows Cangjie5（简繁共用，103,601 个字符、132,440 条），同一字的不同地区字形码全部保留，不按文字去重；输出按输入法的简体 / 繁体设置转换；
+- **自动造词**：内置由中文词库按仓颉规则生成的短语（例如 `haetu` → 香港）；选中 2 字及以上词语后，按仓颉规则自动收进本方案的形码用户词（`WordBank\ShapeCode\cangjie\user-words.tsv`）；
+- **自动组句**：连续输入没有单字前缀命中时（例如连续敲了多个字的编码），自动按单字码切分拼成整句候选；选中整句上屏后，下次可直接按自动造出的短语码打出；
+- **尾码**：包围结构字（如 `国` / `同` / `周`）的造词尾码使用随方案的 `stem.tsv`，与 Rime 仓颉一致。
+
 **拼音反查**：输入 `a` 加拼音，例如 `afang` 会列出「防 / 房」，候选右侧显示声笔码与部首
 （`防 faio [阝]`）。反查表由 `sbfc.dict.yaml` + 部首表生成；声笔飞单与飞天共用同一套反查数据。
 
@@ -213,7 +224,7 @@ zyunduo → 云朵 [fcms]
 - 同一个词每再选一次，权重涨一档，排得更前；
 - **按方案分家**：每个形码方案学自己的词，存在安装目录
   `WordBank\ShapeCode\<方案>\user-words.tsv`（`编码<TAB>文字<TAB>权重`）；
-  五笔 / 声笔飞单 / 声笔飞天各一份，换方案不串词，拼音自造词库（`WordBank\UserWordBank.db`）也不受影响；
+  五笔 / 声笔飞单 / 声笔飞天 / 仓颉五代各一份，换方案不串词，拼音自造词库（`WordBank\UserWordBank.db`）也不受影响；
 - 旧版所有方案共用的 `%APPDATA%\CloudIME\user-shape-words.tsv` 会在第一次启动时按方案各复制一份，
   原名改成 `user-shape-words.tsv.legacy`，以后不再加载；
 - 在候选窗口里删掉这个词（修饰键 + 数字）会连用户词一起删；
@@ -221,12 +232,12 @@ zyunduo → 云朵 [fcms]
 
 ## 换方案 / 换码表
 
-形码方案放在**安装目录**的 `InputSchemes\ShapeCode\` 下：顶层方案一个目录（`wubi\`、`shengbi\`），
+形码方案放在**安装目录**的 `InputSchemes\ShapeCode\` 下：顶层方案一个目录（`wubi\`、`shengbi\`、`cangjie\`），
 每个叶子方案学到的用户词在 `WordBank\ShapeCode\<叶子方案>\user-words.tsv`：
 
 ```text
 InputSchemes\ShapeCode\
-  use_input_scheme.cfg      scheme = wubi（只记当前顶层方案：wubi / shengbi）
+  use_input_scheme.cfg      scheme = wubi（只记当前顶层方案：wubi / shengbi / cangjie）
   wubi\
     config.toml             五笔设置（英文混输 / 四码唯一 / 第五码顶字 / 剩余编码 / Z 自动造词 / 键位参考）
     scheme.toml
@@ -238,6 +249,14 @@ InputSchemes\ShapeCode\
     zigen.ttf               字根字体（更纱黑体子集，OFL.txt 同一目录）
     NOTICE.md               码表来源与改动说明
     LICENSE-wubi86-jidian.txt  码表的 MIT 许可证（极点五笔社区词库）
+  cangjie\
+    scheme.toml
+    table.tsv               仓颉五代码表（Jackchows Cangjie5，简繁共用，多码全保留）
+    stem.tsv                包围结构字的尾锚表（Rime 仓颉方案）
+    phrases.tsv             由中文词库自动生成的短语码表
+    NOTICE.md               来源、许可与改动说明
+    LICENSE-Cangjie5-MIT.txt
+    LICENSE-rime-cangjie-LGPL-3.0.txt
   shengbi\
     config.toml             声笔输入设置：name = "声笔输入"、scheme = "shengbi-feidan"
     shengbi-feidan\
@@ -252,13 +271,13 @@ InputSchemes\ShapeCode\
       NOTICE.md
 ```
 
-- 换方案：设置页的「形码输入」面板里选顶层方案（五笔 / 声笔输入）；选声笔输入后再用「声笔方案」下拉选飞单 / 飞天。
-  也可以改根目录 `use_input_scheme.cfg` 的 `scheme = wubi` / `shengbi`，以及 `shengbi\config.toml` 的 `scheme`。
+- 换方案：设置页的「形码输入」面板里选顶层方案（五笔 / 声笔输入 / 仓颉五代）；选声笔输入后再用「声笔方案」下拉选飞单 / 飞天。
+  也可以改根目录 `use_input_scheme.cfg` 的 `scheme = wubi` / `shengbi` / `cangjie`，以及 `shengbi\config.toml` 的 `scheme`。
   具体方案的设置放在各自顶层目录的 `config.toml`，根目录 `use_input_scheme.cfg` 只记当前方案。
 - 换码表：改 `wubi\scheme.toml` 的 `[Shape] Table`，或直接替换 `table.tsv`。
   码表是 UTF-8 的「编码 + 制表符 + 文字 + 制表符 + 权重」，一行一条；`#` 开头是注释。
   单字与词组取自极点五笔社区词库（[KyleBing/rime-wubi86-jidian](https://github.com/KyleBing/rime-wubi86-jidian)，MIT）；
-  来源与改动写在 `NOTICE.md`，`LICENSE-wubi86-jidian.txt` 是许可证全文，随码表保留。
+  仓颉五代码表取自 [Jackchows/Cangjie5](https://github.com/Jackchows/Cangjie5)（MIT），尾锚表取自 [rime/rime-cangjie](https://github.com/rime/rime-cangjie)（LGPL-3.0 / GPL，独立数据文件）；来源与改动写在各自 `NOTICE.md`，许可证全文随码表保留。
 - **导入词库**：设置页「形码输入」面板的「导入词库…」把 `.tsv` / `.txt` 复制进当前方案的 `banks\`，
   跟 `table.tsv` 合并成一张码表（同一编码按权重排）；「移除」挪进 `banks\removed\`，不真删。
   只影响当前方案，拼音词库不受影响。

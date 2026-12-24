@@ -56,6 +56,9 @@ zre\t做\t1
         extended_always: false,
         numeric_hints: false,
         filter_strength: 0,
+        candidate_dedup: true,
+        cangjie: false,
+        cangjie_sentence: false,
     };
     let (table, problems) = crate::shape::Table::parse_with_options(source, 4, options);
     assert!(problems.is_empty(), "{problems:?}");

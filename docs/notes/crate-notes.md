@@ -203,8 +203,9 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 顶层目录含 `scheme.toml` 的是独立方案（`wubi`）；不含 `scheme.toml`、但子目录含 `scheme.toml` 的是分组方案
 （`shengbi` → 显示名取 `shengbi/config.toml` 的 `name = "声笔输入"`，叶子是 `shengbi-feidan` / `shengbi-feitian`）。
 叶子目录必须有 `scheme.toml`，含 `[Info] Name / Version / Author` 与
-`[Shape] Table / MaxCodeLength / CodeAlphabet / ZModes / Wildcard / DigitsAsCode / NamePlate / PinyinVModeShortcuts`
-（节名 / 键名大小写不敏感，`Name` / `Version` 必填，`Table` 缺省 `table.tsv`、`MaxCodeLength` 1–10 缺省 4）。
+`[Shape] Table / MaxCodeLength / CodeAlphabet / ZModes / Wildcard / DigitsAsCode / NamePlate / PinyinVModeShortcuts / CandidateDedup / PhraseEncoding / Sentence / Stem / Phrases`
+（节名 / 键名大小写不敏感，`Name` / `Version` 必填，`Table` 缺省 `table.tsv`、`MaxCodeLength` 1–10 缺省 4；
+`PhraseEncoding = "cangjie5"` 启用仓颉自动造词，`Sentence` 启组句，`Stem` / `Phrases` 是可选数据文件）。
 根 `use_input_scheme.cfg` **只记顶层方案** `scheme = wubi` / `scheme = shengbi`（指不到取顶层目录名升序第一个可用方案并重建该行，
 `resolve_current` / `write_current` 不再保留其它行）；分组子方案由 `shengbi/config.toml` 的 `scheme` 决定
 （`resolve_leaf_current` / `set_leaf_current`，指不到写回第一个可用子方案）。方案选项（混合输入 / 四码唯一 / 第五码顶字 /
@@ -212,6 +213,19 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 根 `.cfg` 里旧版选项和旧 `shengbi-*` 根目录由 `migrate_legacy_layout` 自动迁移。`current_id()` 返回**叶子方案 id**
 （声笔返回 `shengbi-feidan` / `shengbi-feitian`），`WordBank\ShapeCode\<叶子>\user-words.tsv` 与 `banks\` 按叶子分家；
 `current_table()` 把码表交给 Server / CLI 的 `Engine::set_shape`。
+**仓颉五代**（2026-12-24，`shape/cangjie/`；设计见 `docs/design/shape-code.md` §4.8）：`TableOptions` 增加
+`candidate_dedup`（缺省 true，仓颉 false：同字多码全部保留）、`cangjie`（`PhraseEncoding = "cangjie5"`）、
+`cangjie_sentence`（`Sentence`）。`Table` 在 `cangjie` 开启时建 `CangjieData`（单字 → 全部编码下标 + 可选
+`load_cangjie_stem` 尾锚表）。`encode_cangjie_phrase` 按 Rime 公式编码 2–10 字词（2 字 `AaAzBaBbBz`、3 字
+`AaAzBaBzCz`、4–10 字 `AaBzCaYzZz`），排除 `x` / `z` 开头的单字码，多码组合 DFS 去重、最多 32 个，有尾锚的字
+优先用 `stem`（`'` 前的码是尾码）；`cangjie_sentences` 在 `query_shape` 没有普通前缀命中时按 1–5 码单字切片 DP，
+段数少优先、再比权重和，产出 `CandidateKind::Chinese` 整句候选（吃掉整段作用域）；`commit_with` 对仓颉多字
+候选按造词规则算出全部短语码，写入本方案 `WordBank\ShapeCode\cangjie\user-words.tsv`（权重 1000）。
+平台层 `Scheme` 另外读 `[Shape] PhraseEncoding / Sentence / Stem / Phrases / CandidateDedup`：`Phrases` 文件像
+`banks` 一样拼到主码表后解析；`Stem` 解析到 `table.load_cangjie_stem`。`cangjie/` 方案主表来自 Jackchows
+Cangjie5（MIT，132,440 行 / 103,601 字，简繁共用），`stem.tsv` 来自 Rime `cangjie5.stem.dict.yaml`（LGPL-3.0/GPL
+独立数据），`phrases.tsv` 由 `dict-convert cangjie5-phrases` 从云朵中文词库自动编码（2–10 字、权重 ≥1000、最多 10 万词）；
+生成命令见 `cangjie/NOTICE.md`。
 `candidates(pattern, limit)` 里的 `*` 是**一位通配**（纯五笔把敲的 `z` 换成 `*`，`fc*s` 命中 `fccs` / `fcis`；
 拼音行也按 `typed_display` 显示成 `*`）。`Table::load_level_one` 读 `[Shape] LevelOne`（缺省 `level1.tsv`，
 一行「键<TAB>字」，a–y，z 不占）；`query_shape` 单键时把它插到候选最前面、`auxiliary = "①"`。
@@ -1738,7 +1752,7 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
   非全键拼音时「展示更多候选项 / 鼠标选词 / 展开宽度」由 `candidate_full_pinyin` 置灰。
 - 输入页（`src/input.rs`）：全键拼音与公共项写 `[input]`；模糊音 / 符号映射 / 成对补全按位掩码读写；
   双键的方案、辅助码、键位映射写 `InputSchemes\DoubleKeysPinyin\use_input_scheme.cfg`；
-  形码根 `use_input_scheme.cfg` 只记顶层方案（`wubi` / `shengbi`），`ShapeState` 的选项、键位映射与
+  形码根 `use_input_scheme.cfg` 只记顶层方案（`wubi` / `shengbi` / `cangjie`），`ShapeState` 的选项、键位映射与
   「声笔方案」写各自顶层目录的 `config.toml`（`wubi/config.toml`、`shengbi/config.toml`）。
   每次改完把 `input_schemes` 原样再写一次触发 Server 重读；「应用方案」双键会重启服务。
   输入页的下拉分散在按方案出现的面板里，用 `input_seeded` 记录已同步过的控件名；
@@ -2880,6 +2894,10 @@ Server 的独立说明窗口按 `Host::in_process` 收起。
 - `english-typos`：`assets/lexicon/05_english/06_misspellings.tsv` + `data/generated/english.tsv` →
   `data/generated/english-typos.tsv`（`误拼<TAB>建议词`，全小写）。只留纯字母、非自映射、建议词在词表里的行；
   每个误拼最多 5 条，按「误拼 → 建议词」排序。当前 98,393 对（跳过 1,312）。
+- `cangjie5`：读 Jackchows/Cangjie5 的 `Cangjie5.txt` → `InputSchemes/ShapeCode/cangjie/table.tsv`
+  （`编码<TAB>文字<TAB>权重`；132,440 行 / 103,601 字，保留全部地区多码，文件头注明来源）。`cangjie5-stem`：读
+  Rime 的 `cangjie5.stem.dict.yaml` → `stem.tsv`（855 行）；`cangjie5-phrases`：读 `table.tsv` + `stem.tsv` +
+  `WordBank/Dict.db`，按核心造词规则生成 2–10 字纯中文短语（当前权重 ≥1000、最多 10 万词，104,289 行）。
 - `shengbi-feidan`：读 `sbsrf` 的 `sbfd.dict.yaml` + `sbf.dict.yaml` → `InputSchemes/ShapeCode/shengbi/shengbi-feidan/table.tsv`。
   YAML 头到 `...` 之后按 `文字<TAB>编码<TAB>权重[<TAB>stem]` 读；权重省略按 1、0 改 1，同一 `(文字, 编码)` 取最大，
   源文件顺序保留；字符集 `a-z ' ; , . / 0-9`、最长 4 码。当前合并 48,161 条 / 43,283 个文字。

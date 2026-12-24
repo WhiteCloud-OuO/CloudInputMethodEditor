@@ -44,6 +44,7 @@
 - 产品数据的源文件进 `assets/`（`assets/lexicon/` 英文词库源与万象的来源 / 许可说明），带各自的许可证与署名文件；
   万象 77 MB 的 YAML 源不随仓库，快照、修改与重建命令记在 `assets/lexicon/WANXIANG.md`；语料、Unihan 这类体积大或可重新下载的中间输入放仓库根目录 `data/`（gitignore），生成物在 `data/generated/`。
   许可与本项目不兼容的数据（雾凇拼音）已不再使用，连开发测试也不用，免得产品数据被它污染。
+  例外：仓颉尾锚表 `InputSchemes/ShapeCode/cangjie/stem.tsv` 来自 Rime `cangjie5.stem.dict.yaml`，按上游 LGPL-3.0 / GPL 单独作为数据文件保留并附许可全文，不混入其他数据源；其余仓颉码表（Jackchows MIT）与短语表（内部词库派生）仍各自独立。
 - 数据文件不并入代码许可：每个数据源在 `assets/` 下带自己的 LICENSE 和署名文件，README 里列出。
   CC BY 只需署名；CC BY-SA 的 share-alike 只约束数据本身及其修改版，不传染到代码。
 - 致谢清单 `thanks.md` 在仓库根目录维护，并随安装包装进安装目录根下：装机后用户能直接看到第三方数据、模型、
@@ -59,6 +60,9 @@
 |---|---|
 | 中文词库 | 万象拼音（AMZXYZ，CC BY 4.0），14 个中文词库合并；去除声调、`ü → v`、合并与权重清洗 |
 | 五笔词库 | 极点五笔社区词库（KyleBing/rime-wubi86-jidian，MIT，Copyright (c) Kyle Bing） |
+| 仓颉五代码表 | Jackchows/Cangjie5 `Cangjie5.txt`（MIT，一般排序，简繁共用；核对提交 `c9b64e77`）转成 `InputSchemes\ShapeCode\cangjie\table.tsv`，保留同一字全部地区字形码；许可全文与修改说明见 `cangjie/LICENSE-Cangjie5-MIT.txt` / `NOTICE.md` |
+| 仓颉尾锚表 | Rime/rime-cangjie `cangjie5.stem.dict.yaml`（文件头 GPL，仓库 LICENSE LGPL-3.0；独立数据文件 `cangjie/stem.tsv`，许可全文 `cangjie/LICENSE-rime-cangjie-LGPL-3.0.txt`；自动造词尾码用） |
+| 仓颉短语表 | 云朵中文词库（`WordBank\Dict.db`，万象等 CC BY 4.0）按仓颉规则自动编码生成 `cangjie/phrases.tsv`；来源与重建命令见 `cangjie/NOTICE.md` |
 | 语言模型 | 中文维基百科（CC BY-SA 4.0）与 LCCC（清华大学 CoAI，MIT）语料统计；说明见 `assets/lexicon/LANGUAGE-MODEL.md`，CC BY-SA 全文随包 |
 | 英文词表 | ESDB / SCOWL（© Kevin Atkinson，按其许可保留版权声明）；CSpell 词典（MIT）；typos（MIT）；词频来自 wordfreq（代码 MIT，数据 CC BY-SA） |
 | 汉字读音 | Unihan（Unicode Inc.，Unicode License V3）；说明见 `assets/lexicon/UNIHAN.md`，许可全文随包 |

@@ -5515,6 +5515,9 @@ fn feitian_router(delayed: bool) -> Router {
         extended_always: true,
         numeric_hints: false,
         filter_strength: 0,
+        candidate_dedup: true,
+        cangjie: false,
+        cangjie_sentence: false,
     };
     let table = cloudime_core::shape::Table::parse_with_options(
         "d\t的\t10\nzr\t作\t20\nw\t为\t10\njsj\t计算机\t30\n",
@@ -5565,6 +5568,9 @@ fn shengbi_router() -> Router {
         extended_always: false,
         numeric_hints: false,
         filter_strength: 0,
+        candidate_dedup: true,
+        cangjie: false,
+        cangjie_sentence: false,
     };
     let table = cloudime_core::shape::Table::parse_with_options(
         "d\t的\t1\ny\t一\t1\nb'\t巴\t1\nb'a\t边缘\t1\nb,\t百\t1\nb,a\t报纸\t1\nb,aa\t班级\t1\n0\t零\t1\nz\t走\t1\nbe\t把\t100\nbm\t本\t90\ndy\t调\t80\ndye\t顶\t70\n",
@@ -5942,6 +5948,9 @@ fn shengbi_prompt_previews_the_next_stroke() {
         extended_always: false,
         numeric_hints: false,
         filter_strength: 0,
+        candidate_dedup: true,
+        cangjie: false,
+        cangjie_sentence: false,
     };
     let table = cloudime_core::shape::Table::parse_with_options(
         "s\t是\t100\nse\t事\t50\nsi\t十\t40\nsu\t书\t30\nso\t手\t20\nsa\t水\t10\n",
@@ -6000,6 +6009,9 @@ fn shengbi_semicolon_combines_two_one_char_codes() {
         extended_always: false,
         numeric_hints: false,
         filter_strength: 0,
+        candidate_dedup: true,
+        cangjie: false,
+        cangjie_sentence: false,
     };
     let table = cloudime_core::shape::Table::parse_with_options(
         "g\t个\t100\nr\t人\t90\nwm\t我们\t80\nd\t的\t70\ny\t一\t60\n",
@@ -6186,4 +6198,85 @@ fn v_mode_script_candidates_are_installed_on_startup() {
         "脚本候选按 priority 排，且已装进 Engine"
     );
     let _ = std::fs::remove_dir_all(root);
+}
+
+/// 仓颉五代测试路由器：多码保留、无 z 模式 / 通配、无五笔自动上屏。
+fn cangjie_router() -> Router {
+    let options = cloudime_core::shape::TableOptions {
+        alphabet: cloudime_core::shape::CodeAlphabet::new("abcdefghijklmnopqrstuvwxyz").unwrap(),
+        z_modes: false,
+        wildcard: false,
+        digits_as_code: false,
+        name_plate: false,
+        pinyin_v_mode_shortcuts: false,
+        phrase_abbreviation: false,
+        top_immediate: Vec::new(),
+        top_delayed: false,
+        extended_always: false,
+        numeric_hints: false,
+        filter_strength: 0,
+        candidate_dedup: false,
+        cangjie: true,
+        cangjie_sentence: true,
+    };
+    let (table, problems) = cloudime_core::shape::Table::parse_with_options(
+        "abcd\t日\t1\nefgh\t月\t1\nefgi\t月\t1\nijkl\t山\t1\nz\t符\t1\n",
+        5,
+        options,
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    let mut engine = Engine::new(Dictionary::parse("云\t云\t100\n").unwrap());
+    engine.set_shape(Some(table));
+    let mut r = Router::new(
+        engine,
+        RouterConfig {
+            page_size: 9,
+            input_scheme: cloudime_platform::InputScheme::ShapeCode,
+            shape_unique_commit: false,
+            shape_fifth_key_commit: false,
+            shape_mixture_input: false,
+            ..Default::default()
+        },
+    );
+    r.handle(ClientMessage::OpenSession {
+        session: SessionId(1),
+        app: None,
+        protocol: PROTOCOL_VERSION,
+    });
+    r
+}
+
+#[test]
+fn cangjie_keys_keep_duplicate_codes_and_sentence_fallback() {
+    let normal = KeyModifiers::default();
+    let mut r = cangjie_router();
+    compose(&mut r, "ef", normal);
+    let frame = r.engine.query().unwrap().candidates.items;
+    let months: Vec<&str> = frame
+        .iter()
+        .filter(|candidate| candidate.text == "月")
+        .map(|candidate| candidate.text.as_str())
+        .collect();
+    assert_eq!(months, ["月", "月"], "同字多码不按文字去重");
+    key(&mut r, 0x20, Some(' '), normal);
+    assert!(!r.composing());
+
+    let mut r = cangjie_router();
+    compose(&mut r, "abcdijkl", normal);
+    let frame = r.engine.query().unwrap();
+    assert_eq!(frame.candidates.items[0].text, "日山");
+    let (_, commit, _) = key(&mut r, 0x20, Some(' '), normal);
+    assert_eq!(commit.as_deref(), Some("日山"));
+    assert!(!r.composing());
+}
+
+#[test]
+fn cangjie_z_is_a_code_key_and_never_z_mode() {
+    let normal = KeyModifiers::default();
+    let mut r = cangjie_router();
+    let (_, commit, _) = key(&mut r, 0x5A, Some('z'), normal);
+    assert_eq!(commit, None);
+    assert!(!r.engine.shape_z_mode());
+    assert_eq!(r.engine.composition().text(), "z");
+    assert_eq!(r.engine.query().unwrap().candidates.items[0].text, "符");
 }
