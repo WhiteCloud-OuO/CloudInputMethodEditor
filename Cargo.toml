@@ -126,7 +126,7 @@ png = "0.18.1"
 embed-manifest = "1.4.0"
 winresource = "0.1.31"
 windows-registry = "0.6.1"
-windows = "0.62.2"
+windows = "0.101.0"
 windows-core = "0.62.2"
 
 # cosmic-text 加了 opsz 光学字号支持（FontSystem::set_optical_size），补丁在 qingjian-team 的 fork，分支 qingjian-opsz 基于 0.19.0；
