@@ -131,6 +131,102 @@ fn long_input_falls_back_to_cangjie_sentences() {
     assert!(engine.composition().is_empty());
 }
 
+fn quick_table(source: &str) -> crate::shape::Table {
+    let options = crate::shape::TableOptions {
+        alphabet: crate::shape::CodeAlphabet::new("abcdefghijklmnopqrstuvwxyz';").unwrap(),
+        z_modes: false,
+        wildcard: false,
+        candidate_dedup: true,
+        cangjie: true,
+        cangjie_quick: true,
+        cangjie_sentence: true,
+        ..crate::shape::TableOptions::default()
+    };
+    let (table, problems) = crate::shape::Table::parse_with_options(source, 10, options);
+    assert!(problems.is_empty(), "{problems:?}");
+    table
+}
+
+fn quick_engine(source: &str) -> Engine {
+    let mut engine =
+        Engine::new(Dictionary::default()).with_learner(Box::new(WordLearner::default()));
+    engine.set_shape(Some(quick_table(source)));
+    engine
+}
+
+#[test]
+fn quick_phrase_encoder_joins_per_character_codes() {
+    let table = quick_table("a\t日\t1\nb\t月\t1\nl\t中\t1\nwi\t国\t1\n");
+    assert_eq!(table.encode_cangjie_phrase("中国"), ["l'wi", "lwi"]);
+    assert_eq!(table.encode_cangjie_phrase("日月"), ["a'b", "ab"]);
+    assert_eq!(table.encode_cangjie_phrase("月日"), ["b'a", "ba"]);
+}
+
+#[test]
+fn quick_query_respects_single_code_delimiters() {
+    let mut engine = quick_engine(
+        "a\t日\t100\nb\t月\t100\nl\t中\t100\nwi\t国\t100\nab\t明\t90\n\
+         a'b\t日月\t50\nab\t日月\t50\nl'wi\t中国\t80\nlwi\t中国\t80\n",
+    );
+    engine.set_input("l;wi");
+    assert_eq!(texts(&engine)[0], "中国");
+    engine.set_input("l'wi");
+    assert_eq!(texts(&engine)[0], "中国");
+    engine.set_input("lwi");
+    assert_eq!(texts(&engine)[0], "中国");
+    engine.set_input("l;");
+    assert_eq!(texts(&engine)[0], "中");
+    engine.set_input("a;b");
+    assert_eq!(texts(&engine), ["日月"], "显式分隔符不能跨过单码字匹配到明");
+    engine.set_input("ab");
+    assert_eq!(texts(&engine)[0], "明");
+    assert!(texts(&engine).contains(&"日月".to_owned()));
+}
+
+#[test]
+fn quick_sentence_fallback_uses_delimiters_and_learns_both_variants() {
+    let mut engine = quick_engine("a\t日\t100\nb\t月\t100\nl\t中\t100\nwi\t国\t100\n");
+    engine.set_input("a;b");
+    assert_eq!(texts(&engine)[0], "日月");
+    engine.set_input("l;wi");
+    assert_eq!(texts(&engine)[0], "中国");
+    let candidate = engine.query().unwrap().candidates.items[0].clone();
+    assert_eq!(engine.commit(&candidate).as_deref(), Some("中国"));
+    let words = engine.learner().shape_words().expect("形码用户词");
+    assert_eq!(words.weight_of("l'wi", "中国"), Some(1000));
+    assert_eq!(words.weight_of("lwi", "中国"), Some(1000));
+
+    engine.set_input("lwi");
+    assert_eq!(texts(&engine)[0], "中国");
+    assert_eq!(
+        texts(&engine).iter().filter(|text| *text == "中国").count(),
+        1
+    );
+}
+
+#[test]
+fn quick_mode_keeps_basic_filter_and_traditional_glyph() {
+    let mut engine = quick_engine("se\t髮\t100\nse\t𠀀\t100\nwm\t国\t100\n");
+    engine.set_input("se");
+    assert_eq!(texts(&engine), ["发"], "简体模式转简体并过滤扩展区");
+    engine.set_shape_include_extended(true);
+    assert_eq!(texts(&engine), ["发", "𠀀"], "开启扩展区后包含扩展字符");
+    engine.set_shape_include_extended(false);
+    engine.set_traditional_mode(true);
+    engine.set_input("se");
+    assert_eq!(texts(&engine), ["髮"], "繁体模式保留码表原字形");
+}
+
+#[test]
+fn cangjie_does_not_combine_codes_on_separator() {
+    let mut engine = quick_engine("a\t日\t100\nb\t月\t100\nab\t明\t100\n");
+    engine.set_input("ab");
+    assert_eq!(
+        engine.shape_combine(crate::shape::ShapeCombine::Semicolon),
+        None
+    );
+}
+
 #[test]
 fn committed_sentence_is_encoded_as_a_user_word() {
     let mut engine = engine();

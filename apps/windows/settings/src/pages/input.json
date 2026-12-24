@@ -685,6 +685,49 @@
                 "border_color": "#00000000",
                 "background": "#00000000",
                 "height": 44,
+                "visible": "{{shape_cangjie_mode_supported}}",
+                "padding": 5,
+                "children": [
+                  {
+                    "type": "stem",
+                    "height": "100%",
+                    "width": "100%",
+                    "layout": { "direction": "row", "gap": 8, "align": "center" },
+                    "children": [
+                      { "type": "label", "text": "仓颉模式" },
+                      {
+                        "type": "hint_box",
+                        "name": "hint-shape-cangjie-mode",
+                        "hint_text": "标准仓颉按完整 1–5 码取字；速成仓颉取仓颉首尾两码（单码字后可用 ; 或 ' 分隔下一字），支持短语与自动造词；切换后输入法服务会重读方案文件。"
+                      },
+                      { "type": "flex_spacer" },
+                      {
+                        "type": "radio_button_with_label",
+                        "name": "shape-cangjie-mode-0",
+                        "group": "shape-cangjie-mode",
+                        "index": 0,
+                        "value": "{{shape_cangjie_mode.0}}",
+                        "text": "标准仓颉"
+                      },
+                      {
+                        "type": "radio_button_with_label",
+                        "name": "shape-cangjie-mode-1",
+                        "group": "shape-cangjie-mode",
+                        "index": 1,
+                        "value": "{{shape_cangjie_mode.1}}",
+                        "text": "速成仓颉"
+                      }
+                    ],
+                    "grow": 1
+                  }
+                ]
+              },
+              {
+                "type": "panel",
+                "border_width": 1,
+                "border_color": "#00000000",
+                "background": "#00000000",
+                "height": 44,
                 "visible": "{{shape_extended_supported}}",
                 "padding": 5,
                 "children": [
@@ -698,7 +741,7 @@
                       {
                         "type": "hint_box",
                         "name": "hint-shape-extended-chars",
-                        "hint_text": "仓颉五代缺省关闭，只显示 CJK 基本区汉字（U+4E00–U+9FFF）；开启后才包含扩展 A–J 与兼容区字符。"
+                        "hint_text": "仓颉五代（标准仓颉与速成仓颉共用）缺省关闭，只显示 CJK 基本区汉字（U+4E00–U+9FFF）；开启后才包含扩展 A–J 与兼容区字符。"
                       },
                       { "type": "flex_spacer" },
                       { "type": "switch", "name": "shape-extended-chars", "value": "{{shape_extended_chars}}" }

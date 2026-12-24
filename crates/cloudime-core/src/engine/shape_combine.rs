@@ -14,6 +14,10 @@ impl super::Engine {
     /// 组合上屏会走正常的上屏路径，所以形码方案里它会像用户选了多字词一样被记成用户词。
     pub fn shape_combine(&mut self, separator: ShapeCombine) -> Option<String> {
         let table = self.shape.as_ref()?;
+        if table.cangjie() {
+            // 仓颉（含速成）的 `;` / `'` 是分隔符，不做声笔式组合变换。
+            return None;
+        }
         let keys = self.composition.scope().to_owned();
         let parts = combine_parts(&keys, table, separator)?;
         let mut text = String::new();

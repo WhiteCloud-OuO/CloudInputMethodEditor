@@ -5517,6 +5517,7 @@ fn feitian_router(delayed: bool) -> Router {
         filter_strength: 0,
         candidate_dedup: true,
         cangjie: false,
+        cangjie_quick: false,
         cangjie_sentence: false,
     };
     let table = cloudime_core::shape::Table::parse_with_options(
@@ -5570,6 +5571,7 @@ fn shengbi_router() -> Router {
         filter_strength: 0,
         candidate_dedup: true,
         cangjie: false,
+        cangjie_quick: false,
         cangjie_sentence: false,
     };
     let table = cloudime_core::shape::Table::parse_with_options(
@@ -5950,6 +5952,7 @@ fn shengbi_prompt_previews_the_next_stroke() {
         filter_strength: 0,
         candidate_dedup: true,
         cangjie: false,
+        cangjie_quick: false,
         cangjie_sentence: false,
     };
     let table = cloudime_core::shape::Table::parse_with_options(
@@ -6011,6 +6014,7 @@ fn shengbi_semicolon_combines_two_one_char_codes() {
         filter_strength: 0,
         candidate_dedup: true,
         cangjie: false,
+        cangjie_quick: false,
         cangjie_sentence: false,
     };
     let table = cloudime_core::shape::Table::parse_with_options(
@@ -6217,6 +6221,7 @@ fn cangjie_router() -> Router {
         filter_strength: 0,
         candidate_dedup: false,
         cangjie: true,
+        cangjie_quick: false,
         cangjie_sentence: true,
     };
     let (table, problems) = cloudime_core::shape::Table::parse_with_options(
@@ -6279,4 +6284,75 @@ fn cangjie_z_is_a_code_key_and_never_z_mode() {
     assert!(!r.engine.shape_z_mode());
     assert_eq!(r.engine.composition().text(), "z");
     assert_eq!(r.engine.query().unwrap().candidates.items[0].text, "符");
+}
+
+/// 仓颉速成测试路由器：单码分隔符、短语表与组句。
+fn quick_cangjie_router() -> Router {
+    let options = cloudime_core::shape::TableOptions {
+        alphabet: cloudime_core::shape::CodeAlphabet::new("abcdefghijklmnopqrstuvwxyz';").unwrap(),
+        z_modes: false,
+        wildcard: false,
+        digits_as_code: false,
+        name_plate: false,
+        pinyin_v_mode_shortcuts: false,
+        phrase_abbreviation: false,
+        top_immediate: Vec::new(),
+        top_delayed: false,
+        extended_always: false,
+        numeric_hints: false,
+        filter_strength: 0,
+        candidate_dedup: true,
+        cangjie: true,
+        cangjie_quick: true,
+        cangjie_sentence: true,
+    };
+    let (table, problems) = cloudime_core::shape::Table::parse_with_options(
+        "a\t日\t100\nb\t月\t100\nl\t中\t100\nwi\t国\t100\nl'wi\t中国\t80\n",
+        10,
+        options,
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    let mut engine = Engine::new(Dictionary::default());
+    engine.set_shape(Some(table));
+    let mut r = Router::new(
+        engine,
+        RouterConfig {
+            page_size: 9,
+            input_scheme: cloudime_platform::InputScheme::ShapeCode,
+            shape_unique_commit: false,
+            shape_fifth_key_commit: false,
+            shape_mixture_input: false,
+            ..Default::default()
+        },
+    );
+    r.handle(ClientMessage::OpenSession {
+        session: SessionId(1),
+        app: None,
+        protocol: PROTOCOL_VERSION,
+    });
+    r
+}
+
+#[test]
+fn quick_cangjie_accepts_semicolon_and_apostrophe_separators() {
+    let normal = KeyModifiers::default();
+    let mut r = quick_cangjie_router();
+    compose(&mut r, "l", normal);
+    let (_, commit, _) = key(&mut r, 0xBA, Some(';'), normal);
+    assert_eq!(commit, None);
+    assert_eq!(r.engine.composition().text(), "l;");
+    compose(&mut r, "wi", normal);
+    assert_eq!(r.engine.composition().text(), "l;wi");
+    assert_eq!(r.engine.query().unwrap().candidates.items[0].text, "中国");
+    let (_, commit, _) = key(&mut r, 0x20, Some(' '), normal);
+    assert_eq!(commit.as_deref(), Some("中国"));
+    assert!(!r.composing());
+
+    let mut r = quick_cangjie_router();
+    compose(&mut r, "a", normal);
+    let (_, commit, _) = key(&mut r, 0xDE, Some('\''), normal);
+    assert_eq!(commit, None);
+    compose(&mut r, "b", normal);
+    assert_eq!(r.engine.composition().text(), "a'b");
+    assert_eq!(r.engine.query().unwrap().candidates.items[0].text, "日月");
 }

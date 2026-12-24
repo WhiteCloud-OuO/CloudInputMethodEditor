@@ -1,6 +1,6 @@
 # 仓颉五代方案的数据来源与许可
 
-本目录的 `table.tsv`、`stem.tsv` 来自两个上游，许可各自保留；方案配置与转换脚本属于云朵输入法。
+本目录的 `table.tsv`、`stem.tsv` 来自两个上游，许可各自保留；`quick-table.tsv`、`quick-phrases.tsv` 由 `table.tsv` 派生；方案配置与转换脚本属于云朵输入法。
 
 ## 主码表：`table.tsv`
 
@@ -29,10 +29,22 @@
 cargo run -p cloudime-dict-convert -- cangjie5-phrases --table InputSchemes/ShapeCode/cangjie/table.tsv --stem InputSchemes/ShapeCode/cangjie/stem.tsv --words WordBank/Dict.db --out InputSchemes/ShapeCode/cangjie
 ```
 
+## 速成表：`quick-table.tsv` / `quick-phrases.tsv`
+
+- 由本目录 `table.tsv` 按仓颉速成规则（首尾码）派生：1–2 码保持原样、`z` 开头的符号码不归约，其余取首码与尾码；同一字的相同速成码去重，`z` 开头码保留。
+- 单字权重取自云朵中文词库单字字频（没有记录的字为 1），用于速成候选排序；许可随 `table.tsv` 的 MIT。
+- `quick-phrases.tsv` 由云朵中文词库 2–5 字词按每字速成码拼接生成：单码字后同时保留带 `'` 分隔与不带分隔两种写法。
+- 重新生成：
+
+```bash
+cargo run -p cloudime-dict-convert -- cangjie5-quick --table InputSchemes/ShapeCode/cangjie/table.tsv --words WordBank/Dict.db --out InputSchemes/ShapeCode/cangjie
+```
+
 ## 重新生成
 
 ```bash
 cargo run -p cloudime-dict-convert -- cangjie5 --source <Jackchows/Cangjie5 仓库> --out InputSchemes/ShapeCode/cangjie
 cargo run -p cloudime-dict-convert -- cangjie5-stem --source <rime-cangjie/cangjie5.stem.dict.yaml> --out InputSchemes/ShapeCode/cangjie
 cargo run -p cloudime-dict-convert -- cangjie5-phrases --table InputSchemes/ShapeCode/cangjie/table.tsv --stem InputSchemes/ShapeCode/cangjie/stem.tsv --words WordBank/Dict.db --out InputSchemes/ShapeCode/cangjie
+cargo run -p cloudime-dict-convert -- cangjie5-quick --table InputSchemes/ShapeCode/cangjie/table.tsv --words WordBank/Dict.db --out InputSchemes/ShapeCode/cangjie
 ```

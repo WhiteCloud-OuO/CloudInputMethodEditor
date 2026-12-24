@@ -205,7 +205,7 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 叶子目录必须有 `scheme.toml`，含 `[Info] Name / Version / Author` 与
 `[Shape] Table / MaxCodeLength / CodeAlphabet / ZModes / Wildcard / DigitsAsCode / NamePlate / PinyinVModeShortcuts / CandidateDedup / PhraseEncoding / Sentence / Stem / Phrases`
 （节名 / 键名大小写不敏感，`Name` / `Version` 必填，`Table` 缺省 `table.tsv`、`MaxCodeLength` 1–10 缺省 4；
-`PhraseEncoding = "cangjie5"` 启用仓颉自动造词，`Sentence` 启组句，`Stem` / `Phrases` 是可选数据文件）。
+`PhraseEncoding = "cangjie5"` / `"quick5"` 启用仓颉自动造词（标准 / 速成），`Sentence` 启组句，`Stem` / `Phrases` 是可选数据文件；`[Quick]` 节可覆盖速成模式的 `Table / Phrases / MaxCodeLength / CodeAlphabet / CandidateDedup / PhraseEncoding`，由 `cangjie/config.toml` 的 `mode = "quick"` 选择）。
 根 `use_input_scheme.cfg` **只记顶层方案** `scheme = wubi` / `scheme = shengbi`（指不到取顶层目录名升序第一个可用方案并重建该行，
 `resolve_current` / `write_current` 不再保留其它行）；分组子方案由 `shengbi/config.toml` 的 `scheme` 决定
 （`resolve_leaf_current` / `set_leaf_current`，指不到写回第一个可用子方案）。方案选项（混合输入 / 四码唯一 / 第五码顶字 /
@@ -227,10 +227,21 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 `candidates_filtered` / `cangjie_sentences_filtered` / 用户词都只保留基本区（U+4E00–U+9FFF）字符，打开才显示扩展区
 与兼容区；码表本身仍完整加载。简体 / 繁体输出也一样：简体模式 T2S 归一；繁体模式跳过先 T2S 再 S2TW 的往返转换，
 码表里原有繁体候选保留原字形，只把简体候选 S2TW 转繁体（否则 `髮` 会经 `发` 变成 `發`），自动造词按原字形算码保存。
+**仓颉速成**：`TableOptions` 增加 `cangjie_quick`（`PhraseEncoding = "quick5"`）；`shape/cangjie/quick.rs` 的
+`quick_code` 按 1–2 码原样 / `z` 开头不归约 / 其余取首尾派生；`Table::cangjie()` 仍是仓颉家族标志（扩展区过滤、简繁原字形保留、
+组句与用户词逻辑共用），`Table::cangjie_quick()` 区分速成。速成造词 `encode_quick_phrase` 排除 `x` / `z` 开头的速成码，
+按字拼接并对单码字同时给出带 `'` 分隔与不带分隔两种写法（如 中国 `l'wi` / `lwi`，最多 32 个）；`query_shape` 把 `;` / `'`
+归一成 `'`（去掉首尾与重复分隔符），`cangjie_sentences_filtered` 按 `'` 强制分段做 DP；`Table::candidates_filtered` 在速成模式
+优先精确命中（敲完一码先出单码字），`CandidateDedup = true` 且用户词按文字去重。`shape_combine` 对仓颉返回 `None`；`raw_mode`
+在速成里把 `;` 当作分隔符不当直输段字符，原样上屏去掉 `'` / `;`；Server 的 `shape_code_char` 仅在组句时接收速成的 `;` / `'`。
+平台选项增加 `cangjie_quick`（`config.toml` 的 `mode = "standard" | "quick"`，缺省 standard；`set_cangjie_mode` 写回）、
+能力位 `[Options] CangjieMode = true`；`load_for_mode` 按模式选 `[Quick]` 覆盖项，速成 `MaxCodeLength = 10`、
+`CodeAlphabet = "a-z';"`；速成用户词写到 `WordBank\ShapeCode\cangjie-quick\user-words.tsv` 与标准分开。
 `cangjie/` 方案主表来自 Jackchows
 Cangjie5（MIT，132,440 行 / 103,601 字，简繁共用），`stem.tsv` 来自 Rime `cangjie5.stem.dict.yaml`（LGPL-3.0/GPL
 独立数据），`phrases.tsv` 由 `dict-convert cangjie5-phrases` 从云朵中文词库自动编码（2–10 字、权重 ≥1000、最多 10 万词）；
-生成命令见 `cangjie/NOTICE.md`。
+`quick-table.tsv`（126,218 行 / 103,601 字，单字权重取词库字频）与 `quick-phrases.tsv`（114,808 行 / 92,850 个 2–5 字词）
+由 `dict-convert cangjie5-quick` 从 `table.tsv` + `WordBank/Dict.db` 派生；生成命令见 `cangjie/NOTICE.md`。
 `candidates(pattern, limit)` 里的 `*` 是**一位通配**（纯五笔把敲的 `z` 换成 `*`，`fc*s` 命中 `fccs` / `fcis`；
 拼音行也按 `typed_display` 显示成 `*`）。`Table::load_level_one` 读 `[Shape] LevelOne`（缺省 `level1.tsv`，
 一行「键<TAB>字」，a–y，z 不占）；`query_shape` 单键时把它插到候选最前面、`auxiliary = "①"`。
@@ -297,7 +308,7 @@ Server 启动时 `migrate_shape_words` 把旧的共享 `%APPDATA%\CloudIME\user-
 形码目录 `.cfg` 的用户级开关由 `ShapeOptions`（`read_options` / `set_option` / `current_options`）读写：
 `mixture_input`（英文混输，缺省关）、`unique_commit`（四码唯一自动上屏，缺省开）、
 `fifth_key_commit`（第五码顶字，缺省开）。`ShapeCapabilities` 读 `scheme.toml` 的 `[Options]`
-（`MixtureInput` / `UniqueCommit` / `FifthKeyCommit` / `KeyMap` / `EnglishCorrection` / `RemainingCodes` / `ZModeAutoLearn` / `ExtendedChars`，bool），`current_options()` 按当前方案的能力位把
+（`MixtureInput` / `UniqueCommit` / `FifthKeyCommit` / `KeyMap` / `EnglishCorrection` / `RemainingCodes` / `ZModeAutoLearn` / `ExtendedChars` / `CangjieMode`，bool），`current_options()` 按当前方案的能力位把
 不支持的那几项清成 `false` —— 这三项是五笔特有，仓颉 / 声笔没声明就不显示、也不生效；设置页的形码面板
 按 `ShapeScheme::capabilities` 决定放哪几个开关。键位映射参考的字根读 `[Shape] Roots`（缺省 `roots.tsv`，
 一行「键<TAB>字根 字根…」），`current_key_map_layout()` **只读 scheme.toml + roots.tsv、不加载码表**，
@@ -2903,6 +2914,9 @@ Server 的独立说明窗口按 `Host::in_process` 收起。
   （`编码<TAB>文字<TAB>权重`；132,440 行 / 103,601 字，保留全部地区多码，文件头注明来源）。`cangjie5-stem`：读
   Rime 的 `cangjie5.stem.dict.yaml` → `stem.tsv`（855 行）；`cangjie5-phrases`：读 `table.tsv` + `stem.tsv` +
   `WordBank/Dict.db`，按核心造词规则生成 2–10 字纯中文短语（当前权重 ≥1000、最多 10 万词，104,289 行）。
+  `cangjie5-quick`：读 `table.tsv` + `WordBank/Dict.db`，按首尾码派生 `quick-table.tsv`（126,218 行 / 103,601 字，
+  单字权重取 `words_hanzi` / `words_rare_char` 字频，没有记录为 1，按码 + 字去重）与 `quick-phrases.tsv`
+  （2–5 字纯中文词按每字速成码拼接，单码字同时写带 `'` 与不带分隔两种写法，权重 ≥1000、最多 10 万词，114,808 行）。
 - `shengbi-feidan`：读 `sbsrf` 的 `sbfd.dict.yaml` + `sbf.dict.yaml` → `InputSchemes/ShapeCode/shengbi/shengbi-feidan/table.tsv`。
   YAML 头到 `...` 之后按 `文字<TAB>编码<TAB>权重[<TAB>stem]` 读；权重省略按 1、0 改 1，同一 `(文字, 编码)` 取最大，
   源文件顺序保留；字符集 `a-z ' ; , . / 0-9`、最长 4 码。当前合并 48,161 条 / 43,283 个文字。

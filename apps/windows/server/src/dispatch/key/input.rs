@@ -585,6 +585,10 @@ impl Router {
         let Some(table) = self.engine.shape() else {
             return false;
         };
+        if (c == ';' || c == '\'') && table.cangjie_quick() && !self.composing() {
+            // 速成仓颉的 `;` / `'` 只在编码中作分隔符；组句前仍是普通标点。
+            return false;
+        }
         table.alphabet().accepts(c) && (!c.is_ascii_digit() || table.digits_as_code())
     }
 

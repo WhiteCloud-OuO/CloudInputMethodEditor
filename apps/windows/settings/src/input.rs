@@ -872,6 +872,26 @@ impl InputPage {
         }
     }
 
+    /// 切换仓颉模式：写方案目录 `config.toml` 的 `mode`（`standard` / `quick`），Server 热加载重读码表。
+    pub(crate) fn set_shape_cangjie_mode(&mut self, quick: bool) {
+        let Some(dir) = self.shape.config_dir() else {
+            self.notice = "找不到安装目录，改不了。".to_owned();
+            return;
+        };
+        match input_schemes::set_shape_cangjie_mode(&dir, quick) {
+            Ok(()) => {
+                self.shape.options = input_schemes::read_shape_options(&dir);
+                let label = if quick {
+                    "速成仓颉"
+                } else {
+                    "标准仓颉"
+                };
+                self.reload_scheme_for_server(&format!("已切换为「{label}」；"));
+            }
+            Err(error) => self.notice = format!("写 config.toml 失败：{error}"),
+        }
+    }
+
     pub(crate) fn set_shape_z_auto_weight(&mut self, text: String) {
         self.shape.z_auto_weight = text.clone();
         let trimmed = text.trim();

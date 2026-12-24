@@ -441,6 +441,11 @@ impl SettingsApp {
             "shape_z_auto_supported": shape_caps.z_auto_learn,
             "shape_z_auto_learn": self.input.shape.options.z_auto_learn,
             "shape_z_auto_weight": self.input.shape.z_auto_weight,
+            "shape_cangjie_mode_supported": shape_caps.cangjie_mode,
+            "shape_cangjie_mode": [
+                !self.input.shape.options.cangjie_quick,
+                self.input.shape.options.cangjie_quick,
+            ],
             "shape_extended_supported": shape_caps.extended_chars,
             "shape_extended_chars": self.input.shape.options.extended_chars,
             "shape_key_map_options": [
@@ -560,6 +565,8 @@ impl SettingsApp {
                     self.input.set_dual_key_map_reference(index);
                 } else if name.starts_with("shape-key-map-") {
                     self.input.set_shape_key_map_reference(index);
+                } else if name.starts_with("shape-cangjie-mode-") {
+                    self.input.set_shape_cangjie_mode(index == 1);
                 }
             }
             LayoutEvent::ComboChanged { name, index } if name == "translate-dictionary" => {

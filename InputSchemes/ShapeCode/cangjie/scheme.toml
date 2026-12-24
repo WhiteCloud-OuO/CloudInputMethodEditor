@@ -20,5 +20,14 @@ CandidateDedup = false
 PhraseEncoding = "cangjie5"
 Sentence = true
 
+[Quick]
+Table = "quick-table.tsv"
+Phrases = "quick-phrases.tsv"
+MaxCodeLength = 10
+CodeAlphabet = "abcdefghijklmnopqrstuvwxyz';"
+CandidateDedup = true
+PhraseEncoding = "quick5"
+
 [Options]
 ExtendedChars = true
+CangjieMode = true

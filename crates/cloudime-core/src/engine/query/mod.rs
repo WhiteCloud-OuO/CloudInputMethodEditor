@@ -788,6 +788,12 @@ impl Engine {
                 return self.query_shape_z(table, raw_keys, typed);
             }
         }
+        let lookup_keys: std::borrow::Cow<'_, str> = if table.cangjie_quick() {
+            std::borrow::Cow::Owned(crate::shape::normalize_quick_input(keys))
+        } else {
+            std::borrow::Cow::Borrowed(keys)
+        };
+        let keys = lookup_keys.as_ref();
         let has_wildcard = table.wildcard() && keys.contains('z');
         let pattern: String = if has_wildcard {
             keys.chars()
@@ -863,6 +869,9 @@ impl Engine {
             HashMap::with_capacity(user_hits.len() + extended_hits.len() + entries.len());
         for (code, text, weight) in user_hits {
             let text = text.to_owned();
+            if table.candidate_dedup() && items.iter().any(|candidate| candidate.text == text) {
+                continue;
+            }
             weights.entry(text.clone()).or_insert(f64::from(weight));
             let auxiliary = self
                 .shape_remaining_codes

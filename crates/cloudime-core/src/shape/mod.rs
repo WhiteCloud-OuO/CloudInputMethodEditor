@@ -18,6 +18,8 @@ mod words;
 
 pub use cangjie::CangjieSentence;
 pub(crate) use cangjie::is_basic_cjk_text;
+pub(crate) use cangjie::normalize_quick_input;
+pub use cangjie::quick_code;
 pub use extended::ExtendedTable;
 pub use hints::HintTable;
 pub use reverse::{ReverseEntry, ReverseTable};
@@ -157,8 +159,12 @@ pub struct TableOptions {
     /// 前缀候选是否按文字去重（五笔 / 声笔 `true`；仓颉 `false`，同一字多码全部保留）。
     pub candidate_dedup: bool,
 
-    /// 是否启用仓颉五代的自动造词与组句（`PhraseEncoding = "cangjie5"`）。
+    /// 是否启用仓颉方案（标准 / 速成共用：单字多码索引、扩展区过滤、简繁原字形保留与造词）。
     pub cangjie: bool,
+
+    /// 仓颉是否按速成（首尾码）方式编码（`PhraseEncoding = "quick5"`）：造词码按每字首尾码拼接，
+    /// 单码字用 `'` 分隔；输入里的 `;` / `'` 也当分隔符处理。`cangjie` 为假时无意义。
+    pub cangjie_quick: bool,
 
     /// 仓颉连续输入无前缀命中时，是否自动按单字码切分组成整句候选。
     pub cangjie_sentence: bool,
@@ -181,6 +187,7 @@ impl Default for TableOptions {
             filter_strength: 0,
             candidate_dedup: true,
             cangjie: false,
+            cangjie_quick: false,
             cangjie_sentence: false,
         }
     }
@@ -541,9 +548,14 @@ impl Table {
         self.options.candidate_dedup
     }
 
-    /// 是否是仓颉五代方案（启用自动造词 / 组句）。
+    /// 是否是仓颉方案（标准仓颉或速成仓颉，启用自动造词 / 组句与仓颉家族行为）。
     pub fn cangjie(&self) -> bool {
         self.options.cangjie
+    }
+
+    /// 是否是速成仓颉（首尾码）模式。
+    pub fn cangjie_quick(&self) -> bool {
+        self.options.cangjie && self.options.cangjie_quick
     }
 
     /// 是否启用仓颉连续输入自动组句。
@@ -641,12 +653,21 @@ impl Table {
             }
             all
         };
+        // 速成码只有 1–2 码：敲完一个码时先出精确命中，再出把当前串当前缀的更长的码 / 短语。
+        let quick_exact = self.options.cangjie_quick && !has_wildcard_pattern(pattern);
         chosen.sort_by(|&left, &right| {
             let left = &self.entries[left];
             let right = &self.entries[right];
             // 五笔单字优先：单字排在多字词前，组内再按权重 / 编码长度 / 源文件顺序
             left.is_word()
                 .cmp(&right.is_word())
+                .then_with(|| {
+                    if quick_exact {
+                        (right.code.as_ref() == pattern).cmp(&(left.code.as_ref() == pattern))
+                    } else {
+                        std::cmp::Ordering::Equal
+                    }
+                })
                 .then_with(|| right.weight.cmp(&left.weight))
                 .then_with(|| left.code.len().cmp(&right.code.len()))
                 .then_with(|| left.order.cmp(&right.order))
@@ -674,6 +695,10 @@ impl Table {
 /// 编码字符都来自 `alphabet`，长度 1 到 `max_code_length`。
 fn is_valid_code(code: &str, max_code_length: usize, alphabet: &CodeAlphabet) -> bool {
     !code.is_empty() && code.len() <= max_code_length && code.chars().all(|c| alphabet.accepts(c))
+}
+
+fn has_wildcard_pattern(pattern: &str) -> bool {
+    pattern.bytes().any(|byte| byte == b'*')
 }
 
 /// `code` 的前 `pattern.len()` 位是否符合 `pattern`（`*` 任意一位）。编码比模式短就不算命中。

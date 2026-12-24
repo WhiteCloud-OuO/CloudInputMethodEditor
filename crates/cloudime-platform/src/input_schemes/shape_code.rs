@@ -67,6 +67,7 @@ const KEY_REMAINING_CODES: &str = "remaining_codes";
 const KEY_Z_AUTO_LEARN: &str = "z_auto_learn";
 const KEY_Z_AUTO_LEARN_WEIGHT: &str = "z_auto_learn_weight";
 const KEY_EXTENDED_CHARS: &str = "extended_chars";
+const KEY_CANGJIE_MODE: &str = "mode";
 const KEY_MAP_REFERENCE: &str = "key_map_reference";
 const KEY_MAP_HOTKEY: &str = "key_map_hotkey";
 const KEY_SCHEME: &str = "scheme";
@@ -109,6 +110,8 @@ pub struct ShapeCapabilities {
     pub z_auto_learn: bool,
     /// 支持「包括扩展区字符」（仓颉五代；缺省关，关时只显示基本区）。
     pub extended_chars: bool,
+    /// 支持「标准仓颉 / 速成仓颉」模式切换（仓颉五代；缺省标准仓颉）。
+    pub cangjie_mode: bool,
 }
 
 impl ShapeCapabilities {
@@ -122,6 +125,7 @@ impl ShapeCapabilities {
             && !self.remaining_codes
             && !self.z_auto_learn
             && !self.extended_chars
+            && !self.cangjie_mode
     }
 }
 
@@ -148,6 +152,9 @@ pub struct ShapeOptions {
 
     /// 仓颉是否包括扩展区字符（缺省**关**，关时只显示基本区）。
     pub extended_chars: bool,
+
+    /// 仓颉是否使用速成仓颉（首尾码）模式（缺省**关**，即标准仓颉）。
+    pub cangjie_quick: bool,
 }
 
 impl Default for ShapeOptions {
@@ -160,6 +167,7 @@ impl Default for ShapeOptions {
             z_auto_learn: false,
             z_auto_learn_weight: DEFAULT_Z_AUTO_LEARN_WEIGHT,
             extended_chars: false,
+            cangjie_quick: false,
         }
     }
 }
@@ -439,6 +447,14 @@ fn child_leaves(dir: &Path) -> Vec<ShapeLeaf> {
 
 /// 读一个方案目录：`scheme.toml` + 它指的码表。
 pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
+    load_for_mode(dir, None)
+}
+
+/// 同 [`load`]；`quick_override` 供测试直接指定仓颉模式，实际调用按配置里的 `mode` 决定。
+fn load_for_mode(
+    dir: &Path,
+    quick_override: Option<bool>,
+) -> Result<ShapeScheme, ShapeSchemeError> {
     let path = dir.join(SCHEME_FILE);
     let text = std::fs::read_to_string(&path).map_err(|source| ShapeSchemeError::Read {
         path: path.clone(),
@@ -454,11 +470,18 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
     let author = optional(info, "Author").unwrap_or_default();
     let shape = section(&root, "Shape").ok();
     let capabilities = capabilities(&root);
-    let table_name = shape
-        .and_then(|shape| optional(shape, "Table"))
+    let quick_mode = quick_override
+        .unwrap_or_else(|| capabilities.cangjie_mode && read_options(dir).cangjie_quick);
+    let quick = quick_mode.then(|| section(&root, "Quick").ok()).flatten();
+    let field = |key: &str| {
+        quick
+            .and_then(|quick| optional(quick, key))
+            .or_else(|| shape.and_then(|shape| optional(shape, key)))
+    };
+    let table_name = field("Table")
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| DEFAULT_TABLE.to_owned());
-    let max_code_length = match shape.and_then(|shape| optional(shape, "MaxCodeLength")) {
+    let max_code_length = match field("MaxCodeLength") {
         Some(value) => match value.trim().parse::<usize>() {
             Ok(length) if (1..=10).contains(&length) => length,
             _ => {
@@ -469,27 +492,22 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
         },
         None => DEFAULT_MAX_CODE_LENGTH,
     };
-    let alphabet_text = shape
-        .and_then(|shape| optional(shape, "CodeAlphabet"))
+    let alphabet_text = field("CodeAlphabet")
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| DEFAULT_CODE_ALPHABET.to_owned());
     let alphabet = CodeAlphabet::new(&alphabet_text).map_err(|error| {
         ShapeSchemeError::Invalid(format!("CodeAlphabet = `{alphabet_text}` 不合规：{error}"))
     })?;
-    let flag = |key: &str, default: bool| {
-        shape
-            .and_then(|shape| optional(shape, key))
-            .map_or(default, |value| super::flag_of(&value))
-    };
-    let phrase_encoding = shape
-        .and_then(|shape| optional(shape, "PhraseEncoding"))
-        .unwrap_or_default();
-    let cangjie = match phrase_encoding.trim() {
-        "" => false,
-        value if value.eq_ignore_ascii_case("cangjie5") => true,
+    let flag =
+        |key: &str, default: bool| field(key).map_or(default, |value| super::flag_of(&value));
+    let phrase_encoding = field("PhraseEncoding").unwrap_or_default();
+    let (cangjie, cangjie_quick) = match phrase_encoding.trim() {
+        "" => (false, false),
+        value if value.eq_ignore_ascii_case("cangjie5") => (true, false),
+        value if value.eq_ignore_ascii_case("quick5") => (true, true),
         value => {
             return Err(ShapeSchemeError::Invalid(format!(
-                "PhraseEncoding = `{value}` 不支持：目前只认 `cangjie5`"
+                "PhraseEncoding = `{value}` 不支持：只认 `cangjie5` / `quick5`"
             )));
         }
     };
@@ -502,6 +520,7 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
         pinyin_v_mode_shortcuts: flag("PinyinVModeShortcuts", false),
         candidate_dedup: flag("CandidateDedup", true),
         cangjie,
+        cangjie_quick,
         cangjie_sentence: flag("Sentence", false),
         phrase_abbreviation: section(&root, "Options")
             .ok()
@@ -535,10 +554,7 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
             source,
         })?;
     // 可选短语表（仓颉自动造词生成）：跟主码表一起解析，权重照旧按第三列排。
-    if let Some(name) = shape
-        .and_then(|shape| optional(shape, "Phrases"))
-        .filter(|value| !value.trim().is_empty())
-    {
+    if let Some(name) = field("Phrases").filter(|value| !value.trim().is_empty()) {
         let path = dir.join(name.trim());
         match std::fs::read_to_string(&path) {
             Ok(text) => {
@@ -602,11 +618,10 @@ pub fn load(dir: &Path) -> Result<ShapeScheme, ShapeSchemeError> {
             table_path.display()
         )));
     }
-    // 仓颉方案的尾锚表可选：没写 `Stem` / 文件不在就退回普通末码造词。
+    // 仓颉方案的尾锚表可选：没写 `Stem` / 文件不在就退回普通末码造词；速成模式不使用尾锚。
     if table.cangjie()
-        && let Some(name) = shape
-            .and_then(|shape| optional(shape, "Stem"))
-            .filter(|value| !value.trim().is_empty())
+        && !table.cangjie_quick()
+        && let Some(name) = field("Stem").filter(|value| !value.trim().is_empty())
     {
         let stem_path = dir.join(name.trim());
         match std::fs::read_to_string(&stem_path) {
@@ -928,6 +943,7 @@ fn capabilities(root: &toml::Value) -> ShapeCapabilities {
         remaining_codes: flag("RemainingCodes"),
         z_auto_learn: flag("ZModeAutoLearn"),
         extended_chars: flag("ExtendedChars"),
+        cangjie_mode: flag("CangjieMode"),
     }
 }
 
@@ -1512,10 +1528,18 @@ pub fn current_id() -> Option<String> {
 
 /// 当前方案的学习用户词文件：**安装目录** `WordBank\ShapeCode\<方案>\user-words.tsv`。
 ///
-/// 与拼音自造词库分开：五笔 / 声笔各学各的，切换方案不串词。
+/// 与拼音自造词库分开：五笔 / 声笔各学各的，切换方案不串词。仓颉速成模式用
+/// `cangjie-quick\user-words.tsv`，与标准仓颉的码表编码分开存。
 pub fn current_user_words_path() -> Option<PathBuf> {
     let root = crate::resources::bundled_root()?;
-    let id = current_id()?;
+    let paths = current_paths()?;
+    let quick = read_capabilities(&paths.leaf_dir).cangjie_mode
+        && read_options(&paths.entry_dir).cangjie_quick;
+    let id = if quick {
+        format!("{}-quick", paths.leaf_id)
+    } else {
+        paths.leaf_id
+    };
     Some(
         root.join("WordBank")
             .join("ShapeCode")
@@ -1611,7 +1635,21 @@ pub fn read_options(dir: &Path) -> ShapeOptions {
         z_auto_learn: flag(KEY_Z_AUTO_LEARN, false),
         z_auto_learn_weight,
         extended_chars: flag(KEY_EXTENDED_CHARS, false),
+        cangjie_quick: table
+            .as_ref()
+            .and_then(|table| table_value(table, KEY_CANGJIE_MODE))
+            .is_some_and(|value| match value {
+                toml::Value::String(text) => is_quick_mode(text),
+                _ => false,
+            }),
     }
+}
+
+fn is_quick_mode(text: &str) -> bool {
+    matches!(
+        text.trim().to_ascii_lowercase().as_str(),
+        "quick" | "quick5" | "速成"
+    )
 }
 
 /// 当前形码方案目录的开关（没有安装目录 / 没有方案目录就是缺省值）。
@@ -1630,7 +1668,17 @@ pub fn current_options() -> ShapeOptions {
     options.remaining_codes &= capabilities.remaining_codes;
     options.z_auto_learn &= capabilities.z_auto_learn;
     options.extended_chars &= capabilities.extended_chars;
+    options.cangjie_quick &= capabilities.cangjie_mode;
     options
+}
+
+/// 改仓颉模式：`quick = true` 写 `mode = "quick"`，否则写 `mode = "standard"`。
+pub fn set_cangjie_mode(dir: &Path, quick: bool) -> std::io::Result<()> {
+    set_config_value(
+        dir,
+        KEY_CANGJIE_MODE,
+        if quick { "quick" } else { "standard" },
+    )
 }
 
 /// 写「Z 模式自动造词默认权重」一项（10–65535），写进方案目录的 `config.toml`。
@@ -2068,8 +2116,11 @@ mod tests {
         assert!(!scheme.options.candidate_dedup);
         assert!(scheme.options.cangjie);
         assert!(scheme.options.cangjie_sentence);
+        assert!(!scheme.options.cangjie_quick);
         assert!(!read_options(&dir).extended_chars, "扩展区缺省关闭");
+        assert!(!read_options(&dir).cangjie_quick, "仓颉模式缺省标准");
         assert!(scheme.capabilities.extended_chars);
+        assert!(scheme.capabilities.cangjie_mode);
         assert_eq!(scheme.table.len(), 236_729);
         let hits = scheme.table.candidates("shik", 10);
         assert_eq!(
@@ -2095,6 +2146,64 @@ mod tests {
         let sentence = scheme.table.cangjie_sentences("shikeshike");
         assert_eq!(sentence.len(), 1);
         assert_eq!(sentence[0].text, "髮髮");
+    }
+
+    #[test]
+    fn cangjie_mode_config_selects_the_quick_table_and_phrases() {
+        let dir = temp_dir("cangjie-mode");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(SCHEME_FILE),
+            "[Info]\nName = \"仓颉五代\"\nVersion = \"1.0\"\n\n\
+             [Shape]\nTable = \"table.tsv\"\nMaxCodeLength = 5\nCodeAlphabet = \"abcdefghijklmnopqrstuvwxyz\"\n\
+             ZModes = false\nWildcard = false\nCandidateDedup = false\nPhraseEncoding = \"cangjie5\"\nSentence = true\n\n\
+             [Quick]\nTable = \"quick-table.tsv\"\nPhrases = \"quick-phrases.tsv\"\nMaxCodeLength = 10\n\
+             CodeAlphabet = \"abcdefghijklmnopqrstuvwxyz';\"\nCandidateDedup = true\nPhraseEncoding = \"quick5\"\n\n\
+             [Options]\nExtendedChars = true\nCangjieMode = true\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("table.tsv"), "abcd\t日\t1\n").unwrap();
+        std::fs::write(dir.join("quick-table.tsv"), "a\t日\t1\n").unwrap();
+        std::fs::write(dir.join("quick-phrases.tsv"), "a'b\t日月\t1\n").unwrap();
+
+        let standard = load(&dir).unwrap();
+        assert!(!standard.options.cangjie_quick);
+        assert!(!standard.table.candidates("abcd", 1).is_empty());
+        assert!(standard.table.candidates("a'b", 1).is_empty());
+
+        set_cangjie_mode(&dir, true).unwrap();
+        let quick = load(&dir).unwrap();
+        assert!(quick.options.cangjie_quick);
+        assert_eq!(quick.max_code_length, 10);
+        assert!(
+            quick
+                .table
+                .candidates("a'b", 1)
+                .iter()
+                .any(|entry| entry.text.as_ref() == "日月")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_bundled_cangjie_quick_mode_loads() {
+        let dir =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../InputSchemes/ShapeCode/cangjie");
+        let scheme = load_for_mode(&dir, Some(true)).unwrap();
+        assert!(scheme.options.cangjie);
+        assert!(scheme.options.cangjie_quick);
+        assert!(scheme.options.candidate_dedup);
+        assert_eq!(scheme.max_code_length, 10);
+        assert!(scheme.options.alphabet.accepts('\''));
+        assert!(scheme.options.alphabet.accepts(';'));
+        let hits = scheme.table.candidates("haeu", 10);
+        assert!(
+            hits.iter().any(|entry| entry.text.as_ref() == "香港"),
+            "速成短语表应随方案加载：{hits:?}"
+        );
+        let codes = scheme.table.encode_cangjie_phrase("中国");
+        assert!(codes.iter().any(|code| code == "l'wi"), "{codes:?}");
+        assert!(codes.iter().any(|code| code == "lwi"), "{codes:?}");
     }
 
     #[test]
@@ -2346,11 +2455,13 @@ mod tests {
         assert!(options.fifth_key_commit, "第五码顶字缺省开");
         assert!(options.remaining_codes, "剩余编码缺省开");
         assert!(!options.extended_chars, "仓颉扩展区缺省关");
+        assert!(!options.cangjie_quick, "仓颉模式缺省标准");
         assert_eq!(options.z_auto_learn_weight, 2000);
 
         set_option(&dir, "mixture_input", true).unwrap();
         set_option(&dir, "fifth_key_commit", false).unwrap();
         set_option(&dir, "extended_chars", true).unwrap();
+        set_cangjie_mode(&dir, true).unwrap();
         set_z_auto_learn_weight(&dir, 1234).unwrap();
         set_key_map_reference(&dir, super::super::KeyMapReference::Always).unwrap();
         let hotkey = super::super::KeyMapHotkey {
@@ -2363,6 +2474,7 @@ mod tests {
         assert!(options.unique_commit);
         assert!(!options.fifth_key_commit);
         assert!(options.extended_chars);
+        assert!(options.cangjie_quick);
         assert_eq!(options.z_auto_learn_weight, 1234);
         assert_eq!(
             read_key_map_reference(&dir),
@@ -2375,6 +2487,7 @@ mod tests {
         assert!(text.contains("mixture_input = true"), "{text}");
         assert!(text.contains("fifth_key_commit = false"), "{text}");
         assert!(text.contains("extended_chars = true"), "{text}");
+        assert!(text.contains("mode = \"quick\""), "{text}");
         assert!(text.contains("z_auto_learn_weight = 1234"), "{text}");
         assert!(text.contains("key_map_reference = \"always\""), "{text}");
         assert!(text.contains("key_map_hotkey = \"ctrl+alt+f9\""), "{text}");

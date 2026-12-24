@@ -40,14 +40,51 @@ impl Table {
     }
 
     /// 同 [`Self::cangjie_sentences`]，但只使用 `keep(text)` 允许的单字（扩展区关闭时只留基本区）。
+    ///
+    /// 速成仓颉的 `input` 里可以带 `'` 分隔符：每一段单独切分后再拼起来，分隔符不会跨段。
     pub(crate) fn cangjie_sentences_filtered(
         &self,
         input: &str,
         keep: impl Fn(&str) -> bool,
     ) -> Vec<CangjieSentence> {
-        if input.is_empty() || !input.bytes().all(|byte| byte.is_ascii_lowercase()) {
+        if input.is_empty() {
             return Vec::new();
         }
+        if self.cangjie_quick() {
+            if !input.chars().all(|c| c.is_ascii_lowercase() || c == '\'') {
+                return Vec::new();
+            }
+            let mut text = String::new();
+            let mut syllables = Vec::new();
+            let mut any = false;
+            for segment in input.split('\'') {
+                if segment.is_empty() {
+                    continue;
+                }
+                any = true;
+                let Some(part) = self.sentence_segment(segment, &keep) else {
+                    return Vec::new();
+                };
+                text.push_str(&part.text);
+                syllables.extend(part.syllables);
+            }
+            return any
+                .then_some(CangjieSentence { text, syllables })
+                .into_iter()
+                .collect();
+        }
+        if !input.bytes().all(|byte| byte.is_ascii_lowercase()) {
+            return Vec::new();
+        }
+        self.sentence_segment(input, &keep).into_iter().collect()
+    }
+
+    /// 把一段不含分隔符的编码按单字码切成最优路径。
+    fn sentence_segment(
+        &self,
+        input: &str,
+        keep: &impl Fn(&str) -> bool,
+    ) -> Option<CangjieSentence> {
         let length = input.len();
         let max_code = self.max_code_length().min(length).max(1);
         let mut scores: Vec<Option<Score>> = vec![None; length + 1];
@@ -85,22 +122,18 @@ impl Table {
                 }
             }
         }
-        if scores[length].is_none() {
-            return Vec::new();
-        }
+        scores[length]?;
         let mut parts = Vec::new();
         let mut position = length;
         while position > 0 {
-            let Some(choice) = choices[position].take() else {
-                return Vec::new();
-            };
+            let choice = choices[position].take()?;
             parts.push((choice.text, choice.syllable));
             position = choice.prev;
         }
         parts.reverse();
         let text = parts.iter().map(|(text, _)| text.as_str()).collect();
         let syllables = parts.into_iter().map(|(_, syllable)| syllable).collect();
-        vec![CangjieSentence { text, syllables }]
+        Some(CangjieSentence { text, syllables })
     }
 }
 
@@ -120,6 +153,7 @@ bc\t山\t1
     fn table() -> Table {
         let options = TableOptions {
             cangjie: true,
+            cangjie_quick: false,
             cangjie_sentence: true,
             candidate_dedup: false,
             z_modes: false,

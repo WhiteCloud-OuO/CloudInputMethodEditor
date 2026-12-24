@@ -386,9 +386,21 @@ impl Engine {
     }
 
     /// 英文直输段：缓冲区里有拼音以外的字符（`no-way`），整段原样上屏、不解析拼音。
-    /// 表达式模式优先于它。
+    /// 表达式模式优先于它。速成仓颉里的 `;` / `'` 是分隔符，不算直输字符。
     pub fn raw_mode(&self) -> bool {
-        is_raw(self.composition.text())
+        let text = self.composition.text();
+        if self
+            .shape
+            .as_ref()
+            .is_some_and(crate::shape::Table::cangjie_quick)
+        {
+            return !text.is_empty()
+                && !text.starts_with(EXPRESSION_PREFIX)
+                && text
+                    .chars()
+                    .any(|c| !(c.is_ascii_lowercase() || matches!(c, '\'' | ';')));
+        }
+        is_raw(text)
     }
 
     /// 用一段完整拼音替换当前缓冲区，供 CLI 和测试一次性喂入。
@@ -443,7 +455,19 @@ impl Engine {
     /// 原样上屏时那串文本。双键拼音下看配置的 `[input] show_raw_input`：
     /// 开（缺省）= 敲的原始按键（`ypdo`）；关 = 展开后的完整拼音（`ypdo` → `yunduo`，`'` 不上屏）。
     fn raw_commit_text(&self) -> String {
-        let typed = strip_apostrophes(&self.composition.typed_text());
+        let typed = self.composition.typed_text();
+        let typed = if self
+            .shape
+            .as_ref()
+            .is_some_and(crate::shape::Table::cangjie_quick)
+        {
+            typed
+                .chars()
+                .filter(|c| !matches!(c, '\'' | ';'))
+                .collect::<String>()
+        } else {
+            strip_apostrophes(&typed)
+        };
         let Some(table) = &self.shuangpin else {
             return typed;
         };

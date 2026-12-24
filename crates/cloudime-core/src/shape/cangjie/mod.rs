@@ -5,11 +5,13 @@
 
 mod data;
 mod encoder;
+mod filter;
 mod formula;
+mod quick;
 mod sentence;
 
 pub(crate) use data::CangjieData;
 pub(crate) use filter::is_basic_cjk_text;
+pub(crate) use quick::normalize_quick_input;
+pub use quick::quick_code;
 pub use sentence::CangjieSentence;
-
-mod filter;

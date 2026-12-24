@@ -134,6 +134,29 @@ pub enum Command {
         max_phrases: usize,
     },
 
+    /// 仓颉速成（首尾码）：从仓颉主码表 table.tsv 派生 quick-table.tsv 与 quick-phrases.tsv
+    Cangjie5Quick {
+        /// 仓颉主码表 table.tsv
+        #[arg(long, default_value = "InputSchemes/ShapeCode/cangjie/table.tsv")]
+        table: PathBuf,
+
+        /// 云朵中文词库 `WordBank/Dict.db`（取单字字频权重与短语词频）
+        #[arg(long, default_value = "WordBank/Dict.db")]
+        words: PathBuf,
+
+        /// 方案目录（写出 quick-table.tsv / quick-phrases.tsv）
+        #[arg(long, default_value = "InputSchemes/ShapeCode/cangjie")]
+        out: PathBuf,
+
+        /// 短语词频下限
+        #[arg(long, default_value_t = 1000)]
+        min_weight: u32,
+
+        /// 最多取多少个词
+        #[arg(long, default_value_t = 100_000)]
+        max_phrases: usize,
+    },
+
     /// 声笔飞单：读 sbsrf 的 sbfd.dict.yaml + sbf.dict.yaml，写方案目录的 table.tsv
     ShengbiFeidan {
         /// sbsrf 目录（含 sbfd.dict.yaml / sbf.dict.yaml）

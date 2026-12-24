@@ -1,4 +1,4 @@
-//! 仓颉自动造词：按 Rime Cangjie5 的公式把任意短语编成仓颉码。
+//! 仓颉自动造词：标准仓颉按 Rime Cangjie5 的公式编码，速成仓颉按每字首尾码拼接编码。
 
 use std::sync::OnceLock;
 
@@ -69,10 +69,19 @@ impl Table {
         problems
     }
 
-    /// 按仓颉五代规则给文字算造词码；多码字会给出所有能拼出的短语码（去重、最多 32 个）。
+    /// 给文字算造词码；标准仓颉按 Rime Cangjie5 公式，速成仓颉按每字速成码拼接。
     ///
-    /// 编码以 `x` / `z` 开头的单字码不参与造词；有尾锚表的字优先用尾锚码（与 Rime 一致）。
+    /// 多码字会给出所有能拼出的短语码（去重、最多 32 个）；标准模式排除 `x` / `z` 开头的单字码，
+    /// 速成模式排除 `x` / `z` 开头的速成码，单码字后面会同时给出带 `'` 分隔与不带分隔两种写法。
     pub fn encode_cangjie_phrase(&self, text: &str) -> Vec<String> {
+        if self.cangjie_quick() {
+            self.encode_quick_phrase(text)
+        } else {
+            self.encode_cangjie5_phrase(text)
+        }
+    }
+
+    fn encode_cangjie5_phrase(&self, text: &str) -> Vec<String> {
         let Some(data) = self.cangjie.as_ref() else {
             return Vec::new();
         };
@@ -98,6 +107,107 @@ impl Table {
         };
         self.dfs_encode(data, &chars, 0, &mut current, &mut results, &mut limits);
         results
+    }
+
+    fn encode_quick_phrase(&self, text: &str) -> Vec<String> {
+        let Some(data) = self.cangjie.as_ref() else {
+            return Vec::new();
+        };
+        let chars: Vec<char> = text.chars().collect();
+        if chars.is_empty() || chars.len() > MAX_PHRASE_LENGTH {
+            return Vec::new();
+        }
+        if chars.len() == 1 {
+            let mut codes: Vec<String> = data
+                .codes
+                .get(&chars[0])
+                .into_iter()
+                .flatten()
+                .filter_map(|index| self.entries.get(*index as usize))
+                .map(|entry| entry.code.to_string())
+                .collect();
+            codes.sort();
+            codes.dedup();
+            return codes;
+        }
+        let options: Vec<Vec<String>> = chars
+            .iter()
+            .map(|&ch| self.quick_char_codes(data, ch))
+            .collect();
+        if options.iter().any(Vec::is_empty) {
+            return Vec::new();
+        }
+        let mut results = Vec::new();
+        let mut current = Vec::with_capacity(chars.len());
+        let mut limits = Limits {
+            remaining: ENCODE_LIMIT,
+            attempts: DFS_ATTEMPT_LIMIT,
+        };
+        self.dfs_quick_encode(&options, 0, &mut current, &mut results, &mut limits);
+        results
+    }
+
+    fn quick_char_codes(&self, data: &super::CangjieData, ch: char) -> Vec<String> {
+        let mut codes: Vec<String> = data
+            .codes
+            .get(&ch)
+            .into_iter()
+            .flatten()
+            .filter_map(|index| self.entries.get(*index as usize))
+            .map(|entry| entry.code.to_string())
+            .filter(|code| !is_excluded(code))
+            .collect();
+        codes.sort();
+        codes.dedup();
+        codes
+    }
+
+    fn dfs_quick_encode(
+        &self,
+        options: &[Vec<String>],
+        position: usize,
+        current: &mut Vec<String>,
+        results: &mut Vec<String>,
+        limits: &mut Limits,
+    ) {
+        if limits.remaining == 0 || limits.attempts == 0 {
+            return;
+        }
+        if position == options.len() {
+            limits.attempts = limits.attempts.saturating_sub(1);
+            let mut plain = String::new();
+            let mut delimited = String::new();
+            for (index, code) in current.iter().enumerate() {
+                plain.push_str(code);
+                delimited.push_str(code);
+                if code.chars().count() == 1 && index + 1 < current.len() {
+                    delimited.push('\'');
+                }
+            }
+            let candidates = if plain == delimited {
+                vec![plain]
+            } else {
+                vec![delimited, plain]
+            };
+            for encoded in candidates {
+                if limits.remaining == 0 {
+                    break;
+                }
+                if !results.contains(&encoded) {
+                    results.push(encoded);
+                    limits.remaining -= 1;
+                }
+            }
+            return;
+        }
+        for code in &options[position] {
+            if limits.remaining == 0 || limits.attempts == 0 {
+                return;
+            }
+            current.push(code.clone());
+            self.dfs_quick_encode(options, position + 1, current, results, limits);
+            current.pop();
+        }
     }
 
     fn dfs_encode(
@@ -179,6 +289,7 @@ abgr\t周\t1
     fn cangjie() -> Table {
         let options = TableOptions {
             cangjie: true,
+            cangjie_quick: false,
             cangjie_sentence: true,
             candidate_dedup: false,
             z_modes: false,
