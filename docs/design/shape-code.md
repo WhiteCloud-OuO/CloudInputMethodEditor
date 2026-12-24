@@ -335,6 +335,7 @@ z 模式反查码只在这种候选上填（`Candidate::auxiliary`）；纯五�
 - **按键**：`a`–`z` 都是编码键，`x` = 難、`z` = 符 / 重；`ZModes` / `Wildcard` 关闭，`z` 不进 z 模式、不当通配；最长 5 码，不启用五笔的一级简码 / 四码唯一 / 第五码顶字 / 特殊输入；
 - **扩展区开关**：`cangjie/config.toml` 的 `extended_chars`（设置页「包括扩展区字符」，缺省关；`[Options] ExtendedChars = true`）。关闭时只显示 CJK 统一表意文字基本区（U+4E00–U+9FFF）的候选，单字查询、用户词、短语和自动组句都过滤；打开后包含扩展 A–J、兼容区等全部字符（码表始终完整加载，开关只影响输出）；
 - **多码字符**：`CandidateDedup = false`，`Table::candidates` 与 `query_shape` 都不按文字去重（`髮` 的 `shike` / `shikk` 在 `shik` 下出两条）；
+- **简繁输出**：简体模式沿用 T2S 把繁体候选转简体；繁体模式跳过「先 T2S 再 S2TW」的归一，码表原有繁体字形直接保留（`髮` / `發`、`裡` / `裏` 不再经简体合并），只有简体候选走 S2TW 转繁体；原有繁体候选不写入 `traditional_map`，自动造词按原字形算码保存；
 - **自动造词**（`shape/cangjie/`）：`encode_cangjie_phrase` 按 Rime Cangjie5 公式编码 2–10 字词（2 字 `AaAzBaBbBz`、3 字 `AaAzBaBzCz`、4–10 字 `AaBzCaYzZz`），排除 `x` / `z` 开头的单字码，多码字组合去重后最多 32 个；`stem.tsv` 给包围结构字提供尾锚（`'` 前的码是尾码）；`phrases.tsv` 由现有云朵中文词库预编码生成（2–10 字、权重 ≥ 1000、最多 10 万词），上屏多字词时按同一规则写形码用户词（权重 1000）；
 - **自动组句**：普通前缀查表没有命中时（例如连续输入超过 5 码），`Table::cangjie_sentences` 按 1–5 码单字切片做 DP，优先段数少、其次权重和，拼出整句候选（`CandidateKind::Chinese`，占满整段输入；上屏后整句按造词规则收进用户词）；
 - **许可**：主码表 Jackchows Cangjie5（MIT）；尾锚表 Rime `cangjie5.stem.dict.yaml`（独立数据文件，保留 LGPL-3.0 全文）；短语表为内部词库派生；见 `cangjie/NOTICE.md`。

@@ -61,6 +61,39 @@ fn extended_characters_are_hidden_until_enabled() {
 }
 
 #[test]
+fn simplified_and_traditional_settings_switch_output_characters() {
+    let options = crate::shape::TableOptions {
+        z_modes: false,
+        wildcard: false,
+        candidate_dedup: false,
+        cangjie: true,
+        cangjie_sentence: true,
+        ..crate::shape::TableOptions::default()
+    };
+    let (table, problems) = crate::shape::Table::parse_with_options(
+        "shike\t髮\t1\nnonhe\t發\t1\nwmgi\t国\t1\nwirm\t國\t1\n",
+        5,
+        options,
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    let mut engine = Engine::new(Dictionary::default());
+    engine.set_shape(Some(table));
+
+    engine.set_input("shike");
+    assert_eq!(texts(&engine), ["发"], "简体模式转成简体");
+    engine.set_input("wirm");
+    assert_eq!(texts(&engine), ["国"], "繁体字码也输出简体");
+
+    engine.set_traditional_mode(true);
+    engine.set_input("shike");
+    assert_eq!(texts(&engine), ["髮"], "繁体模式保留码表原有繁体字形");
+    engine.set_input("wmgi");
+    assert_eq!(texts(&engine), ["國"], "繁体模式把简体候选转成繁体");
+    let candidate = engine.query().unwrap().candidates.items[0].clone();
+    assert_eq!(engine.commit(&candidate).as_deref(), Some("國"));
+}
+
+#[test]
 fn same_character_keeps_every_cangjie_code() {
     let mut engine = engine();
     engine.set_input("ef");

@@ -518,7 +518,15 @@ impl Engine {
             .map_or(0, |segmentation| segmentation.syllables.len());
         trim_sentence_alternates(&mut query.candidates.items, syllables);
         // 词库里同时有简繁异体（`册` / `冊`）：先统一成简体并去重，繁体模式后面再整体转回去。
-        self.simplify_candidates(&mut query);
+        // 仓颉繁体模式例外：码表里本来就有简繁两套字形，先归一成简体再转回会丢掉「髮 / 發」这类区别，
+        // 所以保留原字形，只把简体候选转成繁体。
+        let cangjie_shape = self
+            .shape
+            .as_ref()
+            .is_some_and(crate::shape::Table::cangjie);
+        if !(self.traditional && cangjie_shape) {
+            self.simplify_candidates(&mut query);
+        }
         // 给输入日志留个摘要：上屏时才知道选了什么，这里才知道看到了什么
         let pinyin = match &query.correction {
             Some(correction) => correction.segmentation.joined("'"),
@@ -542,16 +550,38 @@ impl Engine {
             && let Some(opencc) = &self.opencc
         {
             for candidate in &mut query.candidates.items {
-                if matches!(
+                if !matches!(
                     candidate.kind,
                     CandidateKind::Chinese | CandidateKind::Sentence
                 ) {
-                    let traditional_text = opencc.convert(&candidate.text);
-                    self.traditional_map
-                        .borrow_mut()
-                        .insert(traditional_text.clone(), candidate.text.clone());
-                    candidate.text = traditional_text;
+                    continue;
                 }
+                if cangjie_shape {
+                    let original = candidate.text.clone();
+                    let simplified = simplified_converter().map_or_else(
+                        || original.clone(),
+                        |converter| converter.convert(&original),
+                    );
+                    if simplified != original {
+                        // 候选本来就是繁体（如 髮）：保留原字形，不把它映射成简体再转回来，
+                        // 上屏后的自动造词也按原字形算码、记住原字形。
+                    } else {
+                        // 候选是简体或共用字形：转成繁体显示。
+                        let traditional_text = opencc.convert(&original);
+                        if traditional_text != original {
+                            self.traditional_map
+                                .borrow_mut()
+                                .insert(traditional_text.clone(), original);
+                            candidate.text = traditional_text;
+                        }
+                    }
+                    continue;
+                }
+                let traditional_text = opencc.convert(&candidate.text);
+                self.traditional_map
+                    .borrow_mut()
+                    .insert(traditional_text.clone(), candidate.text.clone());
+                candidate.text = traditional_text;
             }
         }
 

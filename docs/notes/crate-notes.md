@@ -225,7 +225,9 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 `banks` 一样拼到主码表后解析；`Stem` 解析到 `table.load_cangjie_stem`。选项 `extended_chars`（能力位
 `[Options] ExtendedChars = true`，缺省 false）经 `Engine::set_shape_include_extended` 控制：关闭时仓颉查询的
 `candidates_filtered` / `cangjie_sentences_filtered` / 用户词都只保留基本区（U+4E00–U+9FFF）字符，打开才显示扩展区
-与兼容区；码表本身仍完整加载。`cangjie/` 方案主表来自 Jackchows
+与兼容区；码表本身仍完整加载。简体 / 繁体输出也一样：简体模式 T2S 归一；繁体模式跳过先 T2S 再 S2TW 的往返转换，
+码表里原有繁体候选保留原字形，只把简体候选 S2TW 转繁体（否则 `髮` 会经 `发` 变成 `發`），自动造词按原字形算码保存。
+`cangjie/` 方案主表来自 Jackchows
 Cangjie5（MIT，132,440 行 / 103,601 字，简繁共用），`stem.tsv` 来自 Rime `cangjie5.stem.dict.yaml`（LGPL-3.0/GPL
 独立数据），`phrases.tsv` 由 `dict-convert cangjie5-phrases` 从云朵中文词库自动编码（2–10 字、权重 ≥1000、最多 10 万词）；
 生成命令见 `cangjie/NOTICE.md`。
