@@ -3,23 +3,30 @@
 //! 照 `tokenizers` 对这份配置的行为：先按附加词（`added_tokens`，取最左最长，`lstrip` 吞掉左边的空白）切开，
 //! 其余各段空格换成 `▁`、段首不是 `▁` 就补一个、在每个 `▁` 前断开，逐段从单字起按合并表的名次合并；
 //! 词表里没有的字拆成 `<0xXX>` 字节。不用 `tokenizers`：它给 25.6 万词、58 万条合并规则建的通用结构常驻与加载峰值都大得多
-//! （数字见 crate-notes），这里只留编码要的两张表。与 `tokenizers` 对拍见 `tests.rs`。
+//! （数字见 crate-notes），这里用紧凑的字符串 arena + 哈希槽保存词表、排序数组保存合并规则，
+//! 反序列化时直接流式建表，不再先落一份大的中间 `HashMap` / `Vec<(Cow, Cow)>`；输入文件 mmap 只读解析。
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::fmt;
 use std::path::Path;
 
+use cloudime_format::hash;
 use serde::Deserialize;
+use serde::Deserializer;
+use serde::de::Error as _;
+use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 use crate::NeuralError;
 
 const SPACE: char = '▁';
 
 pub(super) struct Bpe {
-    vocab: HashMap<Box<str>, u32>,
+    /// 词表：字符串 arena + 定长条目 + 开放寻址哈希槽（槽里是条目下标）。
+    vocab: VocabTable,
 
-    /// 相邻两个 token → (名次, 合并成的 token)，名次小的先合并。
-    merges: HashMap<(u32, u32), (u32, u32)>,
+    /// 相邻两个 token 的合并规则，按 `key = (left << 32) | right` 排序；名次小的先合并。
+    merges: Vec<MergeRule>,
 
     /// 附加词按首字分组，同组长的在前。
     added: HashMap<char, Vec<AddedToken>>,
@@ -35,13 +42,58 @@ struct AddedToken {
     lstrip: bool,
 }
 
+#[derive(Clone, Copy)]
+struct VocabEntry {
+    start: u32,
+    len: u32,
+    token: u32,
+}
+
+#[derive(Default)]
+struct VocabTable {
+    texts: String,
+    entries: Vec<VocabEntry>,
+    slots: Vec<u32>,
+}
+
+impl VocabTable {
+    fn push(&mut self, text: &str, token: u32) -> Result<(), &'static str> {
+        let start = u32::try_from(self.texts.len()).map_err(|_| "tokenizer vocab too large")?;
+        let len = u32::try_from(text.len()).map_err(|_| "tokenizer piece too long")?;
+        self.texts.push_str(text);
+        self.entries.push(VocabEntry { start, len, token });
+        Ok(())
+    }
+
+    fn finish(&mut self) {
+        self.slots = hash::build(self.entries.len(), |index| self.text(index));
+    }
+
+    fn text(&self, index: u32) -> &str {
+        let entry = self.entries[index as usize];
+        let start = entry.start as usize;
+        &self.texts[start..start + entry.len as usize]
+    }
+
+    fn get(&self, text: &str) -> Option<u32> {
+        let index = hash::find(&self.slots, text, |index| self.text(index))?;
+        self.entries.get(index as usize).map(|entry| entry.token)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct MergeRule {
+    key: u64,
+    rank: u32,
+    merged: u32,
+}
+
 #[derive(Deserialize)]
 struct File<'a> {
     #[serde(borrow)]
     added_tokens: Vec<FileAddedToken<'a>>,
 
-    #[serde(borrow)]
-    model: FileModel<'a>,
+    model: ModelJson,
 }
 
 #[derive(Deserialize)]
@@ -55,53 +107,205 @@ struct FileAddedToken<'a> {
     lstrip: bool,
 }
 
-#[derive(Deserialize)]
-struct FileModel<'a> {
-    #[serde(borrow)]
-    vocab: HashMap<Piece<'a>, u32>,
-
-    #[serde(borrow)]
-    merges: Vec<(Piece<'a>, Piece<'a>)>,
-
-    #[serde(default)]
-    unk_token: Option<Piece<'a>>,
-}
-
 /// 没有转义的字符串直接借文件里的，省下百万次小分配。
 #[derive(Deserialize, PartialEq, Eq, Hash)]
 struct Piece<'a>(#[serde(borrow)] Cow<'a, str>);
 
+struct ModelJson {
+    vocab: VocabTable,
+    merges: Vec<MergeRule>,
+    unk: Option<u32>,
+}
+
+impl<'de> Deserialize<'de> for ModelJson {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_map(ModelVisitor)
+    }
+}
+
+struct ModelVisitor;
+
+impl<'de> Visitor<'de> for ModelVisitor {
+    type Value = ModelJson;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("tokenizer model")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut vocab = VocabTable::default();
+        let mut merges: Vec<MergeRule> = Vec::new();
+        let mut unk_token: Option<Piece<'de>> = None;
+        let mut has_vocab = false;
+        while let Some(key) = map.next_key::<String>()? {
+            match key.as_str() {
+                "vocab" => {
+                    map.next_value_seed(VocabSeed { vocab: &mut vocab })?;
+                    vocab.finish();
+                    has_vocab = true;
+                }
+                "merges" => {
+                    if !has_vocab {
+                        return Err(A::Error::custom("tokenizer.json merges before vocab"));
+                    }
+                    map.next_value_seed(MergesSeed {
+                        vocab: &vocab,
+                        merges: &mut merges,
+                    })?;
+                }
+                "unk_token" => {
+                    unk_token = map.next_value::<Option<Piece<'de>>>()?;
+                }
+                _ => {
+                    let _: IgnoredAny = map.next_value()?;
+                }
+            }
+        }
+        let unk = unk_token.and_then(|token| vocab.get(token.0.as_ref()));
+        Ok(ModelJson { vocab, merges, unk })
+    }
+}
+
+struct VocabSeed<'a> {
+    vocab: &'a mut VocabTable,
+}
+
+impl<'de> DeserializeSeed<'de> for VocabSeed<'_> {
+    type Value = ();
+
+    fn deserialize<D>(self, deserializer: D) -> Result<(), D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_map(VocabVisitor { vocab: self.vocab })
+    }
+}
+
+struct VocabVisitor<'a> {
+    vocab: &'a mut VocabTable,
+}
+
+impl<'de> Visitor<'de> for VocabVisitor<'_> {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("tokenizer vocab map")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<(), A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        while let Some(piece) = map.next_key::<Piece<'de>>()? {
+            let token: u32 = map.next_value()?;
+            self.vocab
+                .push(piece.0.as_ref(), token)
+                .map_err(A::Error::custom)?;
+        }
+        Ok(())
+    }
+}
+
+struct MergesSeed<'a> {
+    vocab: &'a VocabTable,
+    merges: &'a mut Vec<MergeRule>,
+}
+
+impl<'de> DeserializeSeed<'de> for MergesSeed<'_> {
+    type Value = ();
+
+    fn deserialize<D>(self, deserializer: D) -> Result<(), D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_seq(MergesVisitor {
+            vocab: self.vocab,
+            merges: self.merges,
+        })
+    }
+}
+
+struct MergesVisitor<'a> {
+    vocab: &'a VocabTable,
+    merges: &'a mut Vec<MergeRule>,
+}
+
+impl<'de> Visitor<'de> for MergesVisitor<'_> {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("tokenizer merges sequence")
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<(), A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let mut buffer = String::new();
+        let mut rank: u32 = 0;
+        while let Some((left, right)) = seq.next_element::<(Piece<'de>, Piece<'de>)>()? {
+            let Some(left_id) = self.vocab.get(left.0.as_ref()) else {
+                return Err(A::Error::custom("tokenizer.json merge outside vocab"));
+            };
+            let Some(right_id) = self.vocab.get(right.0.as_ref()) else {
+                return Err(A::Error::custom("tokenizer.json merge outside vocab"));
+            };
+            buffer.clear();
+            buffer.push_str(left.0.as_ref());
+            buffer.push_str(right.0.as_ref());
+            let Some(merged) = self.vocab.get(&buffer) else {
+                return Err(A::Error::custom("tokenizer.json merge outside vocab"));
+            };
+            let key = (u64::from(left_id) << 32) | u64::from(right_id);
+            self.merges.push(MergeRule { key, rank, merged });
+            rank = rank
+                .checked_add(1)
+                .ok_or_else(|| A::Error::custom("tokenizer.json has too many merges"))?;
+        }
+        Ok(())
+    }
+}
+
 impl Bpe {
     pub fn load(path: &Path) -> Result<Self, NeuralError> {
-        let text = std::fs::read_to_string(path).map_err(|source| NeuralError::Io {
+        // 映射读：32 MB 的 tokenizer.json 不先整份拷进堆，解析完映射直接解除，只剩紧凑的词表与合并表。
+        let file = std::fs::File::open(path).map_err(|source| NeuralError::Io {
             path: path.to_owned(),
             source,
         })?;
-        let file: File = serde_json::from_str(&text).map_err(|source| NeuralError::Json {
+        let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|source| NeuralError::Io {
             path: path.to_owned(),
             source,
         })?;
-        let vocab: HashMap<Box<str>, u32> = file
-            .model
-            .vocab
-            .into_iter()
-            .map(|(piece, id)| (Box::from(piece.0.as_ref()), id))
-            .collect();
-        let mut merges = HashMap::with_capacity(file.model.merges.len());
-        for (rank, (left, right)) in file.model.merges.iter().enumerate() {
-            let id = |text: &str| vocab.get(text).copied();
-            let (Some(l), Some(r), Some(merged)) = (
-                id(&left.0),
-                id(&right.0),
-                id(&format!("{}{}", left.0, right.0)),
-            ) else {
-                return Err(NeuralError::Corrupt("tokenizer.json merge outside vocab"));
-            };
-            // 重复的规则后一条为准（与 `tokenizers` 建表一致）
-            merges.insert((l, r), (rank as u32, merged));
-        }
+        let text = std::str::from_utf8(&map)
+            .map_err(|_| NeuralError::Corrupt("tokenizer.json is not UTF-8"))?;
+        let File {
+            added_tokens,
+            model,
+        } = serde_json::from_str(text).map_err(|source| NeuralError::Json {
+            path: path.to_owned(),
+            source,
+        })?;
+        let ModelJson {
+            vocab,
+            mut merges,
+            unk,
+        } = model;
+        // 重复的规则后一条为准（与 `tokenizers` 建表一致）：同 key 时把名次大的排前面，dedup 保留第一条。
+        merges.sort_unstable_by(|left, right| {
+            left.key
+                .cmp(&right.key)
+                .then_with(|| right.rank.cmp(&left.rank))
+        });
+        merges.dedup_by_key(|rule| rule.key);
         let mut added: HashMap<char, Vec<AddedToken>> = HashMap::new();
-        for token in file.added_tokens {
+        for token in added_tokens {
             let Some(first) = token.content.0.chars().next() else {
                 continue;
             };
@@ -114,10 +318,6 @@ impl Bpe {
         for group in added.values_mut() {
             group.sort_by_key(|token| std::cmp::Reverse(token.content.len()));
         }
-        let unk = file
-            .model
-            .unk_token
-            .and_then(|name| vocab.get(name.0.as_ref()).copied());
         Ok(Self {
             vocab,
             merges,
@@ -186,14 +386,14 @@ impl Bpe {
         let mut symbols: Vec<u32> = Vec::with_capacity(word.len());
         let mut buffer = [0u8; 4];
         for c in word.chars() {
-            if let Some(&id) = self.vocab.get(c.encode_utf8(&mut buffer) as &str) {
+            if let Some(id) = self.vocab.get(c.encode_utf8(&mut buffer)) {
                 symbols.push(id);
                 continue;
             }
             let bytes: Option<Vec<u32>> = c
                 .encode_utf8(&mut buffer)
                 .bytes()
-                .map(|b| self.vocab.get(format!("<0x{b:02X}>").as_str()).copied())
+                .map(|b| self.vocab.get(format!("<0x{b:02X}>").as_str()))
                 .collect();
             match bytes {
                 Some(bytes) => symbols.extend(bytes),
@@ -210,14 +410,57 @@ impl Bpe {
             let best = symbols
                 .windows(2)
                 .enumerate()
-                .filter_map(|(i, pair)| Some((self.merges.get(&(pair[0], pair[1]))?, i)))
-                .min_by_key(|&(&(rank, _), i)| (rank, i));
-            let Some((&(_, merged), i)) = best else {
+                .filter_map(|(i, pair)| {
+                    let rule = self.merge(pair[0], pair[1])?;
+                    Some((rule.rank, i, rule.merged))
+                })
+                .min_by_key(|&(rank, i, _)| (rank, i));
+            let Some((_, i, merged)) = best else {
                 break;
             };
             symbols[i] = merged;
             symbols.remove(i + 1);
         }
         ids.extend(symbols);
+    }
+
+    fn merge(&self, left: u32, right: u32) -> Option<MergeRule> {
+        let key = (u64::from(left) << 32) | u64::from(right);
+        self.merges
+            .binary_search_by_key(&key, |rule| rule.key)
+            .ok()
+            .map(|index| self.merges[index])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_vocab_merges_and_added_tokens_encode() {
+        let dir = std::env::temp_dir().join(format!("cloudime-bpe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tokenizer.json");
+        std::fs::write(
+            &path,
+            r#"{
+                "added_tokens": [{"id": 6, "content": "<x>", "lstrip": false}],
+                "model": {
+                    "type": "BPE",
+                    "unk_token": "<unk>",
+                    "vocab": {"<unk>": 0, "a": 1, "b": 2, "▁": 3, "▁a": 4, "▁ab": 5, "<x>": 6},
+                    "merges": [["▁", "a"], ["▁a", "b"]]
+                }
+            }"#,
+        )
+        .unwrap();
+        let bpe = Bpe::load(&path).unwrap();
+        assert_eq!(bpe.vocab.get("▁a"), Some(4));
+        assert_eq!(bpe.vocab.get("missing"), None);
+        assert_eq!(bpe.encode("ab"), [5]);
+        assert_eq!(bpe.encode("<x>a"), [6, 4]);
+        assert_eq!(bpe.unk, Some(0));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

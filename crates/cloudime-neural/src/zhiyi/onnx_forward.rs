@@ -191,6 +191,8 @@ fn build(
     let mut builder = Session::builder().map_err(onnx_error)?;
     builder = builder.with_optimization_level(level).map_err(onnx_error)?;
     builder = builder.with_intra_threads(threads).map_err(onnx_error)?;
+    // 保持 ONNX Runtime 默认的 CPU arena 与内存模式：实测关闭它们（ORT 2.0 rc13 + int8 图）
+    // 反而让重复推理多占约 40 MB 私有内存，长输入还慢约 15–20%；见 docs/notes/performance.md。
     if let Some(path) = save {
         builder = builder
             .with_optimized_model_path(path)

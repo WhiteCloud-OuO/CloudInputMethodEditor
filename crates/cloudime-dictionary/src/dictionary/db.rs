@@ -21,6 +21,7 @@ use rusqlite::{Connection, OpenFlags, params};
 
 use super::{Dictionary, Row, Slot};
 use crate::error::DictionaryError;
+use crate::pattern::canonical_syllable;
 use crate::word_list::WordList;
 
 /// SQLite 文件头。
@@ -438,15 +439,114 @@ fn count(connection: &Connection, table: &str) -> Result<i64, DictionaryError> {
 }
 
 /// 读一组表，拼成一份中文词库。旧格式 3 没有 `words_mixed`，跳过缺失的这张可选表。
+///
+/// 逐行从 SQLite 读出后直接写进最终的文本 / 拼音 arena 与 `Row` 列表，不再先收集一份
+/// `Vec<(String, String, u32)>`；开始前先用 SQL 统计行数与两段 arena 的字节数，一次性预留容量，
+/// 避免百万级小 `String` 临时分配和 arena 反复扩容。
 fn read_tables(connection: &Connection, tables: &[&str]) -> Result<Dictionary, DictionaryError> {
-    let mut entries: Vec<(String, String, u32)> = Vec::new();
+    let mut present: Vec<&str> = Vec::with_capacity(tables.len());
+    let mut row_count = 0usize;
+    let mut text_bytes = 0usize;
+    let mut pinyin_bytes = 0usize;
     for table in tables {
         if *table == "words_mixed" && !has_table(connection, table)? {
             continue;
         }
-        entries.extend(read_entries(connection, table)?);
+        let (rows, texts, pinyins) = table_sizes(connection, table)?;
+        row_count = row_count
+            .checked_add(rows)
+            .ok_or(DictionaryError::Corrupt("dictionary row count overflow"))?;
+        text_bytes = text_bytes
+            .checked_add(texts)
+            .ok_or(DictionaryError::Corrupt("text arena too large"))?;
+        pinyin_bytes = pinyin_bytes
+            .checked_add(pinyins)
+            .ok_or(DictionaryError::Corrupt("key arena too large"))?;
+        present.push(table);
     }
-    Dictionary::from_entries(entries)
+
+    let mut texts = String::with_capacity(text_bytes);
+    let mut keys = String::with_capacity(pinyin_bytes);
+    let mut rows = Vec::with_capacity(row_count);
+    for table in present {
+        append_table(connection, table, &mut texts, &mut keys, &mut rows)?;
+    }
+    Ok(Dictionary::assemble(texts, keys, rows))
+}
+
+/// 一张表的行数与 `text` / `pinyin` 两列的 UTF-8 字节总数（SQLite 的 `LENGTH(text)` 是字符数，
+/// 转成 BLOB 再取长度才是字节数）。
+fn table_sizes(
+    connection: &Connection,
+    table: &str,
+) -> Result<(usize, usize, usize), DictionaryError> {
+    let (rows, text_bytes, pinyin_bytes): (i64, i64, i64) = connection.query_row(
+        &format!(
+            "SELECT COUNT(*), \
+                    COALESCE(SUM(LENGTH(CAST(text AS BLOB))), 0), \
+                    COALESCE(SUM(LENGTH(CAST(pinyin AS BLOB))), 0) \
+             FROM {table}"
+        ),
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    let size =
+        |value: i64, reason| usize::try_from(value).map_err(|_| DictionaryError::Corrupt(reason));
+    Ok((
+        size(rows, "invalid dictionary row count")?,
+        size(text_bytes, "text arena too large")?,
+        size(pinyin_bytes, "key arena too large")?,
+    ))
+}
+
+/// 流式读一张词表并直接追加到最终结构：只借 SQLite 当前行的文本切片，不逐条创建 `String`。
+fn append_table(
+    connection: &Connection,
+    table: &str,
+    texts: &mut String,
+    keys: &mut String,
+    rows: &mut Vec<Row>,
+) -> Result<(), DictionaryError> {
+    let mut statement = connection.prepare(&format!("SELECT text, pinyin, weight FROM {table}"))?;
+    let mut result = statement.query([])?;
+    while let Some(row) = result.next()? {
+        let text_ref = row.get_ref(0)?;
+        let text = text_ref.as_str().map_err(rusqlite::Error::from)?;
+        let pinyin_ref = row.get_ref(1)?;
+        let pinyin = pinyin_ref.as_str().map_err(rusqlite::Error::from)?;
+        let frequency: u32 = row.get(2)?;
+        if text.is_empty() {
+            return Err(DictionaryError::Corrupt("empty word text"));
+        }
+        let text_start = u32::try_from(texts.len())
+            .map_err(|_| DictionaryError::Corrupt("text arena too large"))?;
+        let text_len =
+            u16::try_from(text.len()).map_err(|_| DictionaryError::Corrupt("word too long"))?;
+        let key_start = u32::try_from(keys.len())
+            .map_err(|_| DictionaryError::Corrupt("key arena too large"))?;
+        let mut first = true;
+        for syllable in pinyin.split_whitespace() {
+            if !first {
+                keys.push(' ');
+            }
+            keys.push_str(canonical_syllable(syllable));
+            first = false;
+        }
+        let key_len = u16::try_from(keys.len() - key_start as usize)
+            .map_err(|_| DictionaryError::Corrupt("pinyin too long"))?;
+        texts.push_str(text);
+        rows.push(Row {
+            key_start,
+            key_len,
+            slot: Slot {
+                text_start,
+                frequency,
+                text_len,
+                reserved: 0,
+            },
+        });
+    }
+    Ok(())
 }
 
 fn read_entries(

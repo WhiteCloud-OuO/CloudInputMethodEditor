@@ -273,6 +273,11 @@ fn main() {
         load_rare: config.word_bank.rare_items,
         ..AssemblySpec::new(&dict)
     };
+    // 语言模型映射按需触页（启动不在工作集里扫 97 MB）；后台顺着读一遍只暖系统文件缓存，
+    // 免得冷盘时第一次整句查询卡在缺页上。和词库装配并行，不拖慢就绪。
+    if let Some(files) = &spec.language_model {
+        files.warm_cache_in_background();
+    }
     let mut engine = match assemble_with_fallback(spec, &root) {
         Ok(engine) => engine,
         Err(error) => {

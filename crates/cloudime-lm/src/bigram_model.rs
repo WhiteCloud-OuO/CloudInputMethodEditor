@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use cloudime_core::sentence::LanguageModel;
 use cloudime_format::{Container, Kind, Metadata, Table, Text, Writer, hash};
@@ -42,8 +43,8 @@ pub struct BigramModel {
     /// CSR 后继。
     successors: Table<Successor>,
 
-    /// 一元计数总和（不含句首标记）。
-    total: f64,
+    /// 一元计数总和（不含句首标记）；第一次真正打分时再统计，加载时不遍历整张词表。
+    total: OnceLock<f64>,
 
     /// 句首标记的编号。
     start: Option<u32>,
@@ -70,28 +71,19 @@ impl BigramModel {
         let offsets: Table<u32> = container.table(OFFSETS_TAG)?;
         let successors: Table<Successor> = container.table(SUCCESSORS_TAG)?;
         let count = entries.len();
-        for entry in entries.iter() {
-            let start = entry.text_start as usize;
-            if words
-                .get(start..start + usize::from(entry.text_len))
-                .is_none()
-            {
-                return Err(LmError::Corrupt("word entry points outside the arena"));
-            }
-        }
-        if !hash::is_valid(&index, count) {
+        // 只做不触页的结构校验；逐条词目 / 后继是否合法在查询时按需检查。
+        // 以前在这里遍历 entries / offsets / successors，会把 97 MB 的映射文件几乎全部拉进工作集。
+        if index.len() < 2 || !index.len().is_power_of_two() || index.len() <= count {
             return Err(LmError::Corrupt("hash index does not match the word table"));
         }
-        if offsets.len() != count + 1
-            || offsets.windows(2).any(|w| w[0] > w[1])
-            || offsets
-                .last()
-                .is_some_and(|&end| end as usize != successors.len())
-        {
+        if offsets.len() != count.saturating_add(1) {
             return Err(LmError::Corrupt("CSR offsets are inconsistent"));
         }
-        if successors.iter().any(|s| s.word as usize >= count) {
-            return Err(LmError::Corrupt("successor points outside the word table"));
+        if offsets
+            .last()
+            .is_some_and(|&end| end as usize > successors.len())
+        {
+            return Err(LmError::Corrupt("CSR offsets are inconsistent"));
         }
         let mut model = Self {
             words,
@@ -99,7 +91,7 @@ impl BigramModel {
             index,
             offsets,
             successors,
-            total: 0.0,
+            total: OnceLock::new(),
             start: None,
             metadata: Some(container.metadata().clone()),
         };
@@ -151,8 +143,11 @@ impl BigramModel {
             words.push_str(word);
         }
         let index = build_index(&words, &entries);
-        let lookup =
-            |word: &str| hash::find(&index, word, |id| word_text(&words, &entries[id as usize]));
+        let lookup = |word: &str| {
+            hash::find(&index, word, |id| {
+                word_text(&words, &entries[id as usize]).unwrap_or("")
+            })
+        };
         let mut pairs: Vec<(u32, u32, u32)> = Vec::new();
         for (line_number, raw) in bigram.lines().enumerate() {
             let line = raw.trim();
@@ -189,7 +184,7 @@ impl BigramModel {
             index: Table::Owned(index),
             offsets: Table::Owned(offsets),
             successors: Table::Owned(successors),
-            total: 0.0,
+            total: OnceLock::new(),
             start: None,
             metadata: None,
         };
@@ -218,17 +213,22 @@ impl BigramModel {
         Ok(())
     }
 
-    /// 四段数据就位后算派生量：总计数与句首编号。
+    /// 四段数据就位后算句首编号；总计数延后到第一次打分时再统计。
     fn finish(&mut self) {
         self.start = self.word_id(SENTENCE_START);
-        self.total = self
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|&(id, _)| Some(id as u32) != self.start)
-            .map(|(_, e)| f64::from(e.count))
-            .sum::<f64>()
-            .max(1.0);
+    }
+
+    /// 一元计数总和（不含句首标记）；第一次用到时统计一次。
+    fn total(&self) -> f64 {
+        *self.total.get_or_init(|| {
+            self.entries
+                .iter()
+                .enumerate()
+                .filter(|&(id, _)| Some(id as u32) != self.start)
+                .map(|(_, entry)| f64::from(entry.count))
+                .sum::<f64>()
+                .max(1.0)
+        })
     }
 
     pub fn word_count(&self) -> usize {
@@ -245,30 +245,48 @@ impl BigramModel {
     }
 
     fn word_id(&self, word: &str) -> Option<u32> {
-        hash::find(&self.index, word, |id| {
-            word_text(&self.words, &self.entries[id as usize])
-        })
+        let mask = self.index.len().checked_sub(1)?;
+        if self.index.is_empty() || !self.index.len().is_power_of_two() {
+            return None;
+        }
+        let mut slot = (hash::stable_hash(word) as usize) & mask;
+        for _ in 0..self.index.len() {
+            let id = *self.index.get(slot)?;
+            if id == hash::EMPTY {
+                return None;
+            }
+            let entry = self.entries.get(id as usize)?;
+            if word_text(&self.words, entry)? == word {
+                return Some(id);
+            }
+            slot = (slot + 1) & mask;
+        }
+        None
     }
 
     fn bigram(&self, previous: u32, word: u32) -> Option<u32> {
         let start = *self.offsets.get(previous as usize)? as usize;
         let end = *self.offsets.get(previous as usize + 1)? as usize;
-        let successors = &self.successors[start..end];
+        let successors = self.successors.get(start..end)?;
         successors
             .binary_search_by_key(&word, |s| s.word)
             .ok()
-            .map(|index| successors[index].count)
+            .and_then(|index| successors.get(index))
+            .map(|successor| successor.count)
     }
 }
 
-/// 条目对应的词。
-fn word_text<'a>(words: &'a str, entry: &WordEntry) -> &'a str {
+/// 条目对应的词；损坏的词目偏移按查不到处理，不让映射数据把 Server 打崩。
+fn word_text<'a>(words: &'a str, entry: &WordEntry) -> Option<&'a str> {
     let start = entry.text_start as usize;
-    &words[start..start + usize::from(entry.text_len)]
+    let end = start.checked_add(usize::from(entry.text_len))?;
+    words.get(start..end)
 }
 
 fn build_index(words: &str, entries: &[WordEntry]) -> Vec<u32> {
-    hash::build(entries.len(), |id| word_text(words, &entries[id as usize]))
+    hash::build(entries.len(), |id| {
+        word_text(words, &entries[id as usize]).unwrap_or("")
+    })
 }
 
 /// 把按 (前词, 后词) 排好的三元组分成每个前词一段。
@@ -288,7 +306,7 @@ fn group(pairs: &[(u32, u32, u32)], word_count: usize) -> (Vec<u32>, Vec<Success
 impl LanguageModel for BigramModel {
     fn log_prob(&self, previous: Option<&str>, word: &str) -> Option<f64> {
         let id = self.word_id(word)?;
-        let unigram = f64::from(self.entries[id as usize].count) / self.total;
+        let unigram = f64::from(self.entries[id as usize].count) / self.total();
         let previous = match previous {
             None => self.start,
             Some(text) => self.word_id(text),

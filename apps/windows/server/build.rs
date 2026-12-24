@@ -76,11 +76,18 @@ fn stage(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// 图标资源要 `rc.exe`（MSVC）编，只在 Windows 宿主上做；失败只警告，别让编译挂掉。
 /// winresource 缺省不带 manifest，与上面链接器嵌的那份不冲突。
+/// 版本资源里的 `FileDescription` 是任务管理器「名称」列显示的进程友好名，写成中文；
+/// exe 文件名仍由 Cargo 的 `[[bin]] name = "cloudime-server"` 决定，保持不变。
 #[cfg(windows)]
 fn embed_icon() {
     const ICON: &str = "../tsf/resources/cloudime.ico";
     println!("cargo:rerun-if-changed={ICON}");
-    if let Err(error) = winresource::WindowsResource::new().set_icon(ICON).compile() {
+    let mut resource = winresource::WindowsResource::new();
+    resource.set_icon(ICON);
+    resource.set("FileDescription", "云朵输入法服务程序");
+    resource.set("ProductName", "云朵输入法");
+    resource.set("OriginalFilename", "cloudime-server.exe");
+    if let Err(error) = resource.compile() {
         println!("cargo:warning=嵌入 Server 图标失败: {error}");
     }
 }

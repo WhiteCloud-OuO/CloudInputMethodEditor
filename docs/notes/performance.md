@@ -391,6 +391,47 @@ UI 线程设为 `THREAD_PRIORITY_ABOVE_NORMAL`；CPU 被别的软件挤占时，
 剩下的尖峰在 `UpdateLayeredWindow` 本身（p50 0.4 / p90 4.9 ms，随 DWM 调度与窗口逐键移动而抖），不是我们代码里的开销；
 再往下压得动渲染器（阴影 / 逐行位图缓存），或把「窗口逐键跟着光标挪」改成停在原处、停键后再对齐。
 
+## 第十一轮：Server 常驻内存（0.2.3，2026-12-24）
+
+**起因**：本机 Windows Server（`local_model = "enhanced"`、`rare_items = false`、`translate` 开启 `glossary-en.db`）
+启动稳定后私有内存约 272 MB、WorkingSet 约 386 MB、峰值 449 MB，远超关闭模型时约 100 MB 的基线。
+
+**改法**：
+
+1. `DictDb` 的 SQLite 表改成流式加载：先按表统计行数与 `text` / `pinyin` 字节数预分配 arena / `Row`，逐行直接写入最终结构，
+   去掉先收集 `Vec<(String, String, u32)>` 造成的约 200 万次小 `String` 分配和高峰值；`.db` schema 不动。
+2. `lm.qj` 的 `BigramModel::from_path` 去掉全量 `entries` / `offsets` / `successors` 遍历（会触页整份 97 MB 映射和 600 万条后继），
+   只保留结构校验，损坏数据在查询时安全返回；`total` 延后到第一次打分统计，映射按需触页。
+3. 知意 `Bpe` 改成紧凑存储：词表字符串 arena + `VocabEntry` + 开放寻址哈希槽，合并规则排序存 `Vec<MergeRule>`（16 字节），
+   serde 流式反序列化直接建表，`tokenizer.json` 用 mmap 只读解析（不再把 32.8 MB 文件读进堆，也不再建两份大 `HashMap`）。
+4. 知意 ONNX 内存选项做了对照测试：关闭内存模式（`with_memory_pattern(false)`）与 CPU arena 分配器
+   （`with_arena_allocator(false)`）只省约 1–3 MB 稳态私有内存，短输入慢约 5%、长上下文慢约 30–60%
+   （20–21 ms → 26–33 ms），**最终保留默认 arena / 内存模式**，不拿输入延迟换这点内存。
+5. 针对懒触页的冷启动首键：Server 装配语言模型时起最低优先级后台线程把 `lm.qj` 顺序读一遍，只填系统文件缓存，
+   页面不留在进程工作集里；映射仍按需触页，但缺页命中缓存而不是冷盘 / 首次 Defender 扫描。
+
+**结果**（本机 Windows，同一配置、启动预热完成后）：
+
+| | 改前 | 改后 |
+|---|---|---|
+| 私有内存 | 272.5 MB | 218.4 MB |
+| WorkingSet | 385.8 MB | 244.4 MB |
+| PeakWorkingSet | 448.5 MB | 280.5 MB |
+| PeakPaged | — | 228.6 MB |
+| `EmptyWorkingSet` 后 WorkingSet | — | 约 1.9 MB（保留私有提交 218.4 MB） |
+| `lm.qj` 加载 | 48–77 ms | 8–11 ms |
+| 知意加载预热 | 689 ms | 525–529 ms |
+| `Dict.db` 加载 | 845–859 ms | 788–945 ms |
+
+启动期堆收缩测试：对启动稳定后的 Server 调 `psapi!EmptyWorkingSet`，WorkingSet 从约 244 MB 降到约 1.9 MB（约 99.2% 可回收为
+文件缓存 / 换出页），私有提交保持约 218 MB（与实时峰值 228.6 MB 只差约 10 MB，说明临时堆页基本已释放）；
+`lm.qj` 未查询页不计入常驻，关闭本地模型时也无需另做整份卸载。
+后台暖系统文件缓存与词典装配并行，不阻塞 Server 就绪；代价是每次启动顺序读完约 97 MB 文件缓存（Windows 可回收）并多一点磁盘 I/O。
+CLI 整句评测 `data\eval\sentences.tsv`（10625 句）：首选 32.7%、字准确率 74.4%，平均查询 4.1 ms；
+冷启动头几次查询会按需触发 `lm.qj` 缺页，文件缓存暖后稳定。
+
+**没做**：WordList / 英文词表（第 5 项，用户确认不做）。
+
 ## 经验
 
 1. **先量再改，先打点再改。** 第三轮猜错两次的原因是凭「常识」判断热点（哈希查表、大数组二分都是教科书里的慢点），

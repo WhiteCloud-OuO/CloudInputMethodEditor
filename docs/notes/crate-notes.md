@@ -23,6 +23,9 @@ BasicRules.md 只保留目录地图与规则，每个 crate / app / tool 的实�
 `DictDb::from_path_without_rare` 只装普通组与英文，`DictDb::rare_from_path` 之后单独补稀有组。
 `Dictionary::from_path`（单份中文旧入口）把普通组与稀有组合并读回。**查询仍是原来那套二分收窄**：SQLite 只当存档格式，热路径不查库，
 `Match` 里的拼音仍借自内存键 arena。
+读表（`dictionary/db.rs` 的 `read_tables`）改用**流式加载**（2026-12-24）：先用 SQL 统计每张表的行数与
+`text` / `pinyin` 的 UTF-8 字节数（`LENGTH(CAST(... AS BLOB))`）一次性预留 arena 与 `Row` 容量，再逐行读出直接追加进最终结构，
+不再先收集 `Vec<(String, String, u32)>`；`.db` schema 与排序 / 去重 / 混词键行为不变。
 键按字节序排好，查询逐音节位置二分收窄（简拼位置按音节块跳扫），`lookup_pattern`（≥ 模式长度）与 `lookup_exact`（正好等长）同一套实现。
 短前缀查询（2026-11-08）：`LookupLimit` 给收窄加「每键最多 `per_key` 条」与「只收不超过 `max_syllables` 个音节的键」两个上限，
 `lookup_pattern_alt_short` / `lookup_exact_alt_short` 走限量版；原有 `lookup_*` 传 `LookupLimit::ALL`，结果不变。
@@ -608,6 +611,12 @@ ONNX Runtime，读 `laya.int8g.onnx`、`tokenizer.json`、`unified_vocab.json`�
 选词档位 `[candidate] zhiyi_tier`（`smooth` / `balanced` / `precise`）由 `cloudime-platform/src/config/zhiyi_tier.rs` 的 `ZhiyiTier` 映到 Core 的 `ChoiceTier`：
 候选窗 5 / 9 / 18 条、中文前文 32 / 64 / 128 字（英文 ×1.5），常数在 `cloudime-core/src/engine/choice/tier.rs`。
 Server 热加载时 `apply_model_config` 只调 `set_choice_tier`，不卸载模型；`ChoiceRequest` 的缓存键含前文与候选文本，换档后自然不命中。
+知意分词（`zhiyi/bpe.rs`，只做编码）不再用大 `HashMap` / `tokenizers`：词表是字符串 arena + 定长条目 + `cloudime_format::hash`
+开放寻址槽，合并规则按 `(left, right)` 排序存 `Vec<MergeRule>`，加载时直接流式反序列化建表并 mmap 只读解析 `tokenizer.json`
+（不先把 32 MB 文件拷进堆）；重复合并规则仍后一条为准（等价于旧哈希表覆盖）。
+ONNX 会话保留默认的 CPU arena 与内存模式：2026-12-24 实测（ORT 2.0 rc13 + int8 图，优化缓存加载）关闭
+`with_memory_pattern(false)` + CPU `with_arena_allocator(false)` 只省约 1–3 MB 稳态私有内存，短输入慢约 5%、
+长上下文慢约 30–60%（20–21 ms → 26–33 ms），因此不关；优化图缓存逻辑与线程数不变。
 `zhiyi::choice_model` 把它接到 Core 的 `ChoiceModel`。模型权重 Apache-2.0，随安装包放在 `Models\laya-zhen-long-l12-int8g\`
 （用户目录 `%APPDATA%\CloudIME\models\zhiyi-onnx\` 可作为替换）；运行库装到 Server exe 旁边
 （`apps/windows/scripts/fetch-onnxruntime.ps1` 取 Microsoft.ML.OnnxRuntime 1.24.4 的 CPU 包，约 14.2 MB）。
@@ -630,6 +639,10 @@ Core 侧 `engine/choice/`：`ChoiceTier`（流畅 5 条 / 32 字、均衡 9 / 64
 `cargo run --release -p cloudime-dict-convert -- bigram --dict data/generated/dict.tsv --brand assets/lexicon/brand.tsv --brand assets/lexicon/mixed_words.tsv --max-bigrams 6000000 data/corpus/wiki/*.txt data/corpus/lccc.txt` 生成；
 语料在 `data/corpus/`（gitignore）：中文维基 `wikimedia/wikipedia` 的 `20231101.zh` 六个分片 + LCCC `thu-coai/lccc` 的 base/train，共约 4,750 万行。
 再 `pack lm` 打包成 `.qj`；2026-11-26 用万象词库重建后是 140 万词 / 600 万条二元，文件约 100 MB（旧模型 13.9 万词 / 486 万条 / 44 MB）。
+打开 `.qj`（`BigramModel::from_path`）只校验不触页的结构条件（哈希表容量 / CSR 偏移长度与末段范围），不再遍历全部 `entries`、
+`offsets`、600 万条 `Successor`；查询 `word_id` / `bigram` 对损坏偏移做边界检查按查不到处理。一元计数总和 `total` 用 `OnceLock`
+延后到第一次 `log_prob` 再统计。映射文件按需触页，`local_model = "off"` 时也保留映射但只触查询用到的页；Server 启动时由后台低优先级线程顺序读一遍 `lm.qj`
+暖系统文件缓存（不进进程工作集），缓解冷启动第一键的缺页延迟。
 换万象词库后不再需要旧短语层 `assets/lexicon/phrases.tsv`（万象本身收 我的 / 不知道），`--phrases` 仍留给人工挑的领域词；
 短语层不当 token 统计（分词时摘掉、统计完按成分合成一元 / 二元，见 `bigram.rs` 模块注释）。品牌词按给定次数写进一元与句首二元，
 词表里没有的品牌词 / 中英混杂词（云朵输入法 / C盘）会自动补进模型。
@@ -2028,6 +2041,7 @@ Chromium 把「物理键还按着时注入的同名键」当自动重复，宿�
 `scripts_dir`，`apply_config` 显式保留启动时的 `RouterConfig::scripts_dir`；配置热加载更新 `worker_threads` 后若禁用名单
 变了就立即重装脚本。设置页的启用开关即改即生效（约 1 秒），`[script] global_hotkeys` 也随下一次 `SyncMode` 生效。
 本地模型：`dispatch/rescore/` 按 `[candidate] local_model` 在后台线程加载预热、停键后重排；`basic` 接含章·知微 `SentenceScorer`，`enhanced` 接知意 `ChoiceModel`（候选页重排 + 按音节出字），`hybrid` 启动只装知意：≤8 音节只走知意，输入到 6 音节后台补装含章（`HYBRID_PREFETCH_SYLLABLES`），≥9 音节含章先重排整句路径、知意再出字和重排候选（`Engine::set_sentence_scorer_min_syllables`）。缺模型按 `start_plan` 降级（混合 → 增强 / 基本 → 关闭），加载失败同样回退；知意 ORT 线程数取 `[candidate] zhiyi_threads`（缺省 4，热加载改了会重载），知意 ONNX 优化图缓存在 `%LOCALAPPDATA%\CloudIME\cache\onnx\`（`ChoiceScorer::load_onnx` 的 `cache_dir`），模型或 `onnxruntime.dll` 一变就重建；两个后台线程可能先后回来，`Engine::rescoring_in_flight` 让 Server 轮询到两边都收完再重画，见 `docs/design/architecture.md`「本地模型」。
+启动装配语言模型时 `LanguageModelFiles::warm_cache_in_background` 会起最低优先级线程把 `lm.qj` 顺序读一遍，只填系统文件缓存、不留在进程工作集，避免 `lm.qj` 懒触页在冷盘上的第一次整句查询卡在缺页；TSV 模式不预热。
 **本地模型与形码**：不再按输入方案屏蔽。纯五笔查询（`query_shape` 的码表分支）自己拼候选，不调
 `rerank_choices`，也不做整句转换，所以模型对它是死配置（码表顺序固定，便于盲打）；z 模式下 `query_shape_z`
 把字母交给 `query_phonetic`，选词模型与整句打分器都与拼音方案同一套路径，启用了本地模型时照常参与。
