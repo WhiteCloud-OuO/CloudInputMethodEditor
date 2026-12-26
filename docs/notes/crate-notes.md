@@ -430,6 +430,16 @@ v 模式（`Ctrl+Alt+V` 的 `forced_expression`）与 u / i 面板下返回 `Non
   13 音节以上再沿最优路径每个词界拼最多 3 条「只改一处」的备选（`sentence/viterbi/splice.rs`），
   并按改动处排开（`diverse.rs`，同一处最多留 1 条在前）。重排后 `trim_sentence_alternates` 只保留前
   `SENTENCE_CANDIDATES=2` 条整句，避免把第一页的词候选挤走（2026-11-12 从 3 条收到 2 条）。
+- 拼音词级候选在 `rank_pool` 之后、`rerank_choices` 之前由 `engine/query/arrange.rs::arrange_chinese` 按类别重排
+  （只动中文候选槽位，整句 / 英文 / 快捷不动）：单字前最多 `WORDS_BEFORE_SINGLE_CHARS=6` 个词，完整同音词再多占
+  `EXACT_WHOLE_WORDS_BEFORE_SINGLE_CHARS=7` 内的一个位置（`jushou` 的句首类同音词不被挤到单字后）；首音节单字后
+  至多 `SINGLE_CHARS_BEFORE_SPLIT=9` 个先出，拆开完整音节读出的词（`yanpai` 的 `y… an`、`gongfang` 的 `g…`）
+  不夹在单字中间：优先按与敲入拼音的编辑距离把贴近的至多 `SPLIT_READINGS_BEFORE_SINGLES=3` 条留在头一批单字后，
+  其余排到全部单字之后；无原样整词、无原样多字前缀时留 `UNWORDED_SPLIT_PREFIX_FALLBACK=1` 条与整串只差一次编辑的
+  拆读前缀在单字前（`wodei` 的 我的、`cankai` 的 参考）。`Scored.split` 标出 `clean` 输入下含不完整音节的切分
+  及其不完整前缀（双拼不算）；这类拆读词在完整全拼下不继承 `y` / `yan` 等短键选词记录（`jietu` 的 饥饿 不抢
+  捷途）。整句截完、模型重排后 `keep_single_char_on_first_page` 再把单字前离它最近的未选词挪到单字后，
+  保证第一个单字在第一页（`FIRST_SINGLE_CHAR_BY=9`）；辅码筛选态与单音节输入不挪。
 - 拼写纠错（`correction`）分两路，都按权重打折、原样读法的候选一直保留：
   ① 整段一处编辑（`engine/query/spelling.rs`）：拼音「不像话」（`unlikely_pinyin`）或末尾落单字母（`trailing_single_letter`）时，把**换位 / 键盘相邻键替换**
   能整段切分的纠正读法作为额外候选（`tier` 2，`correction::loose_segmentation` 允许换位末尾没敲完）；仅末尾落单字母触发时只试换位。折扣换位 0.75、替换 0.70。
@@ -669,6 +679,11 @@ ONNX 会话保留默认的 CPU arena 与内存模式：2026-12-24 实测（ORT 2
 Core 侧 `engine/choice/`：`ChoiceTier`（流畅 5 条 / 32 字、均衡 9 / 64、精确 18 / 128）、`ChoiceRequest`（前文 + 拼音单元 + 候选文本），
 `ChoiceWorker` 后台线程只算最新一页 / 一批出字，`ChoiceRanker` 缓存最近一页分与 8 张 `CharTable`。
 `rerank_choices` 在候选排序后只把前 N 条里盖住整段输入的候选按「模型 log softmax + 二元 LM + 原位置先验」挑最好的挪到组首；
+其余整句备选也按融合总分降序填回整句槽位（`70a28977`），避免随后 `trim_sentence_alternates` 按长度先到先得
+裁掉模型真次优的整句；首位是未学过的词库词且前文至少 `UNLEARNED_CONTEXT_MIN_HAN=2` 个汉字时，
+敲出读音那一组的 LM 与位置先验分别乘 `UNLEARNED_CONTEXT_LM_SCALE=0.7` / `UNLEARNED_CONTEXT_PRIOR_SCALE=0.25`
+（`19b479dc`，已学词仍用完整先验）；一处编辑纠错候选按纠正后的拼音串再尝试 `align`（`2446e32d`），
+`display_corrections` 交给 `rerank_choices` 用来对齐与查已学词记录。
 短语输入（4–8 音节）整句备选很容易占满模型窗口，正确的词根本没进比较：这里会把重排前最好的词候选补进
 `ChoiceRequest`，它的位置先验 / LM 按 `FALLBACK_TERMS_SCALE=0.1` 算（原排名被整句候选挤乱，不能照算），
 让模型分自己决定能否升到第一；重排后 `keep_word_candidate_near_top` 再把它保在前 `SENTENCE_CANDIDATES`（2）条。

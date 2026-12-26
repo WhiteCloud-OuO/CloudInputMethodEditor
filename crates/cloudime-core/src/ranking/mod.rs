@@ -110,6 +110,7 @@ pub fn rank<'a>(
             .then_with(|| b.2.full_last.cmp(&a.2.full_last))
             .then_with(|| b.2.hit.exact.cmp(&a.2.hit.exact))
             .then_with(|| a.2.tier.cmp(&b.2.tier))
+            .then_with(|| a.2.split.cmp(&b.2.split))
             .then_with(|| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal))
             .then_with(|| a.1.cmp(b.1))
     });
@@ -145,6 +146,7 @@ fn compare_structural(a: &(Scored<'_>, f64), b: &(Scored<'_>, f64)) -> Ordering 
         .then_with(|| b.0.full_last.cmp(&a.0.full_last))
         .then_with(|| b.0.hit.exact.cmp(&a.0.hit.exact))
         .then_with(|| a.0.tier.cmp(&b.0.tier))
+        .then_with(|| a.0.split.cmp(&b.0.split))
         .then_with(|| b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal))
 }
 
@@ -190,6 +192,7 @@ mod tests {
             } else {
                 2
             },
+            split: false,
             weight: 1.0 + f64::from(weight),
             correction,
             proofreading: None,
@@ -227,6 +230,7 @@ mod tests {
             abbreviated,
             reading_syllables: pinyin.split(' ').count(),
             tier: 0,
+            split: false,
             weight: 1.0,
             correction: 1.0,
             proofreading: None,

@@ -139,10 +139,10 @@ fn marked_text_joins_best_segmentation_with_apostrophes() {
 
 #[test]
 fn prefix_words_sort_by_weight_with_full_matches() {
-    // 覆盖满三音节的 开发者（cov7）先；前缀词 开发（`kai fa`，cov5）次之；
-    // 再是 `kai f a` 等切法的 开放 / 开饭（cov4），最后是只覆盖 `kai` 的 开（cov3）
+    // 覆盖满三音节的 开发者（cov7）先；前缀词 开发（`kai fa`，cov5）次之；首音节单字 开（cov3）在
+    // 拆开完整音节读出的 开放 / 开饭（`kai f a`）前面：拆读词与敲的拼音相差较远，排在单字之后。
     let all = texts("kaifazhe");
-    assert_eq!(all, ["开发者", "开发", "开放", "开饭", "开"]);
+    assert_eq!(all, ["开发者", "开发", "开", "开饭", "开放"]);
 }
 
 #[test]

@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod arrange;
 mod boundary;
 mod english_tail;
 mod mixed;
@@ -517,6 +518,37 @@ impl Engine {
             .first()
             .map_or(0, |segmentation| segmentation.syllables.len());
         trim_sentence_alternates(&mut query.candidates.items, syllables);
+        // 整句截完、选词模型重排完才数得准第一页上排了什么：首音节单字至少有一个留在第一页。
+        // 辅码筛选态顺序按码的匹配程度排过，不再挪；只有拼音输入有切分。
+        let aux_filtered = self.auxiliary_codes.is_some()
+            && self.shuangpin.as_ref().is_some_and(|table| table.auxiliary);
+        let several = !aux_filtered
+            && !self.english_mode
+            && query
+                .segmentations
+                .first()
+                .is_some_and(|segmentation| segmentation.syllables.len() > 1);
+        if several {
+            let letters = if self.shuangpin.is_some() {
+                query
+                    .segmentations
+                    .first()
+                    .map(choice_keys_for_segmentation)
+                    .unwrap_or_default()
+            } else {
+                self.default_choice_keys()
+            };
+            arrange::keep_single_char_on_first_page(
+                &mut query.candidates.items,
+                true,
+                |candidate| {
+                    letters
+                        .char_indices()
+                        .map(|(at, character)| at + character.len_utf8())
+                        .any(|end| self.learner.choice_weight(&letters[..end], &candidate.text) > 0)
+                },
+            );
+        }
         // 词库里同时有简繁异体（`册` / `冊`）：先统一成简体并去重，繁体模式后面再整体转回去。
         // 仓颉繁体模式例外：码表里本来就有简繁两套字形，先归一成简体再转回会丢掉「髮 / 發」这类区别，
         // 所以保留原字形，只把简体候选转成繁体。
@@ -1557,6 +1589,20 @@ impl Engine {
         if strict {
             self.rank_reading_segmentations(&mut segmentations, &mut reading_spans, key_count);
         }
+        // 有一种切法全是完整音节时，别的切法里拆开的音节（`yanpai` 拆成 `y an pai`）多半不是用户的意思
+        let clean = segmentations.iter().any(|segmentation| {
+            segmentation
+                .syllables
+                .iter()
+                .all(|syllable| syllable.complete)
+        });
+        // 至少有一种切法前面的音节全是完整的（仅末音节可能还没打完）：这种输入下，别条切法把前面
+        // 完整音节拆碎产生的不完整前缀同样属于拆开音节的读法，不伪装成正常前缀。
+        let has_unsplit_prefix = segmentations.iter().any(|segmentation| {
+            segmentation.syllables[..segmentation.syllables.len().saturating_sub(1)]
+                .iter()
+                .all(|syllable| syllable.complete)
+        });
         let unlikely = correction::unlikely_pinyin(segmentations.first(), tail)
             || correction::trailing_single_letter(segmentations.first());
         // 仅末尾落单字母时只试换位，省每键的变体枚举开销
@@ -1607,6 +1653,14 @@ impl Engine {
             if !strict && last.complete && parser::is_syllable_prefix(&last.text) {
                 patterns[count - 1].complete = false;
             }
+            // 双拼下能进入切分列表的含简拼读法来自断尾兜底或「始终允许简拼」，不是全拼把完整音节
+            // 拆碎，不标成 `split`，免得被 `arrange` 按编辑距离扔到生僻单字之后
+            let whole_split = clean
+                && self.shuangpin.is_none()
+                && segmentation
+                    .syllables
+                    .iter()
+                    .any(|syllable| !syllable.complete);
             // 覆盖多少：交进来的读法按**按键数**（同一段按键的几种切法得用同一把尺子），
             // 自己切的那种按读法里的字母数
             let coverage = match reading_spans.get(segmentation_index) {
@@ -1649,6 +1703,7 @@ impl Engine {
                     abbreviated,
                     reading_syllables: count,
                     tier: u8::from(penalty > 0.0),
+                    split: whole_split,
                     correction: (-penalty).exp(),
                     weight: self.learned_weight(hit.text),
                     proofreading: None,
@@ -1666,6 +1721,10 @@ impl Engine {
                     Some(spans) => spans.get(prefix_len).copied().unwrap_or(prefix_letters),
                     None => prefix_letters,
                 };
+                let prefix_split = whole_split
+                    || (self.shuangpin.is_none()
+                        && has_unsplit_prefix
+                        && prefix.iter().any(|pattern| !pattern.complete));
                 let hits = memo.entry(pattern_key(prefix)).or_insert_with(|| {
                     self.lookup_exact_all_limited(&positions[..prefix_len], per_key)
                 });
@@ -1684,6 +1743,7 @@ impl Engine {
                         abbreviated,
                         reading_syllables: prefix_len,
                         tier: u8::from(penalty > 0.0),
+                        split: prefix_split,
                         correction: (-penalty).exp(),
                         weight: self.learned_weight(hit.text),
                         proofreading: None,
@@ -1701,6 +1761,7 @@ impl Engine {
                     abbreviated: 0,
                     reading_syllables: hit.syllable_count(),
                     tier: 0,
+                    split: false,
                     correction: 1.0,
                     weight: self.learned_weight(hit.text),
                     proofreading: None,
@@ -1709,6 +1770,61 @@ impl Engine {
                 });
             }
         }
+        // `arrange` 的类别重排要用到的量：整段输入覆盖的字母数、完整音节的字母数、
+        // 首选切分首音节的字母数，以及首选切分的读音串。按解析器给出的切分顺序算，
+        // 不随后面按词库质量挪动切分而改变。
+        let segmentation_span = |index: usize, syllables: usize| -> usize {
+            match reading_spans.get(index) {
+                Some(spans) => spans
+                    .get(syllables)
+                    .copied()
+                    .or_else(|| spans.last().copied())
+                    .unwrap_or(0),
+                None => segmentations[index]
+                    .syllables
+                    .iter()
+                    .take(syllables)
+                    .map(|syllable| syllable.text.len())
+                    .sum(),
+            }
+        };
+        let whole = (0..segmentations.len())
+            .map(|index| segmentation_span(index, segmentations[index].syllables.len()))
+            .max()
+            .unwrap_or(0);
+        let first = if segmentations.is_empty() {
+            0
+        } else {
+            segmentation_span(0, 1)
+        };
+        let complete = if clean {
+            whole
+        } else {
+            segmentations.first().map_or(whole, |segmentation| {
+                let count = if segmentation.last_is_partial() {
+                    segmentation.syllables.len().saturating_sub(1)
+                } else {
+                    segmentation.syllables.len()
+                };
+                segmentation_span(0, count)
+            })
+        };
+        let typed: String = segmentations
+            .first()
+            .map_or_else(String::new, |segmentation| {
+                segmentation
+                    .syllables
+                    .iter()
+                    .map(|syllable| syllable.text.as_str())
+                    .collect()
+            });
+        let arrange_context = arrange::ArrangeContext {
+            whole,
+            complete,
+            first,
+            clean,
+            typed,
+        };
         // 词库能证明某种切分更像一个词时，把它挪到最前：`shangou` 的 `shan gou`（山沟）
         // 要压过解析器按“最长音节”先给出的 `shang ou`。没有精确命中的切分保持原顺序。
         tracing::debug!(
@@ -1769,6 +1885,7 @@ impl Engine {
                         abbreviated,
                         reading_syllables: count,
                         tier: 2,
+                        split: false,
                         correction: factor,
                         weight: self.learned_weight(hit.text),
                         proofreading: None,
@@ -1799,6 +1916,7 @@ impl Engine {
                         abbreviated: 0,
                         reading_syllables: rule.correct.len(),
                         tier: 0,
+                        split: false,
                         correction: 0.9,
                         weight: self.learned_weight(&rule.word),
                         proofreading: Some(index),
@@ -1825,7 +1943,24 @@ impl Engine {
         // 同输入串（候选覆盖的那段字母）下选过的优先；上下文是上一个上屏的词（句首为 None）
         let log_total = (self.total_frequency() as f64).max(1.0).ln();
         let letters = choice_key(scope, scope.len());
+        // 有不拆音节、盖住整段的词时，拆开完整音节产生的短前缀（`gongfang` → `g…`）不继承
+        // 单/双字母选词记录；完整全拼下无原样整词时，拆读产生的多字部分前缀（`yanpai` 的
+        // `y… an` 议案）同样不继承 `y` / `ya` / `yan` 等短键记录，防止借短键权重越级。
+        let worded = scored
+            .iter()
+            .any(|item| !item.split && item.coverage >= whole);
+        let splits_first = |item: &Scored<'_>| {
+            item.split || (item.coverage <= first && item.hit.text.chars().count() > 1)
+        };
         let choose = |item: &Scored<'_>| {
+            let suppress_split = (worded && item.coverage < whole && splits_first(item))
+                || (clean
+                    && item.split
+                    && item.coverage < whole
+                    && item.hit.text.chars().count() > 1);
+            if suppress_split {
+                return 0;
+            }
             let covered = item.coverage.min(letters.len());
             letters
                 .get(..covered)
@@ -1878,9 +2013,22 @@ impl Engine {
             .iter()
             .find_map(|(item, _)| item.correction_id)
             .and_then(|id| display_corrections.get(id).cloned());
+        let mut word_meta: HashMap<String, arrange::WordMeta> =
+            HashMap::with_capacity(ranked.len());
         let mut pool: Vec<(Candidate, PoolRank)> = ranked
             .iter()
             .map(|(item, weight)| {
+                word_meta.insert(
+                    item.hit.text.to_owned(),
+                    arrange::WordMeta {
+                        split: item.split,
+                        coverage: item.coverage,
+                        exact: item.hit.exact,
+                        full_last: item.full_last,
+                        tier: item.tier,
+                        chosen: choose(item) > 0,
+                    },
+                );
                 let mut candidate = chinese_candidate(item);
                 if let Some(rule) = item
                     .proofreading
@@ -1978,6 +2126,7 @@ impl Engine {
         let weights = pool_weights(&ranked);
         let mut items: Vec<Candidate> =
             ranked.into_iter().map(|(candidate, _)| candidate).collect();
+        arrange::arrange_chinese(&mut items, &word_meta, &arrange_context);
         let rank = start.elapsed();
         // 选词模型：把前几条里盖住整段输入的候选按前文重排（没分就记下，停顿后后台算）。
         // 双拼传代表切分展开后的拼音串（完整音节 / 简拼前缀），不要拿方案原始按键碰运气对齐。
@@ -1988,7 +2137,7 @@ impl Engine {
         } else {
             self.default_choice_keys()
         };
-        self.rerank_choices(&mut items, &choice_keys);
+        self.rerank_choices(&mut items, &choice_keys, &display_corrections);
         if let Some(candidate) = boundary_candidate
             && !items.iter().any(|item| item.text == candidate.text)
         {
@@ -2205,7 +2354,7 @@ impl Engine {
         })
         .collect();
         let keys = self.default_choice_keys();
-        self.rerank_choices(&mut items, &keys);
+        self.rerank_choices(&mut items, &keys, &[]);
         Query {
             segmentations: Vec::new(),
             candidates: CandidateList { items },

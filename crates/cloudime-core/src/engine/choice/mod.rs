@@ -15,7 +15,7 @@ use std::sync::Arc;
 use crate::candidate::{Candidate, CandidateKind};
 use crate::sentence::{self, LanguageModel};
 
-use super::{ALTERNATE_MIN_SYLLABLES, Engine, SENTENCE_CANDIDATES, take_last_chars};
+use super::{ALTERNATE_MIN_SYLLABLES, Engine, Learner, SENTENCE_CANDIDATES, take_last_chars};
 
 pub use char_table::CharTable;
 pub use model::ChoiceModel;
@@ -82,6 +82,16 @@ const ALTERED_EMISSION: f64 = -4.0;
 /// 语言模型不认识的字。
 const UNKNOWN_LOG_PROB: f64 = -18.5;
 
+/// 首位为未学过词库词时，至少有这么多汉字前文才放宽静态词频位置先验与二元 LM 权重，
+/// 避免把单字 / 空前文噪音误当真实语境。
+const UNLEARNED_CONTEXT_MIN_HAN: usize = 2;
+
+/// 未学过词库词且有真实中文前文时，敲出读音那一组的语言模型与位置先验缩放：
+/// 完整位置先验（-3.37 nat）会压死模型按长程语境判出的同音词；保留 0.25 位置先验作防噪平局保护、
+/// 0.7 语言模型分兼顾局部搭配，已学词仍保持完整先验。
+const UNLEARNED_CONTEXT_LM_SCALE: f64 = 0.7;
+const UNLEARNED_CONTEXT_PRIOR_SCALE: f64 = 0.25;
+
 /// 把 `text` 拉回前 [`SENTENCE_CANDIDATES`] 条：短输入时整句备选会把正确的词挤到后面，
 /// 用户第一页看不到。只在它已经掉出去时挪（顶掉最后一条整句备选），已经在前面就不动。
 fn keep_word_candidate_near_top(items: &mut Vec<Candidate>, text: &str) {
@@ -135,7 +145,13 @@ impl Engine {
 
     /// 查询的最后一步：这页有分就按模型重排，没分记下等壳来取。
     /// `keys` 是送模型的输入串：双拼会传展开 / 归一化后的拼音串，其他方案传原始按键。
-    pub(super) fn rerank_choices(&self, items: &mut Vec<Candidate>, keys: &str) {
+    /// `corrections` 是这次查询的拼写纠正读法：纠正候选按纠正后的完整拼音对齐。
+    pub(super) fn rerank_choices(
+        &self,
+        items: &mut Vec<Candidate>,
+        keys: &str,
+        corrections: &[crate::correction::Correction],
+    ) {
         let Some(choice) = &self.choice else {
             return;
         };
@@ -146,13 +162,21 @@ impl Engine {
         // Balanced（window=9）/ Saver（window=5）下把紧跟整句块后的全覆盖词库词挤出窗口，
         // 这里先预留紧随整句块后的可对齐词级候选。
         let window = self.choice_tier.window();
+        let correction_keys: Vec<String> = corrections
+            .iter()
+            .map(|correction| correction.segmentation.joined(""))
+            .collect();
         let align_candidate = |candidate: &Candidate| -> Option<Vec<u32>> {
             match candidate.kind {
                 CandidateKind::English if english && !candidate.text.eq_ignore_ascii_case(keys) => {
                     Some(choice.model.letter_units(keys))
                 }
                 CandidateKind::Chinese | CandidateKind::Sentence if !english => {
-                    choice.model.align(keys, &candidate.syllables)
+                    choice.model.align(keys, &candidate.syllables).or_else(|| {
+                        correction_keys.iter().find_map(|corrected| {
+                            choice.model.align(corrected, &candidate.syllables)
+                        })
+                    })
                 }
                 _ => None,
             }
@@ -209,6 +233,12 @@ impl Engine {
         }
         // 短语输入的整句备选很容易把模型窗口占满，正确的词根本没进比较；把第一个盖住
         // 整段输入的词候选补进去，让模型能给它打分（保底只负责显示，这里才可能改 Top1）。
+        let matches_keys = |syllables: &[String]| {
+            cloudime_dictionary::syllables_match(keys, syllables)
+                || correction_keys
+                    .iter()
+                    .any(|corrected| cloudime_dictionary::syllables_match(corrected, syllables))
+        };
         let mut added_fallback = None;
         if !english
             && let Some((index, units)) = items
@@ -217,7 +247,7 @@ impl Engine {
                 .find(|(index, candidate)| {
                     candidate.kind == CandidateKind::Chinese
                         && fallback_length(candidate.syllables.len())
-                        && cloudime_dictionary::syllables_match(keys, &candidate.syllables)
+                        && matches_keys(&candidate.syllables)
                         && !whole.iter().any(|(seen, _)| seen == index)
                 })
                 .and_then(|(index, candidate)| {
@@ -289,6 +319,21 @@ impl Engine {
         let previous = (!english)
             .then(|| last_word(&request.context, model))
             .flatten();
+        let lead_learned = !english
+            && (self.learner.choice_weight(keys, &lead.text) > 0
+                || self.learner.weight(&lead.text) > 0
+                || corrections.iter().any(|correction| {
+                    self.learner.choice_weight(&correction.original, &lead.text) > 0
+                }));
+        let context_han = request
+            .context
+            .chars()
+            .filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c))
+            .count();
+        let unlearned_word_with_context = !english
+            && lead.kind == CandidateKind::Chinese
+            && !lead_learned
+            && context_han >= UNLEARNED_CONTEXT_MIN_HAN;
         let parts: Vec<(f64, f64, f64)> = (0..whole.len())
             .map(|k| {
                 let rank = whole[k].0;
@@ -324,10 +369,18 @@ impl Engine {
                     } else {
                         rank
                     };
-                    (
+                    let (language_model, prior) = (
                         scale * lm,
                         scale * RANK_WEIGHT * CHINESE_RANK_LOG_PROB[prior_rank.min(WINDOW - 1)],
-                    )
+                    );
+                    if unlearned_word_with_context && aligned(k) {
+                        (
+                            language_model * UNLEARNED_CONTEXT_LM_SCALE,
+                            prior * UNLEARNED_CONTEXT_PRIOR_SCALE,
+                        )
+                    } else {
+                        (language_model, prior)
+                    }
                 };
                 (log_probs[k], language_model, prior)
             })
@@ -345,7 +398,7 @@ impl Engine {
                     .iter()
                     .find(|candidate| {
                         candidate.kind == CandidateKind::Chinese
-                            && cloudime_dictionary::syllables_match(keys, &candidate.syllables)
+                            && matches_keys(&candidate.syllables)
                     })
                     .map(|candidate| candidate.text.clone())
             })
@@ -357,7 +410,7 @@ impl Engine {
         if !aligned(best)
             && has_peers
             && lead.kind == CandidateKind::Chinese
-            && lead.syllables.concat() == keys
+            && matches_keys(&lead.syllables)
         {
             let group = || (0..scores.len()).filter(|&k| aligned(k));
             let preferred = group().max_by(compare).unwrap_or(0);
@@ -368,9 +421,45 @@ impl Engine {
                 best = preferred;
             }
         }
+        // 在保持词级候选相对顺序不变的前提下，把重排窗口内其余整句也按融合总分降序排列，
+        // 避免后续 `trim_sentence_alternates` 按长度截断时把模型真次优整句裁掉而留下更差的静态词图路径。
+        let best_pos = whole[best].0;
+        let mut sentence_order: Vec<usize> = (0..whole.len())
+            .filter(|&k| k != best && items[whole[k].0].kind == CandidateKind::Sentence)
+            .collect();
+        sentence_order.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]).then_with(|| a.cmp(&b)));
+        let mut reordered = best != 0;
         if best != 0 {
-            let candidate = items.remove(whole[best].0);
+            let candidate = items.remove(best_pos);
             items.insert(whole[0].0, candidate);
+        }
+        if sentence_order.len() >= 2 {
+            let shifted = |k: usize| {
+                let pos = whole[k].0;
+                if best != 0 && pos < best_pos {
+                    pos + 1
+                } else {
+                    pos
+                }
+            };
+            let mut slots: Vec<usize> = sentence_order.iter().map(|&k| shifted(k)).collect();
+            slots.sort_unstable();
+            let reordered_items: Vec<Candidate> = sentence_order
+                .iter()
+                .map(|&k| items[shifted(k)].clone())
+                .collect();
+            if slots
+                .iter()
+                .zip(&reordered_items)
+                .any(|(slot, candidate)| items[*slot].text != candidate.text)
+            {
+                reordered = true;
+            }
+            for (slot, candidate) in slots.into_iter().zip(reordered_items) {
+                items[slot] = candidate;
+            }
+        }
+        if reordered {
             self.last_rescored.set(true);
         }
         if let Some(text) = fallback {

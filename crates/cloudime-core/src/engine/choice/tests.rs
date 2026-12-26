@@ -689,6 +689,115 @@ fn choice_can_promote_words_with_an_incomplete_last_syllable() {
 }
 
 #[test]
+fn rerank_orders_runner_up_sentence_before_trimming() {
+    let mut engine = Engine::new(
+        Dictionary::parse(
+            "我们\two men\t5000\n明天\tming tian\t5000\n三部\tsan bu\t9000\n散步\tsan bu\t500\n散布\tsan bu\t400\n",
+        )
+        .unwrap(),
+    );
+    engine.set_choice_model(Some(Arc::new(PrefixPrefers(vec![
+        ("我们明天散步", 8.0),
+        ("我们明天散布", 6.0),
+        ("我们明天三部", -4.0),
+    ]))));
+    engine.set_input("womenmingtiansanbu");
+    let _ = engine.query().unwrap();
+    settle(&mut engine);
+    let texts = first_texts(&engine);
+    assert_eq!(texts[0], "我们明天散步", "{texts:?}");
+    assert_eq!(texts[1], "我们明天散布", "{texts:?}");
+}
+
+#[test]
+fn unlearned_word_with_context_relaxes_rank_prior_but_learned_word_keeps_it() {
+    struct MildlyPrefers(&'static str, f32);
+    impl ChoiceModel for MildlyPrefers {
+        fn align(&self, keys: &str, syllables: &[String]) -> Option<Vec<u32>> {
+            (syllables.concat() == keys).then(|| vec![1; syllables.len()])
+        }
+        fn letter_units(&self, _keys: &str) -> Vec<u32> {
+            vec![1]
+        }
+        fn score(&self, _context: &str, _typed: &[u32], texts: &[&str]) -> Vec<f32> {
+            texts
+                .iter()
+                .map(|text| if *text == self.0 { self.1 } else { 0.0 })
+                .collect()
+        }
+    }
+    struct Learned(&'static str);
+    impl crate::engine::Learner for Learned {
+        fn record(&mut self, _candidate: &crate::candidate::Candidate) {}
+        fn weight(&self, text: &str) -> u32 {
+            u32::from(text == self.0)
+        }
+    }
+    let dictionary_text = "尝试\tchang shi\t9000\n常识\tchang shi\t1000\n";
+    let mut engine = Engine::new(Dictionary::parse(dictionary_text).unwrap());
+    engine.set_choice_model(Some(Arc::new(MildlyPrefers("常识", 2.0))));
+    engine.set_input("changshi");
+    settle(&mut engine);
+    assert_eq!(first_texts(&engine)[0], "尝试", "无前文保持完整位置先验");
+
+    engine.set_rescoring_context(Some("最基本的生活".to_owned()));
+    engine.set_input("changshi");
+    settle(&mut engine);
+    assert_eq!(
+        first_texts(&engine)[0],
+        "常识",
+        "有真实中文前文且首位未学过时放宽先验"
+    );
+
+    let mut learned = Engine::new(Dictionary::parse(dictionary_text).unwrap())
+        .with_learner(Box::new(Learned("尝试")));
+    learned.set_choice_model(Some(Arc::new(MildlyPrefers("常识", 2.0))));
+    learned.set_rescoring_context(Some("最基本的生活".to_owned()));
+    learned.set_input("changshi");
+    settle(&mut learned);
+    assert_eq!(first_texts(&learned)[0], "尝试", "已学词保持完整位置先验");
+}
+
+#[test]
+fn corrected_candidate_aligns_with_corrected_pinyin_for_choice() {
+    struct ExactPrefers(&'static str);
+    impl ChoiceModel for ExactPrefers {
+        fn align(&self, keys: &str, syllables: &[String]) -> Option<Vec<u32>> {
+            (syllables.concat() == keys).then(|| vec![1; syllables.len()])
+        }
+        fn letter_units(&self, _keys: &str) -> Vec<u32> {
+            vec![1]
+        }
+        fn score(&self, _context: &str, _typed: &[u32], texts: &[&str]) -> Vec<f32> {
+            texts
+                .iter()
+                .map(|text| if *text == self.0 { 10.0 } else { 0.0 })
+                .collect()
+        }
+    }
+    let dictionary =
+        Dictionary::parse("你好吗\tni hao ma\t5000\n拟好吗\tni hao ma\t1000\n").unwrap();
+    let mut engine = Engine::new(dictionary);
+    engine.set_choice_model(Some(Arc::new(ExactPrefers("拟好吗"))));
+    engine.set_input("nihoama");
+    let query = engine.query().unwrap();
+    assert!(
+        query
+            .candidates
+            .items
+            .iter()
+            .any(|candidate| candidate.text == "你好吗"),
+        "纠错读法应带出 你好吗"
+    );
+    assert!(
+        engine.rescoring_pending(),
+        "纠正候选按纠正后的拼音对齐进选词模型"
+    );
+    settle(&mut engine);
+    assert_eq!(first_texts(&engine)[0], "拟好吗");
+}
+
+#[test]
 fn choice_window_keeps_trailing_whole_word_behind_sentence_pool() {
     let dictionary = Dictionary::parse(
         "不\tbu\t90000\n补\tbu\t80000\n部\tbu\t70000\n许\txu\t90000\n须\txu\t80000\n呀\tya\t90000\n压\tya\t80000\n亚\tya\t70000\n不许压\tbu xu ya\t95000\n",
