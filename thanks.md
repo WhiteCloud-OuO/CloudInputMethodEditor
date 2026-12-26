@@ -34,7 +34,7 @@
 - **Rime / 仓颉方案**（[rime/rime-cangjie](https://github.com/rime/rime-cangjie)，LGPL-3.0 / GPL）：仓颉尾锚表 `stem.tsv`；许可见 `InputSchemes/ShapeCode/cangjie/LICENSE-rime-cangjie-LGPL-3.0.txt`。
 - **仓颉之友·馬來西亞**（chinesecj.com）：《五仓世纪》仓颉码表来源。
 - **周志农**、**何海峰**：自然码双拼、小鹤双拼作者。
-- **首道双拼** https://github.com/shoudaoshuangpin ：首道双拼 / 首右Plus 作者。
+- **首道双拼** https://github.com/shoudaoshuangpin ：首道双拼作者。
 - **戴石麟（顶功）** https://github.com/sbxlmdsl ：声笔输入方案作者，授权了声笔输入。
 
 ## 字体
