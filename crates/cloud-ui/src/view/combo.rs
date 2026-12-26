@@ -82,6 +82,8 @@ struct Shared {
     query: String,
     selected: Option<usize>,
     pending: Option<usize>,
+    /// 列表窗口请求的逻辑高度；窗口客户区按物理像素回算可能略小，排版以它为准。
+    layout_height: f32,
 }
 
 /// 一个可复用的下拉选择框。
@@ -643,6 +645,7 @@ impl ComboBox {
             shared.query = self.query.clone();
             shared.selected = self.selected;
             shared.pending = None;
+            shared.layout_height = height;
         }
 
         let scale = ctx.dpi() as f32 / 96.0;
@@ -712,6 +715,7 @@ impl ComboBox {
             self.style.max_list_height,
         );
         self.list_height = height;
+        self.shared.borrow_mut().layout_height = height;
         self.scroll_to_selected(height);
         self.clamp_scroll();
         self.place(ctx, true);
@@ -753,7 +757,8 @@ impl ComboBox {
             x: rect.0,
             y: rect.1,
         });
-        let content_height = (self.list_height * scale).round() as i32;
+        // 向上取整：物理像素四舍五入少 1px 会让列表视口装不下最后一行，最后一项被挤出。
+        let content_height = (self.list_height * scale).ceil() as i32;
         let window_width = rect.2 + margin * 2;
         let window_height = content_height + margin * 2;
         let gap = (8.0 * scale).round() as i32;
@@ -804,6 +809,11 @@ fn list_metrics(
         rows as f32 * style.row_height + rows.saturating_sub(1) as f32 * style.gap + chrome;
     let height = content.min(max_height).max(style.row_height + chrome);
     (rows, height)
+}
+
+/// 下拉列表排版用的逻辑高度：优先用 open / resize 算出的请求高度，避免窗口客户区按 DPI 取整后偏小。
+fn list_layout_height(requested: Option<f32>, window: f32) -> f32 {
+    requested.unwrap_or(window)
 }
 
 fn list_max_scroll(items: &[String], query: &str, style: &TextListStyle, viewport: f32) -> f32 {
@@ -877,7 +887,14 @@ impl Application for ComboList {
 
     fn view(&mut self, ctx: &Context) -> Document {
         let (width, height) = ctx.size();
-        let mut view = View::new(width, height);
+        let shared = self.shared.borrow();
+        // 排版高度以 open / resize 算出的请求高度为准：窗口客户区按物理像素换算回来可能少零点几像素，
+        // 直接拿来排版会让列表误判装不下、把最后一行挤出视口并由均分间隙制造空白。
+        let layout_height = list_layout_height(
+            (shared.layout_height > 0.0).then_some(shared.layout_height),
+            height,
+        );
+        let mut view = View::new(width, layout_height);
         // 列表自己会画圆角填充和边框；窗口不再铺一层方形背景，避免缩放后
         // 在底部两个角露出第二层圆角。
         if let Some((x, y)) = self.pointer {
@@ -885,9 +902,8 @@ impl Application for ComboList {
         }
         let mut style = self.style;
         style.width = Some(width);
-        style.height = Some(height);
+        style.height = Some(layout_height);
         style.auto_height = false;
-        let shared = self.shared.borrow();
         let state = TextListState {
             selected: shared.selected,
             scroll: self.scroll.clone(),
@@ -1087,6 +1103,44 @@ mod tests {
             viewport + 0.01 >= style.content_height(rows),
             "视口 {viewport} 装不下 {rows} 行（列表高 {height}）"
         );
+    }
+
+    #[test]
+    fn list_layout_height_keeps_all_rows_when_window_rounds_smaller() {
+        let style = TextListStyle {
+            width: Some(260.0),
+            height: Some(104.0),
+            auto_height: false,
+            row_height: 30.0,
+            gap: 2.0,
+            content_gap: 4.0,
+            ..TextListStyle::default()
+        };
+        let items = [
+            "仓颉五代".to_owned(),
+            "声笔输入".to_owned(),
+            "五笔86".to_owned(),
+        ];
+        let layout_height = list_layout_height(style.height, 103.2);
+        let mut measure = |text: &str, _slot: cloud_ui_render::FontSlot, size: f32| {
+            (text.chars().count() as f32 * size * 0.6, size * 1.25)
+        };
+        let mut style = style;
+        style.height = Some(layout_height);
+        let list = cloud_ui_render::build_text_list(
+            &style,
+            &items,
+            &[0, 1, 2],
+            Some(0),
+            None,
+            0.0,
+            0.0,
+            (0.0, 0.0, 260.0, layout_height),
+            "combo",
+            &mut measure,
+        );
+        assert!(!list.scrollbar_visible(), "三行应完整装下，不出滚动条");
+        assert!(list.rows.iter().all(|row| list.row_view_top(row).is_some()));
     }
 
     #[test]
