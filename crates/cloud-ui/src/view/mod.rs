@@ -450,16 +450,16 @@ impl Default for NumericSlideRailStyle {
     }
 }
 
-/// 下拉式按钮的左右文字内边距（物理像素）。
+/// 下拉式按钮的左右文字内边距（点）。
 const DROP_DOWN_TEXT_PADDING: f32 = 12.0;
 
-/// 下拉式按钮箭头距右边缘的留白（物理像素）。
+/// 下拉式按钮箭头距右边缘的留白（点）。
 const DROP_DOWN_CHEVRON_RIGHT_PADDING: f32 = 12.0;
 
-/// 下拉式按钮箭头单条直线的长度（物理像素）。
+/// 下拉式按钮箭头单条直线的长度（点）。
 const DROP_DOWN_CHEVRON_LENGTH: f32 = 7.5;
 
-/// 下拉式按钮箭头与文字之间的留白（物理像素）。
+/// 下拉式按钮箭头与文字之间的留白（点）。
 const DROP_DOWN_CHEVRON_GAP: f32 = 8.0;
 
 /// 下拉式按钮样式：圆角矩形 + 标签 / windowless edit + 右侧箭头。
@@ -477,13 +477,13 @@ pub struct DropDownButtonStyle {
     /// 箭头方向：`true` 为向上（／＼），`false` 为向下（＼／）。
     pub expanded: bool,
 
-    /// 控件宽度（物理像素），缺省 220。
+    /// 控件宽度（点），缺省 220。
     pub width: f32,
 
-    /// 控件高度（物理像素），缺省 32。
+    /// 控件高度（点），缺省 32。
     pub height: f32,
 
-    /// 圆角半径（物理像素），缺省 8。
+    /// 圆角半径（点），缺省 6。
     pub radius: f32,
 
     /// 圆角矩形底色。
@@ -1913,8 +1913,8 @@ impl View {
         caret_visible: bool,
     ) -> NodeId {
         let mut node = Node::new(NodeKind::Control);
-        node.width = SizeSpec::Fixed(style.width / self.scale);
-        node.height = SizeSpec::Fixed(style.height / self.scale);
+        node.width = SizeSpec::Fixed(style.width.max(0.0));
+        node.height = SizeSpec::Fixed(style.height.max(0.0));
         self.push(
             node,
             Widget::DropDownButton {
@@ -2852,8 +2852,8 @@ impl Measure for MeasureAdapter<'_> {
                 style.height.min(constraints.max_height),
             ),
             Widget::DropDownButton { style, .. } => Size::new(
-                (style.width / self.scale).min(constraints.max_width),
-                (style.height / self.scale).min(constraints.max_height),
+                style.width.max(0.0).min(constraints.max_width),
+                style.height.max(0.0).min(constraints.max_height),
             ),
             Widget::Image { image } => Size::new(
                 (image.width() as f32 / self.scale).min(constraints.max_width),
@@ -3625,17 +3625,17 @@ fn add_drop_down_button(
     shaper: &mut dyn TextShaper,
     scale: f32,
 ) {
-    let width = snap_length((style.width / scale).max(2.0 / scale), scale);
-    let height = snap_length((style.height / scale).max(2.0 / scale), scale);
+    let width = snap_length(style.width.max(2.0 / scale), scale);
+    let height = snap_length(style.height.max(2.0 / scale), scale);
     let x = snap_local(rect.x, drawn.0, scale);
     let y = snap_local(rect.y, drawn.1, scale);
-    let radius = (style.radius / scale).clamp(0.0, height * 0.5);
-    let pad = DROP_DOWN_TEXT_PADDING / scale;
-    let chevron_right = x + width - DROP_DOWN_CHEVRON_RIGHT_PADDING / scale;
-    let chevron_half = (DROP_DOWN_CHEVRON_LENGTH / scale) / std::f32::consts::SQRT_2;
+    let radius = style.radius.clamp(0.0, height * 0.5);
+    let pad = DROP_DOWN_TEXT_PADDING;
+    let chevron_right = x + width - DROP_DOWN_CHEVRON_RIGHT_PADDING;
+    let chevron_half = DROP_DOWN_CHEVRON_LENGTH / std::f32::consts::SQRT_2;
     let chevron_cx = chevron_right - chevron_half;
     let chevron_cy = y + height * 0.5;
-    let text_right = chevron_cx - chevron_half - DROP_DOWN_CHEVRON_GAP / scale;
+    let text_right = chevron_cx - chevron_half - DROP_DOWN_CHEVRON_GAP;
 
     // 圆角矩形底色。
     elements.push(Element::Rect {
@@ -5948,7 +5948,7 @@ mod tests {
     }
 
     #[test]
-    fn drop_down_button_keeps_physical_sizes_at_higher_dpi() {
+    fn drop_down_button_scales_sizes_with_dpi() {
         let mut view = View::new(320.0, 100.0);
         view.set_dpi(144);
         view.drop_down_button(
@@ -5969,8 +5969,19 @@ mod tests {
                 _ => None,
             })
             .expect("应有圆角矩形");
-        assert!((rect.0 * 1.5 - 220.0).abs() < 0.01);
-        assert!((rect.1 * 1.5 - 32.0).abs() < 0.01);
+        assert!((rect.0 - 220.0).abs() < 0.01, "逻辑宽度 220 点");
+        assert!((rect.1 - 32.0).abs() < 0.01, "逻辑高度 32 点");
+        assert!((rect.0 * 1.5 - 330.0).abs() < 0.01, "150% 下 330 物理像素");
+        assert!((rect.1 * 1.5 - 48.0).abs() < 0.01, "150% 下 48 物理像素");
+        let text_x = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::Text { x, .. } => Some(*x),
+                _ => None,
+            })
+            .expect("应有标签");
+        assert!((text_x - 28.0).abs() < 0.01, "文字左边距 12 + 半高 16 点");
         let lines: Vec<LineGeometry> = document
             .elements
             .iter()
@@ -5988,12 +5999,16 @@ mod tests {
         let (from, to, thickness) = lines[0];
         let length = ((to.0 - from.0).powi(2) + (to.1 - from.1).powi(2)).sqrt();
         assert!((thickness * 1.5 - 1.0).abs() < 0.01, "线宽仍为 1 物理像素");
-        assert!((length * 1.5 - 7.5).abs() < 0.01, "箭头线长 7.5 物理像素");
+        assert!((length - 7.5).abs() < 0.01, "箭头线长 7.5 点");
+        assert!(
+            (length * 1.5 - 11.25).abs() < 0.01,
+            "150% 下 11.25 物理像素"
+        );
         let HitShape::RoundRect { width, height, .. } = &document.regions[0].shape else {
             panic!("下拉按钮命中区应是圆角矩形");
         };
-        assert!((*width * 1.5 - 220.0).abs() < 0.01);
-        assert!((*height * 1.5 - 32.0).abs() < 0.01);
+        assert!((*width - 220.0).abs() < 0.01);
+        assert!((*height - 32.0).abs() < 0.01);
     }
 
     #[test]

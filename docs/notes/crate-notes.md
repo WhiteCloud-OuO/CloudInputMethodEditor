@@ -1421,7 +1421,9 @@ Windows 壳的公共层（2026-10-20 从 `apps/windows/server/src/ui/` 抽出）
   `0xff888888`（`DISABLED_SLIDE_RAIL_THUMB`），thumb region 额外带 `("disabled", "")`，
   命中后由窗口壳吞掉，不会进入 `SlideDrag`。
   下拉式按钮 `drop_down_button` 生成圆角矩形 +（标签或 `Element::TextEdit`）+ 两条等长垂直的
-  `Element::Line`；`editable == true` 时 edit 名字是 `name/edit`，标签不生成。整块圆角矩形写 region，
+  `Element::Line`；宽高、圆角、文字内边距与箭头尺寸按**点**写（`DropDownButtonStyle` 的 width/height/radius
+  也是点），随 `View::set_dpi` 自动缩放，只有箭头描边固定 1 物理像素；
+  `editable == true` 时 edit 名字是 `name/edit`，标签不生成。整块圆角矩形写 region，
   但 `pruned` 里剪掉 edit 宿主区域，所以点编辑文字不会切换展开；窗口壳命中 `drop_down_toggle` 后派
   `RegionClicked` + `DropDownButtonChanged`。edit 文本变化仍走 `TextChanged`，应用写回 `text`。
   标签文本超宽时用 `ellipsize` 按字符截断补 `…`；windowless edit 保留完整文本。

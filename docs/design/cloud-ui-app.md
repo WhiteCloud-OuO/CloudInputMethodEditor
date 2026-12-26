@@ -203,10 +203,10 @@ CloudUI 脚本宿主线程处理。
 尺寸为 `width × height`）：
 
 - 属性：`text`（文本）、`editable`（显示 windowless edit 还是标签）、`expanded`（箭头方向）、
-  `width`（缺省 220 **物理像素**）、`height`（缺省 32 **物理像素**）、`radius`（缺省 8 **物理像素**）、
-  `background` / `text_color` / `chevron_color`、`size`（字号，点）；
+  `width`（缺省 220 **点**）、`height`（缺省 32 **点**）、`radius`（缺省 6 **点**）、
+  `background` / `text_color` / `chevron_color`、`size`（字号，点）；宽高 / 圆角 / 文字内边距 / 箭头随 DPI 自动缩放；
 - 结构：一个圆角矩形底色；中间的标签或 windowless edit；右侧两条**等长、互相垂直、端点相接**的
-  1 **物理像素**直线；
+  1 **物理像素**直线（单条长 7.5 点，随 DPI 缩放）；
 - `editable == true` 时生成 `Element::TextEdit`（名字 `name/edit`，由 RichEdit 宿主承载），
   隐藏标签；`editable == false` 时生成 `Element::Text` 标签，不生成 edit 宿主。两者文本都来自 `text`；
   标签文本超出可用宽度时按字符截断并补 `…`；windowless edit 保留完整文本，由 RichEdit 自己裁剪 / 滚动；
@@ -215,7 +215,7 @@ CloudUI 脚本宿主线程处理。
   点编辑区不会切换展开，点其它区域（背景 / 箭头 / 文字边距）会在按下时派 `RegionClicked` +
   `AppEvent::DropDownButtonChanged { name, expanded }`；
 - 编辑文本变化走 `AppEvent::TextChanged { name: "name/edit", text }`，应用把新文本写回 `text`；
-- 物理像素按窗口 DPI 换算成点：应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`。
+- 宽高、圆角、文字内边距与箭头按点写并随 DPI 自动缩放；只有描边线宽固定 1 物理像素。应用要在 `view()` 里调 `view.set_dpi(ctx.dpi())`。
 
 原型阶段只切换箭头；下拉式列表的完整复合实现见下一节。
 
