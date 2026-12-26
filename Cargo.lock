@@ -586,6 +586,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cloudime-imm32-host"
+version = "0.0.3"
+dependencies = [
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+]
+
+[[package]]
 name = "cloudime-learning"
 version = "0.0.3"
 dependencies = [
