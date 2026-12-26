@@ -100,7 +100,12 @@ fn swap_rb(source: &[u8], target: &mut [u8]) {
 
 /// 标量兜底（也负责处理 16 字节对齐之后的尾巴）。
 fn swap_rb_scalar(source: &[u8], target: &mut [u8]) {
-    for (dst, src) in target.chunks_exact_mut(4).zip(source.chunks_exact(4)) {
+    for (dst, src) in target
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(source.as_chunks::<4>().0)
+    {
         dst[0] = src[2];
         dst[1] = src[1];
         dst[2] = src[0];
@@ -179,7 +184,12 @@ mod tests {
         swap_rb(&source, &mut fast);
 
         let mut slow = source.clone();
-        for (dst, src) in slow.chunks_exact_mut(4).zip(source.chunks_exact(4)) {
+        for (dst, src) in slow
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(source.as_chunks::<4>().0)
+        {
             dst[0] = src[2];
             dst[1] = src[1];
             dst[2] = src[0];

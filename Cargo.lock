@@ -548,7 +548,6 @@ dependencies = [
  "serde",
  "thiserror 2.0.24",
  "toml",
- "tracing",
  "zerocopy",
 ]
 
@@ -620,7 +619,6 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.24",
  "toml",
- "tracing",
 ]
 
 [[package]]

@@ -986,7 +986,7 @@ const BACKGROUND_WINDOW_BASE: u32 = 0x4000_0000;
 /// 下一个后台脚本窗口编号：进程级递增，主运行时和所有后台实例共用一个号段。
 fn next_background_window_id() -> WindowId {
     static NEXT: AtomicU32 = AtomicU32::new(BACKGROUND_WINDOW_BASE);
-    match NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+    match NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
         current
             .checked_add(1)
             .filter(|next| *next >= BACKGROUND_WINDOW_BASE)

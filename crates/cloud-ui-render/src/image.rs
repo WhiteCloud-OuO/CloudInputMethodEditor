@@ -99,7 +99,7 @@ pub(crate) fn rgba_to_pixmap_with_limit(
     }
     let mut pixmap =
         Pixmap::new(width, height).ok_or(RenderError::InvalidSize { width, height })?;
-    for (target, source) in pixmap.pixels_mut().iter_mut().zip(rgba.chunks_exact(4)) {
+    for (target, source) in pixmap.pixels_mut().iter_mut().zip(rgba.as_chunks::<4>().0) {
         let (red, green, blue, alpha) = (source[0], source[1], source[2], source[3]);
         let (red, green, blue) = if premultiplied {
             (red.min(alpha), green.min(alpha), blue.min(alpha))

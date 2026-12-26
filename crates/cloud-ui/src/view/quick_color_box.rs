@@ -589,8 +589,7 @@ impl Application for ColorPopup {
         for event in &events {
             let mut changes: Vec<(usize, String)> = Vec::new();
             let mut commits: Vec<usize> = Vec::new();
-            for index in 0..4 {
-                let field = &mut self.edits[index];
+            for (index, field) in self.edits.iter_mut().enumerate() {
                 let was_focused = field.is_focused();
                 field.handle(ctx, event);
                 if let Some(text) = field.take_changed() {

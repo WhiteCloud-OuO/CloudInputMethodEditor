@@ -32,7 +32,7 @@ meta-dir 下每个 tag 一个目录，放那次发布的 SHA256SUMS（每个包�
       {
         "version": "0.0.1", "date": "2026-09-18", "channel": "stable", "notes": ["…"],
         "mirrors": [{"name": "夸克网盘", "url": "https://pan.quark.cn/s/…"}],
-        "commit": "869ad00…（40 位）", "built_at": "2026-09-07T08:38:12Z", "toolchain": "rustc 1.96.0 (…)",
+        "commit": "869ad00…（40 位）", "built_at": "2026-09-07T08:38:12Z", "toolchain": "rustc 1.101.0 (…)",
         "assets": [
           {"platform": "windows", "arch": "x64", "cpu": "x86_64", "file": "cloudime-0.0.1-windows-x64-setup.exe",
            "url": "https://github.com/…/releases/download/v0.0.1/cloudime-0.0.1-windows-x64-setup.exe", "size": 123456, "sha256": "…"}

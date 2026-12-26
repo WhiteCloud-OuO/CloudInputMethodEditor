@@ -200,10 +200,7 @@ impl Punctuation {
                 .map(|text| (text.to_owned(), chars))
         }) {
             Some((text, chars)) => (text, u16::try_from(chars).unwrap_or(u16::MAX)),
-            None => match self.mapping.single(c, keypad) {
-                Some(text) => (text.to_owned(), 0),
-                None => return None,
-            },
+            None => (self.mapping.single(c, keypad)?.to_owned(), 0),
         };
         self.last = Some(c);
         self.previous_key = Some((c, text.chars().count()));

@@ -103,7 +103,7 @@ fn apply_icc_profile(rgba: &mut [u8], icc: &[u8], premultiplied: bool) -> bool {
 
 /// 预乘 RGBA → 直通 RGBA；alpha 为 0 时颜色归零。
 fn unpremultiply_rgba(rgba: &mut [u8]) {
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         let alpha = pixel[3];
         if alpha == 0 {
             pixel[..3].fill(0);
@@ -118,7 +118,7 @@ fn unpremultiply_rgba(rgba: &mut [u8]) {
 
 /// 直通 RGBA → 预乘 RGBA（四舍五入）。
 fn premultiply_rgba(rgba: &mut [u8]) {
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         let alpha = u32::from(pixel[3]);
         for channel in &mut pixel[..3] {
             *channel = ((u32::from(*channel) * alpha + 127) / 255) as u8;

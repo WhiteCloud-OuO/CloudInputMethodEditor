@@ -23,7 +23,7 @@ pub(super) fn parse(min_length: usize, max_length: usize, text: &str) -> Option<
     }
     let bytes = text.as_bytes();
     let mut coords = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         let upper = pair[0] as char;
         let lower = pair[1] as char;
         if !upper.is_ascii_uppercase() || !lower.is_ascii_lowercase() {

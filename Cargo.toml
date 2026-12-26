@@ -120,7 +120,6 @@ unicode-segmentation = "1.13.3"
 resvg = { version = "0.48.1", default-features = false }
 # 不开 fontconfig：不扫系统字体库，字体文件由渲染器按清单自己加载
 cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash"] }
-png = "0.18.1"
 
 # Windows 平台层
 embed-manifest = "1.4.0"

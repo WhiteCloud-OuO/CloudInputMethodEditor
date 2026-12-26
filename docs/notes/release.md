@@ -54,7 +54,7 @@
 官网文档只随发版更新（`docs/user/` 平时改动不推官网，免得文档领先于用户装到的版本）。没配就在官网仓库随便提交一次（或本地跑这个脚本）。
 官网构建时才拉最新 Release 的 `releases.json` 与主仓库 `docs/user`，所以提交内容本身不重要，`upstream.json` 只是留个记录、顺便让文档按记下的提交号拉（版本对得上）。
 
-Rust 工具链由 `rust-toolchain.toml` 钉版本（现在 1.96.0），`ci.yml` 与 `release.yml` 的 `dtolnay/rust-toolchain` 的 `toolchain:` 输入写同一个号（共三处）；升级 Rust 时三处一起改。
+Rust 工具链由 `rust-toolchain.toml` 钉版本（现在 1.101.0），`ci.yml` 与 `release.yml` 的 `dtolnay/rust-toolchain` 的 `toolchain:` 输入写同一个号（共三处）；升级 Rust 时三处一起改。目标仍支持 Windows 10（1809 及以上）与 Windows 11：不要在升级时引入要求更高 Windows 版本的工具链或依赖。
 
 ## Windows 的特别之处
 
@@ -165,7 +165,7 @@ cargo 命令全 `--locked`（含 `build.ps1`）。普通 CI 只有 `contents: re
       "mirrors": [{ "name": "夸克网盘", "url": "https://pan.quark.cn/s/…" }],
       "commit": "869ad00…（40 位）",
       "built_at": "2026-09-30T08:38:12Z",
-      "toolchain": "rustc 1.96.0 (ac68faa20 2026-05-25)",
+      "toolchain": "rustc 1.101.0 (4fe83d837 2026-12-22)",
       "assets": [
         { "platform": "windows", "arch": "x64", "cpu": "x86_64", "file": "cloudime-0.0.1-windows-x86_64-setup.exe",
           "url": "https://github.com/WhiteCloud-OuO/CloudInputMethodEditor/releases/download/v0.0.1/cloudime-0.0.1-windows-x86_64-setup.exe",
