@@ -570,9 +570,8 @@ fn build_window(
         options.position = position;
     }
     if let Some(layout) = &mut app_layout {
-        for (name, text) in texts {
-            layout.set_text(&name, &text);
-        }
+        // `texts` 先不写：AppLayout 的自绘编辑框要等第一次 `build` 才登记进 state，
+        // 建窗前 `set_text` 一定失败；交给 ScriptWindowApp 在控件建出来后补。
         for (name, items) in list_items {
             layout.set_list_items(&name, items);
         }
@@ -588,6 +587,8 @@ fn build_window(
         pointer: None,
         events,
         closed: false,
+        pending_texts: texts,
+        pending_focus: None,
     };
     Some((options, app, updates))
 }
@@ -691,6 +692,10 @@ struct ScriptWindowApp {
     pointer: Option<(f32, f32)>,
     events: ScriptWindowEvents,
     closed: bool,
+    /// 建窗前脚本已经 `set_text` 过的内容：控件还没登记，先攒到首次 `view` 建出控件后补写。
+    pending_texts: HashMap<String, String>,
+    /// 控件还没建出来时收到的 `FocusText`，同样等首次 `view` 建出控件后再聚焦。
+    pending_focus: Option<String>,
 }
 
 impl ScriptWindowApp {
@@ -724,10 +729,19 @@ impl ScriptWindowApp {
                     }
                 }
                 WindowUpdate::Text { name, text } => {
-                    if let Some(layout) = &mut self.layout
-                        && !layout.set_text(&name, &text)
-                    {
-                        tracing::debug!(id = self.id, control = name, "脚本窗口：设文本失败");
+                    let applied = self
+                        .layout
+                        .as_mut()
+                        .is_some_and(|layout| layout.set_text(&name, &text));
+                    if applied {
+                        self.pending_texts.remove(&name);
+                    } else {
+                        self.pending_texts.insert(name.clone(), text);
+                        tracing::debug!(
+                            id = self.id,
+                            control = name,
+                            "脚本窗口：控件还没建好，文本先攒着"
+                        );
                     }
                 }
                 WindowUpdate::ListItems { name, items } => {
@@ -745,10 +759,19 @@ impl ScriptWindowApp {
                     }
                 }
                 WindowUpdate::FocusText(name) => {
-                    if let Some(layout) = &mut self.layout
-                        && !layout.focus(&name)
-                    {
-                        tracing::debug!(id = self.id, control = name, "脚本窗口：聚焦控件失败");
+                    let applied = self
+                        .layout
+                        .as_mut()
+                        .is_some_and(|layout| layout.focus(&name));
+                    if applied {
+                        self.pending_focus = None;
+                    } else {
+                        self.pending_focus = Some(name);
+                        tracing::debug!(
+                            id = self.id,
+                            control = self.pending_focus.as_deref().unwrap_or(""),
+                            "脚本窗口：控件还没建好，聚焦先攒着"
+                        );
                     }
                 }
                 WindowUpdate::SelectAll { name, select } => {
@@ -805,6 +828,32 @@ impl ScriptWindowApp {
                 }
             }
         }
+    }
+
+    /// AppLayout 的自绘编辑框在第一次 `build` 才登记进 state；把建窗前攒下的文本 / 聚焦补上。
+    /// 返回是否有内容落地（需要再请求一帧重绘让焦点 / 光标同步出来）。
+    fn apply_pending(&mut self) -> bool {
+        let Some(layout) = &mut self.layout else {
+            return false;
+        };
+        let mut changed = false;
+        let names: Vec<String> = self.pending_texts.keys().cloned().collect();
+        for name in names {
+            let Some(text) = self.pending_texts.get(&name) else {
+                continue;
+            };
+            if layout.set_text(&name, text) {
+                self.pending_texts.remove(&name);
+                changed = true;
+            }
+        }
+        if let Some(name) = self.pending_focus.clone()
+            && layout.focus(&name)
+        {
+            self.pending_focus = None;
+            changed = true;
+        }
+        changed
     }
 
     /// 以控件名 + 动作拼一条 Lua `window` 事件；`handler_keys` 是 `events` 表里可能写的键。
@@ -1132,12 +1181,19 @@ impl Application for ScriptWindowApp {
     fn view(&mut self, ctx: &Context) -> Document {
         let theme = Theme::default();
         let (width, height) = ctx.size();
-        if let Some(layout) = &mut self.layout {
+        if self.layout.is_some() {
             let mut view = View::new(width, height);
             if let Some((x, y)) = self.pointer {
                 view.pointer(x, y);
             }
-            layout.build(&mut view, &theme, &self.data, ctx.is_maximized());
+            if let Some(layout) = &mut self.layout {
+                layout.build(&mut view, &theme, &self.data, ctx.is_maximized());
+            }
+            // 控件刚在 `build` 里登记出来：补上建窗前攒的文本 / 聚焦。文本在同一帧就会显示，
+            // 聚焦状态再请求一帧重绘即可同步光标与边框。
+            if self.apply_pending() {
+                ctx.request_redraw();
+            }
             return view.build_with_shaper(ctx);
         }
         Document::empty(width, height)
@@ -1720,6 +1776,8 @@ mod tests {
             pointer: Some((12.0, 34.0)),
             events,
             closed: false,
+            pending_texts: HashMap::new(),
+            pending_focus: None,
         };
         let event = app.control_event(
             app.layout.as_ref().expect("布局"),
@@ -1733,6 +1791,58 @@ mod tests {
         assert_eq!(event.region.as_deref(), Some("save"));
         assert_eq!(event.handler.as_deref(), Some("on_save"));
         assert_eq!((event.x, event.y), (12.0, 34.0));
+        app.closed = true;
+    }
+
+    /// 建窗前 `win:set_text` / `win:focus_text` 的请求不能丢：AppLayout 的自绘编辑框第一次
+    /// `build` 才登记进 state，控件建出来后要补写文本与聚焦。
+    #[test]
+    fn pending_window_text_and_focus_are_applied_after_the_first_build() {
+        let mut layout = AppLayout::parse(
+            r##"{
+                "version": 2,
+                "window": {
+                    "title": "查询", "size": [320, 160],
+                    "show_close": true, "show_maximize": true,
+                    "show_minimize": true, "allow_resize": true
+                },
+                "page": {
+                    "layout": { "direction": "column" },
+                    "children": [
+                        { "type": "text_edit", "name": "query", "text": "", "placeholder": "输入" }
+                    ]
+                }
+            }"##,
+        )
+        .expect("layout");
+        let mut view = View::new(320.0, 160.0);
+        layout.build(
+            &mut view,
+            &Theme::default(),
+            &serde_json::Value::Null,
+            false,
+        );
+        assert_eq!(layout.text("query").as_deref(), Some(""));
+        let (events, _received) = event_sink();
+        let (_updates, receiver) = mpsc::channel();
+        let mut app = ScriptWindowApp {
+            id: 4,
+            instance: ScriptInstanceId::from_raw(1),
+            name: "查询".to_owned(),
+            layout: Some(layout),
+            data: serde_json::Value::Null,
+            updates: receiver,
+            pointer: None,
+            events,
+            closed: false,
+            pending_texts: HashMap::from([("query".to_owned(), "云朵".to_owned())]),
+            pending_focus: Some("query".to_owned()),
+        };
+        assert!(app.apply_pending(), "文本和聚焦都该落地");
+        let layout = app.layout.as_ref().expect("布局");
+        assert_eq!(layout.text("query").as_deref(), Some("云朵"));
+        assert_eq!(layout.focused_text(), Some("query"));
+        assert!(!app.apply_pending(), "落地后不再重复");
         app.closed = true;
     }
 
