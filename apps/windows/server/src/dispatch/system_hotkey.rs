@@ -72,6 +72,9 @@ impl Router {
                     self.system_hotkeys.type_text(&text);
                 }
             }
+            // 同一拍里脚本常常还要光标位置（先 `cloudime.caret()`，窗口在异步回调里建）：
+            // 取消清掉的是 `last_rect`，但 `last_caret` 还在，照常回派 caret。
+            self.apply_system_hotkey_actions(&actions);
             return;
         }
         if actions.passthrough {
@@ -343,9 +346,13 @@ mod tests {
              keys = { 'j' }, system_hotkey = true, budget = 1000000, timeout = 10000, sync = true, \
              handover = 'return', on_error = false }\n\
              cloudime.on('key', function(event)\n\
-                 if event.vk == 0x4A then cloudime.candidate.cancel() end\n\
+                 if event.vk == 0x4A then\n\
+                     cloudime.candidate.cancel()\n\
+                     cloudime.caret()\n\
+                 end\n\
                  return {}\n\
-             end)\n",
+             end)\n\
+             cloudime.on('caret', function() return { notice = 'caret-after-cancel' } end)\n",
         )
         .unwrap();
         let recorded = Arc::new(RecordedHotkeys::default());
@@ -362,12 +369,33 @@ mod tests {
                 ),
             });
         }
+        r.handle(ClientMessage::PositionCandidates {
+            session: SessionId(1),
+            rect: ScreenRect {
+                left: 100,
+                top: 120,
+                right: 101,
+                bottom: 140,
+            },
+        });
         assert!(r.composed.is_some(), "先起一段组句");
         r.handle_system_hotkey(0b0011, 0x4A);
         assert!(r.composed.is_none(), "系统热键脚本取消后组句清空");
         assert!(
             recorded.replays.lock().unwrap().is_empty(),
             "cancel 吃掉了热键，不应重放回应用"
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while r.notice.as_deref() != Some("caret-after-cancel")
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            r.tick();
+        }
+        assert_eq!(
+            r.notice.as_deref(),
+            Some("caret-after-cancel"),
+            "同一拍里的 caret 请求也要用缓存光标回派"
         );
         let _ = std::fs::remove_dir_all(&root);
     }

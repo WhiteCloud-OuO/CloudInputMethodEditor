@@ -276,7 +276,8 @@ Server 是一个进程、一条工人线程服务所有应用，所以脚本卡�
   `i` 模式脚本列表）时用 `engine.take_selected()` 取已选文本，其余情况（包括不支持 Insert）一律走
   `reset_composition()` 取消并关窗；返回的已选文本由调用方上屏。按键路径放进 `KeyResult.commit`，
   无按键回调 / 后台 worker 放 `pending_commit`（下一次 `Poll` 带回应用），系统热键正在组句时同样走
-  `pending_commit`、无会话时 `type_text`；`candidates` 事件里调用则清组句并关窗后返回。
+  `pending_commit`、无会话时 `type_text`，同一拍里的 `caret` 等其余动作仍照常落地（缓存的光标矩形
+  `last_caret` 不会被关窗清掉）；`candidates` 事件里调用则清组句并关窗后返回。
 - **读输入框文本**：`cloudime.text.all(上限?)` / `before(上限?)` / `after(上限?)` → `{ text, truncated }`；
   拿不到（刚启动 / 换输入框后的第一次调用 / 私密框 / 那个控件不支持）给 `nil`。上限按**显示宽度**
   （中文 / 全角 2、西文 1），缺省 2^64-1；超上限时留**光标附近**（`before` 丢头、`after` 丢尾、

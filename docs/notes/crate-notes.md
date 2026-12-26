@@ -1941,7 +1941,8 @@ Runtime 里记 `Option<Option<String>>`（`None` 没请求 / `Some(None)` 恢复
 按键路径在 `handle_key_inner` 里优先于 `apply_key` 接管并走 `KeyResult.commit`；无按键回调 / 后台 worker /
 `candidates` 事件在 `apply_no_key_script_actions` / `let_scripts_reorder_candidates` 里把已选文本放进
 `pending_commit`（下一次 `Poll` 带走）；系统热键在 `handle_system_hotkey` 里同走 `pending_commit` 或无会话时
-`type_text`，且不再把热键重放回应用；`run_manual_script` 也认。
+`type_text`，且不再把热键重放回应用，取消后仍调 `apply_system_hotkey_actions` 让同一拍里的 `caret` 用
+`last_caret` 回派（窗口脚本先 `cancel(false)` 再 `caret()` 靠它）；`run_manual_script` 也认。
 
 **在线那一行支持多行**：`Frame.online` 还是 `Vec<TipSegment>`，渲染器在 `info_height` / `draw_info`
 里用 `online_lines` 按 `\n` 拆成几行（每行各自左对齐、各自按宽度截断），窗口高度 = 底部那行 +
