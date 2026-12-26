@@ -7,6 +7,7 @@
 //! 独立 / 辅助窗口生命周期、AppLayout 布局与数据绑定、文本与列表状态、控件事件回写、
 //! 同步消息 / 文本输入对话框都在这里处理；旧 v1 元素表与未迁接口已从请求枚举里删除。
 
+mod file_dialog;
 mod model;
 
 use std::collections::HashMap;
@@ -23,9 +24,9 @@ use cloud_ui::{
 use cloud_ui_render::{Document, Shadow};
 use cloudime_script::{
     BasketData, BasketFileInfo as ScriptBasketFileInfo, BasketIoMode as LuaBasketIoMode,
-    BasketMethod, BasketRequest, BasketResult, LayoutSpec, MessageDialogRequest, ScriptFailure,
-    ScriptInstanceId, ScriptWindowEvent, ScriptWindowEvents, TextInputDialogRequest, WindowAction,
-    WindowId, WindowRequest, WindowSpec,
+    BasketMethod, BasketRequest, BasketResult, LayoutSpec, MessageDialogRequest,
+    SaveFileDialogRequest, ScriptFailure, ScriptInstanceId, ScriptWindowEvent, ScriptWindowEvents,
+    TextInputDialogRequest, WindowAction, WindowId, WindowRequest, WindowSpec,
 };
 use serde_json::json;
 use windows::Win32::Foundation::{HWND, POINT, RECT};
@@ -51,6 +52,10 @@ enum HostCommand {
         owner: WindowId,
         request: TextInputDialogRequest,
         reply: Sender<String>,
+    },
+    SaveFileDialog {
+        request: SaveFileDialogRequest,
+        reply: Sender<Result<Option<String>, String>>,
     },
     Basket {
         request: BasketRequest,
@@ -204,6 +209,17 @@ impl ScriptWindowSink for ScriptHostHandle {
             .unwrap_or_else(|_| request.default_text.clone())
     }
 
+    fn save_file_dialog(&self, request: &SaveFileDialogRequest) -> Result<Option<String>, String> {
+        let (reply, receiver) = mpsc::channel();
+        self.post(HostCommand::SaveFileDialog {
+            request: request.clone(),
+            reply,
+        });
+        receiver
+            .recv()
+            .unwrap_or_else(|_| Err("脚本窗口宿主已退出".to_owned()))
+    }
+
     fn basket(&self, request: &BasketRequest) -> Result<BasketResult, String> {
         let (reply, receiver) = mpsc::channel();
         self.post(HostCommand::Basket {
@@ -268,6 +284,14 @@ fn host_tick(
                 } else {
                     let _ = reply.send(fallback);
                 }
+            }
+            Ok(HostCommand::SaveFileDialog { request, reply }) => {
+                let owner = request.owner.and_then(|owner| {
+                    open.get(&owner)
+                        .map(|window| HWND(window.window.raw() as *mut _))
+                });
+                let result = file_dialog::show_save_file(&request, owner);
+                let _ = reply.send(result);
             }
             Ok(HostCommand::Basket { request, reply }) => {
                 if let Some(window) = open.get(&request.window) {

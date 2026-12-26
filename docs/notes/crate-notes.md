@@ -1978,20 +1978,31 @@ Runtime 里记 `Option<Option<String>>`（`None` 没请求 / `Some(None)` 恢复
 **跨进程**调用，**绝不能**放在服务所有应用的那条工人线程上——工人线程一卡，所有应用等它回包就一起没响应
 （真机踩过）；要单独线程 + 超时。
 
-**剪贴板**（`cloudime.clipboard.settext` / `gettext`）：Lua 标准库没有剪贴板，实现在 Server 侧
+**剪贴板**（`cloudime.clipboard.settext` / `gettext` / `clear`）：Lua 标准库没有剪贴板，实现在 Server 侧
 `dispatch/clipboard.rs`：写走 `EmptyClipboard` + `GlobalAlloc(GMEM_MOVEABLE)` + `SetClipboardData(CF_UNICODETEXT)`
-（UTF-16 + 结尾 0），读走 `GetClipboardData` + `GlobalLock` + 逐 UTF-16 单元转字符串；`OpenClipboard`
-短等重试 5 × 10ms，`Drop` 里 `CloseClipboard`。Server 就在用户会话里，所以不必经 DLL；接口由
-`Runtime::set_clipboard` 装进去。剪贴板是全局资源：打不开报错、里面没有文本给 `nil`。
+（UTF-16 + 结尾 0），读走 `GetClipboardData` + `GlobalLock` + 逐 UTF-16 单元转字符串，`clear` 直接
+`EmptyClipboard` 清掉所有格式；`OpenClipboard` 短等重试 5 × 10ms，`Drop` 里 `CloseClipboard`。
+Server 就在用户会话里，所以不必经 DLL；接口由 `Runtime::set_clipboard(set, get, clear)` 装进去。
+剪贴板是全局资源：打不开报错、里面没有文本给 `nil`。
 （`apps/windows/server/Cargo.toml` 因此加了 `Win32_System_DataExchange` / `Win32_System_Memory` /
 `Win32_System_Ole` 三个 windows feature。）
 
+**另存为文件对话框**（`cloudime.window.save_file_dialog{…}:show()`）：请求类型
+`SaveFileDialogRequest`（`owner: Option<WindowId>` / `title` / `default_name` / `default_dir` /
+`default_extension` / `filters: Vec<FileDialogFilter>`）由 `Runtime::set_save_file_dialog_hook` 交给 Server；
+`ScriptWindowSink::save_file_dialog` → `ScriptHostHandle` 的 `HostCommand::SaveFileDialog` → 脚本窗口宿主线程
+`ui/script_host/file_dialog.rs` 调系统 `IFileSaveDialog`（`SetFolder` 落 `default_dir`，`SetFileName` /
+`SetDefaultExtension` / `SetFileTypes`；取消 `Ok(None)`，错误返回原因）。需要 Server Cargo 的
+`Win32_UI_Shell_Common`（`COMDLG_FILTERSPEC`）；同步阻塞脚本线程，受清单 `timeout` 约束，不依赖 owner 窗口。
+
 **模拟按键**（`cloudime.keyboard.press`）：Server 的 `dispatch/keyboard.rs` 用 `SendInput` 发一组
-`KEYBDINPUT`（修饰键按下 → 普通键按下 / 抬起 → 修饰键抬起）。脚本触发时 Ctrl / Alt 往往还按着，
-发送前最多等 450 ms 让修饰键松开，避免 `Ctrl+Alt+Y` 里的 Alt 混进 `Ctrl+C`；发送完再等 400 ms，
-让前台应用完成复制 / 提交，脚本随后读剪贴板。它只支持简单组合键，且注入发生在脚本工人线程：
+`KEYBDINPUT`（修饰键按下 → 普通键按下 / 抬起 → 修饰键抬起）。脚本触发时 Win / Alt / Ctrl 等往往还按着，
+发送前最多等 450 ms 让**所有物理修饰键**（左 / 右 Ctrl、Alt、Shift、Win）松开，避免 `Win+Alt+F11` /
+`Ctrl+Alt+Y` 里的 Win / Alt 混进 `Ctrl+C`；发送完再等 400 ms，让前台应用完成复制 / 提交，脚本随后读剪贴板。
+它只支持简单组合键，且注入发生在脚本 worker 线程：
 **不要在一个会阻塞 DLL 等回包的 key 处理里同步调用它**——翻译窗口脚本把复制放到 `caret` 回调里，
-就是让 key 处理先返回、目标应用恢复输入后再注入。`Runtime::set_keyboard` 装接口。
+就是让 key 处理先返回、目标应用恢复输入后再注入；系统热键脚本可用 `cloudime.every` 周期回调把复制 / 弹窗
+挪出按键处理。`Runtime::set_keyboard` 装接口。
 
 **当前时间**（`cloudime.get_time`）：`jiff::Zoned::now()`（`cloudime-script` 因此加了 `jiff`）拼一张**本地时间**的表
 —— `year` / `month` / `day` / `hour` / `minute` / `second` / `weekday`（1 = 周一 … 7 = 周日）/ `unix`（Unix 秒）。
@@ -3265,6 +3276,7 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 - 2026-12-26 IMM32 兼容层专项：`edit/imm32.rs`（默认位置指纹、CANDIDATEFORM 三级降级、IMN_OPEN/CLOSE 线程状态机、DPI 行高合成）、`edit/transitory.rs`（`TS_SS_TRANSITORY` 与 Win32 Edit/RichEdit 后字探测）、锚点日志来源与 GUI caret 兜底、UIElement 改为组合建立后再注册、`cloudime-uiless-host --imm`、`host_drawn_candidates` 缺省内置 `MapleStory.exe`。
 - 2026-12-26 输入体验与数据治理三项：选择记录按候选完整全拼归一化（`wod` / `wode` 共享 `wo de` 键，查询取输入键与完整拼音键最大，撤销一并退回）；TSF 轮询帧变更时同步已写进应用的行内拼音；配置增加 `config_version` 版本迁移（旧标点改名先于旧键搬迁），设置「调试」页新增「重置学习数据」（协议 v32 `ResetLearning` / `LearningReset`，`Engine::reset_learning` 清空词频 / 用户词 / 自造词 / 选择 / n-gram / 敲错 / 个人英文 / 形码词 / 统计 / 生词本并落盘）。
 - 2026-12-26 Lua 脚本 `combination_modifiers` 放全：`ctrl` / `alt` / `shift` / `win` 的任意非空组合都接受（共 16 种位图，新增 `win` / `win+alt+shift` / `win+ctrl+alt+shift` / `ctrl+alt+shift` / `shift` 等），`+` 顺序与大小写随意；TSF 的 `InputSettings.script_key_modifiers`（u16 位图）与 `system_hotkey`（`MOD_WIN`）原本就按位图通用，协议不变。`lua.md`、`Scripts/template.lua`、`docs/design/script.md`、用户文档同步。
+- 2026-12-26 Lua 文件对话框 / 剪贴板清空 / 快捷键等待：新增 `cloudime.window.save_file_dialog{…}:show()`（系统 `IFileSaveDialog`，支持缺省目录 / 文件名 / 扩展名 / 过滤器，返回路径或取消 `nil`）；新增 `cloudime.clipboard.clear()`（`EmptyClipboard`）；`cloudime.keyboard.press` 发送前改为等待全部物理修饰键松开（不再只等组合键自身的修饰键），配合 `Win+Alt+F11` 脚本先快照剪贴板再 `Ctrl+C`。脚本仓库新增 `quick-save`「快速存储」。
 - 2026-12-26 Lua 候选窗取消 API：新增 `cloudime.candidate.cancel(keep_input)`（`keep_input` 缺省 false 取消并关闭，相当于 Escape；true 相当于 Insert 只上屏已选文本并关闭；以词定字 / 多释义选择 / u 非字母态 / i 脚本列表等不支持 Insert 时回退取消）。Runtime 请求 → `ScriptActions.cancel` → `Router::cancel_composition`；按键 / 无按键回调 / 后台 worker / candidates / 系统热键 / manual 路径都接入，协议不变。
 - 2026-12-26 脚本窗口建窗前 `set_text` / `focus_text`：AppLayout 的自绘编辑框要等第一次 `build` 才登记进 state，`ScriptWindowApp` 在首次 `view` 建出控件后补写文本 / 聚焦并请求一帧重绘；此前在线查询 / 小牛窗口建窗时 `win:set_text("query"/"source", …)` 失败导致输入框空白。
 - 2026-12-26 脚本 `cancel` 后的残留拼音：系统热键没有 TSF `KeyResult` 那一拍，`apply_poll_frame` 收到空帧时补上 `set_composing(false)`；窗口抢焦点早于 80ms 轮询、应用提前终止组句时，`CompositionSink::OnCompositionTerminated` 用 `ecWrite` 清掉刚定下来的拼音（仅当 Server `Commit` 返回 `None`、缓冲已被 `cancel` 清掉），普通失焦仍保留原样拼音。

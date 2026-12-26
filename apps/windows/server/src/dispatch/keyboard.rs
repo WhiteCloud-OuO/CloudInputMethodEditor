@@ -21,7 +21,7 @@ const MODIFIER_RELEASE_WAIT: Duration = Duration::from_millis(450);
 /// 模拟一个组合键，例如 `ctrl+c`、`ctrl+enter`。成功返回 `Ok`，失败返回给脚本看的原因。
 pub(crate) fn press(chord: &str) -> Result<(), String> {
     let (modifiers, key) = parse_chord(chord)?;
-    wait_for_modifiers_to_release(&modifiers);
+    wait_for_modifiers_to_release();
 
     let mut inputs = Vec::with_capacity(modifiers.len() * 2 + 2);
     for modifier in &modifiers {
@@ -209,13 +209,22 @@ fn named_key(name: &str) -> Option<VIRTUAL_KEY> {
     })
 }
 
-fn wait_for_modifiers_to_release(modifiers: &[VIRTUAL_KEY]) {
-    if modifiers.is_empty() {
-        return;
-    }
+/// 等物理修饰键全部松开：触发脚本的快捷键（例如 `Win+Alt+F11`）可能不是要注入的组合键里的
+/// 修饰键（`Ctrl+C`），只等组合键自己的修饰键会把 Win / Alt 混进注入的按键。
+fn wait_for_modifiers_to_release() {
+    const MODIFIERS: [VIRTUAL_KEY; 8] = [
+        VK_LCONTROL,
+        VK_RCONTROL,
+        VK_LMENU,
+        VK_RMENU,
+        VK_LSHIFT,
+        VK_RSHIFT,
+        VK_LWIN,
+        VK_RWIN,
+    ];
     let start = Instant::now();
     while start.elapsed() < MODIFIER_RELEASE_WAIT {
-        let held = modifiers
+        let held = MODIFIERS
             .iter()
             .any(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0);
         if !held {

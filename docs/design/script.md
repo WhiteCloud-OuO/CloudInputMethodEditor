@@ -291,13 +291,18 @@ Server 是一个进程、一条工人线程服务所有应用，所以脚本卡�
   （`InputSettings.script_wants_text` 为真才做）：读到的是**上一次按键之后**的文档，正好是这次按键需要的。
   这份前文进 `set_surrounding`、也就是脚本看到的 **`cloudime.context`**（不是 `cloudime.text.*`
   那份整篇快照），自动序号就靠它。
-- **剪贴板**：`cloudime.clipboard.settext(文本)` 写、`cloudime.clipboard.gettext()` 读（→ 字符串 / `nil`）。
-  实现在 Server 侧（Windows 剪贴板 API，被别的程序占着时短等重试、仍不行报错），不经 DLL。
-  `gettext` 读得到任何程序放进剪贴板的文本（含密码管理器）—— 用户自担，文档里写明。
+- **剪贴板**：`cloudime.clipboard.settext(文本)` 写、`cloudime.clipboard.gettext()` 读（→ 字符串 / `nil`）、
+  `cloudime.clipboard.clear()` 清空所有格式。实现在 Server 侧（Windows 剪贴板 API，被别的程序占着时
+  短等重试、仍不行报错），不经 DLL。`gettext` 读得到任何程序放进剪贴板的文本（含密码管理器）——
+  用户自担，文档里写明。
 - **模拟按键**：`cloudime.keyboard.press("ctrl+c")` 用 Windows `SendInput` 向前台窗口注入一次
-  组合键；支持 `ctrl` / `alt` / `shift` / `win` + 一个普通键。发送前短暂等待当前按住的修饰键松开，
-  避免快捷键本身的 Alt 混入；发送后等约 400 ms 再返回，方便脚本紧接着读剪贴板。
-  它不是自动化测试接口，也不保证所有管理员窗口接收注入。
+  组合键；支持 `ctrl` / `alt` / `shift` / `win` + 一个普通键。发送前短暂等待所有物理修饰键
+  （Ctrl / Alt / Shift / Win）松开，避免快捷键本身的 Win / Alt 混入；发送后等约 400 ms 再返回，
+  方便脚本紧接着读剪贴板。它不是自动化测试接口，也不保证所有管理员窗口接收注入。
+- **另存为对话框**：`cloudime.window.save_file_dialog{…}:show()` 走脚本窗口宿主线程的系统
+  `IFileSaveDialog`（`ui/script_host/file_dialog.rs`），支持 `title` / `default_name` / `default_dir`
+  （`SetFolder`）/ `default_extension` / `filters`，可选 `owner`；返回选中路径、取消给 `nil`、
+  失败报错。同步阻塞脚本线程（受 `timeout` 约束），不依赖脚本独立窗口。
 - **周期回调**：`cloudime.every(间隔毫秒, 回调)` 在加载期登记（与 `cloudime.on` 同一时机，运行期再调报错）。
   主脚本线程 / 后台 worker 循环按最近定时器期限唤醒，调用 `Runtime::timers_due()` / `Runtime::run_due_timers()`，
   按登记它的清单上紧 `budget` / `timeout` 并执行回调；回调返回的动作表按「没有按键的那一拍」处理（`notice` / `adjust` /

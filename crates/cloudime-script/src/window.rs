@@ -343,6 +343,26 @@ pub struct TextInputDialogRequest {
     pub style: DialogStyle,
 }
 
+/// 系统「另存为」文件对话框的一条过滤器：界面上的名字 + 扩展名列表。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileDialogFilter {
+    pub label: String,
+    /// 扩展名；`"txt"` / `".txt"` / `"*"` 都行，空列表显示 `*.*`。
+    pub extensions: Vec<String>,
+}
+
+/// 脚本同步系统「另存为」文件对话框请求（`cloudime.window.save_file_dialog`）。
+#[derive(Debug, Clone)]
+pub struct SaveFileDialogRequest {
+    /// 宿主脚本窗口；`None` = 没有宿主窗口（不依赖脚本窗口也能弹）。
+    pub owner: Option<WindowId>,
+    pub title: String,
+    pub default_name: Option<String>,
+    pub default_dir: Option<String>,
+    pub default_extension: Option<String>,
+    pub filters: Vec<FileDialogFilter>,
+}
+
 /// 脚本对窗口的一次操作：工人线程产出，CloudUI 宿主线程按顺序执行。
 #[derive(Debug, Clone)]
 pub enum Request {
@@ -1607,6 +1627,131 @@ impl mlua::UserData for TextInputDialogHandle {
         fields.add_field_method_set("default_text", |_, this, value: String| {
             ensure_editable(this)?;
             this.default_text = value;
+            Ok(())
+        });
+    }
+
+    fn add_methods<M: mlua::UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_method_mut("show", |_, this, ()| this.show());
+    }
+}
+
+/// 脚本系统另存为对话框实例：`cloudime.window.save_file_dialog{…}` 的返回值。
+pub struct SaveFileDialogHandle {
+    owner: Option<WindowId>,
+    title: String,
+    default_name: String,
+    default_dir: String,
+    default_extension: String,
+    filters: Vec<FileDialogFilter>,
+    hook: Rc<RefCell<Option<crate::runtime::SaveFileDialogHook>>>,
+    shown: bool,
+}
+
+impl SaveFileDialogHandle {
+    pub(crate) fn new(
+        options: &mlua::Table,
+        hook: Rc<RefCell<Option<crate::runtime::SaveFileDialogHook>>>,
+    ) -> mlua::Result<Self> {
+        let owner = match options.get::<mlua::Value>("owner")? {
+            mlua::Value::Nil => None,
+            _ => Some(dialog_owner(options, "save_file_dialog")?),
+        };
+        let mut filters = Vec::new();
+        if let Some(table) = options.get::<Option<mlua::Table>>("filters")? {
+            for item in table.sequence_values::<mlua::Table>() {
+                let item = item?;
+                let label = item
+                    .get::<Option<String>>("label")?
+                    .unwrap_or_else(|| "文件".to_owned());
+                let extensions = match item.get::<Option<mlua::Table>>("extensions")? {
+                    Some(list) => list
+                        .sequence_values::<String>()
+                        .collect::<mlua::Result<Vec<_>>>()?,
+                    None => Vec::new(),
+                };
+                filters.push(FileDialogFilter { label, extensions });
+            }
+        }
+        Ok(Self {
+            owner,
+            title: options.get::<Option<String>>("title")?.unwrap_or_default(),
+            default_name: options
+                .get::<Option<String>>("default_name")?
+                .unwrap_or_default(),
+            default_dir: options
+                .get::<Option<String>>("default_dir")?
+                .unwrap_or_default(),
+            default_extension: options
+                .get::<Option<String>>("default_extension")?
+                .unwrap_or_default(),
+            filters,
+            hook,
+            shown: false,
+        })
+    }
+
+    fn show(&mut self) -> mlua::Result<Option<String>> {
+        if self.shown {
+            return Err(mlua::Error::RuntimeError(
+                "save_file_dialog 已经 show 过，不能再 show".to_owned(),
+            ));
+        }
+        let hook = self.hook.borrow().clone().ok_or_else(|| {
+            mlua::Error::RuntimeError(
+                "save_file_dialog 需要 UI 线程（没有安装对话框后端）".to_owned(),
+            )
+        })?;
+        self.shown = true;
+        hook(&SaveFileDialogRequest {
+            owner: self.owner,
+            title: self.title.clone(),
+            default_name: (!self.default_name.trim().is_empty()).then(|| self.default_name.clone()),
+            default_dir: (!self.default_dir.trim().is_empty()).then(|| self.default_dir.clone()),
+            default_extension: (!self.default_extension.trim().is_empty())
+                .then(|| self.default_extension.clone()),
+            filters: self.filters.clone(),
+        })
+        .map_err(mlua::Error::RuntimeError)
+    }
+
+    fn ensure_editable(&self) -> mlua::Result<()> {
+        if self.shown {
+            return Err(mlua::Error::RuntimeError(
+                "save_file_dialog 已经 show 过，属性不能再改".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl mlua::UserData for SaveFileDialogHandle {
+    fn add_fields<F: mlua::UserDataFields<Self>>(fields: &mut F) {
+        fields.add_field_method_get("owner", |_, this| Ok(this.owner));
+        fields.add_field_method_get("title", |_, this| Ok(this.title.clone()));
+        fields.add_field_method_set("title", |_, this, value: String| {
+            this.ensure_editable()?;
+            this.title = value;
+            Ok(())
+        });
+        fields.add_field_method_get("default_name", |_, this| Ok(this.default_name.clone()));
+        fields.add_field_method_set("default_name", |_, this, value: String| {
+            this.ensure_editable()?;
+            this.default_name = value;
+            Ok(())
+        });
+        fields.add_field_method_get("default_dir", |_, this| Ok(this.default_dir.clone()));
+        fields.add_field_method_set("default_dir", |_, this, value: String| {
+            this.ensure_editable()?;
+            this.default_dir = value;
+            Ok(())
+        });
+        fields.add_field_method_get("default_extension", |_, this| {
+            Ok(this.default_extension.clone())
+        });
+        fields.add_field_method_set("default_extension", |_, this, value: String| {
+            this.ensure_editable()?;
+            this.default_extension = value;
             Ok(())
         });
     }

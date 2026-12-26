@@ -20,17 +20,18 @@ mod window;
 pub use cloud_ui_core as layout_core;
 pub use mlua;
 pub use runtime::{
-    AppHook, BasketHook, ClipboardGetHook, ClipboardSetHook, ConfigHook, DIRECTORY, KeyboardHook,
-    MeasureFont, MessageDialogHook, Runtime, ScriptEntry, ScriptFailure, ScriptInfo,
-    ScriptInstanceId, SizeRequest, TEMPLATE_FILE, TextHook, TextInputDialogHook, TextRange,
-    ThemeHook, TriggerCondition, combination_name, has_scripts, has_scripts_excluding,
-    is_reserved_combination, probe_scripts,
+    AppHook, BasketHook, ClipboardClearHook, ClipboardGetHook, ClipboardSetHook, ConfigHook,
+    DIRECTORY, KeyboardHook, MeasureFont, MessageDialogHook, Runtime, SaveFileDialogHook,
+    ScriptEntry, ScriptFailure, ScriptInfo, ScriptInstanceId, SizeRequest, TEMPLATE_FILE, TextHook,
+    TextInputDialogHook, TextRange, ThemeHook, TriggerCondition, combination_name, has_scripts,
+    has_scripts_excluding, is_reserved_combination, probe_scripts,
 };
 pub use window::{
     AuxiliarySpec, BasketData, BasketFileInfo, BasketIoMode, BasketMethod, BasketRequest,
-    BasketResult, DialogStyle, LayoutSpec, MessageDialogRequest, Request as WindowRequest,
-    ScriptWindowEvent, ScriptWindowEvents, TextInputDialogRequest, WindowAction, WindowId,
-    WindowSpec, event_payload as window_event_payload,
+    BasketResult, DialogStyle, FileDialogFilter, LayoutSpec, MessageDialogRequest,
+    Request as WindowRequest, SaveFileDialogRequest, ScriptWindowEvent, ScriptWindowEvents,
+    TextInputDialogRequest, WindowAction, WindowId, WindowSpec,
+    event_payload as window_event_payload,
 };
 
 #[cfg(test)]

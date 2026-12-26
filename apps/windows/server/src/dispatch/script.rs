@@ -86,6 +86,14 @@ pub trait ScriptWindowSink: Send {
         String::new()
     }
 
+    /// 同步显示系统「另存为」文件对话框：返回选中的路径 / `Ok(None)`（取消）/ 失败原因。
+    fn save_file_dialog(
+        &self,
+        _request: &cloudime_script::SaveFileDialogRequest,
+    ) -> Result<Option<String>, String> {
+        Err("没有 UI 线程，打不开另存为对话框".to_owned())
+    }
+
     /// 同步执行脚本窗口里的篮子操作；没有 UI 后端时返回错误。
     fn basket(
         &self,

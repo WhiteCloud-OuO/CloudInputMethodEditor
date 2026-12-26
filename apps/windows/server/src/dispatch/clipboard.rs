@@ -47,6 +47,12 @@ pub(crate) fn set_text(text: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 清空整个剪贴板（所有格式都清掉，不留下一条空文本）。
+pub(crate) fn clear() -> Result<(), String> {
+    let _open = Opened::open()?;
+    unsafe { EmptyClipboard() }.map_err(|error| format!("清空剪贴板失败：{error}"))
+}
+
 /// 读剪贴板里的文本：没有文本（图片 / 文件 / 空）返回 `None`，打不开返回原因。
 pub(crate) fn get_text() -> Result<Option<String>, String> {
     let _open = Opened::open()?;
@@ -112,6 +118,8 @@ mod tests {
             return; // 打不开剪贴板的环境（比如无会话的 CI）跳过
         }
         assert_eq!(get_text().unwrap().as_deref(), Some(sample));
+        clear().unwrap();
+        assert_eq!(get_text().unwrap(), None, "clear 后没有文本");
 
         // 放回原来的（原来是空的就清成空）
         let _ = set_text(saved.as_deref().unwrap_or(""));

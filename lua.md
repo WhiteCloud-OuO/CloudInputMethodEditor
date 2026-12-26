@@ -320,7 +320,8 @@ cloudime.v_mode.register(前缀, 候选表)      -- 登记 V 模式静态候选�
 | `cloudime.text.after(上限?)` | 同上，但只取**光标之后**那一段（从光标那个字符起） |
 | `cloudime.clipboard.settext(文本)` | 把 `文本` 写进剪贴板（覆盖原来的内容）。写不进去（被别的程序占着）**报错** |
 | `cloudime.clipboard.gettext()` | 读剪贴板里的文本 → 字符串；里面没有文本（图片 / 文件 / 空）给 `nil`；打不开**报错** |
-| `cloudime.keyboard.press(组合键)` | 模拟一次组合键，例如 `"ctrl+c"` / `"ctrl+enter"`；支持 `ctrl` / `alt` / `shift` / `win` + 一个普通键。发送前会短暂等待当前按住的修饰键松开，再发给前台窗口 |
+| `cloudime.clipboard.clear()` | 清空整个剪贴板（所有格式，不留下空文本）。打不开**报错** |
+| `cloudime.keyboard.press(组合键)` | 模拟一次组合键，例如 `"ctrl+c"` / `"ctrl+enter"`；支持 `ctrl` / `alt` / `shift` / `win` + 一个普通键。发送前会短暂等待当前按住的修饰键（Ctrl / Alt / Shift / Win）松开，再发给前台窗口 |
 | `cloudime.run(命令)` | 起外部程序，**启动就返回、不等子进程**（等同 `os.execute`） |
 | `cloudime.every(间隔毫秒, 回调)` | **加载期**登记一个周期回调（`1`–`60000` 毫秒）；工人循环按最近定时器期限唤醒，到点调 `回调()`。回调按登记它的脚本清单上紧 `budget` / `timeout`，返回的动作表按「没有按键的那一拍」处理 |
 | `cloudime.caret()` | 请求一次**光标位置**：DLL 在下一次按键处理完之后量插入点，结果以 **`caret` 事件**送来（不是返回值，见下） |
@@ -351,6 +352,7 @@ cloudime.v_mode.register(前缀, 候选表)      -- 登记 V 模式静态候选�
 - 剪贴板是**全局资源**：别的程序正占着它时开头几次会失败（Server 短等重试几次，仍不行就报错）→ 建议 `pcall` 接住。
 - `gettext()` 读得到**任何程序**刚放进剪贴板的东西（密码管理器复制的密码也算）—— 这是你自己写的脚本、风险自担；
   输入法不拦也不记。空的剪贴板给 `nil`（与「打不开」区分：后者报错）。
+- `clear()` 调 `EmptyClipboard` 清空所有格式，比 `settext("")` 更彻底（`settext("")` 还会留一条空文本格式）。
 
 `cloudime.keyboard.press(组合键)`：
 
@@ -359,8 +361,9 @@ cloudime.v_mode.register(前缀, 候选表)      -- 登记 V 模式静态候选�
   `space` / `backspace` / `delete` / 方向键 / `home` / `end` / `pageup` / `pagedown` / `f1`–`f12`。
 - 发送给**当前前台窗口**。脚本里请先确认目标窗口仍然在前台；脚本窗口自己拿到焦点后，
   组合键会发给脚本窗口。
-- 快捷键触发脚本时，Ctrl / Alt 往往还按着；接口会先短暂等待这些修饰键松开（最多约 450 ms），
-  再注入组合键，避免把 `Ctrl+Alt+Y` 里的 Alt 带进 `Ctrl+C`。
+- 快捷键触发脚本时，Ctrl / Alt / Shift / Win 往往还按着；接口会先短暂等待**所有物理修饰键**松开
+  （最多约 450 ms），再注入组合键，避免把 `Win+Alt+F11` / `Ctrl+Alt+Y` 里的 Win / Alt 带进 `Ctrl+C`。
+- 发完后固定等约 400 ms 再返回，方便脚本紧接着读剪贴板；调用会阻塞脚本线程。
 - 只用于简单的本机快捷操作；它不是自动化测试工具，也不保证所有以管理员权限运行的窗口都接收注入按键。
 
 `cloudime.text.*` 的几件事：
@@ -700,6 +703,21 @@ basket:discard("file-1", true)        -- 丢弃并释放占用；第二个参数
 `title_size`、`background`、`title_color`、`text_color`、`button_background`、`button_text_color`）与内容字段
 在 `:show()` 之前改才有效，`:show()` 同步阻塞且只能调用一次。`message_dialog` 的 `buttons` 必须 1–4 个；
 `text_input_dialog` 的 `allow_multiline` 决定多行 / 单行，取消时返回 `default_text`。
+
+**系统「另存为」文件对话框**：`cloudime.window.save_file_dialog{…}` 返回实例，`:show()` 同步弹系统
+`IFileSaveDialog`，返回选中的本地文件路径字符串；用户取消返回 `nil`；COM / 目录 / 对话框出错**报错**
+（建议 `pcall`）。`owner` 可选（不传时没有宿主窗口也能弹）；其余字段：
+
+| 字段 | 说明 |
+|---|---|
+| `title` | 对话框标题 |
+| `default_name` | 默认文件名（如 `cloudime_261226203500.txt`） |
+| `default_dir` | 默认目录（如 `cloudime.saved_path("")`）；目录无效 / `SetFolder` 失败会报错 |
+| `default_extension` | 默认扩展名（如 `"txt"`，不带点） |
+| `filters` | 过滤器数组：`{ { label = "文本文件 (*.txt)", extensions = { "txt" } }, … }`；`"*"` / 空列表显示 `*.*` |
+
+属性和 `default_name` / `default_dir` / `default_extension` 在 `:show()` 前可改、只能 `show` 一次；
+`:show()` 会阻塞脚本线程直到用户保存或取消（受清单 `timeout` 上限约束）。
 旧的 `create_dialog` 与 `set_modal` 接口已移除。
 
 **事件与边界**：

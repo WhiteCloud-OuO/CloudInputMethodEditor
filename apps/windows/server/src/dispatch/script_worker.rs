@@ -1124,6 +1124,7 @@ pub(super) fn install_shared_hooks(runtime: &Runtime, shared: &ScriptRuntimeShar
     runtime.set_clipboard(
         Rc::new(super::clipboard::set_text),
         Rc::new(super::clipboard::get_text),
+        Rc::new(super::clipboard::clear),
     );
     runtime.set_keyboard(Rc::new(super::keyboard::press));
 
@@ -1134,6 +1135,10 @@ pub(super) fn install_shared_hooks(runtime: &Runtime, shared: &ScriptRuntimeShar
     let input_sink = shared.script_windows.clone();
     runtime.set_text_input_dialog_hook(Rc::new(move |request| {
         lock(&input_sink).text_input_dialog(request)
+    }));
+    let save_dialog_sink = shared.script_windows.clone();
+    runtime.set_save_file_dialog_hook(Rc::new(move |request| {
+        lock(&save_dialog_sink).save_file_dialog(request)
     }));
     let basket_sink = shared.script_windows.clone();
     runtime.set_basket_hook(Rc::new(move |request| lock(&basket_sink).basket(request)));

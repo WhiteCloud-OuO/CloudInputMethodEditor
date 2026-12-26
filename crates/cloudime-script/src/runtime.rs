@@ -811,6 +811,9 @@ pub type ClipboardSetHook = Rc<dyn Fn(&str) -> Result<(), String>>;
 /// `Ok(None)` = 剪贴板里没有文本（图片 / 文件 / 空）。
 pub type ClipboardGetHook = Rc<dyn Fn() -> Result<Option<String>, String>>;
 
+/// `cloudime.clipboard.clear` 背后的实现：清空整个剪贴板（由 Server 装）。
+pub type ClipboardClearHook = Rc<dyn Fn() -> Result<(), String>>;
+
 /// `cloudime.keyboard.press` 背后的实现：由 Server 装（[`Runtime::set_keyboard`]）。
 /// 参数是一组 `ctrl+alt+key` 形式的组合键；返回失败原因。
 pub type KeyboardHook = Rc<dyn Fn(&str) -> Result<(), String>>;
@@ -838,6 +841,12 @@ pub type MessageDialogHook = Rc<dyn Fn(&window::MessageDialogRequest) -> u8>;
 /// `cloudime.window.text_input_dialog` 背后的实现：由 Server 装
 /// （[`Runtime::set_text_input_dialog_hook`]）。工人线程在这里阻塞，等 UI 线程同步返回文本。
 pub type TextInputDialogHook = Rc<dyn Fn(&window::TextInputDialogRequest) -> String>;
+
+/// `cloudime.window.save_file_dialog` 背后的实现：由 Server 装
+/// （[`Runtime::set_save_file_dialog_hook`]）。工人线程在这里阻塞，等 UI 线程同步弹完
+/// 系统「另存为」对话框；返回 `Ok(Some(path))` / `Ok(None)`（用户取消）/ `Err(原因)`。
+pub type SaveFileDialogHook =
+    Rc<dyn Fn(&window::SaveFileDialogRequest) -> Result<Option<String>, String>>;
 
 /// 窗口里篮子句柄（`win:basket(name)`）背后的实现：由 Server 装
 /// （[`Runtime::set_basket_hook`]），工人线程在这里阻塞，等 UI 线程同步执行并返回结果。
@@ -1010,6 +1019,7 @@ pub struct Runtime {
     /// 剪贴板（`cloudime.clipboard.*`）：Server 用 [`Runtime::set_clipboard`] 装进来。
     clipboard_set: Rc<RefCell<Option<ClipboardSetHook>>>,
     clipboard_get: Rc<RefCell<Option<ClipboardGetHook>>>,
+    clipboard_clear: Rc<RefCell<Option<ClipboardClearHook>>>,
     /// 模拟组合键（`cloudime.keyboard.press`）；Server 用 Windows `SendInput` 实现。
     keyboard: Rc<RefCell<Option<KeyboardHook>>>,
 
@@ -1024,6 +1034,9 @@ pub struct Runtime {
 
     /// 同步文本输入对话框（`cloudime.window.text_input_dialog`）：Server 装进来。
     text_input_dialog_hook: Rc<RefCell<Option<TextInputDialogHook>>>,
+
+    /// 同步系统「另存为」对话框（`cloudime.window.save_file_dialog`）：Server 装进来。
+    save_file_dialog_hook: Rc<RefCell<Option<SaveFileDialogHook>>>,
 
     /// 窗口里篮子句柄的同步调用（`win:basket(name).*`）：Server 装进来。
     basket_hook: Rc<RefCell<Option<BasketHook>>>,
@@ -1090,11 +1103,13 @@ impl Runtime {
             text_hook: Rc::new(RefCell::new(None)),
             clipboard_set: Rc::new(RefCell::new(None)),
             clipboard_get: Rc::new(RefCell::new(None)),
+            clipboard_clear: Rc::new(RefCell::new(None)),
             keyboard: Rc::new(RefCell::new(None)),
             config_hook: Rc::new(RefCell::new(None)),
             app_hook: Rc::new(RefCell::new(None)),
             message_dialog_hook: Rc::new(RefCell::new(None)),
             text_input_dialog_hook: Rc::new(RefCell::new(None)),
+            save_file_dialog_hook: Rc::new(RefCell::new(None)),
             basket_hook: Rc::new(RefCell::new(None)),
             host: Rc::new(RefCell::new(None)),
             window_requests: Rc::new(RefCell::new(Vec::new())),
@@ -1895,6 +1910,11 @@ impl Runtime {
         *self.text_input_dialog_hook.borrow_mut() = Some(hook);
     }
 
+    /// 装同步系统「另存为」对话框的实现（`cloudime.window.save_file_dialog`）。没有 UI 线程时不装。
+    pub fn set_save_file_dialog_hook(&self, hook: SaveFileDialogHook) {
+        *self.save_file_dialog_hook.borrow_mut() = Some(hook);
+    }
+
     /// 装窗口里篮子句柄的实现（`win:basket(name).*`）。没有 UI 线程时不装。
     pub fn set_basket_hook(&self, hook: BasketHook) {
         *self.basket_hook.borrow_mut() = Some(hook);
@@ -2141,11 +2161,17 @@ impl Runtime {
         *self.text_hook.borrow_mut() = Some(hook);
     }
 
-    /// 装剪贴板的两条路：脚本的 `cloudime.clipboard.settext` / `gettext` 走它们。
+    /// 装剪贴板的三条路：脚本的 `cloudime.clipboard.settext` / `gettext` / `clear` 走它们。
     /// Lua 标准库里没有剪贴板，实现在 Server 那边（Windows 剪贴板 API）。
-    pub fn set_clipboard(&self, set: ClipboardSetHook, get: ClipboardGetHook) {
+    pub fn set_clipboard(
+        &self,
+        set: ClipboardSetHook,
+        get: ClipboardGetHook,
+        clear: ClipboardClearHook,
+    ) {
         *self.clipboard_set.borrow_mut() = Some(set);
         *self.clipboard_get.borrow_mut() = Some(get);
+        *self.clipboard_clear.borrow_mut() = Some(clear);
     }
 
     /// 装“模拟组合键”接口（`cloudime.keyboard.press`），Server 用 Windows `SendInput` 实现。
@@ -2203,6 +2229,7 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
     let text_hook = &runtime.text_hook;
     let clipboard_set = &runtime.clipboard_set;
     let clipboard_get = &runtime.clipboard_get;
+    let clipboard_clear = &runtime.clipboard_clear;
     let keyboard = &runtime.keyboard;
     let config_hook = &runtime.config_hook;
     let app_hook = &runtime.app_hook;
@@ -2667,6 +2694,7 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
     let window_table = lua.create_table()?;
     let message_dialog_state = runtime.message_dialog_hook.clone();
     let text_input_dialog_state = runtime.text_input_dialog_hook.clone();
+    let save_file_dialog_state = runtime.save_file_dialog_hook.clone();
     let create_requests = runtime.window_requests.clone();
     let create_ids = runtime.window_ids.clone();
     let create_texts = runtime.window_texts.clone();
@@ -2811,6 +2839,15 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
             )?)
         })?,
     )?;
+    window_table.set(
+        "save_file_dialog",
+        lua.create_function(move |lua, options: mlua::Table| {
+            lua.create_userdata(window::SaveFileDialogHandle::new(
+                &options,
+                save_file_dialog_state.clone(),
+            )?)
+        })?,
+    )?;
     table.set("window", window_table)?;
     // 输入框文本：`cloudime.text.all(上限?)` / `cloudime.text.before(上限?)` → `{ text, truncated }`；
     // 这一拍还拿不到（DLL 要读一趟、走个来回）给 `nil`，脚本下一次调用再试。
@@ -2860,6 +2897,18 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
         "gettext",
         lua.create_function(move |_, ()| {
             let hook = get_state.borrow().clone().ok_or_else(|| {
+                mlua::Error::RuntimeError(
+                    "cloudime.clipboard 用不了：这次运行没有装这个接口".to_owned(),
+                )
+            })?;
+            hook().map_err(mlua::Error::RuntimeError)
+        })?,
+    )?;
+    let clear_state = clipboard_clear.clone();
+    clipboard.set(
+        "clear",
+        lua.create_function(move |_, ()| {
+            let hook = clear_state.borrow().clone().ok_or_else(|| {
                 mlua::Error::RuntimeError(
                     "cloudime.clipboard 用不了：这次运行没有装这个接口".to_owned(),
                 )
@@ -5493,7 +5542,7 @@ error('boom')\n"
         assert_eq!(count, 7);
     }
 
-    /// `cloudime.clipboard.settext` / `gettext`：走 Server 装的两条路；没装接口报错。
+    /// `cloudime.clipboard.settext` / `gettext` / `clear`：走 Server 装的三条路；没装接口报错。
     #[test]
     fn clipboard_goes_through_the_host() {
         let runtime = Runtime::none();
@@ -5508,6 +5557,13 @@ error('boom')\n"
                 let slot = slot.clone();
                 Rc::new(move || Ok((!slot.borrow().is_empty()).then(|| slot.borrow().clone())))
             },
+            {
+                let slot = slot.clone();
+                Rc::new(move || {
+                    slot.borrow_mut().clear();
+                    Ok(())
+                })
+            },
         );
         let lua = runtime.lua();
         lua.load("cloudime.clipboard.settext('云朵 abc')")
@@ -5520,8 +5576,9 @@ error('boom')\n"
                 .unwrap(),
             "云朵 abc"
         );
+        lua.load("cloudime.clipboard.clear()").exec().unwrap();
+        assert!(slot.borrow().is_empty());
         // 剪贴板里没有文本 → nil
-        slot.borrow_mut().clear();
         assert!(
             lua.load("return cloudime.clipboard.gettext() == nil")
                 .eval::<bool>()
@@ -5530,13 +5587,77 @@ error('boom')\n"
 
         // 没装接口（比如没走 Server）：报错
         let bare = Runtime::none();
+        for call in ["cloudime.clipboard.gettext()", "cloudime.clipboard.clear()"] {
+            let error = bare.lua().load(call).exec().unwrap_err().to_string();
+            assert!(error.contains("用不了"), "{call}：{error}");
+        }
+    }
+
+    /// `cloudime.window.save_file_dialog`：建实例、传入缺省路径 / 过滤器，同步调用钩子，
+    /// 返回路径或 `nil`（取消）；不装钩子报错。
+    #[test]
+    fn save_file_dialog_calls_the_hook_and_returns_its_value() {
+        let runtime = Runtime::none();
+        let seen = Rc::new(RefCell::new(None));
+        runtime.set_save_file_dialog_hook(Rc::new({
+            let seen = seen.clone();
+            move |request| {
+                *seen.borrow_mut() = Some(request.clone());
+                Ok(Some(r"C:\saved\cloudime_261226203500.txt".to_owned()))
+            }
+        }));
+        let path: String = runtime
+            .lua()
+            .load(
+                r#"
+                local dialog = cloudime.window.save_file_dialog{
+                    title = "快速存储",
+                    default_name = "cloudime_261226203500.txt",
+                    default_dir = [[C:\saved]],
+                    default_extension = "txt",
+                    filters = {
+                        { label = "文本文件", extensions = { "txt" } },
+                        { label = "所有文件", extensions = { ".*" } },
+                    },
+                }
+                dialog.title = "另存为"
+                return dialog:show()
+                "#,
+            )
+            .eval()
+            .expect("另存为对话框调用");
+        assert_eq!(path, r"C:\saved\cloudime_261226203500.txt");
+        let request = seen.borrow().clone().expect("钩子收到请求");
+        assert_eq!(request.owner, None);
+        assert_eq!(request.title, "另存为");
+        assert_eq!(
+            request.default_name.as_deref(),
+            Some("cloudime_261226203500.txt")
+        );
+        assert_eq!(request.default_dir.as_deref(), Some(r"C:\saved"));
+        assert_eq!(request.default_extension.as_deref(), Some("txt"));
+        assert_eq!(request.filters.len(), 2);
+        assert_eq!(request.filters[0].label, "文本文件");
+        assert_eq!(request.filters[0].extensions, ["txt"]);
+
+        // 取消时返回 nil。
+        runtime.set_save_file_dialog_hook(Rc::new(|_| Ok(None)));
+        assert!(
+            runtime
+                .lua()
+                .load("return cloudime.window.save_file_dialog{}:show() == nil")
+                .eval::<bool>()
+                .unwrap()
+        );
+        // 没装钩子报错。
+        let bare = Runtime::none();
         let error = bare
             .lua()
-            .load("cloudime.clipboard.gettext()")
+            .load("cloudime.window.save_file_dialog{}:show()")
             .exec()
             .unwrap_err()
             .to_string();
-        assert!(error.contains("用不了"), "{error}");
+        assert!(error.contains("需要 UI 线程"), "{error}");
     }
 
     /// `cloudime.keyboard.press`：把组合键交给 Server；没装接口报错。
