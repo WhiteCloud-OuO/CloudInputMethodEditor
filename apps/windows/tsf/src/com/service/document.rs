@@ -107,6 +107,9 @@ impl TextService_Impl {
         }
         let preedit = crate::com::composition::poll_preedit_change(&previous, frame);
         self.shared.set_last_frame(frame.clone());
+        // 空帧 = Server 那边组句已经结束（提交 / Esc / 脚本 cancel）：
+        // 本地组句标志也必须清掉，否则会一直轮询、失焦时还会误以为仍在组句。
+        self.shared.set_composing(!frame.is_empty());
         self.sync_ui_element();
         let Some(preedit) = preedit else {
             return;

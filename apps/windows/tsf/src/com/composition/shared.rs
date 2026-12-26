@@ -678,9 +678,23 @@ impl Shared {
         self.clear_pair_insert();
     }
 
-    /// 组句被应用强行终止：本地清掉，并记下 Server 的缓冲还没清。
-    pub(super) fn terminated(&self) {
+    /// 组句被应用终止时问一次 Server 缓冲还在不在：
+    /// - `Some(Some(text))`：Server 还留着缓冲（已取走并清空，应用里落下的原样拼音要保留）；
+    /// - `Some(None)`：Server 已经清掉（例如脚本 `cancel`），应用里刚落下的拼音应该删掉；
+    /// - `None`：连不上 / 引擎正被借用，退回旧做法（记 stale，下次说话前再清）。
+    pub(super) fn commit_after_termination(&self) -> Option<Option<String>> {
+        let mut guard = self.client.try_borrow_mut().ok()?;
+        let client = guard.as_mut()?;
+        let text = client.commit().ok()?;
+        Some(text)
+    }
+
+    /// 组句被应用强行终止：本地清掉；`server_cleared` 为 true 表示 Server 缓冲已经取走，
+    /// 否则记下 stale 让下一次说话前清空。
+    pub(super) fn terminated(&self, server_cleared: bool) {
         self.reset();
-        self.server_stale.set(true);
+        if !server_cleared {
+            self.server_stale.set(true);
+        }
     }
 }
