@@ -202,8 +202,10 @@ Source: "{#Repo}\InputSchemes\ShapeCode\wubi\config.toml"; DestDir: "{app}\Input
 Source: "{#Repo}\InputSchemes\ShapeCode\wubi\zigen.ttf";   DestDir: "{app}\InputSchemes\ShapeCode\wubi"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#Repo}\InputSchemes\ShapeCode\wubi\roots_pua.tsv"; DestDir: "{app}\InputSchemes\ShapeCode\wubi"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#Repo}\InputSchemes\ShapeCode\wubi\OFL.txt";     DestDir: "{app}\InputSchemes\ShapeCode\wubi"; Flags: ignoreversion skipifsourcedoesntexist
-; 仓颉五代：主码表 / 尾锚 / 短语 / 方案文件随版本覆盖；NOTICE.md 与两份上游许可全文必须同目录分发。
-Source: "{#Repo}\InputSchemes\ShapeCode\cangjie\*"; DestDir: "{app}\InputSchemes\ShapeCode\cangjie"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+; 仓颉五代：主码表 / 尾锚 / 短语 / 方案文件随版本覆盖；config.toml 只在没有时铺一份（保住用户选项，与 wubi/config.toml 独立）；
+; NOTICE.md 与两份上游许可全文必须同目录分发。
+Source: "{#Repo}\InputSchemes\ShapeCode\cangjie\*"; DestDir: "{app}\InputSchemes\ShapeCode\cangjie"; Excludes: "config.toml"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+Source: "{#Repo}\InputSchemes\ShapeCode\cangjie\config.toml"; DestDir: "{app}\InputSchemes\ShapeCode\cangjie"; Flags: onlyifdoesntexist
 ; 声笔输入：分组配置只在没有时铺一份；子方案飞单 / 飞天随版本更新。作者授权见各自 NOTICE.md 与 assets\lexicon\SHENGBI.md。
 Source: "{#Repo}\InputSchemes\ShapeCode\shengbi\*"; DestDir: "{app}\InputSchemes\ShapeCode\shengbi"; Excludes: "config.toml"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "{#Repo}\InputSchemes\ShapeCode\shengbi\config.toml"; DestDir: "{app}\InputSchemes\ShapeCode\shengbi"; Flags: onlyifdoesntexist

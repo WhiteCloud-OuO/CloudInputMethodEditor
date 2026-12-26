@@ -55,7 +55,7 @@ InputSchemes/ShapeCode/
       extended.tsv
       reverse.tsv / strokes.tsv / hints.tsv
       NOTICE.md
-  cangjie/                  仓颉五代：scheme.toml / table.tsv / stem.tsv / phrases.tsv /
+  cangjie/                  仓颉五代：scheme.toml / config.toml / table.tsv / stem.tsv / phrases.tsv /
                             quick-table.tsv / quick-phrases.tsv /
                             NOTICE.md / LICENSE-Cangjie5-MIT.txt / LICENSE-rime-cangjie-LGPL-3.0.txt
 ```

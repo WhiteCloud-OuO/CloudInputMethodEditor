@@ -65,9 +65,10 @@ C:\Program Files\CloudIME\
                               方案由程序首次运行写出；安装包不随附默认辅助码表，需用户自行把 .tsv / .txt 放进 AuxiliaryCodes\）；
                               ShapeCode\ 形码（wubi\ 里是 scheme.toml / config.toml / table.tsv / level1.tsv /
                               roots.tsv / roots_pua.tsv / zigen.ttf / OFL.txt / NOTICE.md /
-                              LICENSE-wubi86-jidian.txt；cangjie\ 是仓颉五代：scheme.toml / table.tsv /
-                              stem.tsv / phrases.tsv / NOTICE.md / LICENSE-Cangjie5-MIT.txt /
-                              LICENSE-rime-cangjie-LGPL-3.0.txt / AUTHORS-rime-cangjie.txt；shengbi\ 是分组配置 config.toml 与
+                              LICENSE-wubi86-jidian.txt；cangjie\ 是仓颉五代：scheme.toml / config.toml /
+                              table.tsv / quick-table.tsv / stem.tsv / phrases.tsv / quick-phrases.tsv /
+                              NOTICE.md / LICENSE-Cangjie5-MIT.txt / LICENSE-rime-cangjie-LGPL-3.0.txt /
+                              AUTHORS-rime-cangjie.txt（config.toml 只在没有时铺一份，与 wubi\config.toml 独立）；shengbi\ 是分组配置 config.toml 与
                               shengbi-feidan\、shengbi-feitian\ 两个子方案；
                               banks\ 里是用户导入的形码词库（可选，跟 table.tsv 合并读），
                               随包安装并随版本覆盖；table.tsv 取自极点五笔社区词库（MIT）与

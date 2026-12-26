@@ -1,0 +1,9 @@
+# 仓颉五代（cangjie）的设置；只影响仓颉方案，与五笔的 wubi/config.toml 相互独立。
+# 仓颉模式：standard = 标准仓颉 / quick = 速成仓颉（缺省 standard）
+mode = "standard"
+# 包括扩展区字符（标准 / 速成共用；缺省 false，只显示 CJK 基本区）
+extended_chars = false
+# Z 模式（临时拼音）自动造词（缺省 false）
+z_auto_learn = false
+# Z 模式自动造词默认权重（10–65535，缺省 2000）
+z_auto_learn_weight = 2000

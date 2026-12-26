@@ -2119,6 +2119,12 @@ mod tests {
         assert!(!scheme.options.cangjie_quick);
         assert!(!read_options(&dir).extended_chars, "扩展区缺省关闭");
         assert!(!read_options(&dir).cangjie_quick, "仓颉模式缺省标准");
+        assert!(!read_options(&dir).z_auto_learn, "仓颉 Z 自动造词缺省关");
+        assert_eq!(read_options(&dir).z_auto_learn_weight, 2000);
+        assert!(
+            dir.join(CONFIG_FILE).is_file(),
+            "仓颉应有独立的 config.toml"
+        );
         assert!(scheme.capabilities.extended_chars);
         assert!(scheme.capabilities.cangjie_mode);
         assert!(scheme.capabilities.z_auto_learn);
@@ -2495,6 +2501,46 @@ mod tests {
         assert!(text.contains("key_map_reference = \"always\""), "{text}");
         assert!(text.contains("key_map_hotkey = \"ctrl+alt+f9\""), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scheme_config_files_are_independent() {
+        let root = temp_dir("independent-config");
+        let wubi = root.join("wubi");
+        let cangjie = root.join("cangjie");
+        std::fs::create_dir_all(&wubi).unwrap();
+        std::fs::create_dir_all(&cangjie).unwrap();
+        std::fs::write(
+            wubi.join(CONFIG_FILE),
+            "z_auto_learn = true\nz_auto_learn_weight = 1111\n",
+        )
+        .unwrap();
+        std::fs::write(
+            cangjie.join(CONFIG_FILE),
+            "mode = \"quick\"\nextended_chars = true\nz_auto_learn = false\nz_auto_learn_weight = 2222\n",
+        )
+        .unwrap();
+
+        let wubi_options = read_options(&wubi);
+        let cangjie_options = read_options(&cangjie);
+        assert!(wubi_options.z_auto_learn);
+        assert_eq!(wubi_options.z_auto_learn_weight, 1111);
+        assert!(!wubi_options.cangjie_quick);
+        assert!(!cangjie_options.z_auto_learn);
+        assert_eq!(cangjie_options.z_auto_learn_weight, 2222);
+        assert!(cangjie_options.cangjie_quick);
+        assert!(cangjie_options.extended_chars);
+
+        set_option(&cangjie, KEY_Z_AUTO_LEARN, true).unwrap();
+        set_z_auto_learn_weight(&cangjie, 3333).unwrap();
+        let cangjie_after = read_options(&cangjie);
+        assert!(cangjie_after.z_auto_learn);
+        assert_eq!(cangjie_after.z_auto_learn_weight, 3333);
+        assert!(cangjie_after.cangjie_quick, "写其它键不改模式");
+        let wubi_after = read_options(&wubi);
+        assert!(wubi_after.z_auto_learn, "仓颉开关不动五笔");
+        assert_eq!(wubi_after.z_auto_learn_weight, 1111);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
