@@ -45,7 +45,9 @@ pub(super) fn show_save_file(
         .as_deref()
         .filter(|dir| !dir.trim().is_empty())
     {
-        let path = HSTRING::from(dir);
+        // `cloudime.saved_path` / `canonicalize` 给的是 `\\?\C:\…` 扩展路径，Shell 解析不认这个前缀。
+        let shell_dir = shell_path(dir);
+        let path = HSTRING::from(shell_dir.as_str());
         let folder: Result<IShellItem> =
             unsafe { SHCreateItemFromParsingName(&path, None::<&IBindCtx>) };
         match folder {
@@ -125,6 +127,18 @@ fn configure(
     Ok(())
 }
 
+/// Shell 的 `SHCreateItemFromParsingName` 不认 `\\?\` 扩展路径前缀：去掉 `\\?\`，
+/// `\\?\UNC\server\share` 还原成 `\\server\share`。
+fn shell_path(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        path.to_owned()
+    }
+}
+
 /// 扩展名列表 → `*.txt;*.md`；空列表或含 `*` 时给 `*.*`。
 fn filter_spec(extensions: &[String]) -> String {
     if extensions.is_empty() {
@@ -191,6 +205,16 @@ mod tests {
         assert!(is_cancel(&cancel));
         let other = windows::core::Error::from_hresult(HRESULT::from_win32(5));
         assert!(!is_cancel(&other));
+    }
+
+    #[test]
+    fn shell_path_strips_verbatim_prefix() {
+        assert_eq!(shell_path(r"\\?\C:\Saved"), r"C:\Saved");
+        assert_eq!(
+            shell_path(r"\\?\UNC\server\share\saved"),
+            r"\\server\share\saved"
+        );
+        assert_eq!(shell_path(r"C:\Saved"), r"C:\Saved");
     }
 
     #[test]
