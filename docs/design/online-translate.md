@@ -25,7 +25,9 @@
 `src\小牛整句翻译（独立窗口）`。候选版 `example-niutrans.lua` 是小牛翻译「通用文本-Flash」的完整实现：
 签名、表单编码、抠 `tgtText`、写 `online` 都写好了，按文本里有没有中文字符自动中译英 / 英译中；
 两个文件夹各自带一份 `md5.lua`（纯 Lua MD5）供签名用。窗口版 `niutrans-window.lua` 用 `Ctrl+Alt+Y`
-复制选中文本、在光标旁开多行翻译窗口，静态布局是同目录的 `niutrans-window.json`。
+在光标旁开多行翻译窗口，静态布局是同目录的 `niutrans-window.json`；候选窗口开启时把高亮候选的显示文本
+（`cloudime.candidate.is_showing()` / `cloudime.candidate.highlight.get_text()`）送进输入编辑框，
+否则退回复制选中文本。在线查询脚本同样优先用高亮候选的显示文本填查询输入框。
 在「设置 → 脚本 → 在线脚本」辅助窗口里点「获取」，会装进 `Scripts\niutrans-candidate\` /
 `Scripts\niutrans-window\`；填自己的 appId / apikey 后保存即热加载（也可点「重启输入法服务」立刻生效）。
 

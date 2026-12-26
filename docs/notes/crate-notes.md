@@ -2060,7 +2060,9 @@ UI 线程（`ui/system_hotkey.rs`）：`SystemHotkeys::sync` 先注销旧的再�
 逐个注册（id 1–0xBFFF 自增；冲突只 warn 并跳过该键），`WM_HOTKEY` 按 wParam id 找回组合键回调
 `Work::SystemHotkey` 回工人线程；`Router::handle_system_hotkey` 合成 `KeyEvent` 交给 `script_actions_for`
 （`app` 取 `dispatch::foreground::foreground_app()`，自己进程的窗口返回 `None`，再退回聚焦会话；
-`composing` / `highlight` 按当前状态）。
+`composing` / `highlight` 按当前状态）。系统热键脚本调 `cloudime.caret()` 时没有 DLL 的 `KeyResult`
+可捎 `want_caret`：`apply_system_hotkey_actions` 有 `last_rect.or(last_caret)`（组句时是候选窗口锚点）就调
+`post_caret_to_main_scripts` 直接回派主运行时的 `caret` 事件，没有缓存才设 `main_caret_wanted` 等下一次按键。
 有 `commit` 时：正在组句（`composed` 与 `focused` 都在）走 `reset_composition` + `pending_commit`
 （组句期间 DLL 每 80ms `Poll` 一次，会把它写进文档）；未组句时走 `SystemHotkeySink::type_text`
 （默认 `dispatch::keyboard::type_unicode` 用 `SendInput` Unicode 直接写前台窗口；`Noop` 空实现，测试可记录）。

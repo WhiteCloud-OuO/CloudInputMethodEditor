@@ -102,7 +102,13 @@ impl Router {
         }
         self.apply_online_actions(actions);
         if actions.caret {
-            self.main_caret_wanted = true;
+            // 系统热键没有 DLL 的 `KeyResult` 可以捎 `want_caret`，也没有下一次按键可等；
+            // 有缓存的光标矩形（组句时就是候选窗锚点）就直接回派 caret 事件，否则留给下一次按键量。
+            if let Some(rect) = self.last_rect.or(self.last_caret) {
+                self.post_caret_to_main_scripts(rect);
+            } else {
+                self.main_caret_wanted = true;
+            }
         }
         if actions.redraw {
             self.recompose();
@@ -127,7 +133,7 @@ mod tests {
     use cloudime_core::Engine;
     use cloudime_dictionary::Dictionary;
     use cloudime_platform::protocol::{
-        ClientMessage, KeyEvent, KeyModifiers, PROTOCOL_VERSION, SessionId,
+        ClientMessage, KeyEvent, KeyModifiers, PROTOCOL_VERSION, ScreenRect, SessionId,
     };
 
     use super::*;
@@ -221,6 +227,55 @@ mod tests {
             Some(&Vec::new()),
             "去掉 system_hotkey 后应注销"
         );
+    }
+
+    /// 系统热键脚本在 key 里调 `cloudime.caret()`：没组句也拿缓存的光标矩形回派 `caret` 事件，
+    /// 不依赖下一次按键（窗口型脚本靠它打开）。
+    #[test]
+    fn system_hotkey_caret_uses_the_cached_caret_rect() {
+        let root = std::env::temp_dir().join("cloudime-hotkey-tests-caret");
+        let _ = std::fs::remove_dir_all(&root);
+        let folder = root.join("Scripts").join("hotkey");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("hotkey.lua"),
+            "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'ctrl+alt', \
+             keys = { 'j' }, system_hotkey = true, budget = 1000000, timeout = 10000, sync = true, \
+             handover = 'return', on_error = false }\n\
+             cloudime.on('key', function(event)\n\
+                 if event.vk == 0x4A then cloudime.caret() end\n\
+                 return {}\n\
+             end)\n\
+             cloudime.on('caret', function(pos) return { notice = 'caret-ok' } end)\n",
+        )
+        .unwrap();
+        let mut r = test_router();
+        r.set_system_hotkey_sink(Box::new(RecordingSink(
+            Arc::new(RecordedHotkeys::default()),
+        )));
+        r.set_scripts_for_tests(&root.join("Scripts"), &[]);
+        // 先让会话成为焦点（`PositionCandidates` 只认焦点会话），并让 Server 记住上次光标矩形。
+        r.handle(ClientMessage::Key {
+            session: SessionId(1),
+            event: KeyEvent::new(0x1B, None, KeyModifiers::default()),
+        });
+        r.handle(ClientMessage::PositionCandidates {
+            session: SessionId(1),
+            rect: ScreenRect {
+                left: 100,
+                top: 120,
+                right: 101,
+                bottom: 140,
+            },
+        });
+        r.handle_system_hotkey(0b0011, 0x4A);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while r.notice.as_deref() != Some("caret-ok") && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            r.tick();
+        }
+        assert_eq!(r.notice.as_deref(), Some("caret-ok"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

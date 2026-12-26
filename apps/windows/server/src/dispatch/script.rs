@@ -472,14 +472,20 @@ pub(super) fn caret_payload(lua: &mlua::Lua, rect: ScreenRect) -> mlua::Result<m
 }
 
 impl Router {
-    /// 脚本要的光标位置到了（DLL 量到的插入点，`ClientMessage::Caret`）：派给 `caret` 处理函数，
-    /// 再把它们建 / 改 / 收窗口的请求转给 UI 线程。
-    pub(super) fn dispatch_caret_to_scripts(&mut self, rect: ScreenRect) {
+    /// 把一次光标位置只派给主运行时的 `caret` 处理函数（系统热键没法走 DLL 的 `want_caret`
+    /// 那一拍时用它补发缓存的上次光标矩形）。
+    pub(super) fn post_caret_to_main_scripts(&mut self, rect: ScreenRect) {
         if self.scripts.has_handlers("caret") {
             self.sync_script_snapshot();
             let app = self.focused_app().map(str::to_owned);
             self.scripts.post(MainScriptEvent::Caret { rect, app });
         }
+    }
+
+    /// 脚本要的光标位置到了（DLL 量到的插入点，`ClientMessage::Caret`）：派给 `caret` 处理函数，
+    /// 再把它们建 / 改 / 收窗口的请求转给 UI 线程。
+    pub(super) fn dispatch_caret_to_scripts(&mut self, rect: ScreenRect) {
+        self.post_caret_to_main_scripts(rect);
         // 后台实例调过 `cloudime.caret()`：DLL 量回来的光标位置只派给请求过它的实例。
         let waiters = std::mem::take(&mut self.background_caret_waiters);
         if waiters.is_empty() {

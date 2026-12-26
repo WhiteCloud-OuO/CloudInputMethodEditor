@@ -641,7 +641,9 @@ Server 在建好 UI 线程后 `set_system_hotkey_sink`，脚本加载 / 热重�
 每次替换先 `UnregisterHotKey` 旧列表；冲突失败只记警告、不影响其它组合。`WM_HOTKEY` 的 wParam 是热键 id，
 UI 线程按 id 找回（修饰键, 键），经回调 `Work::SystemHotkey` 送回工人线程：`Router::handle_system_hotkey`
 按 `script_actions_for` 合成 `KeyEvent` 派发 `key` 事件（`app` 用聚焦会话否则 `foreground::foreground_app`；
-`composing` / `highlight` 按当前状态）。脚本返回 `commit` 时：正在组句就走 `reset_composition` +
+`composing` / `highlight` 按当前状态）。脚本调 `cloudime.caret()` 时系统热键没有 DLL 的 `KeyResult` 可捎
+`want_caret`：有缓存的光标矩形（`last_rect` / `last_caret`，组句时就是候选窗口锚点）就直接回派 `caret` 事件，
+不依赖下一次按键；没有缓存才等下一次按键量。脚本返回 `commit` 时：正在组句就走 `reset_composition` +
 `pending_commit`（组句期间 DLL 每 80ms `Poll` 一次会上屏），否则 `SystemHotkeySink::type_text`
 （默认 `keyboard::type_unicode`）用 `SendInput` Unicode 直接写前台窗口；没 `commit` 时经
 `SystemHotkeySink::replay_system_hotkey` 回到 UI 线程：
