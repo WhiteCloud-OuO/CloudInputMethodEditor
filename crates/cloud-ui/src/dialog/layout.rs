@@ -6,7 +6,7 @@
 use cloud_ui_render::{Color, Element, FontSlot, HitShape, Region, TextBlock};
 
 use crate::painter::Painter;
-use crate::view::{ButtonStyle, TitleBarStyle};
+use crate::view::{ButtonStyle, TitleBarStyle, border_points};
 
 /// 对话框宽度（点）。
 pub(super) const WIDTH: f32 = 380.0;
@@ -122,6 +122,7 @@ pub(super) fn push_button(
     label: &str,
     region: String,
     font: FontSlot,
+    scale: f32,
 ) -> Region {
     let (text_width, text_height) = painter.measure_text(label, font, style.size);
     if style.border_color.a > 0 {
@@ -133,7 +134,9 @@ pub(super) fn push_button(
             radius: style.radius,
             color: style.border_color,
         });
-        let inset = 1.0f32.min(width / 2.0).clamp(0.0, BUTTON_HEIGHT / 2.0);
+        let inset = border_points(1.0, scale)
+            .min(width / 2.0)
+            .clamp(0.0, BUTTON_HEIGHT / 2.0);
         elements.push(Element::Rect {
             x: x + inset,
             y: y + inset,

@@ -719,7 +719,7 @@ pub struct PanelStyle {
     pub radius: f32,
     pub padding: Edges,
 
-    /// 边框宽度（点）；0 = 不画边框。
+    /// 边框宽度（物理像素，正数至少 1px，不随 DPI 缩放）；0 = 不画边框。
     pub border_width: f32,
 
     /// 边框颜色；`border_width > 0` 时生效。
@@ -2414,6 +2414,7 @@ impl View {
                 name,
                 style,
                 *position,
+                self.scale,
                 &mut |text, slot, size| shaper.measure(text, slot, size, None, true),
             ),
             Some(Widget::DropDownButton {
@@ -2492,6 +2493,7 @@ impl View {
                 items,
                 geometry,
                 self.pointer,
+                self.scale,
                 &mut |text, slot, size| shaper.measure(text, slot, size, None, true),
             ),
             Some(Widget::TextList {
@@ -2925,8 +2927,7 @@ fn add_panel(elements: &mut Vec<Element>, rect: Rect, style: &PanelStyle, scale:
         color: style.background,
     });
     if style.border_width > 0.0 {
-        // 边框至少 1 物理像素，否则 1 点线在 125% 下会糊成两像素。
-        let thickness = ((style.border_width * scale).round().max(1.0)) / scale;
+        let thickness = border_points(style.border_width, scale);
         let commands = ring_path(
             rect.x,
             rect.y,
@@ -3093,7 +3094,7 @@ fn add_text_block(elements: &mut Vec<Element>, rect: Rect, text: &str, style: &T
     }));
 }
 
-/// 把按钮矩形对齐到物理像素，并返回内缩 1pt 的填充框；边框粗细因此保持一致。
+/// 把按钮矩形对齐到物理像素，并返回内缩 1 物理像素的填充框；边框粗细因此保持一致。
 fn button_aligned_rects(rect: Rect, scale: f32) -> (Rect, Rect) {
     let scale = if scale > 0.0 { scale } else { 1.0 };
     let snap = |value: f32| (value * scale).round() / scale;
@@ -3102,7 +3103,7 @@ fn button_aligned_rects(rect: Rect, scale: f32) -> (Rect, Rect) {
     let right = snap(rect.x + rect.width);
     let bottom = snap(rect.y + rect.height);
     let outer = Rect::new(left, top, (right - left).max(0.0), (bottom - top).max(0.0));
-    let inset = scale.round().max(1.0) / scale;
+    let inset = border_points(1.0, scale);
     let inner = Rect::new(
         outer.x + inset,
         outer.y + inset,
@@ -3788,6 +3789,15 @@ fn ellipsize(text: &str, max_width: f32, size: f32, shaper: &mut dyn TextShaper)
     result
 }
 
+/// 把物理像素边框宽度换算成点：正的宽度取整并至少 1 物理像素，不随 DPI 缩放。
+pub(crate) fn border_points(pixels: f32, scale: f32) -> f32 {
+    let width = pixels.max(0.0);
+    if width <= 0.0 {
+        return 0.0;
+    }
+    width.round().max(1.0) / scale.max(f32::EPSILON)
+}
+
 /// 把局部坐标吸附到设备像素网格；`drawn + local` 才是元素在文档里的绝对位置。
 fn snap_local(local: f32, drawn: f32, scale: f32) -> f32 {
     ((drawn + local) * scale).round() / scale - drawn
@@ -4284,6 +4294,39 @@ mod tests {
             rects,
             [Color::rgb(10, 102, 216), Color::rgb(255, 255, 255)],
             "边框色先铺，填充色内缩盖在上面"
+        );
+    }
+
+    #[test]
+    fn button_border_is_one_physical_pixel_at_higher_dpi() {
+        let style = ButtonStyle {
+            background: Color::rgb(255, 255, 255),
+            border_color: Color::rgb(10, 102, 216),
+            ..ButtonStyle::default()
+        };
+        let scale = 1.5;
+        let mut view = View::new(200.0, 60.0);
+        view.set_dpi(144);
+        view.button("b", "OK", style);
+        let document = view.build(measure);
+        let rects: Vec<(f32, f32)> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                Element::Rect { x, width, .. } => Some((*x, *width)),
+                _ => None,
+            })
+            .collect();
+        let [outer, inner] = rects.as_slice() else {
+            panic!("按钮应画出外框和内填充：{rects:?}");
+        };
+        assert!(
+            ((inner.0 - outer.0) * scale - 1.0).abs() < 0.01,
+            "四边 1 物理像素"
+        );
+        assert!(
+            ((outer.1 - inner.1) * scale - 2.0).abs() < 0.01,
+            "左右各 1 物理像素"
         );
     }
 
@@ -6243,6 +6286,56 @@ mod tests {
         };
         assert_eq!(*color, border);
         assert!(!commands.is_empty());
+    }
+
+    #[test]
+    fn panel_border_stays_physical_pixels_at_higher_dpi() {
+        let scale = 1.5;
+        let border = Color::rgb(0x11, 0x22, 0x33);
+        let mut view = View::new(200.0, 120.0);
+        view.set_dpi(144);
+        view.panel(
+            PanelStyle {
+                border_width: 1.0,
+                border_color: border,
+                radius: 0.0,
+                ..PanelStyle::default()
+            },
+            |_| {},
+        );
+        let document = view.build(measure);
+        let Element::Path { commands, .. } = &document.elements[1] else {
+            panic!("边框应画成 Path");
+        };
+        let close = commands
+            .iter()
+            .position(|command| matches!(command, PathCommand::Close))
+            .expect("外圈应闭合");
+        let bounds = |commands: &[PathCommand]| {
+            commands.iter().fold(
+                (f32::MAX, f32::MAX, f32::MIN, f32::MIN),
+                |(min_x, min_y, max_x, max_y), command| match command {
+                    PathCommand::MoveTo(x, y) | PathCommand::LineTo(x, y) => {
+                        (min_x.min(*x), min_y.min(*y), max_x.max(*x), max_y.max(*y))
+                    }
+                    PathCommand::QuadTo(_, _, x, y) | PathCommand::CubicTo(_, _, _, _, x, y) => {
+                        (min_x.min(*x), min_y.min(*y), max_x.max(*x), max_y.max(*y))
+                    }
+                    PathCommand::Close => (min_x, min_y, max_x, max_y),
+                },
+            )
+        };
+        let (outer_commands, inner_commands) = commands.split_at(close + 1);
+        let outer = bounds(outer_commands);
+        let inner = bounds(inner_commands);
+        assert!(
+            ((inner.0 - outer.0) * scale - 1.0).abs() < 0.01,
+            "左边框 1 物理像素"
+        );
+        assert!(
+            ((outer.2 - inner.2) * scale - 1.0).abs() < 0.01,
+            "右边框 1 物理像素"
+        );
     }
 
     #[test]

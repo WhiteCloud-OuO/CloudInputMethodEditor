@@ -99,7 +99,7 @@ pub struct ButtonSlideRailStyle {
     /// 外框颜色。
     pub border_color: Color,
 
-    /// 外框线宽。
+    /// 外框线宽（物理像素，正数至少 1px，不随 DPI 缩放）。
     pub border_width: f32,
 
     /// 内部填充色。
@@ -182,6 +182,7 @@ pub(super) fn add(
     name: &str,
     style: &ButtonSlideRailStyle,
     position: f32,
+    scale: f32,
     measure: &mut dyn FnMut(&str, FontSlot, f32) -> (f32, f32),
 ) {
     let x = rect.x;
@@ -225,7 +226,7 @@ pub(super) fn add(
         radius,
         color: border_color,
     });
-    let border = style.border_width.max(0.0).min(width.min(height) / 2.0);
+    let border = super::border_points(style.border_width, scale).min(width.min(height) / 2.0);
     let inner_x = x + border;
     let inner_y = y + border;
     let inner_width = (width - border * 2.0).max(0.0);

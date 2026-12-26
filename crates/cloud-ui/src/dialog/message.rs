@@ -12,6 +12,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use cloud_ui_render::{Document, Element};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 
 use super::blocking::{self, BlockingPanel};
 use super::layout;
@@ -158,6 +159,7 @@ impl MessageDialog {
             blocking::abort_with("MessageDialog: 没有当前独立窗口（必须在 UI 回调里调用）");
         };
         let theme = style.theme(&blocking::theme());
+        let scale = unsafe { GetDpiForWindow(current.hwnd) }.max(96) as f32 / 96.0;
         let hovered = Rc::new(Cell::new(None::<usize>));
         let key_base = format!("dialog.message.{:p}", Rc::as_ptr(&hovered));
         let document = {
@@ -166,7 +168,7 @@ impl MessageDialog {
                 blocking::abort_with("MessageDialog: 渲染器未就绪");
             };
             build_document(
-                painter, &theme, &style, &title, &text, &icon, &buttons, None, &key_base,
+                painter, &theme, &style, &title, &text, &icon, &buttons, None, &key_base, scale,
             )
             .0
         };
@@ -218,6 +220,7 @@ impl MessageDialog {
                     &buttons,
                     hover_for_frames.get(),
                     &key_base,
+                    scale,
                 )
             };
             host.set_document(document);
@@ -239,6 +242,7 @@ fn build_document(
     buttons: &[String],
     hovered: Option<usize>,
     key_base: &str,
+    scale: f32,
 ) -> (Document, bool) {
     let radius = painter.corner_radius();
     let font = style.font;
@@ -325,6 +329,7 @@ fn build_document(
             button,
             format!("message.button.{index}"),
             font,
+            scale,
         ));
         x += width + layout::BUTTON_GAP;
     }

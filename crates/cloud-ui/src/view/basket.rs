@@ -83,7 +83,7 @@ pub struct BasketStyle {
     /// 圆角矩形边框颜色。
     pub border_color: Color,
 
-    /// 边框线宽（点）；`0` 不画边框。
+    /// 边框线宽（物理像素，正数至少 1px，不随 DPI 缩放）；`0` 不画边框。
     pub border_width: f32,
 
     /// 边框是不是虚线（`- - - -`）。
@@ -180,7 +180,7 @@ pub(crate) fn add_basket(
     }
     let border_width = style.border_width.max(0.0);
     if border_width > 0.0 && border.a > 0 && local.width > 0.0 && local.height > 0.0 {
-        let thickness = ((border_width * scale).round().max(1.0)) / scale;
+        let thickness = super::border_points(border_width, scale);
         if style.border_dash {
             add_dashed_rounded_border(elements, local, style.radius, thickness, border, scale);
         } else {

@@ -43,6 +43,7 @@ pub struct TextListStyle {
     pub radius: f32,
     pub fill: Option<Color>,
     pub edge_color: Color,
+    /// 边框宽度（物理像素，正数至少 1px，不随 DPI 缩放）。
     pub edge_width: f32,
 
     /// 画不画边框（缺省 true）；关闭时边框宽度按 0 算。

@@ -13,6 +13,7 @@ use std::time::Instant;
 use cloud_ui_render::{
     Document, Element, HitRect, HitShape, Region, TextListStyle, build_text_list,
 };
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 
 use super::blocking::{self, BlockingPanel, DialogHandle};
@@ -89,6 +90,7 @@ impl TextListDialog {
             blocking::abort_with("TextListDialog: 没有当前独立窗口（必须在 UI 回调里调用）");
         };
         let theme = style.theme(&blocking::theme());
+        let scale = unsafe { GetDpiForWindow(current.hwnd) }.max(96) as f32 / 96.0;
         let mut list_style = list_style(&theme, &style, list_height);
         let list_height = resolve_height(&list_style, items.len(), max_visible_items, list_height);
         list_style.height = Some(list_height);
@@ -111,6 +113,7 @@ impl TextListDialog {
                 0.0,
                 None,
                 &key_base,
+                scale,
             )
             .0
         };
@@ -201,6 +204,7 @@ impl TextListDialog {
                         scroll.get(),
                         hovered.get(),
                         &key_base,
+                        scale,
                     )
                     .0
                 };
@@ -249,6 +253,7 @@ impl TextListDialog {
                         scroll.get(),
                         hovered.get(),
                         &key_base,
+                        scale,
                     )
                 };
                 host.set_document(document);
@@ -339,6 +344,7 @@ fn build_document(
     scroll: f32,
     hovered: Option<usize>,
     key_base: &str,
+    scale: f32,
 ) -> (Document, bool) {
     let font = style.font;
     let text_size = style.text_size();
@@ -461,6 +467,7 @@ fn build_document(
             label,
             region.to_owned(),
             font,
+            scale,
         ));
         x += width + layout::BUTTON_GAP;
     }

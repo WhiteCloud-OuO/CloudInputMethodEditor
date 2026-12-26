@@ -1406,12 +1406,7 @@ fn draw_element(
                     len(panel.height),
                 )
             {
-                render.stroke_round_rect(
-                    rect,
-                    len(panel.radius),
-                    len(panel.border_width),
-                    panel.color,
-                );
+                render.stroke_round_rect(rect, len(panel.radius), panel.border_width, panel.color);
             }
             let child_origin = (origin.0 + panel.x, origin.1 + panel.y);
             for child in &panel.children {
@@ -1634,7 +1629,13 @@ fn draw_list_checkbox(
     let size = checkbox.size.max(1.0);
     let radius = checkbox.radius.max(0.0).min(size * 0.5);
     let progress = progress.clamp(0.0, 1.0);
-    let border = checkbox.border_width.max(0.0).min(size * 0.5);
+    // 边框按物理像素固定，换算成点后再和尺寸一起缩放。
+    let border = if checkbox.border_width > 0.0 {
+        checkbox.border_width.round().max(1.0) / m.scale.max(f32::EPSILON)
+    } else {
+        0.0
+    }
+    .min(size * 0.5);
     let _ = draw_element(
         render,
         &Element::Rect {
@@ -3290,6 +3291,52 @@ mod tests {
             "右边框贴外框内侧"
         );
         assert_eq!(pixel(right, 20).3, 0, "右边框外不留半像素");
+    }
+
+    #[test]
+    fn panel_border_stays_one_physical_pixel_at_higher_dpi() {
+        use crate::color::Color;
+        use crate::control::Panel;
+        use crate::document::{Document, Element};
+
+        let Some(renderer) = FontLibrary::system("zh-CN").ok().map(Renderer::new) else {
+            return;
+        };
+        let border = Color::rgb(0x33, 0x99, 0xFF);
+        let fill = Color::rgb(255, 255, 255);
+        let panel = Panel {
+            x: 10.0,
+            y: 10.0,
+            width: 100.0,
+            height: 40.0,
+            radius: 0.0,
+            color: border,
+            border_width: 1.0,
+            fill: Some(fill),
+            children: Vec::new(),
+        };
+        let document = Document {
+            width: 130.0,
+            height: 60.0,
+            regions: Vec::new(),
+            control_names: Vec::new(),
+            instances: Default::default(),
+            scroll_targets: Vec::new(),
+            animating: false,
+            elements: vec![Element::Panel(panel)],
+        };
+        let rendered = renderer
+            .render_document(&document, &Theme::new(), 1.5, None, false)
+            .expect("画得出来");
+        let pixel = |x: u32, y: u32| {
+            let p = rendered.rendered.pixmap.pixel(x, y).unwrap();
+            (p.red(), p.green(), p.blue(), p.alpha())
+        };
+        // 150% 下 1 物理像素边框：左边第 15 列、右边第 164 列，各占一列。
+        assert_eq!(pixel(15, 30), (0x33, 0x99, 0xFF, 255), "左边框 1px");
+        assert_eq!(pixel(16, 30), (255, 255, 255, 255), "左边框内侧是填充");
+        assert_eq!(pixel(164, 30), (0x33, 0x99, 0xFF, 255), "右边框 1px");
+        assert_eq!(pixel(165, 30).3, 0, "右边框外是背景");
     }
 
     #[test]

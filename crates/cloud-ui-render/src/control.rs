@@ -445,7 +445,7 @@ impl StaticImage {
     }
 }
 
-/// **面板**：容器 + 边框；缺省**无填充**，边缘 `#FFE0E0E0`、线宽 1 点。子控件用面板内坐标，绘制时整体平移。
+/// **面板**：容器 + 边框；缺省**无填充**，边缘 `#FFE0E0E0`、线宽 1 物理像素（不随 DPI 缩放）。子控件用面板内坐标，绘制时整体平移。
 #[derive(Clone)]
 pub struct Panel {
     pub x: f32,
@@ -455,7 +455,7 @@ pub struct Panel {
     pub radius: f32,
     /// 边缘颜色。
     pub color: Color,
-    /// 边缘线宽（点）。
+    /// 边缘线宽（物理像素，正数至少 1px，不随 DPI 缩放）。
     pub border_width: f32,
     /// 内部填充；`None` = 不填充。
     pub fill: Option<Color>,
@@ -970,7 +970,7 @@ pub struct ListBoxCheckbox {
     pub gap: f32,
     /// 复选框圆角。
     pub radius: f32,
-    /// 未选中时的边框宽度。
+    /// 未选中时的边框宽度（物理像素，正数至少 1px，不随 DPI 缩放）。
     pub border_width: f32,
     /// 未选中时的边框颜色。
     pub border: Color,
@@ -1001,6 +1001,7 @@ pub struct ListBox {
     pub radius: f32,
     pub fill: Option<Color>,
     pub edge_color: Color,
+    /// 边框宽度（物理像素，正数至少 1px，不随 DPI 缩放）。
     pub edge_width: f32,
     /// 边框内侧到内容区的间隙（点）。
     pub content_gap: f32,

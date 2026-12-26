@@ -183,6 +183,7 @@ pub(super) fn add(
     items: &[TileItem],
     geometry: &TileGridGeometry,
     pointer: Option<(f32, f32)>,
+    dpi_scale: f32,
     measure: &mut dyn FnMut(&str, FontSlot, f32) -> (f32, f32),
 ) {
     geometry.borrow_mut().clear();
@@ -255,8 +256,14 @@ pub(super) fn add(
                     let alpha = (f32::from(style.hover_border.a) * progress)
                         .round()
                         .clamp(0.0, 255.0) as u8;
-                    let commands =
-                        super::ring_path(tile.x, tile.y, tile.width, tile.height, radius, 1.0);
+                    let commands = super::ring_path(
+                        tile.x,
+                        tile.y,
+                        tile.width,
+                        tile.height,
+                        radius,
+                        super::border_points(1.0, dpi_scale),
+                    );
                     if !commands.is_empty() {
                         elements.push(Element::Path {
                             commands,

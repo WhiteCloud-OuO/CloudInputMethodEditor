@@ -277,19 +277,9 @@ fn single_line_height(style: &TextEditStyle, shaper: &mut dyn TextShaper) -> f32
     font_height.max(style.size.max(1.0))
 }
 
-/// 边框线宽换算成点：`border_width` 按物理像素解释，不随 DPI 缩放；
-/// 正的宽度至少占 1 物理像素，保证四边落在整像素上不糊成两列。
-fn border_points(style: &TextEditStyle, scale: f32) -> f32 {
-    let width = style.border_width.max(0.0);
-    if width <= 0.0 {
-        return 0.0;
-    }
-    width.round().max(1.0) / scale.max(f32::EPSILON)
-}
-
 /// 边框 + 圆角：文字四周各留这么多间隙（原间隙规则不变）。
 fn control_gap(style: &TextEditStyle, scale: f32) -> f32 {
-    border_points(style, scale) + style.radius.max(0.0)
+    super::border_points(style.border_width, scale) + style.radius.max(0.0)
 }
 
 pub(crate) fn measure(
@@ -457,7 +447,7 @@ fn add_self_drawn_impl(
         (border, fill, text_color, caret_color)
     };
     // 边框线宽按物理像素固定，换算成点后四边统一；外框与内填充在离屏层里按整像素吸附后宽度一致。
-    let width = border_points(style, scale).min(local.width * 0.5);
+    let width = super::border_points(style.border_width, scale).min(local.width * 0.5);
     let inner = cloud_ui_core::Rect::new(
         local.x + width,
         local.y + width,

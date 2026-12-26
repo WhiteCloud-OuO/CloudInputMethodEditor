@@ -75,6 +75,7 @@ pub struct ListBoxStyle {
     pub radius: f32,
     pub background: Color,
     pub border: Color,
+    /// 边框宽度（物理像素，正数至少 1px，不随 DPI 缩放）。
     pub border_width: f32,
 
     /// 边框内侧到内容区的间隙。

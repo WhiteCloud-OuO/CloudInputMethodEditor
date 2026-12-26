@@ -246,7 +246,14 @@ fn draw_border(panel: &mut SelfDrawingPanelContext<'_>, style: &ActivePanelStyle
     if width <= 2.0 || height <= 2.0 {
         return;
     }
-    let commands = ring_path(0.0, 0.0, width, height, style.radius, 1.0);
+    let commands = ring_path(
+        0.0,
+        0.0,
+        width,
+        height,
+        style.radius,
+        super::border_points(1.0, panel.scale()),
+    );
     panel.push(Element::Path {
         commands,
         color: style.border,

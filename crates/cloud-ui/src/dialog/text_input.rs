@@ -297,7 +297,8 @@ fn build_layout(
         let line_height = painter
             .measure_text_family("国", font, text_size, font_family.as_deref(), ligature)
             .1;
-        style.height = line_height + (style.border_width.max(0.0) + style.radius.max(0.0)) * 2.0;
+        style.height = line_height
+            + (crate::view::border_points(style.border_width, scale) + style.radius.max(0.0)) * 2.0;
     }
     let content_top = title_bar.height + layout::PADDING;
     let (body, desc_height) = layout::body(
@@ -396,6 +397,7 @@ fn build_layout(
             label,
             region.to_owned(),
             font,
+            scale,
         ));
         x += width + layout::BUTTON_GAP;
     }
