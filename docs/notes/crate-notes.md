@@ -2258,6 +2258,12 @@ Caps Lock 不在 Server 手上（DLL 根本没送键过来），状态条自己�
 异步编辑会话补报的组句矩形）不打断正在跑的动画；翻页 / 新查询 / 隐藏直接画或取消。窗口过程按 16 ms 的 `WM_TIMER` 算进度原地重贴，
 约 150 ms 的 cubic ease-out 后收尾。
 窗口过程按 HWND 从 UI 线程的表里找回窗口（`attach`）。纯展示，不改窗口位置大小、不涉及协议。
+**topmost 重压**（2026-12-26）：微信 / QQ 等开了「置顶」的窗口被激活后可能压到候选窗上面，Windows 11 上前台窗口
+也可能把已置顶窗口盖住；`SetWindowPos(HWND_TOPMOST)` 对已经置顶的窗口同样会把 z-order 提到同带最前，所以
+`CandidateWindow::show` 每来一帧都调 `keep_top_most()`（不只依赖 `redraw` 里「隐藏转显示」那一支），
+UI 线程的 300ms 全屏检测定时器在候选窗显示时也调一次（未显示 / 被全屏压制时直接跳过）；被外部隐藏时顺手
+`ShowWindow(SW_SHOWNA)` 恢复。Server 启动日志「云朵 Windows Server 就绪」增加 `ui_access`（当前进程令牌的
+`TokenUIAccess`），用来核对签名 / 安装目录 / 启动方式是否真的让候选窗进了 UIAccess 高 z-band。
 
 每键只画一次：DLL 在编辑会话里每键都会补报插入点（`ClientMessage::PositionCandidates` → `position_candidates`），
 所以 `handle_key_inner` **不再**先用上一键的矩形 `reconcile_candidates` 一遍 —— `Router::caret_reported` 记着

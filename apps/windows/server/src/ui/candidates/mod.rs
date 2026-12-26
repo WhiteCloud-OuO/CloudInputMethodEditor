@@ -576,9 +576,27 @@ impl CandidateWindow {
         self.suppressed.set(false);
         self.prepare(anchor);
         self.redraw();
+        // 每来一帧都把候选窗重新压回 topmost 最上层：微信 / QQ 这类置顶窗口被激活、
+        // 或 Windows 11 上前台窗口把已置顶窗口盖住时，仅靠第一次 `set_top_most` 不够；
+        // 已经可见的帧不会走 `redraw` 里「从隐藏转显示」那一支，必须在这里补一次。
+        self.keep_top_most();
         self.sync_timer();
         // 宿主换了一帧：名下资产按新形状摆一遍（关着时 sync 会自己收起它们）
         self.sync_assets();
+    }
+
+    /// 把候选窗口重新压回 topmost 最上层（对已经置顶的窗口同样有效：`SetWindowPos(HWND_TOPMOST)`
+    /// 会把 z-order 提到同带最前）。窗口被系统 / 别的程序收起时顺手重新显示；没在显示或正被全屏压制时跳过。
+    pub(crate) fn keep_top_most(&self) {
+        if self.suppressed.get() || self.anchor.get().is_none() {
+            return;
+        }
+        let hwnd = self.template.hwnd();
+        if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNA) };
+            self.visible.set(true);
+        }
+        self.template.set_top_most(true);
     }
 
     /// 记下锚点与 DPI，但不真正显示。全屏独占下先准备内容，退出全屏再 [`Self::restore`]。

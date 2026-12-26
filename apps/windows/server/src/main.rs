@@ -212,6 +212,42 @@ fn init_logging(config: &Config) -> Option<tracing_appender::non_blocking::Worke
     }
 }
 
+/// 当前进程有没有拿到 Windows 的 uiAccess 令牌位。
+///
+/// 需要「签名 + 装在 `%ProgramFiles%`（或系统目录）+ 由 Explorer / `ShellExecute` 拉起」三者齐备；
+/// 开发构建（`CLOUDIME_UIACCESS=0`）或测试版没有正式签名时拿到的是 `false`。没有它时 Server 的候选窗
+/// 仍在普通桌面带，开始菜单 / 任务栏搜索这类高 z-band 宿主会盖住它。只用于启动日志，方便排查。
+#[cfg(windows)]
+fn process_has_ui_access() -> bool {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TokenUIAccess};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    let mut token = HANDLE::default();
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.is_err() {
+        return false;
+    }
+    let mut value = 0u32;
+    let mut returned = 0u32;
+    let queried = unsafe {
+        GetTokenInformation(
+            token,
+            TokenUIAccess,
+            Some((&mut value as *mut u32).cast()),
+            std::mem::size_of::<u32>() as u32,
+            &mut returned,
+        )
+    }
+    .is_ok();
+    let _ = unsafe { CloseHandle(token) };
+    queried && value != 0
+}
+
+#[cfg(not(windows))]
+fn process_has_ui_access() -> bool {
+    false
+}
+
 fn main() {
     // 日志级别取自配置，所以先写模板、迁移旧配置、读配置，再装日志。
     let template = write_config_template();
@@ -432,6 +468,7 @@ fn main() {
         compact = config.candidate.compact_candidate_window,
         min_width = config.candidate.candidate_box_minimum_width,
         sessions = router.session_count(),
+        ui_access = process_has_ui_access(),
         "云朵 Windows Server 就绪"
     );
 

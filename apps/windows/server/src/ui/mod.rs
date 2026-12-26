@@ -427,6 +427,9 @@ fn run(
                     }
                 }
             }
+            // 候选窗开着时每 300ms 复核一次 topmost：别的置顶窗口（微信 / QQ 等）被激活后
+            // 可能压到它上面，下一键之前也要能自己抬回来（没显示 / 被全屏压制时这里直接跳过）。
+            window.keep_top_most();
             continue;
         }
         if msg.message == WM_STATUS_CAPS {
