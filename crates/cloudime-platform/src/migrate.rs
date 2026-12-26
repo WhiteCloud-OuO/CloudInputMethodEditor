@@ -9,6 +9,8 @@
 //! - `[general] font` → 三个字体的 `family`
 //! - `[general] preedit` → `[candidate] preedit`
 //! - `[general] traditional` → `[input] simp_trad_chinese_chars_toggle`
+//! - `[input] full_half_punctuation_marks_toggle` → `[input] chinese_western_punctuation_marks_toggle`
+//!   （`full` → `chinese`，`half` → `western`）
 //! - `[fuzzy]` 各开关 → `[input] mo_hu_yin_list`（位图，一位一条规则）
 //! - `[model] enabled` → `[candidate] local_model`（开 = basic，关 = off）
 //! - `[status_bar] enabled` → 删（状态条常开）
@@ -81,6 +83,9 @@ pub(crate) fn migrate_inner(config_path: &Path, bundled_root: Option<&Path>) -> 
                 config_phrases = legacy.phrases.clone();
                 let mut config = Config::load(config_path).unwrap_or_default();
                 legacy.apply(&mut config);
+                // 模板重写只序列化新键：旧标点键的值先解析到新字段，免得重写时丢掉。
+                config.input.chinese_western_punctuation_marks_toggle =
+                    config.input.punctuation_mode();
                 match write_with_template(config_path, &config) {
                     Ok(()) => {
                         migration.config = true;
@@ -100,10 +105,70 @@ pub(crate) fn migrate_inner(config_path: &Path, bundled_root: Option<&Path>) -> 
         }
     }
 
+    if migrate_punctuation_key(config_path) {
+        migration.config = true;
+    }
+
     let (phrases, legacy_phrases) = migrate_phrases(bundled_root, &data_dir, &config_phrases);
     migration.phrases = phrases;
     migration.legacy_phrases = legacy_phrases;
     migration
+}
+
+/// 把旧的 `full_half_punctuation_marks_toggle` 键迁成
+/// `chinese_western_punctuation_marks_toggle`，旧值 `full` / `half` 改成 `chinese` / `western`。
+fn migrate_punctuation_key(config_path: &Path) -> bool {
+    const OLD_KEY: &str = "full_half_punctuation_marks_toggle";
+    const NEW_KEY: &str = "chinese_western_punctuation_marks_toggle";
+    const COMMENT: &str = "# 中文 / 西文标点：follow 跟随中文 / 英文模式（中文用中文标点、英文用西文标点）/ chinese 一律中文标点 / western 一律西文标点\n";
+    let Ok(source) = std::fs::read_to_string(config_path) else {
+        return false;
+    };
+    let Ok(mut document) = source.parse::<DocumentMut>() else {
+        return false;
+    };
+    let Some(input) = document.get_mut("input").and_then(Item::as_table_mut) else {
+        return false;
+    };
+    if !input.contains_key(OLD_KEY) {
+        return false;
+    }
+    let has_new = input.contains_key(NEW_KEY);
+    if has_new {
+        input.remove(OLD_KEY);
+    } else {
+        let Some((old_key, item)) = input.remove_entry(OLD_KEY) else {
+            return false;
+        };
+        let Some(raw) = item.as_str() else {
+            input.insert(OLD_KEY, item);
+            return false;
+        };
+        let mapped = match raw {
+            "full" => "chinese",
+            "half" => "western",
+            other => other,
+        };
+        let mut value = toml_edit::Value::from(mapped);
+        if let Some(old_value) = item.as_value() {
+            *value.decor_mut() = old_value.decor().clone();
+        }
+        let mut key = toml_edit::Key::new(NEW_KEY);
+        let mut decor = old_key.leaf_decor().clone();
+        decor.set_prefix(COMMENT);
+        *key.leaf_decor_mut() = decor;
+        input.insert_formatted(&key, Item::Value(value));
+    }
+    match cloudime_core::storage::write_atomic_str(config_path, &document.to_string()) {
+        Ok(()) => {
+            tracing::info!(path = %config_path.display(), "旧标点配置键已迁移为中文 / 西文标点");
+            true
+        }
+        Err(error) => {
+            tracing::warn!(%error, path = %config_path.display(), "迁移旧标点配置键失败");
+            false
+        }
+    }
 }
 
 /// 文档里还有没有旧键。
@@ -460,6 +525,37 @@ enabled = false
         // 旧配置留了备份，再跑一次没有旧键了
         assert!(dir.join("config.toml.bak").is_file());
         assert!(migrate_inner(&path, Some(&dir)).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn renames_old_punctuation_key_and_value() {
+        let dir = scratch("punctuation-key");
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            "# 头注释\n[input]\nuse_jian_pin = false\n# 标点符号全 / 半角\nfull_half_punctuation_marks_toggle = \"half\"\n",
+        )
+        .unwrap();
+        let migration = migrate_inner(&path, None);
+        assert!(migration.config);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !text.contains("full_half_punctuation_marks_toggle"),
+            "{text}"
+        );
+        assert!(
+            text.contains("chinese_western_punctuation_marks_toggle = \"western\""),
+            "{text}"
+        );
+        assert!(text.contains("use_jian_pin = false"), "{text}");
+        assert!(text.starts_with("# 头注释\n"), "{text}");
+        let config = Config::load(&path).unwrap();
+        assert_eq!(
+            config.input.punctuation_mode(),
+            crate::PunctuationMode::Western
+        );
+        assert!(migrate_inner(&path, None).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

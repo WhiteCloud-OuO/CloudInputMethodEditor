@@ -10,8 +10,8 @@ use cloudime_platform::input_schemes::{
     ShapeOptions,
 };
 use cloudime_platform::{
-    FullHalfPunctuation, InputScheme, MO_HU_YIN_BITS, PAIRWISE_COMPLETION_BITS,
-    PUNCTUATION_MAPPING_BITS, SimpTrad, StatusTipMode,
+    InputScheme, MO_HU_YIN_BITS, PAIRWISE_COMPLETION_BITS, PUNCTUATION_MAPPING_BITS,
+    PunctuationMode, SimpTrad, StatusTipMode,
 };
 
 use crate::config;
@@ -353,9 +353,9 @@ impl InputPage {
                 .iter()
                 .position(|mode| *mode == input.simp_trad_chinese_chars_toggle)
                 .unwrap_or(0),
-            full_half: FullHalfPunctuation::ALL
+            full_half: PunctuationMode::ALL
                 .iter()
-                .position(|mode| *mode == input.full_half_punctuation_marks_toggle)
+                .position(|mode| *mode == input.punctuation_mode())
                 .unwrap_or(0),
             smart_symbols: input.smart_symbols,
             mapping: bit_flags(input.punctuation_marks_mapping, MAPPING_COUNT, |index| {
@@ -437,10 +437,10 @@ impl InputPage {
     }
 
     pub(crate) fn set_full_half(&mut self, index: usize) {
-        let Some(mode) = FullHalfPunctuation::ALL.get(index).copied() else {
+        let Some(mode) = PunctuationMode::ALL.get(index).copied() else {
             return;
         };
-        if self.save_key("full_half_punctuation_marks_toggle", mode.key()) {
+        if self.save_key("chinese_western_punctuation_marks_toggle", mode.key()) {
             self.full_half = index;
         }
     }

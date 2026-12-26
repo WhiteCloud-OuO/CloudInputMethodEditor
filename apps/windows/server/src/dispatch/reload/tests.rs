@@ -520,7 +520,7 @@ impl crate::dispatch::StatusSink for RecordingStatus {
 #[test]
 fn punctuation_mode_setting_reload_syncs_status_and_tip() {
     use crate::dispatch::{StatusEvent, StatusItems};
-    use cloudime_platform::FullHalfPunctuation;
+    use cloudime_platform::PunctuationMode;
 
     let dir = std::env::temp_dir().join(format!(
         "cloudime-reload-punctuation-{}",
@@ -531,7 +531,7 @@ fn punctuation_mode_setting_reload_syncs_status_and_tip() {
     let config_path = dir.join("config.toml");
     let write_config = |toggle: &str, page_size: Option<usize>| {
         let mut text = format!(
-            "[input]\nfull_half_punctuation_marks_toggle = \"{toggle}\"\nshow_status_change_tip = \"switched\"\n"
+            "[input]\nchinese_western_punctuation_marks_toggle = \"{toggle}\"\nshow_status_change_tip = \"switched\"\n"
         );
         if let Some(page_size) = page_size {
             text.push_str(&format!("\n[candidate]\ncandidate_count = {page_size}\n"));
@@ -541,10 +541,7 @@ fn punctuation_mode_setting_reload_syncs_status_and_tip() {
     write_config("follow", None);
     modified_at(&config_path, 100);
     let config = Config::load(&config_path).unwrap();
-    assert_eq!(
-        config.input.full_half_punctuation_marks_toggle,
-        FullHalfPunctuation::Follow
-    );
+    assert_eq!(config.input.punctuation_mode(), PunctuationMode::Follow);
 
     let mut router = Router::new(
         Engine::new(Dictionary::default()),
@@ -574,13 +571,10 @@ fn punctuation_mode_setting_reload_syncs_status_and_tip() {
     assert!(recorder.tips.lock().unwrap().is_empty());
 
     // 设置页切到「西文标点」：两份会话内状态都变半角，状态条刷新，状态切换提示只亮标点那一格。
-    write_config("half", None);
+    write_config("western", None);
     modified_at(&config_path, 200);
     poll(&mut router);
-    assert_eq!(
-        router.config.full_half_punctuation,
-        FullHalfPunctuation::Half
-    );
+    assert_eq!(router.config.punctuation_mode, PunctuationMode::Western);
     assert!(!router.config.full_width_punctuation);
     assert!(!router.config.english_full_width_punctuation);
     assert!(
@@ -603,8 +597,8 @@ fn punctuation_mode_setting_reload_syncs_status_and_tip() {
     assert!(router.config.full_width_punctuation);
     let tip_count = recorder.tips.lock().unwrap().len();
 
-    // 只改无关配置：标点设置仍是 half，但会话内切过的全角状态要保留，也不额外弹提示。
-    write_config("half", Some(5));
+    // 只改无关配置：标点设置仍是 western，但会话内切过的全角状态要保留，也不额外弹提示。
+    write_config("western", Some(5));
     modified_at(&config_path, 300);
     poll(&mut router);
     assert_eq!(router.config.page_size, 5);

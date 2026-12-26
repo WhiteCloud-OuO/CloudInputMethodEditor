@@ -32,9 +32,9 @@ pub use candidate::{
 pub use debugging::DebuggingConfig;
 pub use general::{GeneralConfig, MAX_PAGE_SIZE};
 pub use input::{
-    DEFAULT_PUNCTUATION_MAPPING, FullHalfPunctuation, InputConfig, InputScheme, MO_HU_YIN_BITS,
-    PAIRWISE_COMPLETION_BITS, PUNCTUATION_MAPPING_BITS, SimpTrad, StatusTipMode, fuzzy_bits,
-    pair_bit, pair_open, pairwise_completion,
+    DEFAULT_PUNCTUATION_MAPPING, InputConfig, InputScheme, MO_HU_YIN_BITS,
+    PAIRWISE_COMPLETION_BITS, PUNCTUATION_MAPPING_BITS, PunctuationMode, SimpTrad, StatusTipMode,
+    fuzzy_bits, pair_bit, pair_open, pairwise_completion,
 };
 pub use layout_mode::LayoutMode;
 pub use log_level::LogLevel;
@@ -111,8 +111,8 @@ mixture_input = true
 smart_space_between_english_words = true
 # 英文拼写纠错：off 关闭（缺省）/ basic 基本（只在拼音不像话时纠错）/ strong 强化（没有精确英文词就纠错）
 english_correction = "off"
-# 中文 / 西文标点：follow 跟随中文 / 英文模式（中文用中文标点、英文用西文标点）/ full 一律中文标点 / half 一律西文标点
-full_half_punctuation_marks_toggle = "follow"
+# 中文 / 西文标点：follow 跟随中文 / 英文模式（中文用中文标点、英文用西文标点）/ chinese 一律中文标点 / western 一律西文标点
+chinese_western_punctuation_marks_toggle = "follow"
 # 数字后标点使用半角：23:06、2.36、25+9 里的标点保持半角
 use_half_wide_punctuation_marks_after_digital = true
 # 特殊输入模式时造词：组句里只要有字是在特殊模式下选的，上屏前把整段收进用户词库
@@ -349,7 +349,14 @@ impl Config {
         if !item.is_table() {
             *item = toml_edit::table();
         }
-        item.as_table_mut().expect("刚补成表")[key] = toml_edit::value(value);
+        let table = item.as_table_mut().expect("刚补成表");
+        table[key] = toml_edit::value(value);
+        if section.eq_ignore_ascii_case("input")
+            && key.eq_ignore_ascii_case("chinese_western_punctuation_marks_toggle")
+        {
+            // 写新键时顺手删掉旧键，免得两份同时存在。
+            table.remove("full_half_punctuation_marks_toggle");
+        }
         // 写临时文件再改名：输入法进程随时可能被杀，不能留半个配置文件
         write_file(path, &document.to_string())
     }
@@ -609,32 +616,26 @@ mod tests {
     #[test]
     fn input_section_parses() {
         let config: Config = toml::from_str(
-            "[input]\nuse_jian_pin = false\nmo_hu_yin_list = 5\nfull_half_punctuation_marks_toggle = \"half\"\n",
+            "[input]\nuse_jian_pin = false\nmo_hu_yin_list = 5\nchinese_western_punctuation_marks_toggle = \"western\"\n",
         )
         .unwrap();
         assert!(!config.input.use_jian_pin);
         // 5 = 1 + 4：zh/z 与 sh/s 两个位（现在一位一条规则）
         let fuzzy = config.input.fuzzy_rules();
         assert!(fuzzy.z_zh && fuzzy.s_sh && !fuzzy.c_ch && !fuzzy.an_ang);
-        assert_eq!(
-            config.input.full_half_punctuation_marks_toggle,
-            FullHalfPunctuation::Half
-        );
-        assert!(
-            !config
-                .input
-                .full_half_punctuation_marks_toggle
-                .full_width(false)
-        );
-        assert!(
-            !config
-                .input
-                .full_half_punctuation_marks_toggle
-                .full_width(true)
-        );
+        assert_eq!(config.input.punctuation_mode(), PunctuationMode::Western);
+        assert!(!config.input.punctuation_mode().full_width(false));
+        assert!(!config.input.punctuation_mode().full_width(true));
+        // 旧键 / 旧取值仍能读：full = 中文标点（全角），half = 西文标点（半角）
+        let legacy: Config =
+            toml::from_str("[input]\nfull_half_punctuation_marks_toggle = \"full\"\n").unwrap();
+        assert_eq!(legacy.input.punctuation_mode(), PunctuationMode::Chinese);
+        let legacy: Config =
+            toml::from_str("[input]\nfull_half_punctuation_marks_toggle = \"half\"\n").unwrap();
+        assert_eq!(legacy.input.punctuation_mode(), PunctuationMode::Western);
         // 「跟随」时中文全角、英文半角
-        assert!(FullHalfPunctuation::Follow.full_width(false));
-        assert!(!FullHalfPunctuation::Follow.full_width(true));
+        assert!(PunctuationMode::Follow.full_width(false));
+        assert!(!PunctuationMode::Follow.full_width(true));
         // 没写的项按缺省
         assert!(config.input.mixture_input);
         assert_eq!(
@@ -726,6 +727,35 @@ mod tests {
             config.candidate.candidate_arrangement_direction,
             LayoutMode::Horizontal
         );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn writing_new_punctuation_key_removes_legacy_key() {
+        let path = std::env::temp_dir().join("cloudime-config-punctuation-key-test.toml");
+        std::fs::write(
+            &path,
+            "[input]\nfull_half_punctuation_marks_toggle = \"half\"\nuse_jian_pin = false\n",
+        )
+        .unwrap();
+        Config::set_value(
+            &path,
+            "input",
+            "chinese_western_punctuation_marks_toggle",
+            "chinese",
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !text.contains("full_half_punctuation_marks_toggle"),
+            "{text}"
+        );
+        assert!(
+            text.contains("chinese_western_punctuation_marks_toggle = \"chinese\""),
+            "{text}"
+        );
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.input.punctuation_mode(), PunctuationMode::Chinese);
         let _ = std::fs::remove_file(&path);
     }
 

@@ -193,37 +193,56 @@ impl SimpTrad {
 }
 
 /// 中文 / 西文标点：中文模式输出中文全角标点，西文模式输出半角标点。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum FullHalfPunctuation {
+pub enum PunctuationMode {
     /// 跟随中文 / 英文模式：中文用中文标点、英文用西文标点（缺省）。
     #[default]
     Follow,
 
     /// 一律中文标点（全角）。
-    Full,
+    Chinese,
 
     /// 一律西文标点（半角）。
-    Half,
+    Western,
 }
 
-impl FullHalfPunctuation {
+impl<'de> Deserialize<'de> for PunctuationMode {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        match value.trim().to_ascii_lowercase().as_str() {
+            "follow" => Ok(Self::Follow),
+            // `full` / `half` 是旧配置里的取值，读老配置时兼容。
+            "chinese" | "full" => Ok(Self::Chinese),
+            "western" | "half" => Ok(Self::Western),
+            other => Err(serde::de::Error::unknown_variant(
+                other,
+                &["follow", "chinese", "western"],
+            )),
+        }
+    }
+}
+
+impl PunctuationMode {
     /// 界面上按这个顺序排。
-    pub const ALL: [Self; 3] = [Self::Follow, Self::Full, Self::Half];
+    pub const ALL: [Self; 3] = [Self::Follow, Self::Chinese, Self::Western];
 
     pub fn key(self) -> &'static str {
         match self {
             Self::Follow => "follow",
-            Self::Full => "full",
-            Self::Half => "half",
+            Self::Chinese => "chinese",
+            Self::Western => "western",
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Follow => "跟随中文 / 英文模式",
-            Self::Full => "中文标点",
-            Self::Half => "西文标点",
+            Self::Chinese => "中文标点",
+            Self::Western => "西文标点",
         }
     }
 
@@ -231,8 +250,8 @@ impl FullHalfPunctuation {
     pub fn full_width(self, english: bool) -> bool {
         match self {
             Self::Follow => !english,
-            Self::Full => true,
-            Self::Half => false,
+            Self::Chinese => true,
+            Self::Western => false,
         }
     }
 }
@@ -308,8 +327,16 @@ pub struct InputConfig {
     /// 英文拼写纠错的档位：关闭 / 基本 / 强化。缺省关闭。
     pub english_correction: cloudime_core::english::EnglishCorrection,
 
-    /// 中文 / 西文标点（中文标点 = 全角，西文标点 = 半角；配置键沿用旧名）。
-    pub full_half_punctuation_marks_toggle: FullHalfPunctuation,
+    /// 中文 / 西文标点：follow 跟随中文 / 英文模式 / chinese 一律中文标点 / western 一律西文标点。
+    pub chinese_western_punctuation_marks_toggle: PunctuationMode,
+
+    /// 旧配置里的键（`full_half_punctuation_marks_toggle`）：只读兼容，不再写回。
+    #[serde(
+        default,
+        rename = "full_half_punctuation_marks_toggle",
+        skip_serializing
+    )]
+    legacy_full_half_punctuation_marks_toggle: Option<PunctuationMode>,
 
     /// 智能符号：中文模式下没在组句时，空格按光标前一个字换成标点
     /// （单个空格出逗号；1 秒内连按两个空格按前一个字换成 `？` / `！` / `——` / `。`，`说` 后出 `：“`）。
@@ -358,7 +385,8 @@ impl Default for InputConfig {
             mixture_input: true,
             smart_space_between_english_words: true,
             english_correction: cloudime_core::english::EnglishCorrection::Off,
-            full_half_punctuation_marks_toggle: FullHalfPunctuation::Follow,
+            chinese_western_punctuation_marks_toggle: PunctuationMode::Follow,
+            legacy_full_half_punctuation_marks_toggle: None,
             smart_symbols: false,
             punctuation_marks_mapping: DEFAULT_PUNCTUATION_MAPPING,
             punctuation_marks_pairwise_completion: 0,
@@ -369,6 +397,17 @@ impl Default for InputConfig {
             v_mode_time_seconds: false,
             v_mode_name_word: true,
         }
+    }
+}
+
+impl InputConfig {
+    /// 生效的中文 / 西文标点模式：新键优先；新键没写（或仍是缺省 follow）时兼容旧键的值。
+    pub fn punctuation_mode(&self) -> PunctuationMode {
+        if self.chinese_western_punctuation_marks_toggle != PunctuationMode::Follow {
+            return self.chinese_western_punctuation_marks_toggle;
+        }
+        self.legacy_full_half_punctuation_marks_toggle
+            .unwrap_or(self.chinese_western_punctuation_marks_toggle)
     }
 }
 

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use cloudime_platform::{
-    Config, FullHalfPunctuation, ItemNumberStyle, LayoutMode, MouseWordSelection, PreeditMode,
+    Config, ItemNumberStyle, LayoutMode, MouseWordSelection, PreeditMode, PunctuationMode,
     SimpTrad, StatusTipMode,
     protocol::{MAX_SCRIPT_HOTKEYS, ScriptHotkey},
 };
@@ -107,12 +107,12 @@ pub struct RouterConfig {
     /// 名单里被设置页开关关掉的程序（`[candidate] in_process_disabled`）。
     pub in_process_disabled: Vec<String>,
 
-    /// `[input] full_half_punctuation_marks_toggle`：设置页的标点全 / 半角选项。
+    /// `[input] chinese_western_punctuation_marks_toggle`：设置页的中文 / 西文标点选项。
     /// 热加载时对比它判断用户是否改了这项设置，改了就把下面两份会话内状态按新选项重置。
-    pub full_half_punctuation: FullHalfPunctuation,
+    pub punctuation_mode: PunctuationMode,
 
     /// 中文模式下不在组句时的标点转全角；不进配置文件，状态条 / 右键菜单可切，会话内有效、重启回缺省（开）。
-    /// 初值来自 `[input] full_half_punctuation_marks_toggle`（follow 中文全角、英文半角）。
+    /// 初值来自 `[input] chinese_western_punctuation_marks_toggle`（follow 中文标点、英文西文标点）。
     pub full_width_punctuation: bool,
 
     /// 英文模式的那一份，中英各记一份；会话内有效、重启回缺省（半角）。
@@ -419,7 +419,7 @@ impl From<&Config> for RouterConfig {
     fn from(config: &Config) -> Self {
         let input = &config.input;
         let candidate = &config.candidate;
-        let punctuation = input.full_half_punctuation_marks_toggle;
+        let punctuation = input.punctuation_mode();
         let shape_options = if input.input_schemes == cloudime_platform::InputScheme::ShapeCode {
             cloudime_platform::input_schemes::current_shape_options()
         } else {
@@ -503,8 +503,8 @@ impl From<&Config> for RouterConfig {
             in_process_candidates: candidate.in_process_candidates,
             in_process_programs: candidate.in_process_programs.clone(),
             in_process_disabled: candidate.in_process_disabled.clone(),
-            // 「标点全 / 半角」的初值：follow 中文全角、英文半角，full / half 一律；之后还能用状态条那一格会话内切
-            full_half_punctuation: punctuation,
+            // 中文 / 西文标点的初值：follow 中文标点、英文西文标点，chinese / western 一律；之后还能用状态条那一格会话内切
+            punctuation_mode: punctuation,
             full_width_punctuation: punctuation.full_width(false),
             english_full_width_punctuation: punctuation.full_width(true),
             full_width_chars: false,

@@ -727,7 +727,7 @@ Core 侧 `engine/choice/`：`ChoiceTier`（流畅 5 条 / 32 字、均衡 9 / 64
 形码的方案目录与码表见 `docs/design/shape-code.md`；使用简拼在全键拼音与双键拼音面板都有（读写同一项；双键的简拼 / 混合读法见 `shuangpin.rs` 那段），中英文混合输入两份各管各的，模糊音只在全键拼音面板生成——双键拼音与形码的 z 模式共用这套设置）、`show_raw_input`（双键拼音下显示原始输入按键，**缺省开**；见 `Engine::show_raw_input`）、`use_jian_pin`、`mo_hu_yin_list`（位图，**一位一条规则**共十二位：zh/z 1、ch/c 2、sh/s 4、r/l 8、n/l 16、
 f/h 32、u/ü 64、uo/o 128、an/ang 256、en/eng 512、in/ing 1024、wang/huang 2048，`MO_HU_YIN_BITS`；0.0.3 起从「五组合并位」改成一位一条，
 老配置同一数值的含义会变，用户重勾一遍即可。Core 侧的规则见 `FuzzyRules`：`uo_o` 走 `luo`↔`lo` 这类合法音节对，
-`wang_huang` 是 `wang`↔`huang` 整音节成对互换，只对完整音节生效）、`simp_trad_chinese_chars_toggle`、`mixture_input`、`smart_space_between_english_words`（英文单词之间智能插入空格，缺省 `true`；全键拼音和双键拼音面板各有一个开关、读写同一项）、`full_half_punctuation_marks_toggle`、
+`wang_huang` 是 `wang`↔`huang` 整音节成对互换，只对完整音节生效）、`simp_trad_chinese_chars_toggle`、`mixture_input`、`smart_space_between_english_words`（英文单词之间智能插入空格，缺省 `true`；全键拼音和双键拼音面板各有一个开关、读写同一项）、`chinese_western_punctuation_marks_toggle`（`follow` / `chinese` / `western`；旧键 `full_half_punctuation_marks_toggle` 与旧值 `full` / `half` 只读兼容）、
 `smart_symbols`（智能符号，缺省 `false`；设置页「智能符号（空格）」写它）、
 `[input.punctuation_marks_mapping]`（位图：`/`→`、` 1、小键盘 `/`→`÷` 2、小键盘 `*`→`×` 4、`~`→`～` 8、`·`→`` ` `` 16，
 `PUNCTUATION_MAPPING_BITS`，只做单键替换；老配置里的表与 `~=` 这类两键规则已下线，读到表退回缺省位图）、`punctuation_marks_pairwise_completion`（位图）、
@@ -1956,7 +1956,7 @@ Server 用 `apply_size_request` 落到 `RouterConfig` 的 `script_min_width` / `
 窗口 `effective_dpi` 用它覆盖 `Ctrl + 滚轮` 的级数，用户一滚就清掉自己那份让滚轮接管），一页候选数进
 `Router::page_size()` 所以要 `recompose` 才看得见。三项**只在本次组句内有效**：`handle_key` 末尾的
 「不在组句了」那一处与 `reset_composition` 都调 `clear_script_size()` 回配置值；配置热加载时也特意保留
-（与三个全角 / 半角字段同样处理）。其中 `RouterConfig.full_half_punctuation` 记住 `[input] full_half_punctuation_marks_toggle`：
+（与三个全角 / 半角字段同样处理）。其中 `RouterConfig.punctuation_mode` 记住 `[input] chinese_western_punctuation_marks_toggle`：
 热加载时若设置页改了这项，`apply_config` 按新选项重置 `full_width_punctuation` / `english_full_width_punctuation` 两份会话内状态，
 `reconcile_status()` 刷新悬浮状态条图标，并调 `check_status_tip()`（开着状态切换提示时照常弹出标点那一格）；
 没改这项时仍保留状态条切过的会话内值、也不额外弹提示。
