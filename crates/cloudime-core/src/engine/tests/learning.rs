@@ -256,6 +256,39 @@ fn candidate_words_are_recorded_as_seen_and_committed() {
 }
 
 #[test]
+fn vocabulary_switch_blocks_recording_but_keeps_candidates_working() {
+    let book = Arc::new(Mutex::new(HashMap::new()));
+    let mut engine = engine().with_vocabulary_tracker(Box::new(MemoryVocabulary(book.clone())));
+    engine.set_vocabulary_enabled(false);
+    engine.set_input("kaifa");
+    let query = engine.query().unwrap();
+    let kaifa = query
+        .candidates
+        .items
+        .iter()
+        .find(|c| c.text == "开发")
+        .cloned()
+        .unwrap();
+    engine.note_displayed(query.candidates.items.iter());
+    assert_eq!(engine.commit(&kaifa).as_deref(), Some("开发"));
+    assert!(book.lock().unwrap().is_empty());
+
+    engine.set_vocabulary_enabled(true);
+    engine.set_input("kaifa");
+    let query = engine.query().unwrap();
+    let kaifa = query
+        .candidates
+        .items
+        .iter()
+        .find(|c| c.text == "开发")
+        .cloned()
+        .unwrap();
+    engine.note_displayed(query.candidates.items.iter());
+    engine.commit(&kaifa);
+    assert_eq!(book.lock().unwrap().get("开发"), Some(&(1, 1)));
+}
+
+#[test]
 fn input_log_records_commits_with_their_context_and_retractions() {
     let entries = Arc::new(Mutex::new(Vec::new()));
     let mut engine = engine().with_input_logger(Box::new(MemoryLogger(entries.clone())));

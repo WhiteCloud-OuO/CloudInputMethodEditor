@@ -404,6 +404,7 @@ fn main() {
         );
     }
     engine.set_learning(config.general.learning);
+    engine.set_vocabulary_enabled(config.general.vocabulary);
     engine.set_context_memory(config.candidate.context_memory_seconds);
     // 生僻项（词库稀有组）缺省不查，由 [word_bank] rare_items 决定；热加载同款
     engine.set_rare_enabled(config.word_bank.rare_items);

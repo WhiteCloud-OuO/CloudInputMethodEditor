@@ -1,5 +1,12 @@
 //! 按键转发给 Server 之后要做的事：Server 交互在引擎借用里做完，放掉借用再按这个枚举走编辑会话。
 
+/// Server 对一次按键的回应结果（尚未落到文档）。预检时先算出来，`OnKeyDown` 再落地。
+pub(super) struct QueryOutcome {
+    pub(super) next: Next,
+    pub(super) want_caret: bool,
+    pub(super) frame_updated: bool,
+}
+
 /// 一次按键转发给 Server 后、放掉引擎借用要做的事。
 pub(super) enum Next {
     /// 把上屏文本 / 组句拼音行写进文档。

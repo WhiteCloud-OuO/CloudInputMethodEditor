@@ -131,6 +131,7 @@ fn poll_once(context: &PollContext) {
         super::service::with_active(|service| service.sync_ui_element());
         if tick.is_multiple_of(MODE_SYNC_EVERY) && in_foreground(context) {
             sync_mode(context);
+            super::service::on_indicator_tick();
             // 「不处于输入状态时自动禁用输入法」：跟着这一拍顺手看一眼焦点（改设置时也是这一拍生效）。
             super::service::with_active(|service| service.sync_auto_disable());
         }

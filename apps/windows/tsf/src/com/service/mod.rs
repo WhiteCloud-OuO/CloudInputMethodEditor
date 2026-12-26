@@ -99,7 +99,7 @@ pub struct TextService {
     /// 登记在系统语言栏上的中 / 英按钮；停用时反注册。
     mode_button: RefCell<Option<ITfLangBarItemButton>>,
 
-    /// 「转换模式」与「输入法开 / 关」两条 compartment 的事件回调；停用时撤掉。
+    /// 「输入法开 / 关」compartment 的事件回调；停用时撤掉。
     mode_sinks: RefCell<Advice>,
 
     /// 线程焦点通知（source + cookie），见 [`super::focus`]；停用时撤掉。
@@ -135,11 +135,16 @@ pub struct TextService {
     /// 用户手动 Ctrl + Space 禁用的不碰（见 [`TextService_Impl::sync_auto_disable`]）。
     auto_disabled: Cell<bool>,
 
-    /// 激活后一小段时间内忽略转换模式 compartment 的变化，见 [`TextService_Impl::sync_from_conversion_mode`]。
-    conversion_guard_until: Cell<Option<Instant>>,
-
     /// 这次切模式是谁引发的：只进日志，用于定位「我没动它自己切了中英」（见 [`TextService_Impl::switch_mode`]）。
     switch_source: Cell<&'static str>,
+
+    /// `OnTestKeyDown` 预检数字 / 标点：Server 回 Consumed 时缓存结果给 `OnKeyDown` 应用，
+    /// 回 Passthrough 时在 Test 阶段直接放行、不替应用插入。见 `key_sink.rs::preflight_direct`。
+    pending_preflight: RefCell<Option<next::QueryOutcome>>,
+
+    /// 上一次在 Test 阶段放行的按键消息指纹 `(vk, lparam, GetMessageTime)`：
+    /// WinForms / `msctf` 可能对同一条 `WM_KEYDOWN` 调两次 `OnTestKeyDown`，靠它避免重复问 Server。
+    last_passthrough_key: Cell<Option<(u32, isize, i32)>>,
 }
 
 thread_local! {
@@ -213,11 +218,6 @@ pub(super) fn show_indicator_menu(point: POINT) {
     with_active(|service| service.show_indicator_menu(point));
 }
 
-/// 「转换模式」compartment 变了（见 [`sink`](crate::com::mode::sink)）。
-pub(super) fn on_conversion_mode_changed() {
-    with_active(TextService_Impl::sync_from_conversion_mode);
-}
-
 /// 「输入法开 / 关」compartment 变了（见 [`sink`](crate::com::mode::sink)）：系统的 Ctrl + Space。
 pub(super) fn on_keyboard_open_changed() {
     with_active(TextService_Impl::sync_from_keyboard_open);
@@ -238,6 +238,11 @@ pub(super) fn on_reconnect_tick() {
 /// 轮询取到了 Server 的全局状态（见 [`super::poll`]）；与当前相同就不动。
 pub(super) fn on_mode_sync(mode: InputMode) {
     with_active(|service| service.adopt_mode(mode));
+}
+
+/// 轮询在前台的一拍、模式已跟上 Server：转换模式不一致就写回，别让系统恢复的旧值改掉任务栏指示。
+pub(super) fn on_indicator_tick() {
+    with_active(TextService_Impl::restore_indicator);
 }
 
 /// 轮询取回了 Server 下发的按键行为设置（见 [`super::poll`]）：切换键 / 内置英文模式改了就地应用。
@@ -275,7 +280,8 @@ impl TextService {
             script_hotkeys_synced: Cell::new(false),
             input_settings: RefCell::new(None),
             auto_disabled: Cell::new(false),
-            conversion_guard_until: Cell::new(None),
+            pending_preflight: RefCell::new(None),
+            last_passthrough_key: Cell::new(None),
         }
     }
 }

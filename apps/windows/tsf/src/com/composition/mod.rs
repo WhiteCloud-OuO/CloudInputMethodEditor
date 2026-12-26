@@ -23,7 +23,10 @@ use cloudime_platform::protocol::{Frame, PreeditKind, ScreenRect};
 
 pub(crate) use self::shared::Shared;
 use self::sink::CompositionSink;
-use super::edit::{InputContext, candidate_anchor, input_context, measured_candidate};
+use super::edit::{
+    InputContext, candidate_anchor, immersive_window, input_context, inside_host,
+    measured_candidate,
+};
 use super::service::SharedClient;
 
 /// 内联要显示的拼音行（跳过被纠错划掉的原字母）；空串表示没有组句内容。
@@ -137,6 +140,7 @@ pub(crate) fn apply(
     // 段首种子：组句文字还没写进文档时先量一次插入点，作为本段的初始锚点。
     // Firefox 的文本存区在组句刚建立、文字刚插入的那一拍对 `GetTextExt` 返回 `TF_E_NOLAYOUT`，
     // 此时插入点还没落进改动区，可以正常量到。
+    let host = immersive_window(context);
     if update.commit.is_none()
         && update.caret_shift == 0
         && update.delete_before == 0
@@ -144,6 +148,7 @@ pub(crate) fn apply(
         && !update.preedit.is_empty()
         && !shared.has_composition()
         && let Some(rect) = measured_candidate(context, ec, None)
+            .filter(|rect| host.is_none_or(|host| inside_host(host, *rect)))
     {
         super::log::log(&format!(
             "候选锚点：种子 l={} t={} r={} b={}",

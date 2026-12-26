@@ -96,16 +96,32 @@ pub(crate) fn candidate_anchor(
     range: Option<&ITfRange>,
     remembered: Option<ScreenRect>,
 ) -> CandidateAnchor {
+    let host = super::host_anchor::immersive_window(context);
     if let Some(rect) = measure_candidate(context, ec, range) {
-        remember(context, rect);
-        return CandidateAnchor {
-            rect: Some(to_screen(rect)),
-            retry: false,
-        };
+        let screen = to_screen(rect);
+        let trusted = plausible(screen)
+            && host.is_none_or(|host| super::host_anchor::inside_host(host, screen));
+        if trusted {
+            remember(context, rect);
+            return CandidateAnchor {
+                rect: Some(screen),
+                retry: false,
+            };
+        }
+        log::log("候选锚点：量到的矩形不在系统界面宿主窗口内，先不采信");
     }
     if let Some(rect) = remembered {
         clear_pending_candidate();
         log::log("候选锚点：量不到组句矩形，沿用本段锚点");
+        return CandidateAnchor {
+            rect: Some(rect),
+            retry: true,
+        };
+    }
+    if let Some(host) = host
+        && let Some(rect) = super::host_anchor::estimated_rect(context, ec, host)
+    {
+        clear_pending_candidate();
         return CandidateAnchor {
             rect: Some(rect),
             retry: true,
@@ -405,7 +421,7 @@ pub(crate) fn view_window(context: &ITfContext) -> Option<HWND> {
 /// Per-Monitor DPI aware 时那是它自己的逻辑坐标（相当于 96 DPI），而 Server 是 PerMonitorV2、
 /// 按物理像素摆窗。混合 DPI 的多屏上不换算就会偏到别处（偏左 / 偏上或跑到另一块屏）。
 /// `LogicalToPhysicalPointForPerMonitorDPI` 按宿主窗口的 DPI 上下文换算，对已 aware 的宿主是恒等。
-fn to_physical(rect: RECT, window: Option<HWND>) -> RECT {
+pub(super) fn to_physical(rect: RECT, window: Option<HWND>) -> RECT {
     let Some(window) = window.filter(|hwnd| !hwnd.is_invalid()) else {
         return rect;
     };

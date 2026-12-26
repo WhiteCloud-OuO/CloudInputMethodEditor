@@ -4,6 +4,7 @@ mod boundary;
 mod cangjie;
 mod correction;
 mod custom;
+mod digit_unit;
 mod english;
 mod input;
 mod learning;

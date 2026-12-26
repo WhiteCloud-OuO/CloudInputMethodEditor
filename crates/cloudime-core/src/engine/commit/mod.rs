@@ -210,7 +210,7 @@ impl Engine {
         let log_id = self.log_commit(&keys, text, source);
         self.meter_commit(text, source, false);
         // 上屏的中文词记进词汇记录（英文候选、整句等不算「一个词」）
-        if !self.private && matches!(candidate.kind, CandidateKind::Chinese) {
+        if self.recording_vocabulary() && matches!(candidate.kind, CandidateKind::Chinese) {
             self.vocabulary.record_commit(&candidate.text);
         }
         // 选中：拼音移出缓冲区、并进已选段；`buffer_left` 看的是还没转换的未选拼音。
@@ -277,6 +277,7 @@ impl Engine {
             None
         };
         self.punctuation.note_committed(text);
+        self.digit_context.note_committed(text);
         self.history.record(text);
         let learned = matches!(
             candidate.kind,

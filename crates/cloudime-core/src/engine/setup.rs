@@ -335,6 +335,11 @@ impl Engine {
         self.learner.set_disabled(!enabled);
     }
 
+    /// 生词本开关（`[general] vocabulary`，缺省开）：关掉后不再记候选曝光与上屏词汇，译文与候选照常显示。
+    pub fn set_vocabulary_enabled(&mut self, enabled: bool) {
+        self.vocabulary_enabled = enabled;
+    }
+
     /// 設置是否啟用繁體輸出模式。
     pub fn set_traditional_mode(&mut self, on: bool) {
         self.traditional = on;

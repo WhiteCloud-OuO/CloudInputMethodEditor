@@ -43,7 +43,7 @@ description: 云朵输入法在本机保存的文件及其内容、输入日志�
 
 设置窗口上次的位置与大小记在 **`%LOCALAPPDATA%\CloudIME\settings-window.json`**（本机状态，不跟账户漫游，见下面的运行日志）；删掉它，设置窗口就回到默认大小、居中打开。
 
-「调试」页的「记忆输入习惯」关掉后，`user-*.tsv` 这些学习数据不再更新，已有的仍参与排序；要从头开始就删掉这几个文件。自造词库 `UserWordBank.db` 在程序目录的 `WordBank\` 下，一并删掉即可清空自造词。
+「调试」页的「记忆输入习惯」关掉后，`user-*.tsv` 这些学习数据不再更新，已有的仍参与排序；「记录生词本」（`[general] vocabulary`）关掉后 `user-vocab.tsv` 不再更新。要从头开始就删掉这几个文件。自造词库 `UserWordBank.db` 在程序目录的 `WordBank\` 下，一并删掉即可清空自造词。
 
 ## 输入日志
 

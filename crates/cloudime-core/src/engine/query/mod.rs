@@ -1825,16 +1825,29 @@ impl Engine {
         // 同输入串（候选覆盖的那段字母）下选过的优先；上下文是上一个上屏的词（句首为 None）
         let log_total = (self.total_frequency() as f64).max(1.0).ln();
         let letters = choice_key(scope, scope.len());
+        let choose = |item: &Scored<'_>| {
+            let covered = item.coverage.min(letters.len());
+            letters
+                .get(..covered)
+                .map_or(0, |input| self.learner.choice_weight(input, item.hit.text))
+        };
+        // 紧接着数字时，单位词的选择次数按同音里选得最多的算，先后由得分定：选择次数不分前面有没有数字，
+        // 平时常打的 好、可 会一直压着 号、克
+        let most_chosen = self.has_adjacent_number().then(|| {
+            scored
+                .iter()
+                .filter(|item| item.coverage >= scope_letters)
+                .map(choose)
+                .max()
+                .unwrap_or(0)
+        });
         let ranked = ranking::rank(
             &mut scored,
             MAX_CANDIDATES,
             self.association_counts(),
             log_total,
             |item| {
-                let covered = item.coverage.min(letters.len());
-                let choice = letters
-                    .get(..covered)
-                    .map_or(0, |input| self.learner.choice_weight(input, item.hit.text));
+                let choice = choose(item);
                 let log_prob = sentence::transition_log_prob(
                     &*self.language_model,
                     self.personal(),
@@ -1842,7 +1855,23 @@ impl Engine {
                     item.hit.text,
                     sentence::fallback_log_prob(item.hit.frequency, log_total),
                 );
-                (choice, log_prob)
+                let unit = most_chosen.filter(|_| {
+                    item.coverage >= scope_letters
+                        && item.hit.exact
+                        && item.full_last
+                        && item.abbreviated == 0
+                        && item.tier == 0
+                        && item.proofreading.is_none()
+                        && item.correction_id.is_none()
+                        && super::digit_context::is_unit(item.hit.text)
+                });
+                match unit {
+                    Some(most_chosen) => (
+                        choice.max(most_chosen),
+                        log_prob + super::digit_context::DIGIT_UNIT_BONUS,
+                    ),
+                    None => (choice, log_prob),
+                }
             },
         );
         let display_correction = ranked

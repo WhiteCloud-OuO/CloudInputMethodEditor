@@ -28,6 +28,7 @@ pub(crate) struct DebugPage {
     pub(crate) auto_hide_bar: bool,
     pub(crate) verbose_log: bool,
     pub(crate) learning: bool,
+    pub(crate) record_vocabulary: bool,
     pub(crate) input_log: bool,
     /// 统计表：今天 / 最近一周 / 累计。
     pub(crate) usage_rows: Vec<Vec<String>>,
@@ -54,6 +55,7 @@ impl DebugPage {
             auto_hide_bar: debugging.auto_hide_float_tool_bar,
             verbose_log: general.log_level == LogLevel::Debug,
             learning: general.learning,
+            record_vocabulary: general.vocabulary,
             input_log: general.input_log,
             usage_rows: usage_rows(&usage),
             since: since_line(&usage),
@@ -102,6 +104,10 @@ impl DebugPage {
 
     pub(crate) fn set_learning(&mut self, value: bool) {
         self.learning = save_bool("general", "learning", value, &mut self.notice);
+    }
+
+    pub(crate) fn set_record_vocabulary(&mut self, value: bool) {
+        self.record_vocabulary = save_bool("general", "vocabulary", value, &mut self.notice);
     }
 
     pub(crate) fn set_input_log(&mut self, value: bool) {

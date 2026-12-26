@@ -19,6 +19,9 @@ impl Engine {
     /// 每次重画都换掉上一页，逐键刷新时一闪而过的候选不算；窗口收起时传空。
     pub fn note_displayed<'a>(&mut self, candidates: impl IntoIterator<Item = &'a Candidate>) {
         self.displayed.clear();
+        if !self.recording_vocabulary() {
+            return;
+        }
         for candidate in candidates {
             if matches!(candidate.kind, CandidateKind::Chinese)
                 && !self.displayed.contains(&candidate.text)
@@ -28,10 +31,15 @@ impl Engine {
         }
     }
 
+    /// 现在要不要往生词本记录（私密输入或关掉生词本开关时不记）。
+    pub(super) fn recording_vocabulary(&self) -> bool {
+        !self.private && self.vocabulary_enabled
+    }
+
     /// 上屏了：当前页上的词都算看到过一轮。
     pub(super) fn record_exposures(&mut self) {
-        if self.private {
-            // 私密输入中的候选页不能污染词汇记录；同时丢掉暂存页，避免之后恢复普通输入时补记。
+        if !self.recording_vocabulary() {
+            // 私密输入或关掉生词本期间不能污染词汇记录；同时丢掉暂存页，避免之后恢复普通输入时补记。
             self.displayed.clear();
             return;
         }

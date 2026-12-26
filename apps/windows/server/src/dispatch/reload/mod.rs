@@ -322,6 +322,8 @@ impl Router {
             .set_english_correction(config.input.english_correction);
         self.engine.set_learning(config.general.learning);
         self.engine
+            .set_vocabulary_enabled(config.general.vocabulary);
+        self.engine
             .set_context_memory(config.candidate.context_memory_seconds);
         if config.word_bank.rare_items {
             self.load_rare_if_needed();

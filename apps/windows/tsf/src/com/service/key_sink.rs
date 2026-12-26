@@ -8,7 +8,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_BACK, VK_CAPITAL, VK_ESCAPE, VK_INSERT, VK_SPACE,
 };
 use windows::Win32::UI::TextServices::{ITfContext, ITfKeyEventSink_Impl};
-use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, GetMessageTime};
 use windows::core::{BOOL, GUID, Interface, Ref, Result};
 
 use std::time::Instant;
@@ -17,7 +17,7 @@ use cloudime_platform::protocol::{IndicatorCommand, KeyEvent, KeyOutcome};
 
 use super::SpaceHold;
 use super::TextService_Impl;
-use super::next::Next;
+use super::next::{Next, QueryOutcome};
 use crate::com::composition::{Update, flush_pending_caret_shift, preedit_string};
 use crate::com::key::event::{
     caps_lock_on, clear_caps_lock, ctrl_down, is_edit, is_letter, is_nav, shift_down, to_key_event,
@@ -45,6 +45,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         if self.shared.is_injected_key(vk as u16) {
             return Ok(FALSE);
         }
+        self.drop_unclaimed_preflight(vk, lparam);
         if vk != u32::from(VK_BACK.0) && !is_modifier_key(vk) {
             self.shared.disarm_pair_backspace();
         }
@@ -62,13 +63,16 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         // 组句里不另读：那份前文由起组句那次读写会话送，且组句期间不变。
         // 智能符号只在中文状态、正常接管的程序里需要，英文模式 / 名单程序不额外读。
         let event = self.key_event(vk);
+        if let Some(eat) = self.preflight_direct(&pic, &event, lparam) {
+            return Ok(eat.into());
+        }
         let eat = self.would_eat(&event);
         let caret_changed = !eat
             && !self.raw_input()
             && !self.mode_state.disabled()
             && caret_invalidates_local_before(&event);
         if caret_changed && let Ok(context) = pic.ok() {
-            self.notify_caret_changed(context.as_raw() as u64);
+            self.notify_caret_changed(context.as_raw() as u64, vk);
         }
         let settings = self.input_settings.borrow();
         let input = settings.as_ref();
@@ -116,6 +120,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         // UI-less 标志在激活后才写进线程管理器：第一键发 Server 前先刷新，服务端才能从第一帧就收窗。
         self.sync_ui_less();
         let event = self.key_event(vk);
+        if let Some(outcome) = self.pending_preflight.borrow_mut().take() {
+            return Ok(self.apply_key_outcome(pic, &event, outcome).into());
+        }
         // 只有「没组句时的智能符号空格」要靠松开那一拍决定出符号还是空格本身；
         // 组句里的空格在按下那一拍就已经选词上屏，不需要再转发 key up。
         let smart_space = vk == u32::from(VK_SPACE.0)
@@ -152,6 +159,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnTestKeyUp(&self, _pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
         let vk = wparam.0 as u32;
+        self.last_passthrough_key.set(None);
         self.note_key_up(vk);
         // 成对补全的方向键如果被修饰键挡住，等键抬起再发（`Shift + 9` 打 `(` 的常见路径）。
         flush_pending_caret_shift(&self.shared);
@@ -169,6 +177,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnKeyUp(&self, pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
         let vk = wparam.0 as u32;
+        self.last_passthrough_key.set(None);
         self.note_key_up(vk);
         flush_pending_caret_shift(&self.shared);
         if vk == u32::from(VK_SPACE.0)
@@ -209,8 +218,8 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 self.inject_single_backspace();
                 return Ok(TRUE);
             };
-            // 退格没经过 Server，顺手让它清掉 pending_close，免得下一次敲右半边被误判成跳过。
-            self.notify_caret_changed(context.as_raw() as u64);
+            // 退格没经过 Server，顺手让它清掉 pending_close 与数字计数，免得下一次敲右半边被误判成跳过。
+            self.notify_caret_changed(context.as_raw() as u64, u32::from(VK_BACK.0));
             if let Err(error) = crate::com::edit::request_pair_backspace(
                 context,
                 self.client_id.get(),
@@ -430,11 +439,11 @@ impl TextService_Impl {
         }
     }
 
-    /// 通知 Server 清掉本地光标前文（不等待回包；引擎正被别处借着就算了，下一条消息补上）。
-    fn notify_caret_changed(&self, context: u64) {
+    /// 通知 Server 清掉本地光标前文并更新数字上下文（不等待回包；引擎正被别处借着就算了，下一条消息补上）。
+    fn notify_caret_changed(&self, context: u64, virtual_key: u32) {
         if let Ok(mut guard) = self.engine.try_borrow_mut()
             && let Some(client) = guard.as_mut()
-            && let Err(error) = client.caret_changed(context)
+            && let Err(error) = client.caret_changed(context, virtual_key)
         {
             log(&format!("报光标前文作废失败: {error}"));
         }
@@ -461,96 +470,120 @@ impl TextService_Impl {
             }
             return eat;
         }
-        // OnTestKeyDown 已声明吃的可打印字符，Server 放行时由输入法自己插入：退回应用的话，企业微信 /
-        // 微信 / notepad++ 这类自绘输入框会把它丢掉。功能键（无字符）仍交给应用。
-        let passthrough_char = event.character.filter(|c| !c.is_control());
+        let Some(outcome) = self.query_key(&pic, &event) else {
+            return true;
+        };
+        let ate = self.apply_key_outcome(pic, &event, outcome);
+        crate::com::log::timing(format_args!(
+            "时序 forward_us={} vk={vk} ate={ate}",
+            forward_started.elapsed().as_micros()
+        ));
+        ate
+    }
+
+    /// 把按键送给 Server，拿回要做的事（不落地、不动文档）。
+    fn query_key(&self, pic: &Ref<ITfContext>, event: &KeyEvent) -> Option<QueryOutcome> {
+        let vk = event.virtual_key;
         if let Ok(context) = pic.ok() {
             self.shared.set_last_context(Some(context.clone()));
         }
         // Server 交互在这段借用里做完，放掉借用再走编辑会话。
         let mut want_caret = false;
         let mut frame_updated = false;
-        let next = {
-            let mut guard = self.engine.borrow_mut();
-            let Some(client) = guard.as_mut() else {
-                return true;
-            };
-            // 脚本可能在这个按键后打开独立窗口；先把前台权让给 Server，
-            // 否则它在后台进程里调 SetForegroundWindow 会被系统拦下。
-            let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-            // 组句被应用终止过：先让 Server 清掉残留的拼音（文本已在文档里，交出的丢弃）。
-            let key_started = Instant::now();
-            let response = if self.shared.take_server_stale() {
-                client.commit().and_then(|_| client.key(event))
-            } else {
-                client.key(event)
-            };
-            crate::com::log::timing(format_args!(
-                "时序 keyrpc_us={} vk={vk}",
-                key_started.elapsed().as_micros()
-            ));
-            match response {
-                Ok(response) => {
-                    want_caret = response.want_caret;
-                    let frame_unchanged = self.shared.frame_unchanged(&response.frame);
-                    // UIElement getter 读这份最新帧；与是否自绘候选窗无关，先缓存再处理。
-                    self.shared.set_last_frame(response.frame.clone());
-                    frame_updated = true;
-                    // 「只在候选窗口」模式应用里不放行内拼音（那一行由 Server 画在候选窗口顶部）。
-                    let preedit = if response.frame.preedit_mode.inline() {
-                        preedit_string(&response.frame)
-                    } else {
-                        String::new()
-                    };
-                    self.shared.set_composing(!response.frame.is_empty());
-                    let consumed = matches!(response.outcome, KeyOutcome::Consumed);
-                    // 无效按键（例如以词定字模式里的字母 / 超出候选范围的数字）被 Server 吞掉：
-                    // 帧完全没变也没有上屏 / 删字 / 挪光标，别白跑一次编辑会话上报光标，否则候选窗会被带着动。
-                    let skip_update = consumed
-                        && frame_unchanged
-                        && response.commit.is_none()
-                        && response.caret_shift == 0
-                        && response.delete_before == 0
-                        && response.delete_after == 0;
-                    let m = event.modifiers;
-                    log(&format!(
-                        "收键 vk={} ctrl={} alt={} shift={} caps={} en={} char={:?} candidates={} preedit={preedit:?} consumed={consumed} skip_update={skip_update}",
-                        event.virtual_key,
-                        m.ctrl,
-                        m.alt,
-                        m.shift,
-                        m.caps,
-                        m.english_mode,
-                        event.character,
-                        response.frame.candidates.items.len()
-                    ));
-                    Next::Document {
-                        commit: response.commit,
-                        preedit,
-                        caret_shift: response.caret_shift,
-                        delete_before: response.delete_before,
-                        delete_after: response.delete_after,
-                        consumed,
-                        skip_update,
-                    }
-                }
-                Err(error) => {
-                    log(&format!("转发按键失败，放行并断开，下一键重连: {error}"));
-                    *guard = None;
-                    self.last_connect_failure.set(None);
-                    self.shared.end_composing();
-                    Next::Abort
+        let mut guard = self.engine.borrow_mut();
+        let client = guard.as_mut()?;
+        // 脚本可能在这个按键后打开独立窗口；先把前台权让给 Server，
+        // 否则它在后台进程里调 SetForegroundWindow 会被系统拦下。
+        let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+        // 组句被应用终止过：先让 Server 清掉残留的拼音（文本已在文档里，交出的丢弃）。
+        let key_started = Instant::now();
+        let response = if self.shared.take_server_stale() {
+            client.commit().and_then(|_| client.key(*event))
+        } else {
+            client.key(*event)
+        };
+        crate::com::log::timing(format_args!(
+            "时序 keyrpc_us={} vk={vk}",
+            key_started.elapsed().as_micros()
+        ));
+        let next = match response {
+            Ok(response) => {
+                want_caret = response.want_caret;
+                let frame_unchanged = self.shared.frame_unchanged(&response.frame);
+                // UIElement getter 读这份最新帧；与是否自绘候选窗无关，先缓存再处理。
+                self.shared.set_last_frame(response.frame.clone());
+                frame_updated = true;
+                // 「只在候选窗口」模式应用里不放行行内拼音（那一行由 Server 画在候选窗口顶部）。
+                let preedit = if response.frame.preedit_mode.inline() {
+                    preedit_string(&response.frame)
+                } else {
+                    String::new()
+                };
+                self.shared.set_composing(!response.frame.is_empty());
+                let consumed = matches!(response.outcome, KeyOutcome::Consumed);
+                // 无效按键（例如以词定字模式里的字母 / 超出候选范围的数字）被 Server 吞掉：
+                // 帧完全没变也没有上屏 / 删字 / 挪光标，别白跑一次编辑会话上报光标，否则候选窗会被带着动。
+                let skip_update = consumed
+                    && frame_unchanged
+                    && response.commit.is_none()
+                    && response.caret_shift == 0
+                    && response.delete_before == 0
+                    && response.delete_after == 0;
+                let m = event.modifiers;
+                log(&format!(
+                    "收键 vk={} ctrl={} alt={} shift={} caps={} en={} char={:?} candidates={} preedit={preedit:?} consumed={consumed} skip_update={skip_update}",
+                    event.virtual_key,
+                    m.ctrl,
+                    m.alt,
+                    m.shift,
+                    m.caps,
+                    m.english_mode,
+                    event.character,
+                    response.frame.candidates.items.len()
+                ));
+                Next::Document {
+                    commit: response.commit,
+                    preedit,
+                    caret_shift: response.caret_shift,
+                    delete_before: response.delete_before,
+                    delete_after: response.delete_after,
+                    consumed,
+                    skip_update,
                 }
             }
+            Err(error) => {
+                log(&format!("转发按键失败，放行并断开，下一键重连: {error}"));
+                *guard = None;
+                self.last_connect_failure.set(None);
+                self.shared.end_composing();
+                Next::Abort
+            }
         };
-        if frame_updated {
+        Some(QueryOutcome {
+            next,
+            want_caret,
+            frame_updated,
+        })
+    }
+
+    /// 把 Server 的回应落到文档；返回吃不吃。
+    fn apply_key_outcome(
+        &self,
+        pic: Ref<ITfContext>,
+        event: &KeyEvent,
+        outcome: QueryOutcome,
+    ) -> bool {
+        if outcome.frame_updated {
             // 引擎借用已释放：UI-less / opt-in 宿主在这里创建 / 更新候选元素。
             self.sync_ui_element();
         }
+        // OnTestKeyDown 已声明吃的可打印字符，Server 放行时由输入法自己插入：退回应用的话，企业微信 /
+        // 微信 / notepad++ 这类自绘输入框会把它丢掉。功能键（无字符）仍交给应用。
+        let passthrough_char = event.character.filter(|c| !c.is_control());
         // 带 Ctrl / Alt / Win 的组合放行时仍交还应用，别把热键的字母插进文档。
         let insertable = !event.modifiers.has_command_key();
         let caret_context = pic.ok().ok().cloned();
-        let ate = match (next, passthrough_char) {
+        let ate = match (outcome.next, passthrough_char) {
             // 放行 + 没在组句 + 可打印字符：输入法插入，吃掉；Server 顺带交出的英文直输段字母拼在前面。
             (
                 Next::Document {
@@ -580,7 +613,7 @@ impl TextService_Impl {
                 },
                 _,
             ) => {
-                self.replay_to_app(&event);
+                self.replay_to_app(event);
                 true
             }
             (
@@ -614,19 +647,105 @@ impl TextService_Impl {
             (Next::Abort, _) => false,
         };
         // 脚本要光标位置：等这个键的文档更新排上队之后再量（异步只读会话，见 `com/edit/caret.rs`）。
-        if want_caret && let Some(context) = caret_context {
+        if outcome.want_caret
+            && let Some(context) = caret_context
+        {
             crate::com::edit::request_caret_now(
                 &context,
                 self.client_id.get(),
                 self.engine.clone(),
             );
         }
-        crate::com::log::timing(format_args!(
-            "时序 forward_us={} vk={vk} ate={ate}",
-            forward_started.elapsed().as_micros()
-        ));
         ate
     }
+
+    /// 来了另一条按键消息：上一个键只测不按、没人取走的结果作废，免得套到这个键上。
+    fn drop_unclaimed_preflight(&self, vk: u32, lparam: LPARAM) {
+        if self.last_passthrough_key.get() != Some(message_stamp(vk, lparam)) {
+            self.pending_preflight.borrow_mut().take();
+        }
+    }
+
+    /// 没在组句的数字 / 标点：在 `OnTestKeyDown` 里先问 Server。
+    ///
+    /// - Passthrough（且无待上屏 / 组句）：返回 `Some(false)`——不吃，键原生进应用；
+    /// - Consumed（转全角、成对补全、问字前缀等）：缓存结果并返回 `Some(true)`，`OnKeyDown` 再应用；
+    /// - 不是这类键：返回 `None`，走普通 `would_eat`。
+    fn preflight_direct(
+        &self,
+        pic: &Ref<ITfContext>,
+        event: &KeyEvent,
+        lparam: LPARAM,
+    ) -> Option<bool> {
+        if self.shared.composing()
+            || self.raw_input()
+            || self.mode_state.disabled()
+            || !is_direct_key(event)
+        {
+            return None;
+        }
+        // 同一条消息可能来两次 Test：再问一遍会让成对引号翻两次
+        let stamp = message_stamp(event.virtual_key, lparam);
+        if self.last_passthrough_key.get() == Some(stamp) {
+            return Some(self.pending_preflight.borrow().is_some());
+        }
+        self.pending_preflight.borrow_mut().take();
+        if !self.ensure_connected() {
+            // 与 eats_without_server 一致：断连时数字 / 标点原样交给应用
+            return Some(false);
+        }
+        let Some(outcome) = self.query_key(pic, event) else {
+            return Some(false);
+        };
+        self.last_passthrough_key.set(Some(stamp));
+        if passthrough_native(&outcome.next) {
+            if outcome.frame_updated {
+                self.sync_ui_element();
+            }
+            if outcome.want_caret
+                && let Ok(context) = pic.ok()
+            {
+                crate::com::edit::request_caret_now(
+                    context,
+                    self.client_id.get(),
+                    self.engine.clone(),
+                );
+            }
+            log("数字 / 标点直通：OnTestKeyDown 直接还给应用");
+            return Some(false);
+        }
+        *self.pending_preflight.borrow_mut() = Some(outcome);
+        Some(true)
+    }
+}
+
+/// 一条按键消息的指纹：同一条消息的多次 `OnTestKeyDown` 相同，换一条就不同。
+fn message_stamp(vk: u32, lparam: LPARAM) -> (u32, isize, i32) {
+    (vk, lparam.0, unsafe { GetMessageTime() })
+}
+
+/// 会不会直接变成一个字符进应用的数字 / 半角标点（带 Ctrl / Alt / Win 的归快捷键，不算）。
+fn is_direct_key(event: &KeyEvent) -> bool {
+    !event.modifiers.has_command_key()
+        && event
+            .character
+            .is_some_and(|c| c.is_ascii_digit() || c.is_ascii_punctuation())
+}
+
+/// Server 回的结果能否在 Test 阶段直接放行（不吃、不 InsertText）。
+fn passthrough_native(next: &Next) -> bool {
+    matches!(
+        next,
+        Next::Document {
+            consumed: false,
+            commit,
+            preedit,
+            caret_shift: 0,
+            delete_before: 0,
+            delete_after: 0,
+            ..
+        } if preedit.is_empty() && commit.as_ref().is_none_or(|text| text.is_empty())
+    ) || matches!(next, Next::Abort)
 }
 
 /// 连不上 Server 时这个键吃不吃。
@@ -832,10 +951,12 @@ mod tests {
     use cloudime_platform::protocol::{KeyEvent, KeyModifiers};
 
     use super::{
-        caret_invalidates_local_before, eats_without_server, is_modifier_key, is_replay,
-        smart_space_key, smart_space_key_for, wants_declared_key, wants_script_key,
+        caret_invalidates_local_before, eats_without_server, is_direct_key, is_modifier_key,
+        is_replay, passthrough_native, smart_space_key, smart_space_key_for, wants_declared_key,
+        wants_script_key,
     };
     use crate::com::key::event::to_key_event;
+    use crate::com::service::next::Next;
 
     /// 中文模式（`caps` / `english_mode` 都灭）。
     const CHINESE: (bool, bool) = (false, false);
@@ -1465,5 +1586,59 @@ mod tests {
             !caret_invalidates_local_before(&shift),
             "修饰键本身不算改动"
         );
+    }
+
+    #[test]
+    fn direct_keys_are_digits_and_punctuation_without_command_modifiers() {
+        let digit = KeyEvent::new(0x33, Some('3'), KeyModifiers::default());
+        assert!(is_direct_key(&digit));
+        let period = KeyEvent::new(0xBE, Some('.'), KeyModifiers::default());
+        assert!(is_direct_key(&period));
+        let letter = KeyEvent::new(0x41, Some('a'), KeyModifiers::default());
+        assert!(!is_direct_key(&letter));
+        let ctrl_digit = KeyEvent::new(
+            0x33,
+            Some('3'),
+            KeyModifiers {
+                ctrl: true,
+                ..KeyModifiers::default()
+            },
+        );
+        assert!(!is_direct_key(&ctrl_digit));
+    }
+
+    #[test]
+    fn only_empty_passthrough_replies_are_released_in_test() {
+        let passthrough = Next::Document {
+            commit: None,
+            preedit: String::new(),
+            caret_shift: 0,
+            delete_before: 0,
+            delete_after: 0,
+            consumed: false,
+            skip_update: false,
+        };
+        assert!(passthrough_native(&passthrough));
+        assert!(passthrough_native(&Next::Abort));
+        let committed = Next::Document {
+            commit: Some("，".to_owned()),
+            preedit: String::new(),
+            caret_shift: 0,
+            delete_before: 0,
+            delete_after: 0,
+            consumed: false,
+            skip_update: false,
+        };
+        assert!(!passthrough_native(&committed));
+        let consumed = Next::Document {
+            consumed: true,
+            commit: None,
+            preedit: String::new(),
+            caret_shift: 0,
+            delete_before: 0,
+            delete_after: 0,
+            skip_update: true,
+        };
+        assert!(!passthrough_native(&consumed));
     }
 }

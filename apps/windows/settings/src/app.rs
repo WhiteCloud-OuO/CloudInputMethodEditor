@@ -289,6 +289,7 @@ impl SettingsApp {
             "auto_hide_bar": self.debug.auto_hide_bar,
             "verbose_log": self.debug.verbose_log,
             "learning": self.debug.learning,
+            "record_vocabulary": self.debug.record_vocabulary,
             "input_log": self.debug.input_log,
             "debug_usage_rows": self.debug.usage_rows,
             "debug_since": self.debug.since,
@@ -937,6 +938,7 @@ impl SettingsApp {
             "auto-hide-bar" => self.debug.set_auto_hide_bar(value),
             "verbose-log" => self.debug.set_verbose_log(value),
             "learning" => self.debug.set_learning(value),
+            "record-vocabulary" => self.debug.set_record_vocabulary(value),
             "input-log" => self.debug.set_input_log(value),
             _ => {}
         }

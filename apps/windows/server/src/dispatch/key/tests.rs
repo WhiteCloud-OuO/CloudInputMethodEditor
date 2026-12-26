@@ -2869,6 +2869,7 @@ fn smart_space_clears_after_non_ime_edit() {
     r.handle(ClientMessage::CaretChanged {
         session: SessionId(1),
         context: 0,
+        virtual_key: 0,
     });
     assert!(r.smart_text.is_empty());
 
@@ -2898,11 +2899,43 @@ fn caret_changed_clears_pending_pair_close() {
     r.handle(ClientMessage::CaretChanged {
         session: SessionId(1),
         context: 0,
+        virtual_key: 0,
     });
     assert_eq!(r.pending_close, None);
     let (outcome, commit, caret_shift, _) = key_details(&mut r, 0x30, Some(')'), normal);
     assert_eq!(outcome, KeyOutcome::Passthrough);
     assert_eq!((commit, caret_shift), (None, 0));
+}
+
+/// 光标 / 退格变化（TSF 以 CaretChanged 带虚拟键码告知）：数字后的 `.` 只认紧挨光标前的数字，
+/// 退格删掉一个数字后按剩下的算，方向键等导航则清空。
+#[test]
+fn caret_changed_updates_digit_context_for_periods() {
+    let mut r = router(9);
+    r.focused = Some(SessionId(1));
+    r.engine.note_passthrough('3');
+    r.engine.note_passthrough('5');
+    r.handle(ClientMessage::CaretChanged {
+        session: SessionId(1),
+        context: 0,
+        virtual_key: 0x08, // VK_BACK
+    });
+    assert_eq!(
+        r.engine.punctuate('.'),
+        None,
+        "退格后还剩一个数字，. 仍保持半角"
+    );
+    r.engine.note_passthrough('3');
+    r.handle(ClientMessage::CaretChanged {
+        session: SessionId(1),
+        context: 0,
+        virtual_key: 0x25, // VK_LEFT
+    });
+    assert_eq!(
+        r.engine.punctuate('.').as_deref(),
+        Some("。"),
+        "方向键移走光标后 . 恢复句号"
+    );
 }
 
 /// 开关关闭、对应方案的中英文混合输入关闭、英文模式、非纯英文候选（如中英混合整句）都不补空格。

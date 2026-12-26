@@ -4,8 +4,6 @@
 //! `ActivateEx` 带 `TF_TMAE_UIELEMENTENABLEDONLY` 时记下 UI-less 状态（P1）：宿主自己画候选，
 //! 服务端据此收掉自己的候选窗；普通 `Activate` 走同一条激活路径。
 
-use std::time::Instant;
-
 use windows::Win32::UI::TextServices::{
     ITfKeyEventSink, ITfKeystrokeMgr, ITfTextInputProcessor_Impl, ITfTextInputProcessorEx_Impl,
     ITfThreadMgr, ITfThreadMgrEx, ITfUIElementMgr, TF_TMAE_UIELEMENTENABLEDONLY,
@@ -14,7 +12,6 @@ use windows::core::{IUnknownImpl, Interface, Ref, Result};
 
 use cloudime_platform::protocol::{InputMode, InputSettings};
 
-use super::mode::CONVERSION_RESTORE_GUARD;
 use super::{ACTIVE, TextService_Impl};
 use crate::com::focus;
 use crate::com::log::log;
@@ -117,9 +114,7 @@ impl TextService_Impl {
             self.apply_input_settings(InputSettings::default());
         }
         // 模式是全局的：跟上 Server 那份（没连上就先中文）。msctf 激活后还会把上次的转换模式写回来，
-        // 那不是用户操作，这段窗口里忽略它（见 `sync_from_conversion_mode`）。
-        self.conversion_guard_until
-            .set(Some(Instant::now() + CONVERSION_RESTORE_GUARD));
+        // 那不代表用户操作：轮询那一拍会用 `restore_indicator` 把指示器写回当前全局模式。
         self.mode_state.set_mode(InputMode::Chinese);
         if focused {
             self.shared.set_foreground(true);

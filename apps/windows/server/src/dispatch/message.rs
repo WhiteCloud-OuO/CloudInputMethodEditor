@@ -81,13 +81,23 @@ impl Router {
                 tracing::debug!(?session, ?text, "焦点离开，结束组句");
                 Some(ServerMessage::Committed { session, text })
             }
-            ClientMessage::CaretChanged { session, context } => {
+            ClientMessage::CaretChanged {
+                session,
+                context,
+                virtual_key,
+            } => {
                 if self.focused == Some(session)
                     && (context == 0 || self.input_box.is_none() || self.input_box == Some(context))
                 {
                     self.clear_smart_text();
                     // 光标已动（含刚补完一对后按了退格）：不再把下一键当成紧跟补全的右半边跳过。
                     self.pending_close = None;
+                    // 退格只从光标前删掉一个字符，数字计数递减；其余导航 / 删除都让光标离开原来的数字。
+                    if virtual_key == 0x08 {
+                        self.engine.note_passthrough_backspace();
+                    } else {
+                        self.engine.note_caret_moved();
+                    }
                 }
                 None
             }

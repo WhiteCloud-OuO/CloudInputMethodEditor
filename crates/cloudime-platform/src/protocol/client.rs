@@ -79,6 +79,10 @@ pub enum ClientMessage {
         /// 发生修改的输入框上下文标识（DLL 的 `ITfContext` 指针）；`0` = 不校验。
         #[serde(default)]
         context: u64,
+
+        /// 触发这次文档 / 光标变化的虚拟键码（`0` = 旧 DLL 没带）：退格只退数字计数，其余移动清空。
+        #[serde(default)]
+        virtual_key: u32,
     },
 
     /// 组句起始时 DLL 主动送来的应用光标前文，给本地整句模型当前文。

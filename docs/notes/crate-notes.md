@@ -400,6 +400,14 @@ v 模式（`Ctrl+Alt+V` 的 `forced_expression`）与 u / i 面板下返回 `Non
   脚本给的加权 / 降权（`Engine::set_word_adjustments`，词文本 → 系数）也乘在这一层：结构键、读法层级、纠错与联想折扣
   都不动，所以系数只改「同一档里谁更靠前」，覆盖少的词再重也不会跑到覆盖满的词前面。Core 还把这层的分数按文本
   记进 `Query::weights`（`rank_pool` 交回「候选 + 权重」，平台层用它给脚本看排序依据）。
+- **紧接数字后的单位 / 量词加分**（`engine/digit_context.rs`）：`Engine::has_adjacent_number()` 优先读壳送来的
+  `rescoring_before`，没有时用 `DigitContext.tail`（`note_passthrough` 保留末尾 32 字、`note_committed` 只在以数字结尾时接上、
+  `note_backspace` 裁一个字、`note_caret_moved` / `break_chain` / `enter_input_box` / `set_application` / `set_private` /
+  转换出的全角标点清空；`ends_with_adjacent_number` 排除 `v1.3`、`1.2.3`、`HTTP2`、`UTF-8`、`foo_2` 这类编号）。
+  数字后查询时，原样完整命中、非模糊 / 纠错且 `is_unit(text)` 的单位词词级得分加 `DIGIT_UNIT_BONUS`（3.5 nat），
+  同输入串选择次数按同音覆盖满的候选里最大值算；预选阶段不查上下文。标点侧的「数字后 `.` 保持半角」记
+  `digits_before`（`punctuation.rs`）：`note_passthrough` / `note_committed` 数末尾连续 ASCII 数字，
+  `note_composing` / `note_caret_moved` / `note_backspace` 清或减；只有紧挨光标前的数字后标点才留半角。
 - 中英混输的英文词、整句与中文词一起进同一个池子按上面的键排。英文词没有音节读法，结构键借用整段读法的简拼数与末音节完整性
   （敲的是同一串字母），否则英文词会凭「没有简拼、末音节必然完整」天然压过同覆盖的中文简拼读法（`mp` 的 MP 压 门票）；
   英文权重 = 英文词频 × (1+选过次数)，没有词频按 1.0。句末英文词并入整句（`EnglishTail`）不受影响。
@@ -504,7 +512,7 @@ V 模式人名输入造词（`Engine::set_v_mode_name_word`，缺省开，`[inpu
   Core `InputLogger` trait 的落盘实现，`[general] input_log` 缺省开，只写本机，给离线回归评测与个人模型用）。
 - `UsageStats`：输入统计（`usage.tsv`，按天记汉字 / 中文词 / 英文词 / 上屏次数，Core `UsageMeter` trait 的实现，Engine 每次上屏 `Usage::of_text` + 按来源定词数，
   整句按 `segment_text` 切词数；与输入日志无关，设置「调试」页的「输入统计面板」显示）。
-- `VocabularyBook`：词汇记录（`user-vocab.tsv`，Core `VocabularyTracker` trait 的实现：候选窗口里出现过 / 上屏过的词各记几次；Core 私密输入统一跳过曝光和提交写入；「看到」按上屏那一刻屏幕上那一页算，壳每次画完 `Engine::note_displayed` 告知当前页）。
+- `VocabularyBook`：词汇记录（`user-vocab.tsv`，Core `VocabularyTracker` trait 的实现：候选窗口里出现过 / 上屏过的词各记几次；Core 私密输入统一跳过曝光和提交写入；「看到」按上屏那一刻屏幕上那一页算，壳每次画完 `Engine::note_displayed` 告知当前页；`[general] vocabulary` 关掉后 `Engine::recording_vocabulary()` 为假，曝光与上屏词汇都不再记，候选与翻译 Tip 照常显示）。
 - 各表落盘走 Core `storage::write_atomic`（临时文件 + fsync + 改名），加载按行容错（坏行警告跳过，真读不了壳退回内存学习），
   Server 处理消息时顺带按 `LEARNING_FLUSH_INTERVAL`（60 秒）调 `Engine::flush_learning` 落盘；崩溃由 Server 进程兜底重启，见 architecture.md「崩溃不丢」。
 
@@ -738,7 +746,8 @@ f/h 32、u/ü 64、uo/o 128、an/ang 256、en/eng 512、in/ing 1024、wang/huang
 `smart_symbols`（智能符号，缺省 `false`；设置页「智能符号（空格）」写它）、
 `[input.punctuation_marks_mapping]`（位图：`/`→`、` 1、小键盘 `/`→`÷` 2、小键盘 `*`→`×` 4、`~`→`～` 8、`·`→`` ` `` 16，
 `PUNCTUATION_MAPPING_BITS`，只做单键替换；老配置里的表与 `~=` 这类两键规则已下线，读到表退回缺省位图）、`punctuation_marks_pairwise_completion`（位图）、
-`use_half_wide_punctuation_marks_after_digital`；`[general]` 里 `Shift` + 字母那一项已删（固定进组句，见上），`page_keys` 也已删；`[candidate] candidate_brackets_page`（缺省 `false`：`[` / `]` 移输入光标、`-` / `=` 翻页；`true` 互换），
+`use_half_wide_punctuation_marks_after_digital`；`[general]` 里 `Shift` + 字母那一项已删（固定进组句，见上），`page_keys` 也已删，
+`[general] vocabulary`（缺省 `true`：生词本开关，`Engine::set_vocabulary_enabled` 控制词汇记录；关掉后不记曝光与上屏词汇，候选与译文照常显示）；`[candidate] candidate_brackets_page`（缺省 `false`：`[` / `]` 移输入光标、`-` / `=` 翻页；`true` 互换），
 `[shortcut]` 整节删除（表达式前缀固定 `v`，问字与删候选整体下线）；`[phrase]` 只有 `use_default_phrases`（缺省 `true`：软件自带短语是否参与；短语库固定在安装目录 `Phrases\Phrase.db`，不再有 `file`），
 短语读写走 `phrase.rs` 的 `PhraseStore`（SQLite：`user` / `cloudime_default` 两张同构表，字段 `id / code / text / title / position`；`load(use_default)` 先读 `user`、自带那份里 `code` 已被用户占了的丢掉，`save_user` 只覆盖 `user`——先把现有文件拷到同目录临时文件再在临时文件上重写，`cloudime_default` 原样保留——连接都设 busy timeout；`import_file` 读外部 `.db` 时优先非空 `user` 表、为空时退回 `cloudime_default` 并校验内容，`export_user` 写新库时建同构的两张表、短语写进 `user`、`cloudime_default` 留空）；
 `[word_bank]` 分节有 `rare_items`（缺省 `false`：开启后候选与整句才从稀有组取词，关闭更快；第三方词库目录固定随包根的 `WordBank\`）
@@ -841,7 +850,7 @@ DLL 据此在**组句里**把这一个键送来问一趟（`eats_key` 里那条�
 `smart_text` / `smart_before`；TSF 组句起始即使读不到光标前文（比如空白新文档）也仍发一条空的
 `Surrounding` 带上 `context`，这样新开的空白记事本不会误用上一输入框末尾的英文判断，
 同一输入框里读不到前文的宿主仍靠本地 `smart_text` 兜底。
-协议 v30 新增 `ClientMessage::CaretChanged { session, context }`：TSF 的 `OnTestKeyDown` 发现**没被输入法吃掉**
+协议 v30 新增 `ClientMessage::CaretChanged { session, context, virtual_key }`：TSF 的 `OnTestKeyDown` 发现**没被输入法吃掉**
 的按键会改文档 / 光标（退格、删除、方向键、导航键、英文直通字符、命令组合等；空闲的 Esc / Insert 不算）时
 直接通知 Server，Server 只在聚焦会话且输入框上下文匹配时 `clear_smart_text`。记事本清空文本（Ctrl+A / 退格）
 后再次输入不会沿用清空前 `smart_text` 里的旧英文末尾；TSF 对应跳过这一次按键前的 `SurroundingSession`
@@ -1747,8 +1756,8 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
   关闭时 `ctx.set_close_fade(true)` 让窗口壳做同长度的透明淡出（标题栏 × / Esc / Alt+F4 同一条路），
   不用高度动画；关闭后设置页把遮罩 0.35→0 淡出再恢复窗口。列表来自 `cloudime-glossary-store`，下载成功只写文件、边车与用户
   `dictionaries.list`，**不自动切换**；关闭时若有变化才刷新翻译页下拉。关闭窗口会置取消标记，下载线程清理 `.part`。
-- 调试页（`src/debug.rs`）：统计读数据目录的 `usage.tsv` / `user-vocab.tsv`；6 个开关分别写
-  `[debugging]` / `[status_bar]` / `[general]`；日志打包写临时
+- 调试页（`src/debug.rs`）：统计读数据目录的 `usage.tsv` / `user-vocab.tsv`；7 个开关分别写
+  `[debugging]` / `[status_bar]` / `[general]`（含「记录生词本」→ `[general] vocabulary`）；日志打包写临时
   PowerShell 脚本调 `Compress-Archive`，zip 放桌面并在资源管理器里选中；帮助 / 致谢用 `AssocQueryStringW`
   判断默认打开方式，没有就退回记事本。数据目录按钮右侧有「导入配置」「导出配置」（`src/config_backup.rs`）：
   走 `IFileOpenDialog` / `IFileSaveDialog`（`file_dialog.rs`）选无密码 `.zip`；包内有 `manifest.json`
@@ -2100,6 +2109,8 @@ Chromium 把「物理键还按着时注入的同名键」当自动重复，宿�
 是被当修饰键用的（`held_as_modifier`），抬起不算单击；下一次切换键抬起时清掉这个标记；
 系统 Ctrl + Space（「输入法/非输入法切换」）翻的「输入法开 / 关」compartment（`com/mode/sink.rs`）关 = **禁用**、开 = 回到禁用前的中 / 英，
 我们切状态时把开关写成一致（`refresh_mode_indicator`：`open = !disabled`）；开关一变也作废被截走 Space 的那次「单击 Ctrl」。
+转换模式 compartment 只写不跟：`com/mode/sink.rs` 只监听「输入法开 / 关」；`mode::indicator` 只读，非组句、前台的轮询拍调
+`restore_indicator`，发现与全局模式不一致就写回（msctf 恢复 profile 的值或别的程序改了它都会被覆盖回来），不再用监听转换模式反改全局模式。
 **「不处于输入状态时自动禁用输入法」**（`[debugging] auto_disable_without_text_input`，缺省关）：Server 把开关随
 `InputSettings` 下发给 DLL，判断与动作都在 DLL（只有它拿得到 TSF 的焦点）。`com/context.rs::in_text_input` 看本线程
 有没有文本焦点（`ITfThreadMgr::GetFocus`）以及那个上下文有没有被标成 `EMPTYCONTEXT` / `KEYBOARD_DISABLED`
@@ -2132,6 +2143,19 @@ Chromium 把「物理键还按着时注入的同名键」当自动重复，宿�
 状态全局一份、存在 Server（`Router.mode: InputMode`），DLL 激活 / 得到焦点 / 轮询时 `SyncMode` 取回，用户切了 `ModeChanged` 报上去。会话号用线程 id（`com::session_id`）——TSF 的 client id
 各进程都是同样那几个值，拿它当会话号会在 Server 那边撞号。四条切换入口都汇到
 `service/mode.rs::switch_mode` 一处拦住（内置英文模式下发为关时才拦英文，协议值现在恒开）；状态条点击在 Server 侧（`dispatch/status/mod.rs`）走同一条路。
+
+**数字 / 标点预检与光标变化**：`OnTestKeyDown` 对没组句的数字 / 半角标点（`is_direct_key`，且不是名单程序 / 禁用）先走
+`query_key` 问 Server；回纯 Passthrough（无 commit / preedit / 挪光标 / 删字）时直接返回 FALSE，让键原生进应用
+（避开 Tk 把 `.` 当 `VK_DELETE`、数字密码框里 `InsertTextAtSelection` 倒序）；回 Consumed（转全角、成对补全等）时把
+`QueryOutcome` 缓存在 `pending_preflight`，`OnKeyDown` 再走 `apply_key_outcome`，同一条消息重复 Test 用 `message_stamp`
+去重。`CaretChanged` 带上 `virtual_key`（`serde(default)`，不升协议版本）：退格只让标点数字计数递减，其余未吃掉的
+编辑 / 导航键让 Server `note_caret_moved` 清空数字上下文与本地前文。
+
+**系统界面宿主锚点与圆角描边**：`edit/host_anchor.rs` 对开始菜单 / 任务栏搜索这类 `immersive_host`：
+量到的锚点必须落在宿主窗口里（`inside_host`），空搜索框 `GetTextExt` 给滑动前旧坐标时不采信，按「搜索框贴着窗口顶部」
+用窗口 / 输入框 / 文字矩形估一个锚点（`estimated_rect`）并置补报标记，字打进去排好版后异步补量再挪；段首种子与
+`CandidateAnchorSession` 也过同一道宿主窗口校验。`candidate_window/canvas.rs` 的 GDI 铺底先整张填描边色再画圆角背景，
+`fill_round_rect` 对方角直接 `FillRect`、圆角 `CreateRoundRectRgn` 右下各加一，圆角外沿不再露黑边、四边描边都是一像素。
 
 ### 旧 WinUI 设置面板（历史记录，2026-12-09 前）
 

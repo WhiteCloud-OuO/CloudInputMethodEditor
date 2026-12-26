@@ -17,6 +17,10 @@ pub struct GeneralConfig {
 
     /// 学习输入习惯：按选择调整候选顺序、记新词与敲错纠正。关掉后不再记，已学的仍参与排序。
     pub learning: bool,
+
+    /// 记录生词本：候选窗口里看到过 / 上屏过的中文词记进 `user-vocab.tsv`（只写本机）。
+    /// 关掉后不再记，候选与翻译 Tip 照常显示。
+    pub vocabulary: bool,
 }
 
 impl Default for GeneralConfig {
@@ -25,6 +29,7 @@ impl Default for GeneralConfig {
             log_level: LogLevel::default(),
             input_log: true,
             learning: true,
+            vocabulary: true,
         }
     }
 }

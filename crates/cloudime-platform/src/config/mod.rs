@@ -221,6 +221,9 @@ input_log = true
 # 学习输入习惯：按你的选择调整候选顺序、记新词与敲错纠正。false 不再学，已学的仍参与排序；学习数据在数据目录里，删掉文件即清空
 #（自造词库 UserWordBank.db 在安装目录的 WordBank\ 下，位置见 [word_bank] user_file）
 learning = true
+# 记录生词本：候选窗口里看到过 / 上屏过的中文词记进数据目录的 user-vocab.tsv（只写本机，用于输入统计里的词汇量）；
+# false 不再记录，已记录的仍保留，候选与翻译 Tip 照常显示
+vocabulary = true
 
 [phrase]
 # 短语库固定在安装目录的 Phrases\Phrase.db（不能改位置）；「设置 → 短语」页可以添加、编辑、删除。

@@ -18,6 +18,7 @@ impl Engine {
         if private {
             // 在飞的前文不能留
             self.rescoring_before = None;
+            self.digit_context.clear();
         }
     }
 

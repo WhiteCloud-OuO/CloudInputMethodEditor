@@ -188,6 +188,33 @@
             "width": "100%",
             "layout": { "direction": "row", "gap": 8, "align": "center" },
             "children": [
+              { "type": "label", "text": "记录生词本" },
+              {
+                "type": "hint_box",
+                "name": "hint-record-vocabulary",
+                "hint_text": "候选窗口里看到 / 上屏的中文词记进本机 user-vocab.tsv，用于「输入统计」里的词汇量。关闭后不再记录，已记录的仍保留，候选与翻译 Tip 照常显示。"
+              },
+              { "type": "flex_spacer" },
+              { "type": "switch", "name": "record-vocabulary", "value": "{{record_vocabulary}}" }
+            ],
+            "grow": 1
+          }
+        ]
+      },
+      {
+        "type": "panel",
+        "border_width": 1,
+        "border_color": "#00000000",
+        "background": "#00000000",
+        "height": 44,
+        "padding": 5,
+        "children": [
+          {
+            "type": "stem",
+            "height": "100%",
+            "width": "100%",
+            "layout": { "direction": "row", "gap": 8, "align": "center" },
+            "children": [
               { "type": "label", "text": "记录输入日志" },
               {
                 "type": "hint_box",

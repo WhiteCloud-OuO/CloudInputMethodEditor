@@ -126,11 +126,12 @@ impl<S: Read + Write> EngineClient<S> {
         })
     }
 
-    /// 非输入法按键改动了文档 / 光标：通知 Server 清掉本地维护的光标前文。不等待回包。
-    pub fn caret_changed(&mut self, context: u64) -> Result<(), ClientError> {
+    /// 非输入法按键改动了文档 / 光标：通知 Server 清掉本地维护的光标前文与数字上下文。不等待回包。
+    pub fn caret_changed(&mut self, context: u64, virtual_key: u32) -> Result<(), ClientError> {
         self.send(&ClientMessage::CaretChanged {
             session: self.session,
             context,
+            virtual_key,
         })
     }
 

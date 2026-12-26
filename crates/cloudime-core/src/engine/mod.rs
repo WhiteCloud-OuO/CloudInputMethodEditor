@@ -7,6 +7,7 @@ mod alignment;
 mod choice;
 mod commit;
 mod composing;
+mod digit_context;
 mod english_case;
 mod extras;
 mod input_log;
@@ -101,6 +102,9 @@ pub struct Engine {
 
     /// 全角标点与引号配对状态。
     punctuation: Punctuation,
+
+    /// 紧邻数字的末尾缓存：应用不给光标前文时，用来判断数字后打的单位 / 量词。
+    digit_context: digit_context::DigitContext,
 
     /// 中文标点转换开关。
     full_width_punctuation: bool,
@@ -311,6 +315,9 @@ pub struct Engine {
     /// 词汇记录（候选窗口里见过 / 上屏过哪些词）；缺省不记。
     vocabulary: Box<dyn VocabularyTracker>,
 
+    /// 生词本开关（配置 `[general] vocabulary`，缺省开）：关掉后不再记词汇记录，候选与译文照常显示。
+    vocabulary_enabled: bool,
+
     /// 候选窗口当前页上的词（壳每次画完告知），上屏时记成「看到过」。
     displayed: Vec<String>,
 
@@ -459,6 +466,7 @@ impl Engine {
             english_correction: crate::english::EnglishCorrection::Off,
             english_mode: false,
             punctuation: Punctuation::default(),
+            digit_context: digit_context::DigitContext::default(),
             full_width_punctuation: true,
             use_jian_pin: true,
             shuangpin: None,
@@ -522,6 +530,7 @@ impl Engine {
             committed_since_break: false,
             meter: Box::new(NoUsageMeter),
             vocabulary: Box::new(NoVocabularyTracker),
+            vocabulary_enabled: true,
             displayed: Vec::new(),
             last_query: std::cell::RefCell::new(None),
             recording: Vec::new(),

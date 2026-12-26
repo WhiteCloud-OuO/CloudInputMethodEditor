@@ -147,8 +147,8 @@ pub struct Punctuation {
     /// 下一个 `'` 是左引号。
     single_quote_open: bool,
 
-    /// 上一个输入的字符（敲的那个，不是转换后的）：数字后的点靠它。
-    last: Option<char>,
+    /// 光标前紧挨着几个 ASCII 数字；不为零时 `.` 保持半角（`3.14`）。
+    digits_before: usize,
 
     /// 上一个按键真正上屏的东西：`(敲的字符, 上了几个字符)`。两键规则要撤掉它，
     /// 所以只在「上一键原样上屏或转换上屏」时有效，上屏过词（`note_committed`）就作废。
@@ -166,7 +166,7 @@ impl Default for Punctuation {
         Self {
             double_quote_open: false,
             single_quote_open: false,
-            last: None,
+            digits_before: 0,
             previous_key: None,
             mapping: Mapping::default(),
             half_after_digit: true,
@@ -202,7 +202,7 @@ impl Punctuation {
             Some((text, chars)) => (text, u16::try_from(chars).unwrap_or(u16::MAX)),
             None => (self.mapping.single(c, keypad)?.to_owned(), 0),
         };
-        self.last = Some(c);
+        self.digits_before = 0;
         self.previous_key = Some((c, text.chars().count()));
         Some(MappedSymbol {
             text,
@@ -212,7 +212,12 @@ impl Punctuation {
 
     /// 内置的全角标点表：`c` 对应的全角标点；不需要转换的返回 `None`，壳把原字符交给应用。
     pub fn convert(&mut self, c: char) -> Option<String> {
-        if self.after_digit() {
+        let after_digit = self.after_digit();
+        // 数字自己不转换，接着由 `note_passthrough` 续上计数；别的字符都把它断开
+        if !c.is_ascii_digit() {
+            self.digits_before = 0;
+        }
+        if after_digit {
             return None;
         }
         let converted = match c {
@@ -244,27 +249,54 @@ impl Punctuation {
             _ => return None,
         };
         let text = converted.to_owned();
-        self.last = Some(c);
         self.previous_key = Some((c, text.chars().count()));
         Some(text)
     }
 
     /// 壳把没有转换的字符原样交给应用后调用。
     pub fn note_passthrough(&mut self, c: char) {
-        self.last = Some(c);
+        self.count_digits(c.encode_utf8(&mut [0; 4]));
         self.previous_key = Some((c, 1));
+    }
+
+    /// 组句缓冲区收进了一个按键：断开数字计数，不再等着跳过右半边。
+    pub fn note_composing(&mut self) {
+        self.digits_before = 0;
+        self.previous_key = None;
     }
 
     /// 有文本上屏后调用（候选、拼音、英文词）。
     pub fn note_committed(&mut self, text: &str) {
-        self.last = text.chars().last();
+        self.count_digits(text);
         // 上屏了词，两键规则的前一键就无从谈起了
         self.previous_key = None;
     }
 
-    /// 上一个输入是数字，且配着「数字后标点保持半角」。
+    /// 光标前删掉了一个字符：删完还是数字才接着算，再往前是什么不知道就当不是。
+    pub fn note_backspace(&mut self) {
+        self.digits_before = self.digits_before.saturating_sub(1);
+        self.previous_key = None;
+    }
+
+    /// 光标离开了刚才的位置（方向键、换输入框、切应用）：不知道前面是不是数字，当作不是。
+    pub fn note_caret_moved(&mut self) {
+        self.digits_before = 0;
+        self.previous_key = None;
+    }
+
+    /// 光标前又多了 `text`：数它末尾连着的数字，整段都是数字时接在原来的后面。
+    fn count_digits(&mut self, text: &str) {
+        let tail = text.bytes().rev().take_while(u8::is_ascii_digit).count();
+        self.digits_before = if tail == text.len() {
+            self.digits_before + tail
+        } else {
+            tail
+        };
+    }
+
+    /// 光标前紧挨着数字，且配着「数字后标点保持半角」。
     fn after_digit(&self) -> bool {
-        self.half_after_digit && self.last.is_some_and(|last| last.is_ascii_digit())
+        self.half_after_digit && self.digits_before > 0
     }
 }
 
@@ -299,6 +331,45 @@ mod tests {
         p.note_committed("第1");
         assert_eq!(p.convert('.'), None);
         p.note_committed("开发");
+        assert_eq!(p.convert('.').as_deref(), Some("。"));
+    }
+
+    /// 数字后隔了空格、换行或挪了光标，`.` 就是句号；退格后按剩下的数字算。
+    #[test]
+    fn period_is_full_width_once_the_digit_is_no_longer_before_the_caret() {
+        // 壳对每个直通字符先问 `convert` 再 `note_passthrough`
+        fn typed(p: &mut Punctuation, text: &str) {
+            for c in text.chars() {
+                assert_eq!(p.convert(c), None);
+                p.note_passthrough(c);
+            }
+        }
+        for gap in [" ", "  ", "\n"] {
+            let mut p = Punctuation::default();
+            typed(&mut p, "3");
+            typed(&mut p, gap);
+            assert_eq!(p.convert('.').as_deref(), Some("。"), "{gap:?}");
+        }
+        let mut p = Punctuation::default();
+        typed(&mut p, "3");
+        p.note_caret_moved();
+        assert_eq!(p.convert('.').as_deref(), Some("。"));
+        typed(&mut p, "35");
+        p.note_backspace();
+        assert_eq!(p.convert('.'), None);
+        typed(&mut p, "3");
+        p.note_backspace();
+        assert_eq!(p.convert('.').as_deref(), Some("。"));
+        p.note_committed("第12");
+        p.note_backspace();
+        assert_eq!(p.convert('.'), None);
+    }
+
+    #[test]
+    fn composing_breaks_digit_count() {
+        let mut p = Punctuation::default();
+        p.note_passthrough('3');
+        p.note_composing();
         assert_eq!(p.convert('.').as_deref(), Some("。"));
     }
 

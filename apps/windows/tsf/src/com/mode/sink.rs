@@ -1,9 +1,10 @@
-//! 反向同步：监听「转换模式」（用户点任务栏中 / 英）与「输入法开 / 关」（系统 Ctrl + Space）两条 compartment，
-//! 变了让 service 跟着改中英模式。回调里只读不写；自己写触发的那次读回与当前相同，service 里忽略。
+//! 反向同步：监听「输入法开 / 关」（系统 Ctrl + Space）compartment，变了让 service 跟着改模式。
+//! 回调里只读不写；自己写触发的那次读回与当前相同，service 里忽略。
+//! 转换模式只写不跟：它属于线程管理器、每个线程一份，不能拿来改所有应用共用的全局模式。
 
 use windows::Win32::UI::TextServices::{
-    GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE,
-    ITfCompartment, ITfCompartmentEventSink, ITfCompartmentEventSink_Impl, ITfSource, ITfThreadMgr,
+    GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, ITfCompartment, ITfCompartmentEventSink,
+    ITfCompartmentEventSink_Impl, ITfSource, ITfThreadMgr,
 };
 use windows::core::{GUID, Interface, Result, implement};
 
@@ -15,10 +16,7 @@ struct SystemModeSink;
 
 impl ITfCompartmentEventSink_Impl for SystemModeSink_Impl {
     fn OnChange(&self, rguid: *const GUID) -> Result<()> {
-        let guid = unsafe { *rguid };
-        if guid == GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION {
-            service::on_conversion_mode_changed();
-        } else if guid == GUID_COMPARTMENT_KEYBOARD_OPENCLOSE {
+        if unsafe { *rguid } == GUID_COMPARTMENT_KEYBOARD_OPENCLOSE {
             service::on_keyboard_open_changed();
         }
         Ok(())
@@ -28,14 +26,10 @@ impl ITfCompartmentEventSink_Impl for SystemModeSink_Impl {
 /// 挂上的回调（source + cookie），停用时 [`unadvise`]。
 pub(crate) type Advice = Vec<(ITfSource, u32)>;
 
-/// 两条 compartment 各挂一个回调；一条挂不上只记日志，另一条照常。
+/// 挂不上只记日志：系统 Ctrl + Space 不起作用，别的切换入口照常。
 pub(crate) fn advise(thread_mgr: &ITfThreadMgr) -> Advice {
     let sink: ITfCompartmentEventSink = SystemModeSink.into();
-    let targets = [
-        ("转换模式", super::conversion_compartment(thread_mgr)),
-        ("输入法开 / 关", super::openclose_compartment(thread_mgr)),
-    ];
-    targets
+    [("输入法开 / 关", super::openclose_compartment(thread_mgr))]
         .into_iter()
         .filter_map(|(what, compartment)| {
             compartment

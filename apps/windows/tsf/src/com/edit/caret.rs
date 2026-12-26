@@ -81,7 +81,11 @@ impl ITfEditSession_Impl for CandidateAnchorSession_Impl {
                 .shared
                 .composition()
                 .and_then(|composition| unsafe { composition.GetRange() }.ok());
-            match measured_candidate(&self.context, ec, range.as_ref()) {
+            let host = super::host_anchor::immersive_window(&self.context);
+            let measured = measured_candidate(&self.context, ec, range.as_ref()).filter(|rect| {
+                host.is_none_or(|host| super::host_anchor::inside_host(host, *rect))
+            });
+            match measured {
                 Some(rect) => {
                     position_candidates_now(&self.shared, &self.engine, &self.context, rect);
                     self.shared.set_anchor(Some(rect));

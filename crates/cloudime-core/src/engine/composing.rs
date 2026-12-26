@@ -36,6 +36,7 @@ impl Engine {
         let mapped = self.punctuation.symbol(c, keypad);
         match &mapped {
             Some(mapped) => {
+                self.digit_context.clear();
                 self.history.record(&mapped.text);
                 self.remember_commit(LastCommit::plain(&mapped.text));
                 self.passthrough_pending.push_str(&mapped.text);
@@ -50,6 +51,7 @@ impl Engine {
     fn finish_conversion(&mut self, converted: Option<String>) -> Option<String> {
         match &converted {
             Some(text) => {
+                self.digit_context.clear();
                 self.history.record(text);
                 self.remember_commit(LastCommit::plain(text));
                 // 全角标点与符号也是文本流的一部分，与直通字符攒在一起
@@ -64,6 +66,7 @@ impl Engine {
     /// 壳把字符原样透传给应用后告知，用于「数字后的点保持半角」，也记入输入历史与输入日志（攒成一条 `passthrough`）。
     pub fn note_passthrough(&mut self, c: char) {
         self.punctuation.note_passthrough(c);
+        self.digit_context.note_passthrough(c);
         let text = c.encode_utf8(&mut [0; 4]).to_owned();
         self.history.record(&text);
         self.chain.reset();
@@ -80,6 +83,7 @@ impl Engine {
         self.remember_commit(LastCommit::plain(text));
         self.passthrough_pending.push_str(text);
         self.punctuation.note_committed(text);
+        self.digit_context.clear();
         self.chain.reset();
     }
 
@@ -96,6 +100,8 @@ impl Engine {
     /// 上次断开之后有过上屏才往输入日志记一条 `break`，连着失焦几次只记一次。
     pub fn break_chain(&mut self) {
         self.chain.reset();
+        self.punctuation.note_caret_moved();
+        self.digit_context.clear();
         self.recent_commits.clear();
         self.flush_passthrough();
         if self.committed_since_break {
@@ -109,12 +115,26 @@ impl Engine {
     /// 壳告知正在输入的应用（exe 文件名），写进输入日志与上下文历史；不知道就给 `None`。
     pub fn set_application(&mut self, app: Option<String>) {
         self.history.set_application(app.as_deref());
+        self.digit_context.clear();
         self.application = app;
     }
 
     /// 焦点进了一个输入框：之前在这个应用里打的字不再当前文。
     pub fn enter_input_box(&mut self) {
         self.history.forget_current();
+        self.digit_context.clear();
+    }
+
+    /// 壳告知光标离开刚才上屏的位置（移动光标、换输入框、失焦）：数字后标点与数字上下文都作废。
+    pub fn note_caret_moved(&mut self) {
+        self.punctuation.note_caret_moved();
+        self.digit_context.clear();
+    }
+
+    /// 组句外退格删掉应用里的一个字符：同步退掉数字计数（只影响标点与数字上下文，不碰学习撤回）。
+    pub fn note_passthrough_backspace(&mut self) {
+        self.punctuation.note_backspace();
+        self.digit_context.note_backspace();
     }
 
     /// 应用读不到光标前文时，本应用多少秒内上屏的字还当前文（0 表示一直算）。
@@ -153,6 +173,8 @@ impl Engine {
     /// 接着重打那段拼音选了别的词，那次记的学习就退回去（见 [`Self::apply_retraction`]）。
     /// 删得比记着的几次上屏加起来还多说明在改别处，全忘掉。
     pub fn note_backspace(&mut self) {
+        self.punctuation.note_backspace();
+        self.digit_context.note_backspace();
         let Some(commit) = self
             .recent_commits
             .iter_mut()
@@ -199,6 +221,8 @@ impl Engine {
         if c == 'z' && self.v_mode_leading_z() {
             return;
         }
+        // 直通了 `3` 再接着打拼音，后面的 `.` 不按小数点保持半角
+        self.punctuation.note_composing();
         if self.composition.is_empty() {
             // 新一段组句：从这一键起算耗时、翻页与重打；英文候选大小写回到原样
             self.forced_expression = false;
@@ -438,6 +462,7 @@ impl Engine {
         self.log_commit(&letters, &text, InputSource::Raw);
         self.meter_commit(&text, InputSource::Raw, false);
         self.punctuation.note_committed(&text);
+        self.digit_context.note_committed(&text);
         self.history.record(&text);
         self.remember_commit(LastCommit::plain(&letters));
         self.clear();
@@ -511,6 +536,7 @@ impl Engine {
         self.traditional_map.borrow_mut().clear();
         self.remember_commit(LastCommit::plain(&keys));
         self.punctuation.note_committed(&raw);
+        self.digit_context.note_committed(&raw);
         self.history.record(&raw);
         self.chain.reset();
         raw
