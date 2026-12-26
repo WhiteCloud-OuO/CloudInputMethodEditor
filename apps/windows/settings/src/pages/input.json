@@ -474,7 +474,7 @@
                     "layout": { "direction": "row", "gap": 8, "align": "center" },
                     "children": [
                       { "type": "label", "text": "在候选项显示辅助码" },
-                      { "type": "hint_box", "name": "hint-candidate-aux", "hint_text": "候选词右边隔一个空格显示辅助码（爱情 [XH]），显示的是光标前那个音节对应的那个字的码。" },
+                      { "type": "hint_box", "name": "hint-candidate-aux", "hint_text": "候选词右边隔一个空格显示辅助码（爱情 [XQ]），显示的是光标前那个音节对应的那个字的码。" },
                       { "type": "flex_spacer" },
                       { "type": "switch", "name": "dual-candidate-aux", "value": "{{dual_candidate_auxiliary}}" }
                     ],

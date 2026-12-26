@@ -1049,7 +1049,7 @@ mod tests {
         assert!(scheme.remapping[&'f'].finals == ["en"]);
     }
 
-    /// 首道（内置缺省的方案）**缺省就打开辅助码**：随包带了那两张首右辅助码，新用户装上就能用。
+    /// 首道（内置缺省的方案）**缺省就打开辅助码**：随包带墨奇码与万象自然码两份辅助码表，新用户装上就能用。
     #[test]
     fn the_shoudao_sample_opens_auxiliary_codes() {
         let scheme = validate(

@@ -61,8 +61,9 @@ C:\Program Files\CloudIME\
     data\icons-arrangement.cfg 悬浮状态条的按钮排布（哪个按钮、位置、图标）
     data\icons\*.svg          那些按钮的图标（20×20）
     InputSchemes\             输入方案目录（本目录对普通用户可写）：
-                              DoubleKeysPinyin\ 双键拼音（*.toml / .ini 与 AuxiliaryCodes\ 辅助码表；随包只建目录，
-                              方案由程序首次运行写出；安装包不随附默认辅助码表，需用户自行把 .tsv / .txt 放进 AuxiliaryCodes\）；
+                              DoubleKeysPinyin\ 双键拼音（*.toml / .ini 与 AuxiliaryCodes\ 辅助码表；方案由程序首次运行写出，
+                              随包辅助码表墨奇码 / 万象自然码从 assets\auxiliary\ 播种进 AuxiliaryCodes\，
+                              用户也可自行把 .tsv / .txt 放进去）；
                               ShapeCode\ 形码（wubi\ 里是 scheme.toml / config.toml / table.tsv / level1.tsv /
                               roots.tsv / roots_pua.tsv / zigen.ttf / OFL.txt / NOTICE.md /
                               LICENSE-wubi86-jidian.txt；cangjie\ 是仓颉五代：scheme.toml / config.toml /
@@ -75,7 +76,8 @@ C:\Program Files\CloudIME\
                               Jackchows Cangjie5（MIT），NOTICE.md 与许可证全文必须跟码表同目录分发；
                               zigen.ttf 是字根字体，漏了它别的机器上字根会退回普通汉字；
                               use_input_scheme.cfg / wubi\config.toml / shengbi\config.toml 只在没有时铺一份，保住用户选项）
-    assets\                   sample\（兜底样例词库）、auxiliary\README.md（只装说明，不随附 *.tsv 辅助码表）
+    assets\                   sample\（兜底样例词库）、auxiliary\（README.md、墨奇码.tsv、万象自然码.tsv 与 licenses\ 许可原文；
+                              首次运行把 *.tsv 播种到 InputSchemes\DoubleKeysPinyin\AuxiliaryCodes\）
 ```
 
 完整安装（仅签名版可选用，见下文「安装方式」）另外在这两处各放一份同样的 DLL，`InprocServer32` 指向它们；
@@ -229,8 +231,9 @@ powershell -ExecutionPolicy Bypass -File build-installer.ps1 -SkipPack          
 所以这个脚本能指到暂存目录而不动仓库里的原始文件。
 
 `cloudime.iss` 强制安装 `assets\lexicon\WANXIANG.md` 与 `assets\lexicon\LICENSE-CC-BY-4.0.txt`（中文词库的
-作者署名与 CC BY 4.0 协议全文，装到 `{app}\WordBank\`）；`build-installer.ps1` 铺 stage 时必须把这两份也拷进去，
-缺了 ISCC 会直接报错，不会再静默跳过。
+作者署名与 CC BY 4.0 协议全文，装到 `{app}\WordBank\`），以及双键拼音的 `assets\auxiliary\README.md`、
+`assets\auxiliary\*.tsv`（墨奇码、万象自然码）与 `assets\auxiliary\licenses\*`（两份数据的许可证原文）；
+`build-installer.ps1` 铺 stage 时必须把这些也拷进去，缺了 ISCC 会直接报错，不会再静默跳过。
 
 找 `ISCC.exe` 的顺序：`CLOUDIME_ISCC` 环境变量 → `C:\Program Files[ (x86)]\Inno Setup 7` → PATH 上的 `iscc.exe`
 → `C:\Program Files[ (x86)]\Inno Setup 6`。装在别的盘（如 `D:\Program Files\Inno Setup 7`）时把它加进 PATH 即可，

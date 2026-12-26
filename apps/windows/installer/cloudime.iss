@@ -186,13 +186,15 @@ Source: "{#Repo}\Models\README.md"; DestDir: "{app}\Models"; Flags: ignoreversio
 Source: "{#Repo}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Repo}\assets\ids\README.md"; DestDir: "{app}\data\generated"; DestName: "IDS.md"; Flags: ignoreversion
 Source: "{#Repo}\assets\names\README.md"; DestDir: "{app}\data\names"; Flags: ignoreversion
-; 首右辅助码表来自首道双拼，上游专有许可禁止再分发；未取得作者书面授权前只装说明，不装 *.tsv。
+; 双键拼音随包辅助码表：墨奇码（MIT）与万象自然码（CC BY 4.0），以及说明与许可证原文。
+; 程序首次运行会把 assets\auxiliary\*.tsv 播种到用户可写的
+; {app}\InputSchemes\DoubleKeysPinyin\AuxiliaryCodes\（同名已有就不动），设置页的「辅助码方案」下拉里就能选到。
+; 首右辅助码样本来源未确认，留在仓库 assets\auxiliary\samples\，不随包分发。
 Source: "{#Repo}\assets\auxiliary\README.md"; DestDir: "{app}\assets\auxiliary"; Flags: ignoreversion
+Source: "{#Repo}\assets\auxiliary\*.tsv"; DestDir: "{app}\assets\auxiliary"; Flags: ignoreversion
+Source: "{#Repo}\assets\auxiliary\licenses\*"; DestDir: "{app}\assets\auxiliary\licenses"; Flags: ignoreversion
 Source: "{#Repo}\assets\plates\README.md"; DestDir: "{app}\data\generated"; DestName: "PLATES.md"; Flags: ignoreversion
 Source: "{#Repo}\assets\sample\dict.tsv";        DestDir: "{app}\assets\sample"; Flags: ignoreversion
-; 随包辅助码表（双键拼音）：程序首次运行会把它们**播种**到用户可写的
-; {app}\InputSchemes\DoubleKeysPinyin\AuxiliaryCodes\（同名已有就不动），设置页的「辅助码方案」下拉里就能选到。
-; 首道双拼的两张首右码表是专有许可、禁止再分发，未取得作者书面授权前不装 *.tsv。
 ; 形码方案（五笔 86）：码表 / 一级简码 / 字根字体随版本更新；config.toml 与 use_input_scheme.cfg 只在没有时铺一份（保住用户选项）。
 ; 码表取自极点五笔社区词库（KyleBing/rime-wubi86-jidian，MIT）：NOTICE.md 与 LICENSE-wubi86-jidian.txt 必须跟 table.tsv 同目录分发。
 Source: "{#Repo}\InputSchemes\ShapeCode\wubi\*"; DestDir: "{app}\InputSchemes\ShapeCode\wubi"; Excludes: "config.toml"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
@@ -239,8 +241,8 @@ Source: "{#Repo}\target\release\cloudime-mcp-client.exe"; DestDir: "{app}"; Flag
 
 [Dirs]
 ; 双键拼音方案目录：**安装目录**下的 `InputSchemes\`（里面是各方案的 .toml / .ini 与 AuxiliaryCodes\ 辅助码表）。
-; 用户在设置页要能改方案文件、程序要能写 use_input_scheme.cfg 与首次运行样例，所以 [Run] ①.8 会给它授
-; 「普通用户可写」。目录先建出来；随包不放方案文件（样例由程序首次运行写出）。
+; 用户在设置页要能改方案文件、程序要能写 use_input_scheme.cfg 与首次运行样例 / 播种辅助码表，所以 [Run] ①.8 会给它授
+; 「普通用户可写」。目录先建出来；随包不放方案文件（样例由程序首次运行写出），辅助码表源文件装在 assets\auxiliary\。
 Name: "{app}\InputSchemes"
 ; 脚本目录由模板文件铺出来（Scripts\template.lua）；每个脚本自己带 shared / layouts / dlls / saved。
 ; [Run] ①.7 已经把整个 Scripts\ 递归授给普通用户可写。

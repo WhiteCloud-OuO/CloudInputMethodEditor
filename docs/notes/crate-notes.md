@@ -913,7 +913,7 @@ Server 对低于 `PROTOCOL_VERSION` 的会话仍照常服务（老 DLL 忽略新
 `use_input_scheme.cfg` 是**键值行**（`scheme = ` / `auxiliary = ` / `mixture_input = ` / `key_map_reference = ` / `key_map_hotkey = `，
 老的单行格式不再认）——`read_config` 解析、`read_current` / `read_auxiliary` / `read_mixture_input` 取值、
 `set_current` / `set_auxiliary` / `set_mixture_input` / `set_key_map_reference` / `set_key_map_hotkey`
-读-改-写（互不覆盖）、`resolve_current` 指不到就回到第一个并重建（`auxiliary` 沿用原值；从来没写过时只有旧版 `DEFAULT_AUXILIARY` = `首右辅助码2.0.tsv` 还在 `AuxiliaryCodes\` 才写它，安装包已不随附默认辅助码表）；
+读-改-写（互不覆盖）、`resolve_current` 指不到就回到第一个并重建（`auxiliary` 沿用原值；从来没写过时只有随包默认表 `DEFAULT_AUXILIARY` = `万象自然码.tsv` 还在 `AuxiliaryCodes\` 才写它，与按文件名升序选第一份一致）；
 `mixture_input` 是双键拼音那份「中英混合输入」（`flag_of` / `flag_key`：写 `on` / `off`，也认 `1` / `0` / `true` / `false`，
 缺省**开**），`input_schemes::mixture_input()` 给 Server / CLI 挂到 `Engine::set_shuangpin_mixture_input`；
 `candidate_auxiliary` 是「在候选项显示辅助码」（同一套 `flag_of` / `flag_key`，缺省**关**），
@@ -928,9 +928,10 @@ Server 对低于 `PROTOCOL_VERSION` 的会话仍照常服务（老 DLL 忽略新
 `auxiliary.rs` 读辅助码表（两列 `词 \t 码`，`AuxiliaryCodes` 那张 `词 → 若干码` 的表）：
 **读进来把码统一 `to_uppercase`**（用户拿到的表常是小写，组句里敲的那一份必须大写），
 一个词多个码就写多行（去重）、码最长 `MAX_AUXILIARY` 位；格式不对的行跳过并记一条 `warn`（数据文件按「坏行跳过」处理）。
-`ensure_sample` 在发现辅助码表（`assets\auxiliary\*.tsv` → `seed_auxiliary`）时把它们播种进 `AuxiliaryCodes\`：
-开发布局（仓库根）可用；**同名已有就不动**（用户改过的 / 自己放的不覆盖，升级也不会冲掉），目录不存在就什么都不做。
-安装包只装 `assets\auxiliary\README.md`、不随附默认辅助码表（首右码表授权未确认），装完辅助码下拉为空，需用户自行把 `.tsv` / `.txt` 放进 `AuxiliaryCodes\`。
+`ensure_sample` 在发现辅助码表（`assets\auxiliary\` 顶层的 `.tsv` / `.txt` → `seed_auxiliary`）时把它们播种进 `AuxiliaryCodes\`：
+开发布局（仓库根）可用；**同名已有就不动**（用户改过的 / 自己放的不覆盖，升级也不会冲掉），目录不存在就什么都不做；
+子目录 `licenses\` 与 `samples\` 不会被扫到。安装包随包安装 `assets\auxiliary\README.md`、`墨奇码.tsv`、`万象自然码.tsv`
+与 `assets\auxiliary\licenses\` 的许可原文；首次运行播种两份表，设置页辅助码下拉直接可选，用户仍可自行放 `.tsv` / `.txt`。
 `current_table` 转给 Core 解码器；`current_auxiliary[_boxed]` 按 `auxiliary` 行到 `AuxiliaryCodes\` 取表
 （方案没开辅助码 / 没选表就不装）。
 `set_using_auxiliary_codes`（+ 纯文本的 `rewrite_auxiliary_flag`）给设置页那个「使用辅助码」开关用：

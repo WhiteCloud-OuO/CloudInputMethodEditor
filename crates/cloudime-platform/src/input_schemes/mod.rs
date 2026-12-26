@@ -67,11 +67,11 @@ const KEY_MAP_HOTKEY: &str = "key_map_hotkey";
 /// 内置样例里排第一的那份（文件名升序 = 默认方案）；`use_input_scheme.cfg` 不在时用它。
 pub const DEFAULT_SAMPLE_ID: &str = "shoudao";
 
-/// 辅助码方案的默认选择：首右辅助码 2.0 `首右辅助码2.0.tsv`（随包发到 `assets\auxiliary\`，
+/// 辅助码方案的默认选择：随包第一份 `万象自然码.tsv`（随包发到 `assets\auxiliary\`，
 /// 首次运行时播种进 `AuxiliaryCodes\`，见 [`seed_auxiliary_tables`]）。
 ///
-/// 雨棠辅助码还没做完，**先不用它**做默认；用户自己放一份 `yutang.tsv` 进 `AuxiliaryCodes\` 仍可在设置页选它。
-pub const DEFAULT_AUXILIARY: &str = "首右辅助码2.0.tsv";
+/// 与设置页按文件名升序自动选第一份的结果一致；另一份随包表 `墨奇码.tsv` 排在后面。
+pub const DEFAULT_AUXILIARY: &str = "万象自然码.tsv";
 
 /// 方案目录：**安装目录**下的 `InputSchemes\DoubleKeysPinyin`（`bundled_root()` 下，不负责创建）。
 ///
@@ -497,8 +497,8 @@ pub fn resolve_current(dir: &Path, entries: &[SchemeEntry]) -> Option<String> {
         Some(entry) => Some(entry.id.clone()),
         None => {
             // `.cfg` 不在 / 是老的单行格式 / 指的方案找不到 → 重建。
-            // `auxiliary` 沿用原值（`auxiliary =` 空着就是空着）；从来没写过时，只有旧版随包的
-            // 首右辅助码表还在才写它——安装包已不随附默认辅助码表，用户自己导入后再选。
+            // `auxiliary` 沿用原值（`auxiliary =` 空着就是空着）；从来没写过时，随包默认表
+            // （DEFAULT_AUXILIARY）还在才写它，否则留空等用户自己导入后再选。
             let auxiliary = config.get(KEY_AUXILIARY).cloned().or_else(|| {
                 dir.join("AuxiliaryCodes")
                     .join(DEFAULT_AUXILIARY)
@@ -539,12 +539,13 @@ pub fn ensure_sample(dir: &Path) -> std::io::Result<Option<PathBuf>> {
     Ok(first)
 }
 
-/// 随包辅助码表在仓库 / 安装目录里的相对位置（`assets\auxiliary\*.tsv`）。
+/// 随包辅助码表在仓库 / 安装目录里的相对位置（`assets\auxiliary\*.tsv`：墨奇码、万象自然码）。
 pub const BUNDLED_AUXILIARY: &str = "assets/auxiliary";
 
-/// 把**随包**的辅助码表（`assets\auxiliary\*.tsv`，见 `assets/auxiliary/README.md`）播种到方案目录的
-/// `AuxiliaryCodes\`：那里是用户可写的，设置页的下拉只看它。**同名已有就不动**（用户改过的 / 自己放的不覆盖，
-/// 也免得升级把用户的选择冲掉）。随包目录不在（开发布局没同步过来）就什么都不做。
+/// 把**随包**的辅助码表（`assets\auxiliary\` 顶层的 `.tsv` / `.txt`，见 `assets/auxiliary/README.md`；
+/// 许可证与开发样本在子目录里，不会被扫到）播种到方案目录的 `AuxiliaryCodes\`：那里是用户可写的，
+/// 设置页的下拉只看它。**同名已有就不动**（用户改过的 / 自己放的不覆盖，也免得升级把用户的选择冲掉）。
+/// 随包目录不在（开发布局没同步过来）就什么都不做。
 fn seed_auxiliary_tables(dir: &Path) -> std::io::Result<()> {
     let Some(root) = crate::resources::bundled_root() else {
         return Ok(());
@@ -739,7 +740,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 当前方案：没有 `.cfg` → 第一个 + 重建（不随包默认辅助码表，辅助码留空）；指错了 → 回到第一个并重建；指对了 → 不动。
+    /// 当前方案：没有 `.cfg` → 第一个 + 重建（默认辅助码表文件不在时辅助码留空）；指错了 → 回到第一个并重建；指对了 → 不动。
     #[test]
     fn current_falls_back_to_the_first_and_rebuilds_the_file() {
         let dir = temp_dir("current");
@@ -753,7 +754,7 @@ mod tests {
         assert_eq!(
             read_auxiliary(&dir),
             None,
-            "没有随包默认辅助码表，留空等用户导入"
+            "默认辅助码表文件不在，留空等用户导入"
         );
 
         set_current(&dir, "没有了").unwrap();
@@ -769,6 +770,24 @@ mod tests {
         assert_eq!(read_current(&dir).as_deref(), Some("B"), "指对了就不动文件");
         // 换方案不会凭空写进辅助码
         assert_eq!(read_auxiliary(&dir), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 随包默认辅助码表已经播种时，重建 `.cfg` 会写它（首次运行由 `ensure_sample` 播种）。
+    #[test]
+    fn current_writes_the_bundled_default_auxiliary_when_present() {
+        let dir = temp_dir("current-default-aux");
+        std::fs::create_dir_all(dir.join(AUXILIARY_DIR)).unwrap();
+        std::fs::write(dir.join("a.toml"), scheme_text("甲")).unwrap();
+        std::fs::write(dir.join(AUXILIARY_DIR).join(DEFAULT_AUXILIARY), "爱\tYW\n").unwrap();
+        let entries = list(&dir);
+
+        assert_eq!(resolve_current(&dir, &entries).as_deref(), Some("a"));
+        assert_eq!(
+            read_auxiliary(&dir).as_deref(),
+            Some(DEFAULT_AUXILIARY),
+            "随包默认表在就选它"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -904,18 +923,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 随包辅助码表播种进 `AuxiliaryCodes\`：只认 `.tsv` / `.txt`，**同名已有就不动**（用户改过的不覆盖）。
+    /// 随包辅助码表播种进 `AuxiliaryCodes\`：只认顶层的 `.tsv` / `.txt`，**同名已有就不动**（用户改过的不覆盖）；
+    /// 许可证与开发样本在子目录里，不会被扫到。
     #[test]
     fn bundled_auxiliary_tables_are_seeded_once() {
         let from = temp_dir("seed-from");
         let dir = temp_dir("seed-to");
-        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(from.join("licenses")).unwrap();
+        std::fs::create_dir_all(from.join("samples")).unwrap();
         std::fs::write(from.join("甲.tsv"), "爱\tPD\n").unwrap();
         std::fs::write(from.join("乙.txt"), "情\tXH\n").unwrap();
         std::fs::write(from.join("readme.md"), "不收").unwrap();
+        std::fs::write(from.join("licenses").join("LICENSE-CC-BY-4.0.txt"), "不收").unwrap();
+        std::fs::write(from.join("samples").join("样本.tsv"), "不\t收\n").unwrap();
 
         let to = dir.join(AUXILIARY_DIR);
-        assert_eq!(seed_auxiliary(&from, &to).unwrap(), 2, "抄两张");
+        assert_eq!(seed_auxiliary(&from, &to).unwrap(), 2, "只抄顶层两张");
         assert_eq!(list_auxiliary(&dir), ["乙.txt", "甲.tsv"], "下拉里看得到");
 
         // 再播一次：都在了就不抄（也不覆盖用户改过的那份）
@@ -932,6 +955,25 @@ mod tests {
         assert_eq!(seed_auxiliary(&dir.join("没有这个目录"), &to).unwrap(), 0);
         let _ = std::fs::remove_dir_all(&from);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 随包的两份辅助码表都在 `assets/auxiliary/` 且能读出来（默认选表也在）。
+    #[test]
+    fn bundled_auxiliary_tables_parse() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/auxiliary");
+        let moqima = AuxiliaryCodes::load(&root.join("墨奇码.tsv")).expect("墨奇码.tsv 可读");
+        assert!(
+            moqima.len() > 90_000,
+            "墨奇码覆盖大字集（{} 字）",
+            moqima.len()
+        );
+        let wanxiang =
+            AuxiliaryCodes::load(&root.join(DEFAULT_AUXILIARY)).expect("万象自然码.tsv 可读");
+        assert!(
+            wanxiang.len() > 40_000,
+            "万象自然码覆盖常用 / 生僻字（{} 字）",
+            wanxiang.len()
+        );
     }
 
     /// 「辅助码怎么对」：写 / 读，且换方案 / 改别的开关时都不该把它弄丢；认不出来的值退回缺省的逐字。
@@ -954,7 +996,7 @@ mod tests {
         // 改别的几项（方案 / 辅助码方案 / 两个开关 / 键位映射）都不该把它弄丢
         set_auxiliary_mode(&dir, AuxiliaryMode::FirstLast).unwrap();
         set_current(&dir, "xiaohe").unwrap();
-        set_auxiliary(&dir, Some("首右辅助码2.0.tsv")).unwrap();
+        set_auxiliary(&dir, Some("万象自然码.tsv")).unwrap();
         set_mixture_input(&dir, false).unwrap();
         set_candidate_auxiliary(&dir, true).unwrap();
         set_key_map_reference(&dir, KeyMapReference::Always).unwrap();

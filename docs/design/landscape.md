@@ -36,6 +36,7 @@
 | 语言模型 | Rime 八股文 / octagram | essay 只是词频表；octagram 是 LGPL | 未采用：essay 没有二元信息，octagram 文件格式是 Rime 私有的 |
 | 英文词频 | wordfreq（Python 包） | 代码 MIT，数据 CC-BY-SA 等 | 只取每个词的 Zipf 频率数字给英文补全排序，`tools/corpus/english_frequency.py` 生成 `english-frequency.tsv`（gitignore） |
 | 拆字 / 笔顺（产品，编进 Core） | 开放词典网汉语拆字字典（<http://kaifangcidian.com/>）；CNS11643 笔顺资料加大陆笔顺顺序覆盖表；青简输入法部件别名表 | 拆字数据 **CC BY 3.0**；笔顺按 CNS11643 / 覆盖表来源；`parts.tsv` 沿用青简（GPL-3.0-or-later） | `data/chaizi/chaizi.tsv` / `stroke.tsv` / `parts.tsv` 由 `include_str!` 编进 `cloudime-core`，不另装文件；取自青简提交 `e5467ebc`，说明与 SHA-256 见 `data/chaizi/README.md` |
+| 双拼辅助码（产品） | 墨奇码（[`gaboolic/moqima-tables`](https://github.com/gaboolic/moqima-tables)）的 `moqima_gb18030.txt`；万象自然码辅助码（[`amzxyz/rime-wanxiang`](https://github.com/amzxyz/rime-wanxiang)）经 `HowcanoeWang/rime-lua-aux-code` 的 `aux_code/ZRM-wanxiang.txt` 整理 | 墨奇码 **MIT**（Copyright (c) 2024 gaboolic）；万象自然码 **CC BY 4.0**（AMZXYZ / 万象拼音） | 生成为 `assets/auxiliary/墨奇码.tsv` / `万象自然码.tsv`；安装包装到 `assets\auxiliary\`，首次运行播种到 `InputSchemes\DoubleKeysPinyin\AuxiliaryCodes\`；来源、修改与许可原文见 `assets/auxiliary/README.md` 与 `assets/auxiliary/licenses/` |
 
 ## 许可策略
 
@@ -71,6 +72,6 @@
 | 知意模型 | 东南大学张厂，Apache-2.0；`Models/laya-zhen-long-l12-int8g/LICENSE` 随包 |
 | 组字数据 | BabelStone IDS（Andrew West，事实数据，上游声明可自由使用）；说明见 `assets/ids/README.md` |
 | 拆字 / 笔顺 | 开放词典网汉语拆字字典（CC BY 3.0）、CNS11643 笔顺资料、青简部件别名表（GPL-3.0-or-later）；编进 Core，说明与哈希见 `data/chaizi/README.md` |
-| 取名 / 辅助码 / 车牌 | 取名表与车牌表由云朵项目本地生成，无需第三方许可；辅助码表不随包（来源未确认），用户自行导入 |
+| 取名 / 车牌 | 取名表与车牌表由云朵项目本地生成，无需第三方许可；双拼辅助码见上表（随包带墨奇码与万象自然码） |
 
 各许可证原文在 `assets/` 对应目录下。雾凇拼音（GPL）已彻底移除，不要再引入。
