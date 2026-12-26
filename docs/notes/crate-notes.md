@@ -725,7 +725,8 @@ Core 侧 `engine/choice/`：`ChoiceTier`（流畅 5 条 / 32 字、均衡 9 / 64
 `Theme.max_cell_width` ← `RenderSettings.max_cell_width`）、`program_list_of_hiding_candidate`（名单里的 exe 完全不接管，
 `InputSettings.raw_input` 通知 DLL；每行开关关掉后名字留在名单里、记进 `program_list_of_hiding_candidate_disabled`，
 `hides_candidate_for` 不再命中）、`host_drawn_candidates`（名单里的 exe 在宿主读走候选串后让出候选绘制权，
-`InputSettings.host_reads_opt_in` 通知 DLL 为它创建 UIElement；普通宿主不要加）、
+`InputSettings.host_reads_opt_in` 通知 DLL 为它创建 UIElement；普通宿主不要加；缺省由
+`DEFAULT_HOST_DRAWN_CANDIDATES` 带 `MapleStory.exe`，显式写 `[]` 可清空）、
 `in_process_candidates`（缺省 `true`：开始菜单 / 任务栏搜索 / Shell 浮层这类高 z-band 宿主里由 TSF DLL 在宿主进程
 自绘候选窗，`InputSettings.in_process_candidates` 通知 DLL）与 `in_process_programs`（exe 文件名名单，不区分大小写：
 额外让这些程序也走进程内自绘，给无边框全屏游戏用；`DEFAULT_IN_PROCESS_PROGRAMS` 固定带 10 个 Windows 10 / 11
@@ -2850,7 +2851,32 @@ DLL 不读文件、不查 mtime。`SessionOpened` 只回过协议版本对得上
 `ITfCandidateListUIElement` + Behavior），`BeginUIElement` 回 `FALSE` 后每帧 `UpdateUIElement`，
 组句结束 / 停用 `EndUIElement`。getter 只读 `Shared` 里的本地帧；`GetString` 第一次被调用记 `host_reads`。
 `Finalize` 的上屏文本挂到 `Shared.pending_ui_commit`，由 80ms 轮询那一拍写文档（不在元素回调里开编辑会话）；
-`SetSelection` 同步回一帧后补一次 `UpdateUIElement`。
+`SetSelection` 同步回一帧后补一次 `UpdateUIElement`。UIElement 的创建 / 更新移到异步编辑会话 `apply` 成功之后
+（`UpdateSession::DoEditSession`），组合真正建立后再 `BeginUIElement`，CUAS 才会把它映射成 `IMN_OPENCANDIDATE`；
+会话失败 / 未受理时 `end_ui_element()` 清理。
+
+**IMM32 兼容层专项（2026-12-26）**：`edit/imm32.rs` 负责三项线程级适配。默认位置指纹：
+选区矩形（折叠到末尾）、组句起点、组合整体矩形三者全同且选区高 0 时判为「宿主没有插入点可报」
+（`is_host_default_position`）；观测到正常排版组合矩形（选区有高、组合矩形有宽高且覆盖选区）时解除。
+`CANDIDATEFORM` 三级降级：只在指纹命中或 TSF 完全量不到插入点时 `ImmGetContext → ImmGetCandidateWindow`，
+只采信 `CFS_POINT` / `CFS_CANDIDATEPOS` / `CFS_EXCLUDE` 且落点在 `GetScreenExt` 内的点，按 `GetWnd` 的
+`ClientToScreen` 换算后转物理像素，行高按 `GetDpiForWindow` 的 20×DPI/96 合成，记 `PLACE` 日志；
+`CFS_DEFAULT` / 无显示区 / 越界失败关闭。`IMN_` 补发：只对已确认默认位置的线程，在组合开始、结束 / 上屏
+向焦点窗口 `PostMessageW` 发 `IMN_OPENCANDIDATE` / `IMN_CLOSECANDIDATE`（结束先 OPEN 再 CLOSE 配对），
+观测到正常排版组合矩形时解除并补 CLOSE；`gui_caret_unreliable` 保留到激活结束。
+二级降级：组合整体矩形有宽度无高度时按 DPI 补行高并用显示区下沿截断；`GetGUIThreadInfo` 光标兜底只在
+TSF / 组合矩形 / IMM 均失败且 `hwndCaret` 是当前 TSF 视图本身或子窗口时使用，IMM32 指纹线程跳过；
+锚点日志统一带 `来源=`（组句范围 / 选区插入点 / 组合起点 / 组合整体矩形 / IMM32 CANDIDATEFORM /
+Win32 光标 / 本段锚点 / CiceroUIWndFrame / 上次位置 / 鼠标）。
+
+老控件（`TS_SS_TRANSITORY`）：`edit/transitory.rs` 用 `GetStatus().dwStaticFlags & TS_SS_TRANSITORY`
+判定系统代管输入框；焦点控件类名包含 `richedit` / `edit`（含 WinForms 超类）时分别用
+`EM_GETTEXTRANGE` / `GetWindowTextW + EM_GETSEL` 读光标后一个字。`edit/pairing.rs` 的 TSF 选区探测仍负责
+空选区 / 前一个字，后一个字改问控件；`edit/update.rs` 对 transitory 成对补全不把光标交给 TSF
+（与 Chromium / Word 的 `settle_caret` 共用现有 `SendInput` 方向键路径）。
+UIElement 状态变化（`ui_less` / `host_draws` / `host_reads` / Begin / End）与锚点来源都写 TSF 日志。
+测试宿主 `apps/windows/tools/cloudime-uiless-host --imm` 用 EDIT 控件走 CUAS（清 `WM_IME_SETCONTEXT`
+的 `ISC_SHOWUIALL`，在 `IMN_*` 时打印并调用 `ImmGetCandidateListW`）。
 
 服务端（P1-D）：`SessionInfo.ui_element` 按 `focused` 会话压窗（`ui_less` / `host_draws` / 名单内 `host_reads`），
 抑制时 `reconcile_candidates` 只收窗并保留 `last_rect`（宿主交还绘制权时能按原位置弹回），
@@ -3207,4 +3233,5 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 - 2026-12-21 TSF 候选窗锚点与空对退格：`edit/anchor.rs` 增加 `has_layout` / `plausible`（高为正且宽高不能都不足 2 像素），过滤 AutoCAD 的 1×0 / 1×1 屏幕角残片并单独记录 `TS_E_NOLAYOUT`；组句文字写入前先量插入点作段首种子，组句期间量不到时按「本拍量到 → 本段锚点 → 系统 IME 小窗 → 同窗口上次位置 → 等待/鼠标」取锚点，失败时置补报标记，轮询每拍开只读会话重测，每键最多 6 次。成对补全后在 `edit/update.rs` 挂瞬态 `VK_BACK` 保留键，退格命中时核对光标前后一对（或补完 2 秒内读不到后文、250ms 内刚发过左移）后用 `VK_BACK + VK_DELETE` 一起删，否则只发普通退格；`CaretChanged` 同时清掉 Server 的 `pending_close`。
 - 2026-12-26 同步上游 CloudUI 编辑框边框修复（提交 `df255ef`）：`TextEditStyle::border_width` 按物理像素解释（缺省 1px，不随 DPI 缩放），`border_points` 把正宽度取整至少 1 物理像素再按窗口 scale 换成点；单行高度间隙与四边内缩都用它，离屏层里外框与内填充四边吸附后宽度一致（150% 下不再出现左/上 2px、右/下 1px），新增 120%～200% DPI 回归测试。上游文档在 CloudUI 仓库 `docs/design/app-layout.md`。
 - 2026-12-26 同步上游 CloudUI 控件边框统一（提交 `6fe947a`）：`view::border_points` 把物理像素线宽取整至少 1px 再按窗口 scale 换成点；文本按钮 / 图标按钮、面板（`add_panel` 与 `Element::Panel`）、篮子、按钮滑轨、方格悬停描边、ActivePanel 边框、列表盒复选框与对话框按钮统一改为固定物理像素，不再随 DPI 变粗；单行编辑框高度、`TextInputDialog` 文本区间隙也用同一换算。列表盒 / 文本列表原本在物理像素图层里按整像素描边，保持不变；单选 / 复选 / 开关 / 滑轨 / 色块 / 提示图标原本已按物理像素。新增按钮与面板在 150% 下的回归测试。
+- 2026-12-26 IMM32 兼容层专项：`edit/imm32.rs`（默认位置指纹、CANDIDATEFORM 三级降级、IMN_OPEN/CLOSE 线程状态机、DPI 行高合成）、`edit/transitory.rs`（`TS_SS_TRANSITORY` 与 Win32 Edit/RichEdit 后字探测）、锚点日志来源与 GUI caret 兜底、UIElement 改为组合建立后再注册、`cloudime-uiless-host --imm`、`host_drawn_candidates` 缺省内置 `MapleStory.exe`。
 - 2026-12-26 仓颉五代接入 Z 模式：`cangjie/scheme.toml` 写 `ZModes = true`、`Wildcard = false`（标准 / 速成共用；非开头的 `z` 仍是编码字母），第一个键 `z` 走临时拼音并在候选右侧标仓颉完整码（标准 1–5 码 / 速成 1–2 码，简繁输出后按显示字形重查）；`[Options] ZModeAutoLearn = true` 让「Z 模式自动造词」对仓颉生效，`learn_z_mode_word` 按 `encode_cangjie_phrase` 写入当前标准 / 速成用户词（码表已有则跳过，权重沿用 `z_auto_learn_weight`）。仓颉的用户选项独立存 `cangjie/config.toml`（`mode` / `extended_chars` / `z_auto_learn` / `z_auto_learn_weight`，与 `wubi/config.toml` 互不影响），安装包像 `wubi/config.toml` 一样只在没有时铺一份（`Excludes: "config.toml"` + `onlyifdoesntexist`）。

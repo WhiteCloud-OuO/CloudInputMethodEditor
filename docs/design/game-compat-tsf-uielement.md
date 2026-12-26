@@ -126,8 +126,9 @@ ui_suppressed_by_host() =
 - 状态切换提示（`status_tip`）也不弹；悬浮工具栏沿用 P0 的全屏规则，不因 UI-less 额外收；
 - 状态翻转时立即 `reconcile_candidates(&self.self_drawn_frame())`，不能等下一次按键。
 
-配置：`[candidate] host_drawn_candidates = []`（exe 文件名列表，缺省空，大小写不敏感）。
-先只做配置文件键，不加设置页；配置模板里写清「IMM32 桥接读取候选串的宿主才需要」。
+配置：`[candidate] host_drawn_candidates = ["MapleStory.exe"]`（exe 文件名列表，大小写不敏感；
+缺省由 `DEFAULT_HOST_DRAWN_CANDIDATES` 带新枫之谷台服，避免它 IMM32 宿主自绘候选时多出 Server 候选窗；
+显式写 `[]` 可清空覆盖）。先只做配置文件键，不加设置页；配置模板里写清「IMM32 桥接读取候选串的宿主才需要」。
 
 ### 2.6 协议 v24（历史版本号；当前协议 30）
 
@@ -171,7 +172,36 @@ enum CandidateAction {
 - 控制台打印 Begin / Update / End、`GetCount` / `GetString` / `GetPageIndex` / `GetSelection`；
 - `--auto`：自动敲 `nihao`、翻页、`SetSelection`、`Finalize`，退出码表示全链路成功。
 
-不随安装包发布，只作为开发验证工具。
+不随安装包发布，只作为开发验证工具。`--imm` 模式用普通 Win32 `EDIT` 控件走系统 IMM32→TSF
+兼容层（清 `WM_IME_SETCONTEXT` 的 `ISC_SHOWUIALL`，收到 `IMN_*` 时打印并调用
+`ImmGetCandidateListW`），用于验证老宿主候选链路。
+
+### 2.8 IMM32 兼容层专项适配（2026-12-26）
+
+云朵仍然是 TSF TIP，不开发原生 IMM32 IME；只为走 Windows TSF→IMM32 兼容层（CUAS）的传统程序补专项适配：
+
+- **UIElement 注册顺序**：先等异步编辑会话真正建立 / 结束组合，再 `sync_ui_element()`；
+  CUAS 桥只在组合已存在时把 `BeginUIElement` 映射成 `IMN_OPENCANDIDATE`。编辑会话失败 / 未受理时
+  `end_ui_element()` 清理，避免悬挂元素。
+- **老控件（`TS_SS_TRANSITORY`）**：`edit/transitory.rs` 判定上下文并直接问焦点 Win32 Edit / RichEdit
+  光标后一个字（`EM_GETSEL` / `EM_GETTEXTRANGE` / `GetWindowTextW`，含 WinForms 超类类名）；
+  空对退格核对改走它，成对补全光标落点优先走现有 `SendInput` 方向键路径。
+- **宿主默认位置指纹**：选区、组合起点、组合整体三次 `GetTextExt` 返回同一个高 0 退化矩形时，判为
+  「宿主没有插入点可报」（`edit/imm32.rs::is_host_default_position`）。
+- **`CANDIDATEFORM` 三级降级**：只在指纹命中或 TSF 完全量不到插入点时探测 IMM32
+  `ImmGetCandidateWindow`，只采信 `CFS_POINT` / `CFS_CANDIDATEPOS` / `CFS_EXCLUDE` 且落在
+  `GetScreenExt` 内的点；`CFS_DEFAULT`、无显示区、越界一律失败关闭。采信前按宿主窗口
+  `ClientToScreen`，再换算物理像素并记 `PLACE` 日志。
+- **`IMN_` 补发**：只对已确认默认位置的线程，在组合开始 / 结束 / 上屏时向焦点窗口 `PostMessageW`
+  补发 `IMN_OPENCANDIDATE` / `IMN_CLOSECANDIDATE`（结束先 OPEN 再 CLOSE 配对，让宿主刷新
+  `CANDIDATEFORM`）；观测到正常排版组合矩形时解除判定并补 CLOSE。补发按线程状态隔离，不对普通 TSF
+  宿主广播。
+- **锚点稳健性**：组合整体矩形宽度有效、高度为 0 时按宿主 DPI 补行高并用显示区下沿截断；
+  Win32 `GetGUIThreadInfo` 光标兜底只在 TSF / 组合矩形 / IMM 均失败且光标窗口属于当前视图时使用，
+  IMM32 指纹线程跳过（Java 系统光标恒在客户区原点）；所有锚点日志带来源标记。
+
+覆盖边界：Dota 2 / Source 2 按 TSF Profile Description 白名单的 IMM32 宿主限制不变，不靠改名绕过；
+不接原生 `IMEProc` / `HKL`。
 
 ## 3. P2：系统目录 + 签名
 
@@ -344,8 +374,16 @@ P1：
 - `apps/windows/server/src/dispatch/{candidates,composed,status_tip}/mod.rs`、
   `dispatch/session/info.rs`、`dispatch/message.rs`；
 - `crates/cloudime-platform/src/protocol/{client,server,mod}.rs`（引入时为 v24，当前 30）；
-- `crates/cloudime-platform/src/config/candidate.rs`（`host_drawn_candidates`）；
-- `apps/windows/tools/cloudime-uiless-host/`（新 crate）。
+- `crates/cloudime-platform/src/config/candidate.rs`（`host_drawn_candidates`，缺省 `MapleStory.exe`）；
+- `apps/windows/tools/cloudime-uiless-host/`（新 crate，含 `--imm` 老控件 / IMM32 桥模式）。
+
+IMM32 专项（2026-12-26）：
+
+- `apps/windows/tsf/src/com/edit/imm32.rs`（默认位置指纹、`CANDIDATEFORM` 策略、锚点 / IMN 线程状态）；
+- `apps/windows/tsf/src/com/edit/transitory.rs`（`TS_SS_TRANSITORY`、Win32 Edit / RichEdit 探测）；
+- `apps/windows/tsf/src/com/edit/{anchor,pairing,update}.rs`、`com/composition/{mod,sink}.rs`、
+  `com/edit/caret.rs`、`com/uielement/{lifecycle,state}.rs`、`com/service/{key_sink,document}.rs`；
+- `apps/windows/tools/cloudime-uiless-host/src/imm.rs`（`--imm` 模式）。
 
 P2：
 

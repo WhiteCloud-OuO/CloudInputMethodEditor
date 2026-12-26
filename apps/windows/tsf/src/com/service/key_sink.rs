@@ -573,10 +573,8 @@ impl TextService_Impl {
         event: &KeyEvent,
         outcome: QueryOutcome,
     ) -> bool {
-        if outcome.frame_updated {
-            // 引擎借用已释放：UI-less / opt-in 宿主在这里创建 / 更新候选元素。
-            self.sync_ui_element();
-        }
+        // UIElement 不在这里提前注册：等这次编辑会话真正建立 / 结束组合后再同步，
+        // 顺序见 `edit/update.rs` 的 `UpdateSession`。
         // OnTestKeyDown 已声明吃的可打印字符，Server 放行时由输入法自己插入：退回应用的话，企业微信 /
         // 微信 / notepad++ 这类自绘输入框会把它丢掉。功能键（无字符）仍交给应用。
         let passthrough_char = event.character.filter(|c| !c.is_control());

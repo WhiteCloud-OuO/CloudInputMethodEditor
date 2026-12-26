@@ -19,6 +19,8 @@ use crate::com::composition::{Shared, Update, apply};
 use crate::com::log::log;
 use crate::com::service::SharedClient;
 
+use super::transitory::is_transitory;
+
 /// 一次性的读写会话：把本次按键的组句更新写进 `context`。
 #[implement(ITfEditSession)]
 pub(crate) struct UpdateSession {
@@ -49,12 +51,19 @@ impl ITfEditSession_Impl for UpdateSession_Impl {
             self.update.preedit.chars().count()
         ));
         match result {
-            Ok(Ok(())) => Ok(()),
+            Ok(Ok(())) => {
+                // 组合真正建立 / 结束之后再注册 / 更新 / 结束 UIElement：IMM32 桥只在组合
+                // 已存在时把 BeginUIElement 映射成 IMN_OPENCANDIDATE。
+                crate::com::service::with_active(|service| service.sync_ui_element());
+                Ok(())
+            }
             Ok(Err(error)) => {
+                crate::com::service::with_active(|service| service.end_ui_element());
                 log(&format!("组句更新失败: {error}"));
                 Err(error)
             }
             Err(_) => {
+                crate::com::service::with_active(|service| service.end_ui_element());
                 log("组句更新回调 panic（已兜住）");
                 Err(Error::from(E_FAIL))
             }
@@ -89,13 +98,15 @@ pub(crate) fn request_update(
         && update.delete_before == 0
         && update.delete_after == 0;
     let chromium_view = pairing && is_chromium_context(context);
+    let transitory_view = pairing && is_transitory(context);
     let view_class = pairing.then(|| context_view_class(context)).flatten();
-    // Word（`_WwG`）的异步会话把文本更新排到注入的输入后面，光标只能走 TSF 选区。
-    let word_view = view_class.as_deref().is_some_and(is_word_class);
+    // Word（`_WwG`）的异步会话把文本更新排到注入的输入后面，光标只能走 TSF 选区；
+    // 老控件（`TS_SS_TRANSITORY`）反而要走注入的方向键，TSF 选区在会话结束后会丢。
+    let word_view = view_class.as_deref().is_some_and(is_word_class) && !transitory_view;
     let sync = pairing && (chromium_view || host_is_chromium_like());
     if pairing {
         log(&format!(
-            "成对补全提交: sync={sync} chromium={chromium_view} word={word_view} class={view_class:?} host={:?}",
+            "成对补全提交: sync={sync} chromium={chromium_view} transitory={transitory_view} word={word_view} class={view_class:?} host={:?}",
             crate::com::host_app_name()
         ));
     }

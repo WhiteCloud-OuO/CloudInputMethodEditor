@@ -487,13 +487,29 @@ impl Shared {
     /// 宿主接管 / 交还候选绘制权；变化时上报。**不在这里收进程内候选窗**：
     /// 搜索 / 开始菜单这类宿主会回 `pbShow=FALSE` 但自己并不画，收了就什么都没有。
     pub(crate) fn set_host_draws(&self, host_draws: bool) {
-        self.ui_element.borrow_mut().host_draws = host_draws;
+        let changed = {
+            let mut state = self.ui_element.borrow_mut();
+            let previous = state.host_draws;
+            state.host_draws = host_draws;
+            previous != host_draws
+        };
+        if changed {
+            crate::com::log::log(&format!("UIElement host_draws={host_draws}"));
+        }
         self.report_ui_element();
     }
 
     /// 宿主读走了候选串；变化时上报。
     pub(crate) fn note_host_reads(&self) {
-        self.ui_element.borrow_mut().host_reads = true;
+        let changed = {
+            let mut state = self.ui_element.borrow_mut();
+            let previous = state.host_reads;
+            state.host_reads = true;
+            !previous
+        };
+        if changed {
+            crate::com::log::log("UIElement host_reads=true");
+        }
         self.report_ui_element();
     }
 
@@ -561,6 +577,10 @@ impl Shared {
                 )
                 .is_ok()
         {
+            crate::com::log::log(&format!(
+                "UIElement 状态: ui_less={} host_draws={} host_reads={} reversed={} in_process={}",
+                flags.ui_less, flags.host_draws, flags.host_reads, flags.reversed, flags.in_process
+            ));
             self.ui_element.borrow_mut().mark_sent();
         }
     }

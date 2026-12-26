@@ -578,6 +578,11 @@ mod tests {
     }
 
     #[test]
+    fn default_host_drawn_candidates_cover_maplestory() {
+        assert!(RouterConfig::default().host_draws_candidates_for("MapleStory.exe"));
+    }
+
+    #[test]
     fn in_process_programs_match_case_insensitively() {
         let config = RouterConfig {
             in_process_programs: vec!["Game.exe".to_owned()],

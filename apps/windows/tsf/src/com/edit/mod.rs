@@ -5,8 +5,10 @@
 mod anchor;
 mod caret;
 mod host_anchor;
+mod imm32;
 mod pairing;
 mod surrounding;
+mod transitory;
 mod update;
 
 pub(crate) use self::anchor::{
@@ -15,6 +17,7 @@ pub(crate) use self::anchor::{
 };
 pub(crate) use self::caret::{request_candidate_anchor_now, request_caret_now};
 pub(crate) use self::host_anchor::{immersive_window, inside_host};
+pub(crate) use self::imm32::{composition_ended, composition_started};
 pub(crate) use self::pairing::request_pair_backspace;
 pub(crate) use self::surrounding::{InputContext, input_context, request_surrounding_now};
 pub(crate) use self::update::request_update;

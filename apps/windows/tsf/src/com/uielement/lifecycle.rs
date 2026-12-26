@@ -45,6 +45,11 @@ impl TextService_Impl {
                 *self.ui_element_mgr.borrow_mut() = None;
                 return;
             }
+            log(&format!(
+                "UIElement Begin id={id} pbShow={} ui_less={} opt_in={opt_in}",
+                show.as_bool(),
+                self.shared.ui_less()
+            ));
             self.shared.set_host_draws(!show.as_bool());
             *self.ui_element.borrow_mut() = Some(ActiveElement {
                 _element: element,
@@ -66,6 +71,7 @@ impl TextService_Impl {
         let Some(active) = self.ui_element.borrow_mut().take() else {
             return;
         };
+        log(&format!("UIElement End id={}", active.id));
         if let Some(manager) = self.ui_element_mgr.borrow().as_ref() {
             let _ = unsafe { manager.EndUIElement(active.id) };
         }

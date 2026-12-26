@@ -1,22 +1,25 @@
-//! 候选窗口的定位锚点：组句范围 / 选区在屏幕上的矩形；拿不到时先找系统 IME 小窗，再沿用同窗口上次的位置，最后才退到鼠标。
+//! 候选窗口的定位锚点：组句范围 / 选区在屏幕上的矩形；拿不到时按 TSF 组合矩形、IMM32 CANDIDATEFORM、
+//! Win32 光标逐级降级，再找系统 IME 小窗、沿用同窗口上次的位置，最后才退到鼠标。
 
 use std::cell::Cell;
 use std::mem::ManuallyDrop;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
-use windows::Win32::UI::HiDpi::LogicalToPhysicalPointForPerMonitorDPI;
+use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, LogicalToPhysicalPointForPerMonitorDPI};
 use windows::Win32::UI::TextServices::{
-    ITfContext, ITfRange, TF_ANCHOR_END, TF_DEFAULT_SELECTION, TF_SELECTION,
+    ITfContext, ITfRange, TF_ANCHOR_END, TF_ANCHOR_START, TF_DEFAULT_SELECTION, TF_SELECTION,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetCursorPos, GetWindowRect, GetWindowThreadProcessId,
-    IsWindowVisible,
+    EnumWindows, GUITHREADINFO, GetClassNameW, GetCursorPos, GetGUIThreadInfo, GetWindowRect,
+    GetWindowThreadProcessId, IsChild, IsWindowVisible,
 };
 use windows::core::BOOL;
 
 use cloudime_platform::protocol::ScreenRect;
 
+use super::imm32;
 use crate::com::log;
 
 thread_local! {
@@ -58,26 +61,234 @@ pub(crate) struct CandidateAnchor {
     pub retry: bool,
 }
 
-/// 量组句范围 / 选区插入点，返回物理像素矩形；量不到返回 `None`。
-fn measure_candidate(context: &ITfContext, ec: u32, range: Option<&ITfRange>) -> Option<RECT> {
-    match range {
-        Some(range) => match range_rect(context, ec, range) {
-            Some(rect) => Some(rect),
-            None => {
-                // Firefox 等宿主对组句范围不给 `GetTextExt`，但选区插入点仍然量得到；
-                // 组句范围量不到时先退到选区末端，别直接掉到鼠标。
-                let rect = caret_rect(context, ec);
-                if rect.is_some() {
-                    log::log("候选锚点：组句范围量不到，改用选区插入点");
-                }
-                rect
-            }
-        },
-        None => caret_rect(context, ec),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AnchorSource {
+    Composition,
+    Caret,
+    CompositionStart,
+    CompositionRect,
+    ImmCandidateForm,
+    GuiCaret,
+}
+
+impl AnchorSource {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Composition => "组句范围",
+            Self::Caret => "选区插入点",
+            Self::CompositionStart => "组合起点",
+            Self::CompositionRect => "组合整体矩形",
+            Self::ImmCandidateForm => "IMM32 CANDIDATEFORM",
+            Self::GuiCaret => "Win32 光标",
+        }
     }
 }
 
-/// 异步只读会话里量一次候选锚点（组句范围优先，其次选区插入点）。
+fn log_source(source: AnchorSource, rect: RECT) {
+    log::log(&format!(
+        "候选锚点：来源={} l={} t={} r={} b={}",
+        source.label(),
+        rect.left,
+        rect.top,
+        rect.right,
+        rect.bottom
+    ));
+}
+
+/// 一次编辑会话里从 TSF 取到的原始矩形（物理像素，尚未降级改写）。
+struct RawProbe {
+    caret: Option<RECT>,
+    comp_start: Option<RECT>,
+    comp_rect: Option<RECT>,
+    comp_rect_error: Option<windows::core::Error>,
+}
+
+fn raw_text_ext(context: &ITfContext, ec: u32, range: &ITfRange) -> windows::core::Result<RECT> {
+    let view = unsafe { context.GetActiveView() }?;
+    let mut rect = RECT::default();
+    let mut clipped = BOOL(0);
+    unsafe { view.GetTextExt(ec, range, &mut rect, &mut clipped)? };
+    Ok(to_physical(rect, unsafe { view.GetWnd().ok() }))
+}
+
+fn raw_caret_rect(context: &ITfContext, ec: u32) -> Option<RECT> {
+    let range = selection_range(context, ec)?;
+    unsafe { range.Collapse(ec, TF_ANCHOR_END) }.ok()?;
+    raw_text_ext(context, ec, &range).ok()
+}
+
+fn probe_tsf(context: &ITfContext, ec: u32, range: Option<&ITfRange>) -> RawProbe {
+    let caret = raw_caret_rect(context, ec);
+    let (comp_start, comp_rect, comp_rect_error) = match range {
+        Some(range) => {
+            let comp_start = unsafe { range.Clone() }.ok().and_then(|start| {
+                unsafe { start.Collapse(ec, TF_ANCHOR_START) }.ok()?;
+                raw_text_ext(context, ec, &start).ok()
+            });
+            match raw_text_ext(context, ec, range) {
+                Ok(rect) => (comp_start, Some(rect), None),
+                Err(error) => (comp_start, None, Some(error)),
+            }
+        }
+        None => (None, None, None),
+    };
+    RawProbe {
+        caret,
+        comp_start,
+        comp_rect,
+        comp_rect_error,
+    }
+}
+
+fn view_screen_ext(context: &ITfContext) -> Option<RECT> {
+    let view = unsafe { context.GetActiveView() }.ok()?;
+    let rect = unsafe { view.GetScreenExt() }.ok()?;
+    if rect.right <= rect.left || rect.bottom <= rect.top {
+        return None;
+    }
+    Some(to_physical(rect, unsafe { view.GetWnd().ok() }))
+}
+
+fn point_inside(x: i32, y: i32, rect: RECT) -> bool {
+    x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
+}
+
+/// 量候选锚点并返回来源；量不到返回 `None`（由调用方的回退链接手）。
+fn measure_candidate_source(
+    context: &ITfContext,
+    ec: u32,
+    range: Option<&ITfRange>,
+) -> Option<(RECT, AnchorSource)> {
+    let probe = probe_tsf(context, ec, range);
+    let has_comp_start = probe.comp_start.is_some();
+    let has_comp_rect = probe.comp_rect.is_some();
+    let comp_start_rect = probe.comp_start.unwrap_or_default();
+    let comp_rect_rect = probe.comp_rect.unwrap_or_default();
+    let host_default_pos = probe.caret.is_some_and(|caret| {
+        imm32::is_host_default_position(
+            caret,
+            has_comp_start,
+            comp_start_rect,
+            has_comp_rect,
+            comp_rect_rect,
+        )
+    });
+    if host_default_pos {
+        imm32::note_host_default_position(context);
+    } else if imm32::shows_laid_out_composition(
+        probe.caret.is_some(),
+        probe.caret.unwrap_or_default(),
+        has_comp_rect,
+        comp_rect_rect,
+    ) {
+        imm32::note_laid_out_composition(context);
+    }
+
+    let screen_ext = view_screen_ext(context);
+    let caret_unusable = probe.caret.is_none_or(|rect| rect.bottom <= rect.top);
+    let mut chosen: Option<(RECT, AnchorSource)> = None;
+
+    // 主路径：组句整体矩形 → 选区插入点（原有 TSF 行为）。
+    if range.is_some() {
+        if let Some(rect) = probe.comp_rect.filter(|rect| has_layout(*rect)) {
+            chosen = Some((rect, AnchorSource::Composition));
+        } else {
+            if let Some(error) = probe.comp_rect_error {
+                if error.code().0 == TS_E_NOLAYOUT {
+                    log::log("候选锚点：GetTextExt 返回 TS_E_NOLAYOUT，布局未算完");
+                } else {
+                    log::log(&format!("候选锚点：GetTextExt 失败：{error}"));
+                }
+            } else if let Some(rect) = probe.comp_rect {
+                log::log(&format!(
+                    "候选锚点：GetTextExt 给的是无效矩形 l={} t={} r={} b={}",
+                    rect.left, rect.top, rect.right, rect.bottom
+                ));
+            }
+            if let Some(rect) = probe.caret.filter(|rect| has_layout(*rect)) {
+                log::log("候选锚点：组句范围量不到，改用选区插入点");
+                chosen = Some((rect, AnchorSource::Caret));
+            }
+        }
+    } else if let Some(rect) = probe.caret.filter(|rect| has_layout(*rect)) {
+        chosen = Some((rect, AnchorSource::Caret));
+    }
+
+    // 一级降级：caret 无效而组合起点有效时，用组合起点当锚点。
+    if chosen.is_none()
+        && caret_unusable
+        && let Some(rect) = probe.comp_start.filter(|rect| rect.bottom > rect.top)
+    {
+        let inside = screen_ext.is_none_or(|ext| point_inside(rect.left, rect.top, ext));
+        if !inside {
+            log::log(&format!(
+                "候选锚点：组合起点 ({},{}) 落在 GetScreenExt 之外，判为垃圾坐标，不采信",
+                rect.left, rect.top
+            ));
+        } else {
+            log::log("候选锚点：caret 无效，降级用组合起点");
+            chosen = Some((rect, AnchorSource::CompositionStart));
+        }
+    }
+
+    // 二级降级：组合整体矩形宽度有效、高度为 0 时补行高（按 DPI，显示区下沿截断）。
+    if chosen.is_none() && caret_unusable {
+        let comp_inside = probe
+            .comp_rect
+            .zip(screen_ext)
+            .is_some_and(|(rect, ext)| point_inside(rect.left, rect.top, ext));
+        let width = probe.comp_rect.map_or(0, |rect| rect.right - rect.left);
+        if host_default_pos && probe.comp_rect.is_some() {
+            log::log("候选锚点：组合整体矩形与选区、组合起点全同，是宿主默认位置，二级降级不采信");
+        }
+        if imm32::allow_composition_rect_fallback(
+            host_default_pos,
+            screen_ext.is_some(),
+            probe.comp_rect.is_some(),
+            width,
+            comp_inside,
+        ) {
+            let mut rect = probe.comp_rect.unwrap_or_default();
+            let dpi = view_window(context).map_or(0, |hwnd| unsafe { GetDpiForWindow(hwnd) });
+            imm32::fill_missing_rect_height(
+                &mut rect,
+                imm32::host_default_caret_height(dpi),
+                screen_ext,
+            );
+            log::log("候选锚点：caret 与组合起点均不可用，二级降级用组合整体矩形");
+            chosen = Some((rect, AnchorSource::CompositionRect));
+        }
+    }
+
+    // 三级降级：只在宿主默认位置指纹命中、或 TSF 根本量不到插入点时探测 `CANDIDATEFORM`。
+    if chosen.is_none()
+        && caret_unusable
+        && (host_default_pos || probe.caret.is_none())
+        && let Some(rect) =
+            imm32::candidate_form_rect(context, host_default_pos, view_window(context))
+    {
+        chosen = Some((rect, AnchorSource::ImmCandidateForm));
+    }
+
+    // 最后：Win32 GUI 光标兜底（IMM32 指纹命中时跳过，Java 的系统光标恒在客户区原点）。
+    if chosen.is_none()
+        && let Some(rect) = gui_caret_rect(context)
+    {
+        chosen = Some((rect, AnchorSource::GuiCaret));
+    }
+
+    chosen.map(|(rect, source)| {
+        log_source(source, rect);
+        (rect, source)
+    })
+}
+
+/// 量组句范围 / 选区插入点，返回物理像素矩形；量不到返回 `None`。
+fn measure_candidate(context: &ITfContext, ec: u32, range: Option<&ITfRange>) -> Option<RECT> {
+    measure_candidate_source(context, ec, range).map(|(rect, _)| rect)
+}
+
+/// 异步只读会话里量一次候选锚点。
 pub(crate) fn measured_candidate(
     context: &ITfContext,
     ec: u32,
@@ -112,7 +323,7 @@ pub(crate) fn candidate_anchor(
     }
     if let Some(rect) = remembered {
         clear_pending_candidate();
-        log::log("候选锚点：量不到组句矩形，沿用本段锚点");
+        log::log("候选锚点：来源=本段锚点");
         return CandidateAnchor {
             rect: Some(rect),
             retry: true,
@@ -122,6 +333,7 @@ pub(crate) fn candidate_anchor(
         && let Some(rect) = super::host_anchor::estimated_rect(context, ec, host)
     {
         clear_pending_candidate();
+        log::log("候选锚点：来源=系统界面宿主估算");
         return CandidateAnchor {
             rect: Some(rect),
             retry: true,
@@ -132,7 +344,7 @@ pub(crate) fn candidate_anchor(
         clear_pending_candidate();
         let rect = to_physical(rect, window);
         log::log(&format!(
-            "候选锚点：量不到组句矩形，用 CiceroUIWndFrame l={} t={} r={} b={}",
+            "候选锚点：来源=CiceroUIWndFrame l={} t={} r={} b={}",
             rect.left, rect.top, rect.right, rect.bottom
         ));
         return CandidateAnchor {
@@ -143,7 +355,7 @@ pub(crate) fn candidate_anchor(
     if let Some(rect) = reusable_last(context) {
         clear_pending_candidate();
         log::log(&format!(
-            "候选锚点：量不到组句矩形，沿用上次位置 l={} t={} r={} b={}",
+            "候选锚点：来源=上次位置 l={} t={} r={} b={}",
             rect.left, rect.top, rect.right, rect.bottom
         ));
         return CandidateAnchor {
@@ -164,7 +376,7 @@ pub(crate) fn candidate_anchor(
         clear_pending_candidate();
         let mouse = to_physical(mouse_anchor(), window);
         log::log(&format!(
-            "候选锚点：等不到系统 IME 小窗，退回鼠标 l={} t={} r={} b={}",
+            "候选锚点：来源=鼠标 l={} t={} r={} b={}",
             mouse.left, mouse.top, mouse.right, mouse.bottom
         ));
         return CandidateAnchor {
@@ -186,7 +398,7 @@ pub(crate) fn retry_pending_candidate(context: &ITfContext) -> Option<ScreenRect
         clear_pending_candidate();
         let rect = to_physical(rect, window);
         log::log(&format!(
-            "候选锚点：系统 IME 小窗已出现，补报 l={} t={} r={} b={}",
+            "候选锚点：来源=CiceroUIWndFrame 补报 l={} t={} r={} b={}",
             rect.left, rect.top, rect.right, rect.bottom
         ));
         return Some(to_screen(rect));
@@ -195,7 +407,7 @@ pub(crate) fn retry_pending_candidate(context: &ITfContext) -> Option<ScreenRect
         clear_pending_candidate();
         let mouse = to_physical(mouse_anchor(), window);
         log::log(&format!(
-            "候选锚点：等不到系统 IME 小窗，补报鼠标 l={} t={} r={} b={}",
+            "候选锚点：来源=鼠标 补报 l={} t={} r={} b={}",
             mouse.left, mouse.top, mouse.right, mouse.bottom
         ));
         return Some(to_screen(mouse));
@@ -223,12 +435,6 @@ pub(crate) fn insertion_rect(context: &ITfContext, ec: u32) -> ScreenRect {
         }
         None => to_screen(fallback_rect(context)),
     }
-}
-
-fn caret_rect(context: &ITfContext, ec: u32) -> Option<RECT> {
-    let range = selection_range(context, ec)?;
-    let _ = unsafe { range.Collapse(ec, TF_ANCHOR_END) };
-    range_rect(context, ec, &range)
 }
 
 /// 当前选区的范围；`GetSelection` 移交所有权，由调用方释放。
@@ -267,17 +473,21 @@ fn reusable_last(context: &ITfContext) -> Option<RECT> {
 /// 量不到矩形时的退路：先找系统 IME 界面小窗（CiceroUIWndFrame），再复用同窗口上次的位置，最后才退回鼠标。
 fn fallback_rect(context: &ITfContext) -> RECT {
     let window = view_window(context);
+    if let Some(rect) = gui_caret_rect(context) {
+        log_source(AnchorSource::GuiCaret, rect);
+        return rect;
+    }
     if let Some(rect) = cicero_rect() {
         let rect = to_physical(rect, window);
         log::log(&format!(
-            "候选锚点：量不到组句矩形，用 CiceroUIWndFrame l={} t={} r={} b={}",
+            "候选锚点：来源=CiceroUIWndFrame l={} t={} r={} b={}",
             rect.left, rect.top, rect.right, rect.bottom
         ));
         return rect;
     }
     if let Some(rect) = reusable_last(context) {
         log::log(&format!(
-            "候选锚点：量不到组句矩形，沿用上次位置 l={} t={} r={} b={}",
+            "候选锚点：来源=上次位置 l={} t={} r={} b={}",
             rect.left, rect.top, rect.right, rect.bottom
         ));
         return rect;
@@ -285,10 +495,67 @@ fn fallback_rect(context: &ITfContext) -> RECT {
     let mouse = to_physical(mouse_anchor(), window);
     // 游戏这类宿主常常报不出真实光标位置；记下坐标，下次排查「候选窗为什么在屏幕角上」时一眼能对上。
     log::log(&format!(
-        "候选锚点：量不到组句矩形，退回鼠标 l={} t={} r={} b={}",
+        "候选锚点：来源=鼠标 l={} t={} r={} b={}",
         mouse.left, mouse.top, mouse.right, mouse.bottom
     ));
     mouse
+}
+
+/// Win32 GUI 光标兜底：只在 TSF / 组合矩形都失败、窗口校验通过时使用。
+fn gui_caret_rect(context: &ITfContext) -> Option<RECT> {
+    if imm32::gui_caret_unreliable() {
+        log::log("候选锚点：IMM32 宿主不取 GUI 光标（恒为窗口原点），交由回退链");
+        return None;
+    }
+    let view = unsafe { context.GetActiveView() }.ok()?;
+    let view_hwnd = unsafe { view.GetWnd() }
+        .ok()
+        .filter(|hwnd| !hwnd.is_invalid())?;
+    let thread_id = unsafe { GetWindowThreadProcessId(view_hwnd, None) };
+    if thread_id == 0 {
+        return None;
+    }
+    let mut info = GUITHREADINFO {
+        cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe { GetGUIThreadInfo(thread_id, &mut info).ok()? };
+    let caret_window = info.hwndCaret;
+    if caret_window.is_invalid() || !caret_window_related(view_hwnd, caret_window) {
+        return None;
+    }
+    let raw = info.rcCaret;
+    if raw.bottom <= raw.top {
+        return None;
+    }
+    let mut top_left = POINT {
+        x: raw.left,
+        y: raw.top,
+    };
+    let mut bottom_right = POINT {
+        x: raw.right,
+        y: raw.bottom,
+    };
+    let converted = unsafe {
+        ClientToScreen(caret_window, &mut top_left).as_bool()
+            && ClientToScreen(caret_window, &mut bottom_right).as_bool()
+    };
+    if !converted {
+        return None;
+    }
+    let screen_rect = RECT {
+        left: top_left.x,
+        top: top_left.y,
+        right: bottom_right.x,
+        bottom: bottom_right.y,
+    };
+    let physical = to_physical(screen_rect, Some(caret_window));
+    has_layout(physical).then_some(physical)
+}
+
+/// 光标窗口必须是当前 TSF 视图本身或其子窗口，防止标题栏 / 别的输入框的陈旧光标被当成锚点。
+fn caret_window_related(view: HWND, caret: HWND) -> bool {
+    view == caret || unsafe { IsChild(view, caret) }.as_bool()
 }
 
 /// 本进程里 TSF 桥接层的默认 IME 界面窗口（类名 `CiceroUIWndFrame`）。
@@ -373,8 +640,6 @@ pub(crate) fn plausible(rect: ScreenRect) -> bool {
 }
 
 fn range_rect(context: &ITfContext, ec: u32, range: &ITfRange) -> Option<RECT> {
-    let mut rect = RECT::default();
-    let mut clipped = BOOL(0);
     let view = match unsafe { context.GetActiveView() } {
         Ok(view) => view,
         Err(error) => {
@@ -382,7 +647,9 @@ fn range_rect(context: &ITfContext, ec: u32, range: &ITfRange) -> Option<RECT> {
             return None;
         }
     };
-    match unsafe { view.GetTextExt(ec, range, &mut rect, &mut clipped) } {
+    let mut raw = RECT::default();
+    let mut clipped = BOOL(0);
+    match unsafe { view.GetTextExt(ec, range, &mut raw, &mut clipped) } {
         Ok(()) => {}
         // 布局未算完不等于不支持 GetTextExt：Firefox 在组句刚建立那一拍会返回它，稍后恢复。
         // 调用方沿用本段锚点，再由轮询定时器隔一拍补量。
@@ -395,7 +662,7 @@ fn range_rect(context: &ITfContext, ec: u32, range: &ITfRange) -> Option<RECT> {
             return None;
         }
     }
-    let physical = to_physical(rect, unsafe { view.GetWnd().ok() });
+    let physical = to_physical(raw, unsafe { view.GetWnd().ok() });
     if !has_layout(physical) {
         log::log(&format!(
             "候选锚点：GetTextExt 给的是无效矩形 l={} t={} r={} b={} clipped={}",

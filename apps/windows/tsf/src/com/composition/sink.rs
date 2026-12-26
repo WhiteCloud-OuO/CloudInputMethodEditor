@@ -28,6 +28,9 @@ impl ITfCompositionSink_Impl for CompositionSink_Impl {
         _composition: Ref<ITfComposition>,
     ) -> Result<()> {
         log("组句被应用终止，清本地状态");
+        if let Some(context) = self.shared.last_context() {
+            crate::com::edit::composition_ended(&context);
+        }
         self.shared.terminated();
         Ok(())
     }

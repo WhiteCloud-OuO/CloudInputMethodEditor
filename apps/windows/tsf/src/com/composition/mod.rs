@@ -24,8 +24,8 @@ use cloudime_platform::protocol::{Frame, PreeditKind, ScreenRect};
 pub(crate) use self::shared::Shared;
 use self::sink::CompositionSink;
 use super::edit::{
-    InputContext, candidate_anchor, immersive_window, input_context, inside_host,
-    measured_candidate,
+    InputContext, candidate_anchor, composition_ended, composition_started, immersive_window,
+    input_context, inside_host, measured_candidate,
 };
 use super::service::SharedClient;
 
@@ -118,7 +118,7 @@ pub(crate) fn apply(
         None if update.delete_before > 0 => {
             // 组句范围会挡住“删光标前一个字”，先结束组句，删完再按 preedit 重建。
             if shared.composition().is_some() {
-                end_composition(shared, ec)?;
+                end_composition(shared, context, ec)?;
             }
             delete_before_caret(shared, context, ec, update.delete_before)?;
             if update.caret_shift != 0 {
@@ -127,7 +127,7 @@ pub(crate) fn apply(
         }
         None if update.delete_after > 0 => {
             if shared.composition().is_some() {
-                end_composition(shared, ec)?;
+                end_composition(shared, context, ec)?;
             }
             delete_after_caret(shared, context, ec, update.delete_after)?;
             if update.caret_shift != 0 {
@@ -158,7 +158,7 @@ pub(crate) fn apply(
     }
     let preedit = &update.preedit;
     if preedit.is_empty() {
-        end_composition(shared, ec)?;
+        end_composition(shared, context, ec)?;
     } else {
         update_preedit(shared, context, ec, preedit)?;
     }
@@ -309,6 +309,7 @@ fn commit_text(
                 if !inject_text(text, caret_shift) {
                     super::log::log("补发替换文本失败：退格已送出，文本没上屏");
                 }
+                composition_ended(context);
                 return Ok(());
             }
             let insert: ITfInsertAtSelection = context.cast()?;
@@ -328,6 +329,7 @@ fn commit_text(
             );
         }
     }
+    composition_ended(context);
     Ok(())
 }
 
@@ -773,15 +775,17 @@ fn start_composition(shared: &Rc<Shared>, context: &ITfContext, ec: u32) -> Resu
     let sink: ITfCompositionSink = CompositionSink::new(shared.clone()).into();
     let composition = unsafe { context_composition.StartComposition(ec, &range, &sink)? };
     shared.set_composition(Some(composition.clone()));
+    composition_started(context);
     Ok(composition)
 }
 
 /// 清空组句文本再结束，避免残留拼音。
-fn end_composition(shared: &Shared, ec: u32) -> Result<()> {
+fn end_composition(shared: &Shared, context: &ITfContext, ec: u32) -> Result<()> {
     if let Some(composition) = shared.take_composition() {
         let range = unsafe { composition.GetRange()? };
         unsafe { range.SetText(ec, 0, &[])? };
         unsafe { composition.EndComposition(ec)? };
+        composition_ended(context);
     }
     Ok(())
 }

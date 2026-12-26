@@ -56,6 +56,7 @@ impl TextService_Impl {
         if let Err(error) = requested {
             log(&format!("失焦上屏的编辑会话没被受理: {error}"));
             self.shared.reset();
+            self.end_ui_element();
         }
     }
 
@@ -75,6 +76,7 @@ impl TextService_Impl {
         let Some(context) = self.shared.last_context() else {
             log(&format!("鼠标上屏没有上下文，丢弃: {commit:?}"));
             self.shared.reset();
+            self.end_ui_element();
             return;
         };
         log(&format!("鼠标点选上屏: {commit:?} 拼音行={preedit:?}"));
@@ -92,6 +94,7 @@ impl TextService_Impl {
         if let Err(error) = requested {
             log(&format!("鼠标上屏的编辑会话没被受理: {error}"));
             self.shared.reset();
+            self.end_ui_element();
         }
     }
 
@@ -101,10 +104,12 @@ impl TextService_Impl {
         // 退到最后一个字母时帧已空但组句句柄还在，得跑一次把它收掉；
         // 成对补全跳过右半边（只有光标要挪）与两键符号规则（要删前一个字）也走这一趟。
         if update.is_empty() && !self.shared.composing() && !self.shared.has_composition() {
+            self.sync_ui_element();
             return;
         }
         let Ok(context) = pic.ok() else {
             log(&format!("无上下文，丢弃更新: {update:?}"));
+            self.end_ui_element();
             return;
         };
         if let Err(error) = request_update(
@@ -115,6 +120,7 @@ impl TextService_Impl {
             update,
         ) {
             log(&format!("请求组句更新失败: {error}"));
+            self.end_ui_element();
         }
     }
 }

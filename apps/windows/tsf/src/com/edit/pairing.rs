@@ -20,16 +20,10 @@ use windows::core::{Error, Result, implement};
 use crate::com::composition::{Shared, inject_edit_keys};
 use crate::com::log::log;
 
+use super::transitory::{NextChar, is_transitory, next_char_probe};
+
 /// 宿主读不到光标后文时，补全成对符号后允许空对退格双删的短窗口。
 const BLIND_BACKSPACE_TTL: Duration = Duration::from_secs(2);
-
-/// 探测光标后一个字符的结果：区分「确认到文档末尾」与「宿主不提供文本读取」。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NextChar {
-    Char(char),
-    AtEnd,
-    Unavailable,
-}
 
 /// 光标探测结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,7 +56,11 @@ fn probe_caret(context: &ITfContext, ec: u32) -> Probe {
     }
     Probe::Empty {
         prev: probe_prev_char(&range, ec),
-        next: probe_next_char(&range, ec),
+        next: if is_transitory(context) {
+            next_char_probe()
+        } else {
+            probe_next_char(&range, ec)
+        },
     }
 }
 
@@ -195,6 +193,7 @@ pub(crate) fn request_pair_backspace(
 #[cfg(test)]
 mod tests {
     use super::{NextChar, Probe, should_delete_pair_closer};
+    // `NextChar` 从 `transitory` 导入，测试只关心判定逻辑。
 
     #[test]
     fn deletes_pair_closer_only_when_matched_or_in_short_blind_window() {

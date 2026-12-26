@@ -6,7 +6,10 @@
 - 实现 `ITfUIElementSink`，`BeginUIElement` 回 `pbShow=FALSE`（宿主自己画）；
 - 在 `UpdateUIElement` 里读 `ITfCandidateListUIElement`，打印条数、高亮、页码、候选文本；
 - 自带最小 `ITextStoreACP`，组句 / 上屏能落进文本存区；
-- 退出时打印文本存区内容。
+- `--imm` 模式改用普通 Win32 `EDIT` 控件，经系统 IMM32→TSF 兼容层（CUAS）接入：
+  清掉 `WM_IME_SETCONTEXT` 的 `ISC_SHOWUIALL`，在 `IMN_OPENCANDIDATE` / `IMN_CHANGECANDIDATE` /
+  `IMN_CLOSECANDIDATE` 时打印并调用 `ImmGetCandidateListW`，验证老宿主候选链路；
+- 退出时打印文本存区 / EDIT 控件内容。
 
 ## 用法
 
@@ -21,6 +24,17 @@ cargo run -p cloudime-uiless-host -- --auto
 ```powershell
 cargo run -p cloudime-uiless-host
 ```
+
+老控件 / IMM32 桥接基线用 `--imm`（可配 `--auto` 或 `--text` 自动输入）：
+
+```powershell
+cargo run -p cloudime-uiless-host -- --imm --auto
+```
+
+`--imm` 模式默认只验证老编辑器能正常组句 / 上屏；要验证宿主经 CUAS 收到
+`IMN_OPENCANDIDATE` 并调用 `ImmGetCandidateListW`，需让服务端为它创建 UIElement：
+把 `cloudime-uiless-host.exe` 临时写进配置的 `[candidate] host_drawn_candidates`
+（或把测试 exe 改名为缺省名单里的 `MapleStory.exe` 并使用缺省配置），等一秒配置热加载后再跑。
 
 `--auto-pick` 用来验宿主动作：敲 `nihao`（不补空格），0.8 秒后调用
 `ITfCandidateListUIElementBehavior::SetSelection(1)` 和 `Finalize()`，应看到：

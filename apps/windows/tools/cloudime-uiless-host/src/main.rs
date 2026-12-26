@@ -3,6 +3,8 @@
 #[cfg(windows)]
 mod host;
 #[cfg(windows)]
+mod imm;
+#[cfg(windows)]
 mod text_store;
 #[cfg(windows)]
 mod uielement_sink;
@@ -12,10 +14,12 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut pick = false;
     let mut auto = false;
+    let mut imm = false;
     let mut text = None;
     let mut iter = args.iter().skip(1);
     while let Some(arg) = iter.next() {
         match arg.as_str() {
+            "--imm" => imm = true,
             "--auto-pick" => {
                 pick = true;
                 auto = true;
@@ -28,7 +32,11 @@ fn main() {
             _ => {}
         }
     }
-    host::run(auto, pick, text);
+    if imm {
+        imm::run(auto, text);
+    } else {
+        host::run(auto, pick, text);
+    }
 }
 
 #[cfg(not(windows))]

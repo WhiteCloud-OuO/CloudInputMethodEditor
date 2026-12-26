@@ -24,10 +24,10 @@ use crate::error::ConfigError;
 
 pub use candidate::{
     CandidateConfig, DEFAULT_CANDIDATE_BOX_MINIMUM_WIDTH, DEFAULT_FAMILY,
-    DEFAULT_IN_PROCESS_PROGRAMS, DEFAULT_SENTENCE_DELAY_MS, DEFAULT_ZHIYI_THREADS, FontChoice,
-    ItemNumberStyle, LocalModelMode, MAX_ASSOCIATION_COUNTS, MAX_CANDIDATE_COUNT,
-    MAX_ZHIYI_THREADS, MIN_ASSOCIATION_COUNTS, MIN_CANDIDATE_COUNT, MIN_ZHIYI_THREADS,
-    MouseWordSelection, SENTENCE_DELAY_STEP_MS, SENTENCE_DELAY_STEPS,
+    DEFAULT_HOST_DRAWN_CANDIDATES, DEFAULT_IN_PROCESS_PROGRAMS, DEFAULT_SENTENCE_DELAY_MS,
+    DEFAULT_ZHIYI_THREADS, FontChoice, ItemNumberStyle, LocalModelMode, MAX_ASSOCIATION_COUNTS,
+    MAX_CANDIDATE_COUNT, MAX_ZHIYI_THREADS, MIN_ASSOCIATION_COUNTS, MIN_CANDIDATE_COUNT,
+    MIN_ZHIYI_THREADS, MouseWordSelection, SENTENCE_DELAY_STEP_MS, SENTENCE_DELAY_STEPS,
 };
 pub use debugging::DebuggingConfig;
 pub use general::{GeneralConfig, MAX_PAGE_SIZE};
@@ -172,8 +172,9 @@ program_list_of_hiding_candidate = []
 # 名单里被设置页开关关掉的程序（还在名单里，但输入法照常接管）
 program_list_of_hiding_candidate_disabled = []
 # 在下列程序中让出候选绘制权：宿主读走候选串后不再弹我们自己的候选窗（写 exe 文件名，不区分大小写）。
-# 只给 UI-less / IMM32 桥接这类真的会自己画候选的宿主用；普通宿主不要加（读候选串是常态）
-host_drawn_candidates = []
+# 只给 UI-less / IMM32 桥接这类真的会自己画候选的宿主用；普通宿主不要加（读候选串是常态）。
+# 缺省带 MapleStory.exe（新枫之谷台服）；改成 [] 可清空
+host_drawn_candidates = ["MapleStory.exe"]
 # 系统界面宿主（开始菜单 / 任务栏搜索 / 商店 / 输入浮层）里使用文本服务框架（TSF）绘制候选窗口：
 # 这些宿主的层级比普通窗口高，服务进程的候选窗会被盖住。关掉则在这些宿主里可能看不到候选
 in_process_candidates = true
@@ -477,6 +478,20 @@ mod tests {
         assert_eq!(config.candidate.candidate_item_maximum_width, 420);
         assert_eq!(config.input.punctuation_marks_mapping, 0);
         assert!(config.input.punctuation_mapping().is_empty());
+        assert!(
+            config.candidate.host_draws_candidates_for("MapleStory.exe"),
+            "缺省 host_drawn_candidates 应包含 MapleStory.exe"
+        );
+        for name in DEFAULT_HOST_DRAWN_CANDIDATES {
+            assert!(
+                TEMPLATE.contains(name),
+                "配置模板的 host_drawn_candidates 少了 {name}"
+            );
+            assert!(
+                config.candidate.host_draws_candidates_for(name),
+                "缺省配置少了 {name}"
+            );
+        }
         // 新用户缺省就在「使用文本服务框架绘制候选窗口」名单里的系统界面宿主：
         // 模板与 `DEFAULT_IN_PROCESS_PROGRAMS` 必须一致（改一处忘了另一处，新装用户就会少几个宿主）。
         for name in DEFAULT_IN_PROCESS_PROGRAMS {

@@ -24,6 +24,10 @@ pub const DEFAULT_CANDIDATE_BOX_MINIMUM_WIDTH: u32 = 180;
 /// 太长的候选项截断并显示 `…`。`0` 表示不限。
 pub const DEFAULT_CANDIDATE_ITEM_MAXIMUM_WIDTH: u32 = 420;
 
+/// 缺省让出候选绘制权的程序：新枫之谷（台服 MapleStory）经 CUAS 的 IMM32 桥读走候选串并自行绘制，
+/// 不在缺省名单里会同时出现宿主候选框和我们的 Server 候选窗。用户显式改成 `[]` 可清空覆盖。
+pub const DEFAULT_HOST_DRAWN_CANDIDATES: &[&str] = &["MapleStory.exe"];
+
 /// 新用户缺省用 TSF 自绘候选窗的 Windows 10 / 11 系统界面宿主（搜索、开始菜单、Shell 浮层、设置等）：
 /// 它们的 z-band 比 Server 的 uiAccess 分层窗高，候选窗必须画在宿主进程里。
 pub const DEFAULT_IN_PROCESS_PROGRAMS: &[&str] = &[
@@ -281,6 +285,8 @@ pub struct CandidateConfig {
 
     /// 在下列程序中让出候选绘制权：宿主读走候选串（`GetString`）后收我们自己的候选窗。
     /// 只给 UI-less / IMM32 桥接这类真的会自己画候选的宿主用；普通宿主不要加（读候选串是常态）。
+    /// 缺省带 [`DEFAULT_HOST_DRAWN_CANDIDATES`]；显式写 `[]` 可清空。
+    #[serde(default = "default_host_drawn_candidates")]
     pub host_drawn_candidates: Vec<String>,
 
     /// 系统界面宿主（开始菜单 / 任务栏搜索 / 商店等）里使用文本服务框架（TSF）绘制候选窗口：
@@ -316,6 +322,13 @@ pub const SENTENCE_DELAY_STEP_MS: u64 = 100;
 
 fn default_sentence_delay_ms() -> u64 {
     DEFAULT_SENTENCE_DELAY_MS
+}
+
+fn default_host_drawn_candidates() -> Vec<String> {
+    DEFAULT_HOST_DRAWN_CANDIDATES
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect()
 }
 
 fn default_in_process_candidates() -> bool {
@@ -362,7 +375,7 @@ impl Default for CandidateConfig {
             candidate_item_maximum_width: DEFAULT_CANDIDATE_ITEM_MAXIMUM_WIDTH,
             program_list_of_hiding_candidate: Vec::new(),
             program_list_of_hiding_candidate_disabled: Vec::new(),
-            host_drawn_candidates: Vec::new(),
+            host_drawn_candidates: default_host_drawn_candidates(),
             in_process_candidates: default_in_process_candidates(),
             in_process_programs: default_in_process_programs(),
             in_process_disabled: Vec::new(),
@@ -546,6 +559,17 @@ mod tests {
         assert!(config.host_draws_candidates_for(" MapleStory.EXE "));
         assert!(!config.host_draws_candidates_for("notepad.exe"));
         assert!(!config.host_draws_candidates_for(""));
+    }
+
+    #[test]
+    fn maplestory_is_in_default_host_drawn_list_and_can_be_cleared() {
+        let config = CandidateConfig::default();
+        assert!(config.host_draws_candidates_for("MapleStory.exe"));
+        assert!(config.host_draws_candidates_for("maplestory.exe"));
+        let parsed: CandidateConfig = toml::from_str("").unwrap();
+        assert!(parsed.host_draws_candidates_for("MapleStory.exe"));
+        let cleared: CandidateConfig = toml::from_str("host_drawn_candidates = []").unwrap();
+        assert!(!cleared.host_draws_candidates_for("MapleStory.exe"));
     }
 
     #[test]
