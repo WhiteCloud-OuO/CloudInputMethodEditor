@@ -8,7 +8,7 @@ pub enum UpdateChannel {
     #[default]
     Stable,
 
-    /// 正式版与测试版（alpha / beta / rc）里最新的那个。
+    /// 正式版、修复版与测试版（alpha / beta / preview / fixed / stable）里最新的那个。
     Beta,
 }
 
@@ -33,10 +33,33 @@ impl UpdateChannel {
     }
 
     /// 索引里标着 `release_channel` 的版本在这个渠道里看不看得到。
+    ///
+    /// `stable` 渠道看正式版与修复版（`stable` / `fixed`）；`beta` 渠道看全部渠道。
     pub fn includes(self, release_channel: &str) -> bool {
         match self {
-            Self::Stable => release_channel == "stable",
+            Self::Stable => matches!(release_channel, "stable" | "fixed"),
             Self::Beta => true,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UpdateChannel;
+
+    #[test]
+    fn stable_sees_stable_and_fixed_but_not_test_channels() {
+        assert!(UpdateChannel::Stable.includes("stable"));
+        assert!(UpdateChannel::Stable.includes("fixed"));
+        assert!(!UpdateChannel::Stable.includes("alpha"));
+        assert!(!UpdateChannel::Stable.includes("beta"));
+        assert!(!UpdateChannel::Stable.includes("preview"));
+    }
+
+    #[test]
+    fn beta_sees_every_channel() {
+        for channel in ["alpha", "beta", "stable", "fixed", "preview"] {
+            assert!(UpdateChannel::Beta.includes(channel), "{channel}");
         }
     }
 }

@@ -83,10 +83,11 @@ mod tests {
             br#"{
               "schema_version": 1,
               "releases": [
-                {"version": "0.0.3-beta.1", "channel": "beta", "assets": [{"platform": "windows", "cpu": "arm64"}]},
-                {"version": "0.0.2", "channel": "stable", "date": "2026-10-01", "notes": ["a"],
+                {"version": "0.0.6-preview.1", "channel": "preview", "assets": [{"platform": "windows", "cpu": "arm64"}]},
+                {"version": "0.0.5-alpha.1", "channel": "alpha", "assets": [{"platform": "windows", "cpu": "x86_64"}]},
+                {"version": "0.0.4-beta.1", "channel": "beta", "assets": [{"platform": "windows", "cpu": "arm64"}]},
+                {"version": "0.0.2", "channel": "fixed", "date": "2026-10-01", "notes": ["a"],
                  "assets": [{"platform": "windows", "cpu": "arm64"}, {"platform": "windows", "cpu": "x86_64"}]},
-                {"version": "0.0.2", "channel": "stable", "assets": [{"platform": "windows", "cpu": "x86_64"}]},
                 {"version": "0.0.1", "channel": "stable", "assets": [{"platform": "windows", "cpu": "arm64"}]}
               ]
             }"#,
@@ -101,31 +102,51 @@ mod tests {
     }
 
     #[test]
-    fn stable_channel_skips_prereleases() {
+    fn stable_channel_takes_stable_and_fixed_but_skips_test_channels() {
         assert_eq!(
             newest("0.0.1", ARM64, UpdateChannel::Stable).as_deref(),
-            Some("0.0.2")
+            Some("0.0.2"),
+            "stable 渠道能收到 fixed 修复版"
         );
         assert_eq!(newest("0.0.2", ARM64, UpdateChannel::Stable), None);
+        assert_eq!(
+            newest("0.0.1", WINDOWS, UpdateChannel::Stable).as_deref(),
+            Some("0.0.2"),
+            "alpha / beta / preview 对 stable 渠道不可见"
+        );
     }
 
     #[test]
-    fn beta_channel_takes_the_newest_of_both() {
+    fn beta_channel_takes_every_channel() {
         assert_eq!(
             newest("0.0.1", ARM64, UpdateChannel::Beta).as_deref(),
-            Some("0.0.3-beta.1")
+            Some("0.0.6-preview.1"),
+            "测试渠道也包含 preview"
         );
-        // 测试版用户在正式版出来后升到正式版
         assert_eq!(
-            newest("0.0.2-beta.2", WINDOWS, UpdateChannel::Beta).as_deref(),
-            Some("0.0.2")
+            newest("0.0.4-beta.2", WINDOWS, UpdateChannel::Beta).as_deref(),
+            Some("0.0.5-alpha.1"),
+            "测试渠道包含 alpha"
         );
     }
 
     #[test]
     fn only_releases_with_a_package_for_this_machine_count() {
-        // 0.0.3-beta.1 只发了 arm64 安装包
-        assert_eq!(newest("0.0.2", WINDOWS, UpdateChannel::Beta), None);
+        // 0.0.6-preview.1 只发了 arm64 安装包，x86_64 机器看不到它
+        assert_eq!(
+            newest("0.0.5", WINDOWS, UpdateChannel::Beta),
+            None,
+            "没有 x86_64 包的 0.0.6-preview.1 被跳过，也没有比 0.0.5 更新的可选版本"
+        );
+        assert_eq!(
+            newest("0.0.1", ARM64, UpdateChannel::Beta).as_deref(),
+            Some("0.0.6-preview.1")
+        );
+        assert_eq!(
+            newest("0.0.4-beta.2", WINDOWS, UpdateChannel::Beta).as_deref(),
+            Some("0.0.5-alpha.1"),
+            "x86_64 取不到只有 arm64 包的 0.0.6-preview.1"
+        );
     }
 
     #[test]

@@ -16,8 +16,9 @@ CHANGELOG.md 的格式（一个版本一节，日期与发布渠道写在标题�
 「网盘：」一行可选，放 GitHub 下载不方便时的镜像（Markdown 链接，多个用空格隔开）：不进 notes，单独输出成 mirrors，
 官网单独渲染成按钮；--notes-for 把它放在更新日志前面，GitHub Release 页照样看得到。
 
-渠道只能是 alpha / beta / rc / stable，是**更新渠道**：定期发的版本标 stable，中间放给测试者的版本标 alpha / beta / rc，
-版本号带对应的预发布后缀（`0.0.1-beta.1`）。api-json 是 `gh api repos/<repo>/releases --paginate` 的输出（数组）。
+渠道只能是 alpha / beta / stable / fixed / preview，是**更新渠道**：定期发的版本标 stable，修复版标 fixed，
+中间放给测试者的版本标 alpha / beta / preview，版本号带对应的预发布后缀（`0.0.1-beta.1`）。
+api-json 是 `gh api repos/<repo>/releases --paginate` 的输出（数组）。
 只取 tag 形如 [windows-]v<版本> 的非草稿发布（平台前缀可选），安装包按文件名识别平台与架构，其他附件（SHA256SUMS、build-info.json、releases.json 本身）不列。
 meta-dir 下每个 tag 一个目录，放那次发布的 SHA256SUMS（每个包的 sha256）与 build-info.json（提交哈希、构建时间、工具链），
 没有就对应字段留空。输出结构与官网 src/lib/releases.ts 的 Release / Asset 类型对应：
@@ -54,7 +55,7 @@ HEADING = re.compile(r"^##\s+(?P<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)\s*·\
 MIRROR_LINE = re.compile(r"^网盘[：:]")
 MIRROR_LINK = re.compile(r"\[(?P<name>[^\]]+)\]\((?P<url>https?://[^)\s]+)\)")
 TAG = re.compile(r"^(?:windows-)?v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)$")
-CHANNELS = ("alpha", "beta", "rc", "stable")
+CHANNELS = ("alpha", "beta", "stable", "fixed", "preview")
 # 只加字段不用动；改了已有字段的含义或结构才加一，旧客户端见到不认识的号就不读
 SCHEMA_VERSION = 1
 

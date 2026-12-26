@@ -10,7 +10,7 @@ pub struct Release {
     #[serde(default)]
     pub date: String,
 
-    /// `alpha` / `beta` / `rc` / `stable`。
+    /// `alpha` / `beta` / `stable` / `fixed` / `preview`。
     pub channel: String,
 
     /// 更新日志，一行一条。

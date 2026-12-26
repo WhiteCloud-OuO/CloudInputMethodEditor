@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 pub struct Available {
     pub version: String,
 
-    /// 索引里的渠道：`alpha` / `beta` / `rc` / `stable`。
+    /// 索引里的渠道：`alpha` / `beta` / `stable` / `fixed` / `preview`。
     pub channel: String,
 
     pub date: String,

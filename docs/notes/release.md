@@ -3,7 +3,7 @@
 2026-09-07 搭起来的：GitHub Actions 按标签打包、建 Release、生成官网下载页用的 `releases.json`。
 这里记怎么发一版、各环节的依赖，以及官网怎么消费产物。
 
-本仓库从青简 fork、版本号从头开始（`0.0.1` 是第一次发版）；当前 `version.txt` 与三个 Windows 壳都是 `0.2.2`（stable）。
+本仓库从青简 fork、版本号从头开始（`0.0.1` 是第一次发版）；当前 `version.txt` 与三个 Windows 壳都是 `0.2.3`（fixed）。
 
 ## CI 与自动化
 
@@ -27,8 +27,8 @@
    同一提交里更新根目录 **`tutorial.md`（使用手册）**：它随安装包装进 `{app}\tutorial.md` 发给用户，凡是这一版有用户能感知的按键 / 鼠标 / 候选窗改动都要写进去
    （`build-installer.ps1` 在手册比 `CHANGELOG.md` 旧时会提醒一句，但那只是提醒）。
    随包发的还有 **`lua.md`（脚本作者的技术文档）**，装到 `{app}\lua.md`：只在脚本接口（`cloudime` 表、事件、动作、清单字段）变了的那一版动它。
-   渠道是**更新渠道**（2026-09-17 定）：定期发的版本标 `stable`、版本号干净（`0.0.1`）；中间放给测试者的版本标 `alpha` / `beta` / `rc`，
-   版本号带同名预发布后缀（`0.0.1-beta.1`），`release.yml` 见到后缀就把 GitHub Release 标成预发布、不抢 latest。
+   渠道是**更新渠道**（2026-09-17 定，2026-12-26 扩为 `alpha` / `beta` / `stable` / `fixed` / `preview`）：定期发的版本标 `stable`、修复版标 `fixed`（都可干净版本号），
+   中间放给测试者的版本标 `alpha` / `beta` / `preview`，版本号带同名预发布后缀（`0.0.1-beta.1`），`release.yml` 见到后缀就把 GitHub Release 标成预发布、不抢 latest。
    「产品还在测试期」由 0.x 的版本号表达，不占渠道字段；从青简带过来的历史条目不回改。
    **更新日志手写，不由提交自动生成**：发版前按上个标签以来的 `git log` 起草几条，人审一遍再定稿。
    标题下可以写一行 `网盘：[夸克网盘](链接)`（GitHub 下载不方便的用户用）：它不算更新条目，Release 说明把它放在最前面，`releases.json` 单独输出成 `mirrors`，官网显示成按钮。
@@ -177,7 +177,7 @@ cargo 命令全 `--locked`（含 `build.ps1`）。普通 CI 只有 `contents: re
 ```
 
 - `releases` 从新到旧，`latest` 是第一条的版本号；官网「当前版本」取它，历史版本列表就是整个数组。
-- `channel` 是 `alpha` / `beta` / `rc` / `stable`，显示成什么字由官网定；`commit` / `built_at` / `sha256` 给用户核对下载的包，下载页应显示 sha256 与提交短哈希。
+- `channel` 是 `alpha` / `beta` / `stable` / `fixed` / `preview`，显示成什么字由官网定；`commit` / `built_at` / `sha256` 给用户核对下载的包，下载页应显示 sha256 与提交短哈希。
 - 安装包文件名固定为 `cloudime-<版本>-windows-x86_64-setup.exe`（全小写，2026-09-17 定，包管理器的地址模板与检查更新都靠它稳定），
   平台与架构由文件名判定（`ASSET_KINDS`，历史 Release 上更早的包名也认），`arch` 给人看，`cpu` 给程序比对。
 - `schema_version` 现在是 1：只加字段不用动，改了已有字段的含义或结构才加一。
