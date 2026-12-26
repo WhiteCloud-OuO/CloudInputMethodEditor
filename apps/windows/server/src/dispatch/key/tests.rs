@@ -1842,6 +1842,213 @@ fn a_script_can_resize_the_candidate_window() {
     assert_eq!(r.self_drawn_frame().candidates.items.len(), 9);
 }
 
+/// `cloudime.candidate.cancel()`：默认取消本次组句并关闭候选窗口，已选文本也不上屏。
+#[test]
+fn script_can_cancel_the_candidate_window() {
+    let dir = std::env::temp_dir().join("cloudime-key-tests-candidate-cancel");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_script(
+        &dir,
+        "cancel.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'ctrl', keys = { 'z', 'x' }, \
+         budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+         cloudime.on('key', function(event)\n\
+             if event.vk == 90 then cloudime.candidate.cancel() end\n\
+             if event.vk == 88 then cloudime.candidate.cancel(false) end\n\
+             return {}\n\
+         end)\n",
+    )
+    .unwrap();
+
+    let normal = KeyModifiers::default();
+    let ctrl = KeyModifiers {
+        ctrl: true,
+        ..KeyModifiers::default()
+    };
+    for (vk, char) in [(0x5A, 'z'), (0x58, 'x')] {
+        let mut r = special_router();
+        r.set_scripts_for_tests(&dir, &[]);
+        compose(&mut r, "yunduo", normal);
+        let index = r
+            .self_drawn_frame()
+            .candidates
+            .items
+            .iter()
+            .position(|candidate| candidate.text == "云")
+            .expect("云候选");
+        key(
+            &mut r,
+            0x31 + index as u32,
+            Some(char::from(b'1' + index as u8)),
+            normal,
+        );
+        assert_eq!(r.engine.composition().selected_text(), "云");
+        let (outcome, commit, frame) = key(&mut r, vk, Some(char), ctrl);
+        assert_eq!(outcome, KeyOutcome::Consumed, "{char}");
+        assert_eq!(commit, None, "{char}：取消不上屏已选文本");
+        assert!(frame.is_empty(), "{char}：候选窗应关闭");
+        assert!(!r.composing(), "{char}：组句应清空");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `cloudime.candidate.cancel(true)`：当前态支持 Insert 时只上屏已选文本并关窗；不支持时回退到取消。
+#[test]
+fn script_can_cancel_the_candidate_window_keeping_selected_input() {
+    let dir = std::env::temp_dir().join("cloudime-key-tests-candidate-cancel-keep");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_script(
+        &dir,
+        "keep.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'ctrl', keys = { 'z' }, \
+         budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+         cloudime.on('key', function(event)\n\
+             if event.vk == 90 then cloudime.candidate.cancel(true) end\n\
+             return {}\n\
+         end)\n",
+    )
+    .unwrap();
+
+    let normal = KeyModifiers::default();
+    let ctrl = KeyModifiers {
+        ctrl: true,
+        ..KeyModifiers::default()
+    };
+    let mut r = special_router();
+    r.set_scripts_for_tests(&dir, &[]);
+    compose(&mut r, "yunduo", normal);
+    let index = r
+        .self_drawn_frame()
+        .candidates
+        .items
+        .iter()
+        .position(|candidate| candidate.text == "云")
+        .expect("云候选");
+    key(
+        &mut r,
+        0x31 + index as u32,
+        Some(char::from(b'1' + index as u8)),
+        normal,
+    );
+    let (outcome, commit, frame) = key(&mut r, 0x5A, Some('z'), ctrl);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(commit.as_deref(), Some("云"), "只上屏已选的云");
+    assert!(frame.is_empty());
+    assert!(!r.composing());
+
+    // 没有已选文本：和 Insert 一样丢弃全部拼音、不上屏，也关闭候选窗。
+    let mut r = special_router();
+    r.set_scripts_for_tests(&dir, &[]);
+    compose(&mut r, "yunduo", normal);
+    let (outcome, commit, frame) = key(&mut r, 0x5A, Some('z'), ctrl);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(commit, None);
+    assert!(frame.is_empty());
+    assert!(!r.composing());
+
+    // 不支持 Insert 的候选窗状态（以词定字 / 多释义选择 / u 模式非字母态）：回退到取消，
+    // 不会把已选文本上屏，也会把组句与模式一起清掉。
+    let mut r = word_locate_router();
+    compose(&mut r, "yunduoshurufa", normal);
+    let slash = KeyEvent::new(0xBF, Some('/'), ctrl);
+    r.apply_key(&slash);
+    assert!(r.word_locate.is_some());
+    assert_eq!(r.cancel_composition(true), None);
+    assert!(r.word_locate.is_none());
+    assert!(!r.composing());
+    assert!(r.self_drawn_frame().is_empty());
+
+    let mut r = special_router();
+    compose(&mut r, "ni", normal);
+    r.translate.begin_choices(
+        0,
+        "你".to_owned(),
+        vec![Sense {
+            pos: Some("pron.".to_owned()),
+            text: "you".to_owned(),
+            reading: None,
+        }],
+    );
+    assert!(r.translate.choices().is_some());
+    assert_eq!(r.cancel_composition(true), None);
+    assert!(r.translate.choices().is_none());
+    assert!(!r.composing());
+    assert!(r.self_drawn_frame().is_empty());
+
+    // u 模式非字母态（符号 / 拆字 / 码点输入）：Insert 被吞掉，回退取消。
+    let mut r = router(5);
+    key(&mut r, 0x55, Some('u'), normal);
+    if r.u_mode.as_ref().is_some_and(|u| u.is_letter()) {
+        key(&mut r, 0x20, Some(' '), normal);
+    }
+    assert!(r.u_mode.as_ref().is_some_and(|u| !u.is_letter()));
+    assert_eq!(r.cancel_composition(true), None);
+    assert!(r.u_mode.is_none());
+    assert!(!r.composing());
+
+    // i 模式脚本列表（缓冲区只剩 `i`）：Insert 被吞掉，回退取消。
+    let mut r = router(5);
+    r.enter_i_mode();
+    assert!(r.i_mode && r.engine.composition().text() == "i");
+    assert_eq!(r.cancel_composition(true), None);
+    assert!(!r.i_mode);
+    assert!(!r.composing());
+    assert!(r.self_drawn_frame().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 候选脚本在 `candidates` 事件里调 `cancel(true)`：已选文本不进这一拍的按键结果，
+/// 而是放进 `pending_commit`，等下一次 `Poll` 拼进 `Update::commit` 交给应用。
+#[test]
+fn a_candidate_script_can_cancel_and_keep_selected_text_for_the_next_poll() {
+    let dir = std::env::temp_dir().join("cloudime-key-tests-candidate-cancel-poll");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_script(
+        &dir,
+        "cancel_poll.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'candidate_context', candidate_pinyin = '云duo', \
+         budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+         cloudime.on('candidates', function(list)\n\
+             cloudime.candidate.cancel(true)\n\
+         end)\n",
+    )
+    .unwrap();
+
+    let normal = KeyModifiers::default();
+    let mut r = special_router();
+    r.set_scripts_for_tests(&dir, &[]);
+    compose(&mut r, "yunduo", normal);
+    let index = r
+        .self_drawn_frame()
+        .candidates
+        .items
+        .iter()
+        .position(|candidate| candidate.text == "云")
+        .expect("云候选");
+    key(
+        &mut r,
+        0x31 + index as u32,
+        Some(char::from(b'1' + index as u8)),
+        normal,
+    );
+    assert!(!r.composing(), "候选脚本取消后组句清空");
+    assert!(r.self_drawn_frame().is_empty());
+    assert_eq!(r.pending_commit.as_deref(), Some("云"));
+    match r.handle(ClientMessage::Poll {
+        session: SessionId(1),
+    }) {
+        Some(ServerMessage::Update { commit, frame, .. }) => {
+            assert_eq!(commit.as_deref(), Some("云"));
+            assert!(frame.is_empty());
+        }
+        other => panic!("expected Update, got {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `cloudime.get_curr_config()` 那张表：整份配置（键名与 `config.toml` 一致）+ `theme.available`。
 #[test]
 fn the_script_config_table_mirrors_the_config_file() {

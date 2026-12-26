@@ -45,7 +45,7 @@
 | 弹一行提示 | `notice` |
 | 接厂商接口做在线翻译，写在候选窗底部那一行 | `http_post` + `online` |
 | 调用本机 / 外部 MCP Server 的工具 | `cloudime.mcp.*`（需要 `mcp.toml`） |
-| 查候选窗是否显示、高亮候选显示文本，改尺寸 / 缩放 / 一页几个 / 高亮显示 | `cloudime.candidate.*` |
+| 查候选窗是否显示、高亮候选显示文本，取消 / 打断候选窗，改尺寸 / 缩放 / 一页几个 / 高亮显示 | `cloudime.candidate.*` |
 | 量文字宽、截断 / 折行（按窗口宽度排版） | `cloudime.ui.*` |
 | 建自己的面板 / 悬浮小窗（可点、可悬停） | `cloudime.window.*` |
 | 起外部程序、读写自己的文件 | `os.execute` / `io.*` |
@@ -505,6 +505,7 @@ cloudime.mcp.stop("search", 5000, function(result) … end)
 | `cloudime.candidate.is_showing()` | 候选窗当前是否**实际可见**（布尔）：Server 候选窗窗口真正显示时为 `true`，收起 / 独占全屏压制 / 还没画过时为 `false`。它由 UI 线程在显示 / 隐藏时更新，刚弹出或刚收起的那一瞬间可能有约一帧延迟；它是“窗口实际可见”，不是逻辑上的 `composing` |
 | `cloudime.candidate.highlight.get_text()` | 当前**高亮候选的显示文本**（有 `display` 覆盖用覆盖后的显示文本，否则是候选文本）；没有高亮候选 / 不在候选状态时是 `nil`。它和 `key` 载荷里的 `event.highlight` 不同：后者是上屏文本（不看 `display` 覆盖） |
 | `cloudime.candidate.highlight.set_text(文本)` | 改当前**高亮候选的显示文本**（只改显示，上屏仍是候选的 `text`，排序 / 学习不变）。**不带参数（`nil`）恢复默认显示**；没有高亮候选时忽略；非字符串且非 `nil` 当场报错。请求在本次事件处理结束后由 Server 落地，同一段处理里紧接着 `get_text()` 仍读到旧值，要读新值等下一次事件 / 回调 |
+| `cloudime.candidate.cancel(keep_input)` | 取消 / 打断当前组句并关闭候选窗口。`keep_input` 缺省 / `false` / `nil`：取消上屏并关闭（相当于在候选窗按 `Esc`）；`true`：相当于按 `Insert`，只上屏已选文本、丢弃剩余拼音并关闭；当前候选窗状态不支持 `Insert`（以词定字 / 多释义选择 / `u` 模式非字母态 / `i` 模式脚本列表）时回退到取消上屏并关闭。没有候选窗口时无操作；`keep_input` 非布尔且非 `nil` 当场报错。请求在本次事件 / 回调结束后由 Server 落地 |
 | `cloudime.candidate.redraw()` | 请 Server 把当前这一屏**重算一遍再重画**（会重新派发 `candidates`）。异步回调里改了自己的状态之后用它；在 `candidates` 里调没意义（那一拍本来就在重算） |
 | `cloudime.candidate.set_min_width(点)` | 候选窗口的最小宽度（竖排、横排都生效）。范围 `0`–`2000`；**不带参数（`nil`）恢复默认** |
 | `cloudime.candidate.set_page_size(5–9)` | 一页几个候选（直接改窗口高度）。不带参数恢复默认 |
@@ -517,6 +518,7 @@ cloudime.mcp.stop("search", 5000, function(result) … end)
 - 想按窗口宽度排版（折行）：`online` / 提示那一行**左右各有 8 点内边距**，
   所以一行能用的宽度 = `width() - 16 - 前缀宽度`（见 [12.7](#127-按候选窗当前宽度折行长译文多行显示)）。
 - `highlight.set_text` 改的是**显示文本**（和 `candidates` 事件返回的 `display = …` 同一条展示链），不会改变候选上屏的 `text`、排序、学习记录或 `event.highlight`；想确认改后的文本，用 `highlight.get_text()`（下一次事件 / 回调里读到）。
+- `cancel(true)` 的已选文本和 `Insert` 一样交给应用上屏；没有已选文本时只丢弃组句、不写文档。`cancel()` / `cancel(false)` 不会上屏任何内容（包括已选文本）。
 
 ### 文字排版
 
@@ -822,6 +824,7 @@ end
 | 在游戏里按 `Ctrl` 组合没反应 | 清单里没声明这一组（`combination_modifiers` + `keys`，要精确对上）；声明了的话**组句与否都先到脚本**，不吃就返回 `passthrough = true`。输入法自己占用的组合脚本抢不走：`Ctrl+数字` / `Ctrl+Enter` / `Ctrl+反引号` / `Shift+反引号` / `Ctrl+Alt+空格` / `Ctrl+Alt+,` `.`，以及预留给 v/u/i 模式的 `Ctrl+Alt+V` / `U` / `I`（写了这些的脚本判无效） |
 | `key` 触发的脚本收不到某个键 | `keys` 里没声明它 / 修饰键对不上（声明的是**精确组合**；单键要 `combination_modifiers = "none"`）；键名拼错时整个脚本判无效，日志里有原因；`system_hotkey = true` 时组合被其它程序占用（日志有「注册系统热键失败」）；或那一键被系统 / 外壳先拿走了（`Alt+Tab` 之类） |
 | `highlight.get_text()` 是 `nil` / `set_text()` 没反应 | 当前没有高亮候选（未组句 / 查询无候选 / i 模式刚收起）时 `get_text()` 返回 `nil`、`set_text()` 忽略；`set_text` 是异步落地，同一段处理里紧接着读 `get_text()` 还是旧值 |
+| `candidate.cancel(true)` 没上屏已选文本 | 当前态不支持 `Insert`（以词定字 / 多释义选择 / `u` 模式非字母态 / `i` 模式脚本列表）时会回退为取消上屏并关闭候选窗；另外没有候选窗口时 `cancel` 无操作 |
 
 ## 12. 示例集
 

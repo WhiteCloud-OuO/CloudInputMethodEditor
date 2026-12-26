@@ -430,6 +430,21 @@ impl Router {
                 frame: self.current_frame(),
             };
         }
+        // 脚本 `cloudime.candidate.cancel(keep_input)`：取消 / 打断并关闭候选窗口。
+        if let Some(keep_input) = actions.cancel {
+            let commit = self.cancel_composition(keep_input);
+            self.note_key_result(&event, commit.as_deref());
+            return ServerMessage::KeyResult {
+                session,
+                outcome: KeyOutcome::Consumed,
+                commit,
+                caret_shift: 0,
+                delete_before: 0,
+                delete_after: 0,
+                want_caret,
+                frame: self.current_frame(),
+            };
+        }
         self.notice = actions.notice.clone();
         let apply_started = Instant::now();
         let (commit, outcome) = match self.apply_key(&event) {

@@ -717,6 +717,7 @@ fn collect_actions(
     actions.size = runtime.take_size_request();
     actions.caret = runtime.take_caret_request();
     actions.highlight_text = runtime.take_highlight_text_request();
+    actions.cancel = runtime.take_cancel_request();
     let windows = runtime.take_window_requests();
     (actions, windows)
 }

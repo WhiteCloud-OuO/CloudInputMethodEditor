@@ -1934,6 +1934,15 @@ Runtime 里记 `Option<Option<String>>`（`None` 没请求 / `Some(None)` 恢复
 无按键回调、后台 worker 与系统热键路径。`sync_script_snapshot` 现在在 `script_actions_for` 开头无条件调一次，
 保证只有自动触发脚本处理按键时 `get_text()` 也拿到最新高亮。
 
+**取消 / 打断候选窗**（`cloudime.candidate.cancel(keep_input)`）：Runtime 记 `Option<bool>` 请求
+（`take_cancel_request`），由两处 collect 收进 `ScriptActions.cancel`。`Router::cancel_composition(keep_input)`
+先判 `composing()`；`true` 且 `insert_supported()`（非以词定字 / 多释义选择 / `u` 模式非字母态 / `i` 模式脚本列表）
+时 `engine.take_selected()` 取已选文本，然后 `reset_composition()` 清组句、模式、候选窗；否则直接 reset 回退取消。
+按键路径在 `handle_key_inner` 里优先于 `apply_key` 接管并走 `KeyResult.commit`；无按键回调 / 后台 worker /
+`candidates` 事件在 `apply_no_key_script_actions` / `let_scripts_reorder_candidates` 里把已选文本放进
+`pending_commit`（下一次 `Poll` 带走）；系统热键在 `handle_system_hotkey` 里同走 `pending_commit` 或无会话时
+`type_text`，且不再把热键重放回应用；`run_manual_script` 也认。
+
 **在线那一行支持多行**：`Frame.online` 还是 `Vec<TipSegment>`，渲染器在 `info_height` / `draw_info`
 里用 `online_lines` 按 `\n` 拆成几行（每行各自左对齐、各自按宽度截断），窗口高度 = 底部那行 +
 行数 × 翻译行高 + 行间距 —— 所以脚本把折好的多行文本写进 `online`，窗口自己变高，不用 `set_page_size`。
@@ -3255,5 +3264,6 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 - 2026-12-26 IMM32 兼容层专项：`edit/imm32.rs`（默认位置指纹、CANDIDATEFORM 三级降级、IMN_OPEN/CLOSE 线程状态机、DPI 行高合成）、`edit/transitory.rs`（`TS_SS_TRANSITORY` 与 Win32 Edit/RichEdit 后字探测）、锚点日志来源与 GUI caret 兜底、UIElement 改为组合建立后再注册、`cloudime-uiless-host --imm`、`host_drawn_candidates` 缺省内置 `MapleStory.exe`。
 - 2026-12-26 输入体验与数据治理三项：选择记录按候选完整全拼归一化（`wod` / `wode` 共享 `wo de` 键，查询取输入键与完整拼音键最大，撤销一并退回）；TSF 轮询帧变更时同步已写进应用的行内拼音；配置增加 `config_version` 版本迁移（旧标点改名先于旧键搬迁），设置「调试」页新增「重置学习数据」（协议 v32 `ResetLearning` / `LearningReset`，`Engine::reset_learning` 清空词频 / 用户词 / 自造词 / 选择 / n-gram / 敲错 / 个人英文 / 形码词 / 统计 / 生词本并落盘）。
 - 2026-12-26 Lua 脚本 `combination_modifiers` 放全：`ctrl` / `alt` / `shift` / `win` 的任意非空组合都接受（共 16 种位图，新增 `win` / `win+alt+shift` / `win+ctrl+alt+shift` / `ctrl+alt+shift` / `shift` 等），`+` 顺序与大小写随意；TSF 的 `InputSettings.script_key_modifiers`（u16 位图）与 `system_hotkey`（`MOD_WIN`）原本就按位图通用，协议不变。`lua.md`、`Scripts/template.lua`、`docs/design/script.md`、用户文档同步。
+- 2026-12-26 Lua 候选窗取消 API：新增 `cloudime.candidate.cancel(keep_input)`（`keep_input` 缺省 false 取消并关闭，相当于 Escape；true 相当于 Insert 只上屏已选文本并关闭；以词定字 / 多释义选择 / u 非字母态 / i 脚本列表等不支持 Insert 时回退取消）。Runtime 请求 → `ScriptActions.cancel` → `Router::cancel_composition`；按键 / 无按键回调 / 后台 worker / candidates / 系统热键 / manual 路径都接入，协议不变。
 - 2026-12-26 Lua 候选窗状态 API：`cloudime.candidate.is_showing()`（`Viewport` 增加可见原子量，经 `CandidateSink::is_showing` / `ScriptRuntimeShared.candidate_showing` 给脚本）、`cloudime.candidate.highlight.get_text()`（`ScriptCandidatesSnapshot.highlight` 每次同步刷新高亮候选 `display_text()`）与 `cloudime.candidate.highlight.set_text(text|nil)`（`ScriptActions.highlight_text` → `apply_candidate_actions` 改高亮候选 `display`，只改显示不改上屏文本；nil 恢复默认；无高亮候选忽略；类型严格）。协议不变。
 - 2026-12-26 仓颉五代接入 Z 模式：`cangjie/scheme.toml` 写 `ZModes = true`、`Wildcard = false`（标准 / 速成共用；非开头的 `z` 仍是编码字母），第一个键 `z` 走临时拼音并在候选右侧标仓颉完整码（标准 1–5 码 / 速成 1–2 码，简繁输出后按显示字形重查）；`[Options] ZModeAutoLearn = true` 让「Z 模式自动造词」对仓颉生效，`learn_z_mode_word` 按 `encode_cangjie_phrase` 写入当前标准 / 速成用户词（码表已有则跳过，权重沿用 `z_auto_learn_weight`）。仓颉的用户选项独立存 `cangjie/config.toml`（`mode` / `extended_chars` / `z_auto_learn` / `z_auto_learn_weight`，与 `wubi/config.toml` 互不影响），安装包像 `wubi/config.toml` 一样只在没有时铺一份（`Excludes: "config.toml"` + `onlyifdoesntexist`）。

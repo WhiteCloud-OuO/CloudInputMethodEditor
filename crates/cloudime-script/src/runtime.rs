@@ -995,6 +995,9 @@ pub struct Runtime {
     /// （`None` = 没请求；`Some(None)` = 恢复默认显示；`Some(Some(text))` = 改成 `text`）。
     highlight_text: Rc<RefCell<Option<Option<String>>>>,
 
+    /// 脚本调过 `cloudime.candidate.cancel(keep_input)`：待 Server 落地的取消 / 打断请求。
+    cancel: Rc<RefCell<Option<bool>>>,
+
     /// 量尺（`cloudime.ui.measure`）：Server 用 [`Runtime::set_measure`] 装进来。
     measure: Rc<RefCell<Option<MeasureHook>>>,
 
@@ -1081,6 +1084,7 @@ impl Runtime {
             candidate_showing: Rc::new(RefCell::new(None)),
             candidate_highlight: Rc::new(RefCell::new(None)),
             highlight_text: Rc::new(RefCell::new(None)),
+            cancel: Rc::new(RefCell::new(None)),
             measure: Rc::new(RefCell::new(None)),
             theme_hook: Rc::new(RefCell::new(None)),
             text_hook: Rc::new(RefCell::new(None)),
@@ -1624,6 +1628,12 @@ impl Runtime {
     /// 取了就清。`None` = 没请求；`Some(None)` = 恢复默认显示；`Some(Some(text))` = 改成 `text`。
     pub fn take_highlight_text_request(&self) -> Option<Option<String>> {
         self.highlight_text.borrow_mut().take()
+    }
+
+    /// 取一次「脚本要取消 / 打断候选窗」（`cloudime.candidate.cancel(keep_input)`）：取了就清。
+    /// `Some(false)` = 取消（Escape），`Some(true)` = 保留已选文本（Insert）。
+    pub fn take_cancel_request(&self) -> Option<bool> {
+        self.cancel.borrow_mut().take()
     }
 
     /// 取一次「脚本要换的主题」（`cloudime.apply_theme`）：取了就清。
@@ -2188,6 +2198,7 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
     let candidate_showing = &runtime.candidate_showing;
     let candidate_highlight = &runtime.candidate_highlight;
     let highlight_text = &runtime.highlight_text;
+    let cancel_request = &runtime.cancel;
     let measure = &runtime.measure;
     let text_hook = &runtime.text_hook;
     let clipboard_set = &runtime.clipboard_set;
@@ -2517,6 +2528,32 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
         })?,
     )?;
     candidate.set("highlight", highlight)?;
+    // 取消候选窗 / 打断组句：`cancel()` / `cancel(false)` = Escape（放弃本次组句、关闭候选窗）；
+    // `cancel(true)` = Insert（只上屏已选文本、丢弃未选拼音并关闭；当前态不支持 Insert 时回退到取消）。
+    let cancel_state = cancel_request.clone();
+    let cancel_current = current.clone();
+    candidate.set(
+        "cancel",
+        lua.create_function(move |_, value: Option<mlua::Value>| {
+            let keep_input = match value {
+                None | Some(mlua::Value::Nil) => false,
+                Some(mlua::Value::Boolean(keep_input)) => keep_input,
+                Some(other) => {
+                    return Err(mlua::Error::RuntimeError(format!(
+                        "cloudime.candidate.cancel 的 keep_input 要是布尔值（得到 {}）",
+                        other.type_name()
+                    )));
+                }
+            };
+            *cancel_state.borrow_mut() = Some(keep_input);
+            tracing::debug!(
+                script = %cancel_current.borrow(),
+                keep_input,
+                "脚本请求取消候选窗"
+            );
+            Ok(())
+        })?,
+    )?;
     // 尺寸三项：只在**本次组句**内有效（组句结束 Server 自己回配置值）；不带参数就是恢复默认。
     candidate.set(
         "set_min_width",
@@ -5743,6 +5780,24 @@ error('boom')\n"
             .unwrap_err()
             .to_string();
         assert!(error.contains("set_text"), "{error}");
+
+        // `cloudime.candidate.cancel(keep_input)`：缺省 / nil / false 是取消，true 是保留已选文本。
+        assert!(runtime.take_cancel_request().is_none());
+        lua.load("cloudime.candidate.cancel()").exec().unwrap();
+        assert_eq!(runtime.take_cancel_request(), Some(false));
+        assert!(runtime.take_cancel_request().is_none(), "取过一次就清");
+        lua.load("cloudime.candidate.cancel(true)").exec().unwrap();
+        assert_eq!(runtime.take_cancel_request(), Some(true));
+        lua.load("cloudime.candidate.cancel(false)").exec().unwrap();
+        assert_eq!(runtime.take_cancel_request(), Some(false));
+        lua.load("cloudime.candidate.cancel(nil)").exec().unwrap();
+        assert_eq!(runtime.take_cancel_request(), Some(false));
+        let error = lua
+            .load("cloudime.candidate.cancel('yes')")
+            .exec()
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("cancel"), "{error}");
     }
 
     /// 指令预算：处理函数里死循环被中止，脚本整体销毁并登记异常，其他脚本照常。

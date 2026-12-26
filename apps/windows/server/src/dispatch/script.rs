@@ -144,6 +144,10 @@ pub(super) struct ScriptActions {
     /// 脚本调过 `cloudime.candidate.highlight.set_text`：改当前高亮候选的显示文本
     /// （`None` = 没提，`Some(None)` = 恢复默认显示，`Some(Some(text))` = 改成 `text`）。
     pub highlight_text: Option<Option<String>>,
+
+    /// 脚本调过 `cloudime.candidate.cancel(keep_input)`：
+    /// `None` = 没提，`Some(false)` = 取消并关闭候选窗，`Some(true)` = 上屏已选文本并关闭。
+    pub cancel: Option<bool>,
 }
 
 /// 脚本要换的主题。
@@ -217,6 +221,9 @@ impl ScriptActions {
         if other.highlight_text.is_some() {
             self.highlight_text = other.highlight_text;
         }
+        if other.cancel.is_some() {
+            self.cancel = other.cancel;
+        }
     }
 
     /// 有没有要改的东西。
@@ -233,6 +240,7 @@ impl ScriptActions {
             && !self.redraw
             && self.size.is_empty()
             && self.highlight_text.is_none()
+            && self.cancel.is_none()
     }
 
     /// 把一张返回的表并进来：认得的键逐个读，读不动的（类型不对）记一条日志当没写。
@@ -853,6 +861,11 @@ impl Router {
         if reply.actions.caret {
             self.main_caret_wanted = true;
         }
+        if let Some(keep_input) = reply.actions.cancel {
+            let selected = self.cancel_composition(keep_input);
+            self.forward_script_windows(reply.windows);
+            return selected;
+        }
         self.apply_manual_actions(&reply.actions);
         if reply.actions.redraw {
             self.recompose();
@@ -1019,6 +1032,15 @@ impl Router {
         merged.merge_actions(auto.actions);
         windows.extend(auto.windows);
         if merged.is_empty() && windows.is_empty() {
+            return;
+        }
+        if let Some(keep_input) = merged.cancel {
+            let selected = self.cancel_composition(keep_input);
+            if selected.is_some() {
+                self.pending_commit = selected;
+            }
+            self.reconcile_candidates(&self.self_drawn_frame());
+            self.forward_script_windows(windows);
             return;
         }
         // 这一拍也认 `notice` / `adjust`（HTTP 回调那一拍同理）：`adjust` 影响下一次查询，
@@ -1261,6 +1283,37 @@ impl Router {
         self.script_candidates_dirty = false;
     }
 
+    /// 当前候选窗口是否支持 Insert（只上屏已选文本）：以词定字、多释义选择、u 模式非字母态、
+    /// i 模式脚本列表这些状态里 Insert 会被吞掉而不是上屏，脚本 `cancel(true)` 要回退到取消。
+    fn insert_supported(&self) -> bool {
+        if self.word_locate.is_some() || self.translate.choices().is_some() {
+            return false;
+        }
+        if self.i_mode && self.engine.composition().text().chars().count() <= 1 {
+            return false;
+        }
+        !self
+            .u_mode
+            .as_ref()
+            .is_some_and(|u_mode| !u_mode.is_letter())
+    }
+
+    /// 脚本 `cloudime.candidate.cancel(keep_input)` 的落地：清掉组句 / 面板状态并收起候选窗口。
+    /// `keep_input = true` 且当前态支持 Insert 时返回组句里已选的文本（交给调用方上屏）；
+    /// 不支持 Insert 或组句已经不在时回退为直接取消（返回 `None`）。
+    pub(super) fn cancel_composition(&mut self, keep_input: bool) -> Option<String> {
+        if !self.composing() {
+            return None;
+        }
+        let selected = if keep_input && self.insert_supported() {
+            self.engine.take_selected()
+        } else {
+            None
+        };
+        self.reset_composition();
+        selected
+    }
+
     /// 当前高亮候选的**显示文本**（有 `display` 用它，否则是上屏文本）；没有候选时 `None`。
     /// 与 [`Self::highlighted_text`] 不同：后者给上屏 / 翻译 / 键载荷用，只看 `text`。
     pub(super) fn highlighted_display_text(&self) -> Option<String> {
@@ -1302,6 +1355,14 @@ impl Router {
         size: SizeRequest,
         theme: Option<ThemeCommand>,
     ) {
+        if let Some(keep_input) = actions.cancel {
+            let selected = self.cancel_composition(keep_input);
+            if selected.is_some() {
+                self.pending_commit = selected;
+            }
+            self.reconcile_candidates(&self.self_drawn_frame());
+            return;
+        }
         if redraw {
             self.recompose();
         }

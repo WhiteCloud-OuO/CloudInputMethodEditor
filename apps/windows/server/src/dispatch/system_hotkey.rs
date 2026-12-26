@@ -62,6 +62,18 @@ impl Router {
         let composing = self.composed.is_some();
         let highlight = self.highlighted_text();
         let actions = self.script_actions_for(&event, app, composing, highlight);
+        if let Some(keep_input) = actions.cancel {
+            let had_session = self.composed.is_some() && self.focused.is_some();
+            let commit = self.cancel_composition(keep_input);
+            if let Some(text) = commit {
+                if had_session {
+                    self.pending_commit = Some(text);
+                } else {
+                    self.system_hotkeys.type_text(&text);
+                }
+            }
+            return;
+        }
         if actions.passthrough {
             self.system_hotkeys
                 .replay_system_hotkey(modifiers, virtual_key);
@@ -316,5 +328,47 @@ mod tests {
             1,
             "commit 时不应重放"
         );
+    }
+
+    /// 系统热键脚本调 `cloudime.candidate.cancel()`：取消当前组句并关闭候选窗，且不吃掉 / 重放热键。
+    #[test]
+    fn system_hotkey_script_can_cancel_the_candidate_window() {
+        let root = std::env::temp_dir().join("cloudime-hotkey-tests-cancel");
+        let _ = std::fs::remove_dir_all(&root);
+        let folder = root.join("Scripts").join("hotkey");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("hotkey.lua"),
+            "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'ctrl+alt', \
+             keys = { 'j' }, system_hotkey = true, budget = 1000000, timeout = 10000, sync = true, \
+             handover = 'return', on_error = false }\n\
+             cloudime.on('key', function(event)\n\
+                 if event.vk == 0x4A then cloudime.candidate.cancel() end\n\
+                 return {}\n\
+             end)\n",
+        )
+        .unwrap();
+        let recorded = Arc::new(RecordedHotkeys::default());
+        let mut r = test_router();
+        r.set_system_hotkey_sink(Box::new(RecordingSink(recorded.clone())));
+        r.set_scripts_for_tests(&root.join("Scripts"), &[]);
+        for c in "ni".chars() {
+            r.handle(ClientMessage::Key {
+                session: SessionId(1),
+                event: KeyEvent::new(
+                    c.to_ascii_uppercase() as u32,
+                    Some(c),
+                    KeyModifiers::default(),
+                ),
+            });
+        }
+        assert!(r.composed.is_some(), "先起一段组句");
+        r.handle_system_hotkey(0b0011, 0x4A);
+        assert!(r.composed.is_none(), "系统热键脚本取消后组句清空");
+        assert!(
+            recorded.replays.lock().unwrap().is_empty(),
+            "cancel 吃掉了热键，不应重放回应用"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
