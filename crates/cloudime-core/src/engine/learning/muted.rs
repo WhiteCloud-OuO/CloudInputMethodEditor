@@ -101,6 +101,10 @@ impl Learner for MutedLearner {
         }
     }
 
+    fn reset_learning(&mut self) {
+        self.inner.reset_learning();
+    }
+
     fn unrecord_transition(&mut self, context: Context<'_>, word: &str, times: u32) {
         if !self.muted() {
             self.inner.unrecord_transition(context, word, times);

@@ -250,6 +250,28 @@ impl DebugPage {
         }
     }
 
+    /// 重置学习数据：确认后请 Server 清空内存与磁盘上的个人学习数据，成功后刷新本页统计。
+    pub(crate) fn reset_learning(&mut self) {
+        let mut dialog = MessageDialog::new(
+            "重置学习数据",
+            "会清空本机全部学习数据：词频、用户词、自造词、输入串选择、个人 n-gram、敲错纠正、个人英文词、形码用户词、生词本与输入统计。配置、短语、脚本、词库和输入日志不受影响，且无法恢复。确定继续吗？",
+            "query",
+            &["取消", "重置"],
+        );
+        style_dialog(&mut dialog);
+        if dialog.show() != 1 {
+            self.notice = "已取消重置学习数据。".to_owned();
+            return;
+        }
+        match crate::server::reset_learning() {
+            Ok(()) => {
+                *self = Self::load();
+                self.notice = "已重置学习数据。".to_owned();
+            }
+            Err(error) => self.notice = format!("重置学习数据失败：{error}"),
+        }
+    }
+
     pub(crate) fn clear_input_log(&mut self) {
         let log = data_dir().join("input-log.jsonl");
         match std::fs::remove_file(&log) {

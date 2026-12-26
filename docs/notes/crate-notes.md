@@ -391,7 +391,7 @@ v 模式（`Ctrl+Alt+V` 的 `forced_expression`）与 u / i 面板下返回 `Non
   到点重查一次、把整句补进候选窗（复用 `requery_rescored` 那条刷新路）。反引号是例外：候选里还没有英文词、
   又在延时里时先 `Engine::flush_sentence_delay`（把最后一键的时间按「等够了」算）再 `requery_rescored`，
   否则敲完最后一个字母马上按会当成普通字符进缓冲区（2026-11-15 真机）。
-  词级命中权重 = `词频 × 用户权重因子 × (1+同输入串选择次数) × 上下文系数 × 纠错折扣 × 联想折扣`；上下文系数 =
+  词级命中权重 = `词频 × 用户权重因子 × (1+同输入串选择次数) × 上下文系数 × 纠错折扣 × 联想折扣`；同输入串选择次数取「输入串键」与「候选完整全拼键（音节空格分隔，如 `wo de`）」两者的最大值（`record_choice_with_reading` 同时记两份、`choice_weight_with_reading` 取最大；`wod` 与 `wode`、全拼与双拼之间共享记录）；上下文系数 =
   `clamp(exp(transition_log_prob − fallback_log_prob), e^-4, e^4)`（`sentence::transition_log_prob`，模型不认识时 log_prob 等于兜底 → 1）；
   联想折扣 = `0.8^k`，`k = max(0, 词字数 − 产生它的读法音节数)`（`lookup_pattern` 带出的更长词）；模糊音命中 0.5。预选按结构键 + 便宜权重
   （`词频 × 用户权重因子 × 纠错折扣 × 联想折扣`）砍到 `limit×2`，不查上下文与同输入串选择次数。
@@ -496,7 +496,7 @@ V 模式人名输入造词（`Engine::set_v_mode_name_word`，缺省开，`[inpu
 
 ## crates/cloudime-learning
 
-- `FrequencyLearner`：用户选择次数（`user.tsv`）、按输入串记的选择（`user-choices.tsv`，词级排序里同输入串选过的优先）、
+- `FrequencyLearner`：用户选择次数（`user.tsv`）、按输入串 / 候选完整全拼记的选择（`user-choices.tsv`，词级排序里同输入串或同完整拼音选过的优先）、
   导入 / 旧版用户词（`user-words.tsv`，主词库同格式，词频固定 `USER_WORD_FREQUENCY` = 100）、个人英文词（`user-english.tsv`，
   回车原样上屏的英文词与选过的英文候选，与随包英文词表一起出候选且在前）、
   个人敲错表（`user-typos.tsv`，接受过的 (敲的, 要的) 音节对；上屏纠错读法时用它算敲错对，整句词图的音节级敲错边也按它给 `TypoCosts` 打折）与个人 n-gram（`user-ngram.tsv`，Core `sentence::UserNgram`，
@@ -782,10 +782,11 @@ f/h 32、u/ü 64、uo/o 128、an/ang 256、en/eng 512、in/ing 1024、wang/huang
 幂等）：旧 `[general] page_size / layout / font / preedit / traditional / page_keys`、`[fuzzy]`、`[model] enabled`、`[status_bar] enabled`、
 整个 `[shortcut]`（`expression` / `question` / `question_mark` / `delete_candidate`）、
 `[[custom_phrases]]`（位置 1–9 直接夹到 1–9）与老数据目录的 `Phrase.db`（单表 `phrases`，位置换算成 1 基；只在新的 `user` 表为空时搬，搬完改名 `Phrase.db.migrated`）搬进短语库的 `user` 表，
-`[dictionaries] domains / disabled` 删，写回前留一份 `config.toml.bak`；重写用 `config::write_with_template`（从模板起步保住注释，再把序列化出来的值覆盖上去）；
+`[dictionaries] domains / disabled` 删，写回前留一份 `config.toml.bak`；重写用 `config::write_with_template`（从模板起步保住注释，再把序列化出来的值覆盖上去）。
+配置顶层有 `config_version`（当前 `CONFIG_VERSION = 1`，缺省按 0 起算）：旧配置先改旧标点键再搬迁旧键、最后 `ensure_config_version` 补版本号（保留注释与键顺序）；已是当前版本则整次迁移什么都不写，版本比当前新时跳过配置迁移；配置模板也带 `config_version = 1`。
 `protocol` 模块是 Windows Server ↔ TSF DLL 的 IPC 协议类型
 （`ClientMessage` / `ServerMessage` / `Frame` / `PreeditSegment`，全 serde，两端共用，见 `docs/design/architecture.md`「Windows：TSF」；
-`PROTOCOL_VERSION` 目前是 30；下面按时间记每次 +1 的原因（v9 删掉 `CandidateKind::Emoji` 变体——删枚举变体老 DLL 同样整条帧解析失败；
+`PROTOCOL_VERSION` 目前是 32；v28 加设置页改用户自造词的 `UserWord`，v31 加 `Frame.tip_label` 与以词定字模式空格处理，v32 加设置页「重置学习数据」的 `ClientMessage::ResetLearning` / `ServerMessage::LearningReset`。下面按时间记每次 +1 的原因（v9 删掉 `CandidateKind::Emoji` 变体——删枚举变体老 DLL 同样整条帧解析失败；
 v10 给 `InputSettings` 加了 `full_width_chars`；v11 给 `ServerMessage::KeyResult` 加了 `caret_shift` 与 `delete_before`
 （成对补全把光标停在括号中间、两键符号规则撤掉上一个键的输出）；v12 给 `InputSettings` 加了 `raw_input`（「不显示候选框」名单里的
 程序完全不接管）；v13 去掉 `CandidateKind::Custom` 的固定位置载荷（短语改成按权重整体排在最前）；
@@ -1772,7 +1773,7 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
   关闭时 `ctx.set_close_fade(true)` 让窗口壳做同长度的透明淡出（标题栏 × / Esc / Alt+F4 同一条路），
   不用高度动画；关闭后设置页把遮罩 0.35→0 淡出再恢复窗口。列表来自 `cloudime-glossary-store`，下载成功只写文件、边车与用户
   `dictionaries.list`，**不自动切换**；关闭时若有变化才刷新翻译页下拉。关闭窗口会置取消标记，下载线程清理 `.part`。
-- 调试页（`src/debug.rs`）：统计读数据目录的 `usage.tsv` / `user-vocab.tsv`；7 个开关分别写
+- 调试页（`src/debug.rs`）：统计读数据目录的 `usage.tsv` / `user-vocab.tsv`；「重置学习数据」弹确认框后经 `ClientMessage::ResetLearning` 同步让 Server 清空内存与磁盘个人学习数据并立即落盘（`Engine::reset_learning` 清 learner / 输入统计 / 生词本 / 会话链 / 格子缓存，Server 另外清掉各形码方案的用户词文件），成功后重载本页统计；7 个开关分别写
   `[debugging]` / `[status_bar]` / `[general]`（含「记录生词本」→ `[general] vocabulary`）；日志打包写临时
   PowerShell 脚本调 `Compress-Archive`，zip 放桌面并在资源管理器里选中；帮助 / 致谢用 `AssocQueryStringW`
   判断默认打开方式，没有就退回记事本。数据目录按钮右侧有「导入配置」「导出配置」（`src/config_backup.rs`）：
@@ -2876,7 +2877,9 @@ Win32 光标 / 本段锚点 / CiceroUIWndFrame / 上次位置 / 鼠标）。
 （与 Chromium / Word 的 `settle_caret` 共用现有 `SendInput` 方向键路径）。
 UIElement 状态变化（`ui_less` / `host_draws` / `host_reads` / Begin / End）与锚点来源都写 TSF 日志。
 测试宿主 `apps/windows/tools/cloudime-uiless-host --imm` 用 EDIT 控件走 CUAS（清 `WM_IME_SETCONTEXT`
-的 `ISC_SHOWUIALL`，在 `IMN_*` 时打印并调用 `ImmGetCandidateListW`）。
+的 `ISC_SHOWUIALL`，在 `IMN_*` 时打印并调用 `ImmGetCandidateListW`）。轮询拿到新帧时（本地整句模型重排改了切分 /
+自动隔音符）`poll_preedit_change` 比较行内拼音，变了就由 `apply_poll_frame` 补一次异步编辑会话写入应用文档，
+不必等下一键；帧缓存与 UIElement 同时刷新。
 
 服务端（P1-D）：`SessionInfo.ui_element` 按 `focused` 会话压窗（`ui_less` / `host_draws` / 名单内 `host_reads`），
 抑制时 `reconcile_candidates` 只收窗并保留 `last_rect`（宿主交还绘制权时能按原位置弹回），
@@ -3234,4 +3237,5 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 - 2026-12-26 同步上游 CloudUI 编辑框边框修复（提交 `df255ef`）：`TextEditStyle::border_width` 按物理像素解释（缺省 1px，不随 DPI 缩放），`border_points` 把正宽度取整至少 1 物理像素再按窗口 scale 换成点；单行高度间隙与四边内缩都用它，离屏层里外框与内填充四边吸附后宽度一致（150% 下不再出现左/上 2px、右/下 1px），新增 120%～200% DPI 回归测试。上游文档在 CloudUI 仓库 `docs/design/app-layout.md`。
 - 2026-12-26 同步上游 CloudUI 控件边框统一（提交 `6fe947a`）：`view::border_points` 把物理像素线宽取整至少 1px 再按窗口 scale 换成点；文本按钮 / 图标按钮、面板（`add_panel` 与 `Element::Panel`）、篮子、按钮滑轨、方格悬停描边、ActivePanel 边框、列表盒复选框与对话框按钮统一改为固定物理像素，不再随 DPI 变粗；单行编辑框高度、`TextInputDialog` 文本区间隙也用同一换算。列表盒 / 文本列表原本在物理像素图层里按整像素描边，保持不变；单选 / 复选 / 开关 / 滑轨 / 色块 / 提示图标原本已按物理像素。新增按钮与面板在 150% 下的回归测试。
 - 2026-12-26 IMM32 兼容层专项：`edit/imm32.rs`（默认位置指纹、CANDIDATEFORM 三级降级、IMN_OPEN/CLOSE 线程状态机、DPI 行高合成）、`edit/transitory.rs`（`TS_SS_TRANSITORY` 与 Win32 Edit/RichEdit 后字探测）、锚点日志来源与 GUI caret 兜底、UIElement 改为组合建立后再注册、`cloudime-uiless-host --imm`、`host_drawn_candidates` 缺省内置 `MapleStory.exe`。
+- 2026-12-26 输入体验与数据治理三项：选择记录按候选完整全拼归一化（`wod` / `wode` 共享 `wo de` 键，查询取输入键与完整拼音键最大，撤销一并退回）；TSF 轮询帧变更时同步已写进应用的行内拼音；配置增加 `config_version` 版本迁移（旧标点改名先于旧键搬迁），设置「调试」页新增「重置学习数据」（协议 v32 `ResetLearning` / `LearningReset`，`Engine::reset_learning` 清空词频 / 用户词 / 自造词 / 选择 / n-gram / 敲错 / 个人英文 / 形码词 / 统计 / 生词本并落盘）。
 - 2026-12-26 仓颉五代接入 Z 模式：`cangjie/scheme.toml` 写 `ZModes = true`、`Wildcard = false`（标准 / 速成共用；非开头的 `z` 仍是编码字母），第一个键 `z` 走临时拼音并在候选右侧标仓颉完整码（标准 1–5 码 / 速成 1–2 码，简繁输出后按显示字形重查）；`[Options] ZModeAutoLearn = true` 让「Z 模式自动造词」对仓颉生效，`learn_z_mode_word` 按 `encode_cangjie_phrase` 写入当前标准 / 速成用户词（码表已有则跳过，权重沿用 `z_auto_learn_weight`）。仓颉的用户选项独立存 `cangjie/config.toml`（`mode` / `extended_chars` / `z_auto_learn` / `z_auto_learn_weight`，与 `wubi/config.toml` 互不影响），安装包像 `wubi/config.toml` 一样只在没有时铺一份（`Excludes: "config.toml"` + `onlyifdoesntexist`）。

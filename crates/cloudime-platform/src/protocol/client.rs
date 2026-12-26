@@ -247,4 +247,10 @@ pub enum ClientMessage {
         /// `Some(weight)` 把当前权重设成这个绝对值（整数）；`None` 删除这条。
         weight: Option<u64>,
     },
+
+    /// 设置页「重置学习数据」：Server 清掉内存与磁盘上的个人学习数据并立即落盘。
+    ResetLearning {
+        /// 会话标识（设置页没有会话，固定 0，只用于日志）。
+        session: SessionId,
+    },
 }

@@ -230,6 +230,19 @@
       },
       {
         "type": "stem",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "text_button", "name": "reset-learning", "text": "重置学习数据" },
+          {
+            "type": "hint_box",
+            "name": "hint-reset-learning",
+            "hint_text": "清空本机学习数据：词频、用户词、自造词、输入串选择、个人 n-gram、敲错纠正、个人英文词、形码用户词、生词本与输入统计。不影响配置、短语、脚本、词库和输入日志。"
+          },
+          { "type": "flex_spacer" }
+        ]
+      },
+      {
+        "type": "stem",
         "layout": { "direction": "row", "gap": 8 },
         "children": [
           { "type": "text_button", "name": "open-data-dir", "text": "数据目录" },

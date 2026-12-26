@@ -199,6 +199,11 @@ impl VocabularyTracker for VocabularyBook {
     fn summary(&self) -> VocabularySummary {
         self.summary_on(today())
     }
+
+    fn reset(&mut self) {
+        self.entries.clear();
+        self.dirty = true;
+    }
 }
 
 #[cfg(test)]
@@ -227,6 +232,24 @@ mod tests {
                 new_this_week: 2,
             }
         );
+    }
+
+    #[test]
+    fn reset_clears_the_vocabulary_and_saves_an_empty_file() {
+        let dir = std::env::temp_dir().join(format!("cloudime-vocab-reset-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("user-vocab.tsv");
+        std::fs::write(&path, "开发\t2\t1\t2026-09-01\t2026-09-05\n").unwrap();
+        let mut book = VocabularyBook::open(&path);
+        assert_eq!(book.len(), 1);
+        book.reset();
+        book.flush();
+        assert!(book.is_empty());
+        let reloaded = VocabularyBook::open(&path);
+        assert!(reloaded.is_empty());
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text, "# 词\t看到轮次\t上屏次数\t首见\t末见\n");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

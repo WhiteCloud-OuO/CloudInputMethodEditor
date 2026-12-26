@@ -831,6 +831,7 @@ impl SettingsApp {
                     "open-log-dir" => self.debug.open_log_dir(),
                     "export-logs" => self.debug.export_logs(),
                     "clear-log" => self.debug.clear_input_log(),
+                    "reset-learning" => self.debug.reset_learning(),
                     "open-github" => self.debug.open_repository(),
                     "open-manual" => self.debug.open_manual(),
                     "open-thanks" => self.debug.open_thanks(),

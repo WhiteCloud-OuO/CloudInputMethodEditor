@@ -12,6 +12,9 @@ pub trait UsageMeter: Send {
     fn summary(&self) -> UsageSummary {
         UsageSummary::default()
     }
+
+    /// 清空输入统计（「重置学习数据」一并清空）。
+    fn reset(&mut self) {}
 }
 
 /// 不统计。

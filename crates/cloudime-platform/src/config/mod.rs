@@ -52,9 +52,20 @@ pub use zhiyi_tier::ZhiyiTier;
 /// 用户配置文件（TOML）。所有平台同一份格式，缺省值全部在各分节的 `Default` 里。
 ///
 /// 配置文件是唯一事实源：菜单、设置窗口、手改文件三个入口都只写这个文件，再由壳热加载。
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// 当前配置文件格式版本：旧配置缺少该键按 0 起算，`migrate` 里逐版迁移后写回。
+pub const CONFIG_VERSION: u32 = 1;
+
+fn default_config_version() -> u32 {
+    CONFIG_VERSION
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// 配置文件格式版本；由输入法迁移自动维护，不面向用户设置。
+    #[serde(default = "default_config_version")]
+    pub config_version: u32,
+
     /// 输入：简拼、模糊音、简繁、中英混输、标点与符号映射、成对补全。
     pub input: InputConfig,
 
@@ -89,8 +100,29 @@ pub struct Config {
     pub theme: ThemeConfig,
 }
 
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            config_version: CONFIG_VERSION,
+            input: InputConfig::default(),
+            candidate: CandidateConfig::default(),
+            general: GeneralConfig::default(),
+            phrase: PhraseConfig::default(),
+            word_bank: WordBankConfig::default(),
+            status_bar: StatusBarConfig::default(),
+            debugging: DebuggingConfig::default(),
+            update: UpdateConfig::default(),
+            translate: TranslateConfig::default(),
+            script: ScriptConfig::default(),
+            theme: ThemeConfig::default(),
+        }
+    }
+}
+
 /// 首次运行写出的模板：默认值全部列出并注释，用户改一处即可。
 pub const TEMPLATE: &str = r#"# 云朵输入法配置。保存后自动生效；也可以在「云朵输入法 设置」里改。
+# 配置文件格式版本：由输入法自动维护，不要手改
+config_version = 1
 
 [input]
 # 输入方案：full_pinyin 全键拼音（缺省）/ dual_key_pinyin 双键拼音 / shape_code 形码输入
@@ -471,6 +503,7 @@ mod tests {
     #[test]
     fn shipped_defaults_are_the_agreed_starting_point() {
         let config = Config::default();
+        assert_eq!(config.config_version, CONFIG_VERSION);
         // 联想候选收紧到 2、候选框最小宽度 180、符号映射全关、Tab 展开更多候选默认关
         assert_eq!(config.candidate.candidate_association_counts, 2);
         assert_eq!(config.candidate.candidate_box_minimum_width, 180);

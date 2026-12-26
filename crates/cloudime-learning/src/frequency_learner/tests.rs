@@ -350,6 +350,59 @@ fn user_word_bank_can_live_outside_the_frequency_directory() {
 }
 
 #[test]
+fn reset_learning_clears_every_table_and_flushes_empty_files() {
+    let dir = std::env::temp_dir().join("cloudime-reset-learning-test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("user.tsv");
+    let bank = dir.join("UserWordBank.db");
+    let mut learner = FrequencyLearner::from_path_with_user_word_bank(&path, &bank).unwrap();
+    learner.record(&candidate("账套"));
+    learner.record_choice("zhangtao", "账套");
+    learner.learn_word("账套", &["zhang".into(), "tao".into()], 1.0);
+    learner.learn_english("gist");
+    learner.record_transition(Context::START, "账套", 1);
+    learner.record_typo("zhangta", "zhangtao");
+    learner.learn_shape_word("fcu", "云朵", 100.0);
+    learner.flush();
+
+    learner.reset_learning();
+    assert_eq!(learner.weight("账套"), 0);
+    assert_eq!(learner.choice_weight("zhangtao", "账套"), 0);
+    assert_eq!(learner.word_count(), 0);
+    assert_eq!(learner.bank_count(), 0);
+    assert_eq!(learner.english_count(), 0);
+    assert!(learner.user_ngram().is_none());
+    assert_eq!(learner.typo_count("zhangta", "zhangtao"), 0);
+    assert!(learner.shape_words().is_none());
+    learner.flush();
+
+    let reloaded = FrequencyLearner::from_path_with_user_word_bank(&path, &bank).unwrap();
+    assert_eq!(reloaded.weight("账套"), 0);
+    assert_eq!(reloaded.word_count(), 0);
+    assert_eq!(reloaded.bank_count(), 0);
+    assert_eq!(reloaded.english_count(), 0);
+    assert!(reloaded.user_ngram().is_none());
+    assert_eq!(reloaded.typo_count("zhangta", "zhangtao"), 0);
+    for name in [
+        "user.tsv",
+        "user-words.tsv",
+        "user-choices.tsv",
+        "user-english.tsv",
+        "user-typos.tsv",
+        "user-ngram.tsv",
+        "user-shape-words.tsv",
+    ] {
+        let text = std::fs::read_to_string(dir.join(name)).unwrap();
+        let rows = text
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.is_empty());
+        assert_eq!(rows.count(), 0, "{name} 应该只剩表头：{text}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn forget_removes_the_user_word_and_every_trace_of_learning() {
     let mut learner = FrequencyLearner::default();
     learner.learn_word("账套", &["zhang".into(), "tao".into()], 1.0);

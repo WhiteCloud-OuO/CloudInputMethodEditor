@@ -154,6 +154,11 @@ impl UsageMeter for UsageStats {
     fn summary(&self) -> UsageSummary {
         self.summary_on(today())
     }
+
+    fn reset(&mut self) {
+        self.days.clear();
+        self.dirty = true;
+    }
 }
 
 #[cfg(test)]
@@ -196,6 +201,24 @@ mod tests {
                 .since
                 .is_none()
         );
+    }
+
+    #[test]
+    fn reset_clears_the_counts_and_saves_an_empty_file() {
+        let dir = std::env::temp_dir().join(format!("cloudime-usage-reset-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("usage.tsv");
+        std::fs::write(&path, "2026-09-05\t12\t3\t1\t4\n").unwrap();
+        let mut stats = UsageStats::open(&path);
+        assert_eq!(stats.summary_on(date("2026-09-05")).total.hanzi, 12);
+        stats.reset();
+        stats.flush();
+        assert!(stats.is_empty());
+        let reloaded = UsageStats::open(&path);
+        assert!(reloaded.is_empty());
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text, "# 日期\t汉字\t中文词\t英文词\t上屏次数\n");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

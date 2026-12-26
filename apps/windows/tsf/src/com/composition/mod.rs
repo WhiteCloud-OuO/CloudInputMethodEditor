@@ -42,6 +42,22 @@ pub(crate) fn preedit_string(frame: &Frame) -> String {
         .collect()
 }
 
+/// 这一帧该写进应用文档的行内拼音；`preedit_mode` 不含行内时为空串。
+fn inline_preedit(frame: &Frame) -> String {
+    if frame.preedit_mode.inline() {
+        preedit_string(frame)
+    } else {
+        String::new()
+    }
+}
+
+/// 轮询拿到新帧时，比较行内拼音是否变了；变了返回要补写的新拼音串。
+pub(crate) fn poll_preedit_change(previous: &Frame, next: &Frame) -> Option<String> {
+    let before = inline_preedit(previous);
+    let after = inline_preedit(next);
+    (before != after).then_some(after)
+}
+
 /// 一次组句更新的内容（上屏文本 + 拼音行 + 光标 / 删字）。
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Update {
@@ -894,9 +910,10 @@ fn set_selection(context: &ITfContext, ec: u32, caret: ITfRange) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use cloudime_core::{Candidate, CandidateKind, CandidateList};
+    use cloudime_platform::PreeditMode;
     use cloudime_platform::protocol::{Frame, PreeditKind, PreeditSegment};
 
-    use super::preedit_string;
+    use super::{poll_preedit_change, preedit_string};
 
     fn candidate(text: &str) -> Candidate {
         Candidate {
@@ -931,5 +948,28 @@ mod tests {
             ..word_locate
         };
         assert_eq!(preedit_string(&normal), "yun");
+    }
+
+    #[test]
+    fn poll_frame_only_updates_inline_preedit_when_the_visible_pinyin_changes() {
+        let frame = |text: &str, mode: PreeditMode| Frame {
+            preedit: vec![PreeditSegment {
+                text: text.to_owned(),
+                kind: PreeditKind::Typed,
+            }],
+            preedit_mode: mode,
+            ..Frame::default()
+        };
+        let before = frame("ni'hao", PreeditMode::Inline);
+        assert_eq!(poll_preedit_change(&before, &before), None);
+        let after = frame("ni hao", PreeditMode::Inline);
+        assert_eq!(
+            poll_preedit_change(&before, &after).as_deref(),
+            Some("ni hao")
+        );
+        // 只在候选窗显示时，应用里没有行内拼音，帧怎么改都不该开编辑会话。
+        let window_before = frame("ni'hao", PreeditMode::Window);
+        let window_after = frame("ni hao", PreeditMode::Window);
+        assert_eq!(poll_preedit_change(&window_before, &window_after), None);
     }
 }

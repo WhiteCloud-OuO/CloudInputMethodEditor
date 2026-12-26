@@ -596,6 +596,24 @@ impl Router {
             .unwrap_or_else(|error| error.into_inner()) = self.focused_app().map(str::to_owned);
     }
 
+    /// 清掉各形码方案的用户词文件（重置学习数据时用）：当前方案的由 learner 清空并落盘，
+    /// 其它方案的旧文件这里一并删掉，免得切方案后旧词又回来。
+    pub(super) fn clear_shape_word_files(&self) {
+        let Some(root) = self.reload.as_ref().and_then(|reload| reload.root()) else {
+            return;
+        };
+        let dir = root.join("WordBank").join("ShapeCode");
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path().join("user-words.tsv");
+            if path.is_file() {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+
     /// 把当前配置给一份给脚本（`cloudime.get_curr_config`）：`main.rs` 建好 Router 时调一次，
     /// 之后每次配置热加载（`apply_config`）再刷新一次。
     pub fn set_script_config(&mut self, config: &cloudime_platform::Config) {

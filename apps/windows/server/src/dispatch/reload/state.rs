@@ -84,6 +84,11 @@ pub(crate) struct ConfigReload {
 }
 
 impl ConfigReload {
+    /// 随包根目录（词库 / 形码用户词所在处）。
+    pub(crate) fn root(&self) -> Option<&std::path::Path> {
+        self.dirs.root.as_deref()
+    }
+
     /// 装配附加词库，跳过主词库（它已经装在 Engine 上）。
     pub(super) fn load_dictionaries(&self) -> Vec<Dictionary> {
         let Some(bank) = &self.dirs.word_bank else {

@@ -367,4 +367,14 @@ pub enum ServerMessage {
         #[serde(default)]
         error: Option<String>,
     },
+
+    /// 对 [`super::ClientMessage::ResetLearning`] 的答复。
+    LearningReset {
+        /// 操作成功。
+        ok: bool,
+
+        /// 失败原因（`ok == false` 时给设置页显示）。
+        #[serde(default)]
+        error: Option<String>,
+    },
 }

@@ -643,6 +643,13 @@ fn choice_key(scope: &str, len: usize) -> String {
         .collect()
 }
 
+/// 候选完整全拼的选择键（空格分隔，与词典 `Match.pinyin` 同形）：与输入串键分开记一份，
+/// 让 `wod` 与 `wode`、全拼与双拼之间共享同一个词的选择记录。
+fn reading_choice_key(syllables: &[String]) -> Option<String> {
+    let key = syllables.join(" ");
+    (!key.is_empty()).then_some(key)
+}
+
 /// 五笔特殊输入模式里一个待选单字的码段：`code` 是实际编码（去掉 `;` 空码），
 /// `consumed` 是它占作用域开头的字节数（含 `;` 空码，不含后面紧跟的 `'`）。
 #[derive(Debug, Clone, PartialEq, Eq)]

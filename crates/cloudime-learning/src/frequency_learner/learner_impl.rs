@@ -454,6 +454,27 @@ impl Learner for FrequencyLearner {
         true
     }
 
+    fn reset_learning(&mut self) {
+        self.counts.clear();
+        self.words.clear();
+        self.bank.clear();
+        self.ngram = UserNgram::default();
+        self.choices.clear();
+        self.english.clear();
+        self.typos.clear();
+        self.shape_words = ShapeWordList::default();
+        self.rebuild_bank();
+        self.dirty = true;
+        self.words_dirty = true;
+        self.bank_dirty = true;
+        self.ngram_dirty = true;
+        self.choices_dirty = true;
+        self.english_dirty = true;
+        self.typos_dirty = true;
+        self.shape_dirty = true;
+        tracing::info!("用户学习数据已清空");
+    }
+
     fn flush(&mut self) {
         let Some(path) = self.path.clone() else {
             return;

@@ -255,6 +255,17 @@ impl Router {
                 self.handle_session_closed(session);
                 None
             }
+            ClientMessage::ResetLearning { session } => {
+                tracing::info!(?session, "重置学习数据");
+                self.reset_composition();
+                self.engine.reset_learning();
+                self.flush_learning();
+                self.clear_shape_word_files();
+                Some(ServerMessage::LearningReset {
+                    ok: true,
+                    error: None,
+                })
+            }
             ClientMessage::UserWord {
                 session,
                 text,
@@ -534,5 +545,47 @@ impl Router {
             frame,
             commit,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use cloudime_core::{Candidate, Engine, Learner};
+    use cloudime_dictionary::Dictionary;
+    use cloudime_platform::protocol::{ClientMessage, ServerMessage, SessionId};
+
+    use crate::dispatch::{Router, RouterConfig};
+
+    struct ResetSpy(Arc<AtomicBool>);
+
+    impl Learner for ResetSpy {
+        fn record(&mut self, _candidate: &Candidate) {}
+
+        fn weight(&self, _text: &str) -> u32 {
+            0
+        }
+
+        fn reset_learning(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn reset_learning_message_clears_the_engine_learner() {
+        let reset = Arc::new(AtomicBool::new(false));
+        let engine = Engine::new(Dictionary::parse("你\tni\t100\n").unwrap())
+            .with_learner(Box::new(ResetSpy(Arc::clone(&reset))));
+        let mut router = Router::new(engine, RouterConfig::default());
+        let reply = router.handle(ClientMessage::ResetLearning {
+            session: SessionId(0),
+        });
+        assert!(matches!(
+            reply,
+            Some(ServerMessage::LearningReset { ok: true, .. })
+        ));
+        assert!(reset.load(Ordering::SeqCst));
     }
 }

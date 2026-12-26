@@ -28,6 +28,9 @@ pub struct LastCommit {
     /// 记过一次选择次数（`Learner::record`）与输入串选择（`record_choice`）的词；整句上屏没有。
     pub chosen: Option<String>,
 
+    /// 这次选择另外按候选完整全拼记下的键（与 `input` 不同时才有）；撤销时一并退回。
+    pub full_choice: Option<String>,
+
     /// 记过的词转移（含上文与份数）。
     pub transitions: Vec<Transition>,
 
@@ -43,6 +46,9 @@ pub struct LastCommit {
     /// 整段拼音分几次选完时记的「整段 → 合成词」选择（学习键, 合成词），撤销时一并退回。
     pub phrase: Option<(String, String)>,
 
+    /// 整段合成词另外按完整拼音记下的键；撤销时一并退回。
+    pub phrase_full: Option<String>,
+
     /// 跳过首位用户词触发的隐式降权，退格撤回时还原。
     pub skipped_penalty: Option<SkippedPenalty>,
 }
@@ -56,11 +62,13 @@ impl LastCommit {
             input: String::new(),
             syllables: Vec::new(),
             chosen: None,
+            full_choice: None,
             transitions: Vec::new(),
             typos: Vec::new(),
             erased: 0,
             log_id: 0,
             phrase: None,
+            phrase_full: None,
             skipped_penalty: None,
         }
     }

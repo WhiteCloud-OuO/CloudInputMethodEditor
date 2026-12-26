@@ -66,6 +66,34 @@ fn user_word_on(name: &str, text: &str, weight: Option<f64>) -> Result<(), UserW
     }
 }
 
+/// 请正在跑的 Server 清空全部个人学习数据（内存与磁盘一起清）。
+pub(crate) fn reset_learning() -> Result<(), String> {
+    reset_learning_on(DEFAULT_PIPE_NAME)
+}
+
+fn reset_learning_on(name: &str) -> Result<(), String> {
+    let mut pipe = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(name)
+        .map_err(|error| format!("连不上输入法服务（{name}）：{error}"))?;
+    let message = ClientMessage::ResetLearning {
+        session: SessionId(0),
+    };
+    write_message(&mut pipe, &message)
+        .map_err(|error| format!("发送重置学习数据请求失败：{error}"))?;
+    let reply: ServerMessage = read_message(&mut pipe)
+        .map_err(|error| format!("读取重置结果失败：{error}"))?
+        .ok_or_else(|| "输入法服务没有回包".to_owned())?;
+    match reply {
+        ServerMessage::LearningReset { ok: true, .. } => Ok(()),
+        ServerMessage::LearningReset {
+            ok: false, error, ..
+        } => Err(error.unwrap_or_else(|| "输入法服务没有说明原因".to_owned())),
+        _ => Err("输入法服务回了意外的消息".to_owned()),
+    }
+}
+
 /// 让正在跑的 Server 先把学习数据（尤其是 `UserWordBank.db`）落盘再导入配置，
 /// 免得它稍后退出时把内存里的旧自造词又写回去。服务没在跑就忽略。
 pub(crate) fn flush_learning() {
@@ -98,7 +126,14 @@ fn restart_on(name: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{UserWordError, restart_on, user_word_on};
+    use super::{UserWordError, reset_learning_on, restart_on, user_word_on};
+
+    #[test]
+    fn reset_learning_reports_a_missing_server() {
+        let error = reset_learning_on(r"\\.\pipe\cloudime-settings-test-no-such-pipe")
+            .expect_err("不存在的管道该报错");
+        assert!(error.contains("连不上输入法服务"), "{error}");
+    }
 
     /// 服务没在跑（管道不存在）：给一句能看的原因，不 panic。
     #[test]

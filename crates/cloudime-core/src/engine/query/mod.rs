@@ -542,10 +542,17 @@ impl Engine {
                 &mut query.candidates.items,
                 true,
                 |candidate| {
+                    let reading = crate::engine::reading_choice_key(&candidate.syllables);
                     letters
                         .char_indices()
                         .map(|(at, character)| at + character.len_utf8())
-                        .any(|end| self.learner.choice_weight(&letters[..end], &candidate.text) > 0)
+                        .any(|end| {
+                            self.choice_weight_with_reading(
+                                &letters[..end],
+                                &candidate.text,
+                                reading.as_deref(),
+                            ) > 0
+                        })
                 },
             );
         }
@@ -1962,9 +1969,9 @@ impl Engine {
                 return 0;
             }
             let covered = item.coverage.min(letters.len());
-            letters
-                .get(..covered)
-                .map_or(0, |input| self.learner.choice_weight(input, item.hit.text))
+            letters.get(..covered).map_or(0, |input| {
+                self.choice_weight_with_reading(input, item.hit.text, Some(item.hit.pinyin))
+            })
         };
         // 紧接着数字时，单位词的选择次数按同音里选得最多的算，先后由得分定：选择次数不分前面有没有数字，
         // 平时常打的 好、可 会一直压着 号、克

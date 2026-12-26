@@ -31,14 +31,14 @@ use toml_edit::{DocumentMut, Item};
 use crate::config::write_with_template;
 use crate::phrase::{self, PhraseStore};
 use crate::{
-    Config, LayoutMode, LocalModelMode, MAX_CANDIDATE_COUNT, MIN_CANDIDATE_COUNT, PreeditMode,
-    SimpTrad,
+    CONFIG_VERSION, Config, LayoutMode, LocalModelMode, MAX_CANDIDATE_COUNT, MIN_CANDIDATE_COUNT,
+    PreeditMode, SimpTrad,
 };
 
 /// 旧版数据迁移的结果。
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Migration {
-    /// 配置里的旧键搬进了新分节。
+    /// 配置被迁移或重写（旧键搬迁、旧键改名或写入配置版本）。
     pub config: bool,
 
     /// 从 `[[custom_phrases]]` 搬进短语库的条数。
@@ -74,27 +74,53 @@ pub(crate) fn migrate_inner(config_path: &Path, bundled_root: Option<&Path>) -> 
 
     match std::fs::read_to_string(config_path) {
         Ok(source) => match source.parse::<DocumentMut>() {
-            Ok(document) if has_legacy_keys(&document) => {
-                let backup = config_path.with_extension("toml.bak");
-                if let Err(error) = std::fs::copy(config_path, &backup) {
-                    tracing::warn!(%error, path = %backup.display(), "备份旧配置失败，继续迁移");
-                }
-                let legacy = Legacy::read(&document);
-                config_phrases = legacy.phrases.clone();
-                let mut config = Config::load(config_path).unwrap_or_default();
-                legacy.apply(&mut config);
-                // 模板重写只序列化新键：旧标点键的值先解析到新字段，免得重写时丢掉。
-                config.input.chinese_western_punctuation_marks_toggle =
-                    config.input.punctuation_mode();
-                match write_with_template(config_path, &config) {
-                    Ok(()) => {
+            Ok(document) => {
+                let version = config_version(&document);
+                if version.is_some_and(|version| version > CONFIG_VERSION) {
+                    tracing::warn!(
+                        path = %config_path.display(),
+                        version = ?version,
+                        current = CONFIG_VERSION,
+                        "配置版本比当前输入法新，跳过配置迁移"
+                    );
+                } else {
+                    // 旧标点键先改名，后面的旧键搬迁读到的就是新键的值。
+                    if migrate_punctuation_key(config_path) {
                         migration.config = true;
-                        tracing::info!(path = %config_path.display(), "配置已按新格式重写");
                     }
-                    Err(error) => tracing::error!(%error, "重写配置失败，旧配置保持原样"),
+                    if has_legacy_keys(&document) {
+                        let backup = config_path.with_extension("toml.bak");
+                        if let Err(error) = std::fs::copy(config_path, &backup) {
+                            tracing::warn!(
+                                %error,
+                                path = %backup.display(),
+                                "备份旧配置失败，继续迁移"
+                            );
+                        }
+                        let legacy = Legacy::read(&document);
+                        config_phrases = legacy.phrases.clone();
+                        let mut config = Config::load(config_path).unwrap_or_default();
+                        legacy.apply(&mut config);
+                        config.config_version = CONFIG_VERSION;
+                        // 模板重写只序列化新键：旧标点键的值先解析到新字段，免得重写时丢掉。
+                        config.input.chinese_western_punctuation_marks_toggle =
+                            config.input.punctuation_mode();
+                        match write_with_template(config_path, &config) {
+                            Ok(()) => {
+                                migration.config = true;
+                                tracing::info!(path = %config_path.display(), "配置已按新格式重写");
+                            }
+                            Err(error) => {
+                                tracing::error!(%error, "重写配置失败，旧配置保持原样")
+                            }
+                        }
+                    } else if version.unwrap_or(0) < CONFIG_VERSION
+                        && ensure_config_version(config_path)
+                    {
+                        migration.config = true;
+                    }
                 }
             }
-            Ok(_) => {}
             Err(error) => {
                 tracing::warn!(%error, path = %config_path.display(), "配置语法不对，跳过配置迁移")
             }
@@ -105,14 +131,46 @@ pub(crate) fn migrate_inner(config_path: &Path, bundled_root: Option<&Path>) -> 
         }
     }
 
-    if migrate_punctuation_key(config_path) {
-        migration.config = true;
-    }
-
     let (phrases, legacy_phrases) = migrate_phrases(bundled_root, &data_dir, &config_phrases);
     migration.phrases = phrases;
     migration.legacy_phrases = legacy_phrases;
     migration
+}
+
+/// 配置顶层 `config_version`；缺失按 0 起算（最老的未版本化配置）。
+fn config_version(document: &DocumentMut) -> Option<u32> {
+    document
+        .get("config_version")
+        .and_then(Item::as_integer)
+        .and_then(|value| u32::try_from(value).ok())
+}
+
+/// 只补上当前配置版本，保留原有注释与键顺序。
+fn ensure_config_version(config_path: &Path) -> bool {
+    let Ok(source) = std::fs::read_to_string(config_path) else {
+        return false;
+    };
+    let Ok(mut document) = source.parse::<DocumentMut>() else {
+        return false;
+    };
+    let current = config_version(&document);
+    if current == Some(CONFIG_VERSION) {
+        return false;
+    }
+    if current.is_some_and(|version| version > CONFIG_VERSION) {
+        return false;
+    }
+    document["config_version"] = toml_edit::value(i64::from(CONFIG_VERSION));
+    match cloudime_core::storage::write_atomic_str(config_path, &document.to_string()) {
+        Ok(()) => {
+            tracing::info!(path = %config_path.display(), version = CONFIG_VERSION, "配置版本已更新");
+            true
+        }
+        Err(error) => {
+            tracing::warn!(%error, path = %config_path.display(), "写配置版本失败");
+            false
+        }
+    }
 }
 
 /// 把旧的 `full_half_punctuation_marks_toggle` 键迁成
@@ -529,6 +587,29 @@ enabled = false
     }
 
     #[test]
+    fn legacy_rewrite_keeps_the_old_punctuation_value() {
+        let dir = scratch("legacy-punctuation");
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            "[general]\npage_size = 7\n[input]\nfull_half_punctuation_marks_toggle = \"half\"\n",
+        )
+        .unwrap();
+        assert!(migrate_inner(&path, None).config);
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.config_version, CONFIG_VERSION);
+        assert_eq!(config.candidate.candidate_count, 7);
+        assert_eq!(
+            config.input.punctuation_mode(),
+            crate::PunctuationMode::Western
+        );
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("full_half_punctuation_marks_toggle"));
+        assert!(text.contains("chinese_western_punctuation_marks_toggle = \"western\""));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn renames_old_punctuation_key_and_value() {
         let dir = scratch("punctuation-key");
         let path = dir.join("config.toml");
@@ -549,13 +630,36 @@ enabled = false
             "{text}"
         );
         assert!(text.contains("use_jian_pin = false"), "{text}");
-        assert!(text.starts_with("# 头注释\n"), "{text}");
+        assert!(text.contains("# 头注释\n"), "{text}");
         let config = Config::load(&path).unwrap();
         assert_eq!(
             config.input.punctuation_mode(),
             crate::PunctuationMode::Western
         );
         assert!(migrate_inner(&path, None).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stamps_config_version_and_keeps_comments() {
+        let dir = scratch("config-version");
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "# 顶注释\n[general]\n# 开关注释\nlearning = false\n").unwrap();
+        let migration = migrate_inner(&path, None);
+        assert!(migration.config);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# 顶注释\n"), "{text}");
+        assert!(text.contains("config_version = 1"), "{text}");
+        assert!(text.contains("# 开关注释\nlearning = false"), "{text}");
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.config_version, CONFIG_VERSION);
+        assert!(!config.general.learning);
+
+        // 已经是当前版本：不再重写，也不覆盖用户后续的内容
+        std::fs::write(&path, format!("{text}# 后加注释\n")).unwrap();
+        let before = std::fs::read_to_string(&path).unwrap();
+        assert!(migrate_inner(&path, None).is_empty());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -577,7 +681,7 @@ enabled = false
         drop(connection);
 
         let migration = migrate_inner(&path, Some(&dir));
-        assert!(!migration.config);
+        assert!(migration.config, "旧配置缺 config_version，要写回版本号");
         assert_eq!(migration.phrases, 0);
         assert_eq!(migration.legacy_phrases, 2);
 

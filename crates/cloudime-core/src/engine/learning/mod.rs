@@ -15,6 +15,35 @@ pub use learner::{Learner, NoLearner, SkippedDelta};
 pub(super) use muted::MutedLearner;
 
 impl Engine {
+    /// 记一次选择：输入串键之外再按候选完整拼音记一份（如 `wod` / `wode` 共享 `wo de`），
+    /// 返回额外记下的完整拼音键，撤销时一并退回。
+    pub(super) fn record_choice_with_reading(
+        &mut self,
+        input: &str,
+        text: &str,
+        syllables: &[String],
+    ) -> Option<String> {
+        self.learner.record_choice(input, text);
+        let reading = super::reading_choice_key(syllables).filter(|key| key != input);
+        if let Some(key) = &reading {
+            self.learner.record_choice(key, text);
+        }
+        reading
+    }
+
+    /// 同一输入串与候选完整拼音两个键里的选择次数取最大。
+    pub(super) fn choice_weight_with_reading(
+        &self,
+        input: &str,
+        text: &str,
+        reading: Option<&str>,
+    ) -> u32 {
+        let typed = self.learner.choice_weight(input, text);
+        reading.filter(|key| *key != input).map_or(typed, |key| {
+            typed.max(self.learner.choice_weight(key, text))
+        })
+    }
+
     /// 壳画完候选窗口后告知当前页上的候选：页上的词在用户上屏那一刻记成「看到过」（[`super::vocabulary::VocabularyTracker`]）。
     /// 每次重画都换掉上一页，逐键刷新时一闪而过的候选不算；窗口收起时传空。
     pub fn note_displayed<'a>(&mut self, candidates: impl IntoIterator<Item = &'a Candidate>) {
@@ -145,6 +174,22 @@ impl Engine {
             tracing::debug!(text = %candidate.text, ?forgotten, "删除候选");
         }
         forgotten
+    }
+
+    /// 清空全部个人学习数据（词频 / 用户词 / 自造词 / 选择记录 / n-gram / 敲错表 / 个人英文词 / 形码用户词、
+    /// 输入统计与生词本），并清掉只活在本段会话里的记忆；不影响短语、脚本、配置与输入日志。
+    pub fn reset_learning(&mut self) {
+        self.learner.reset_learning();
+        self.meter.reset();
+        self.vocabulary.reset();
+        self.displayed.clear();
+        self.recent_commits.clear();
+        self.recording.clear();
+        self.chain.reset();
+        self.history.clear();
+        self.traditional_map.borrow_mut().clear();
+        self.last_query.borrow_mut().take();
+        self.forget_span_cache();
     }
 
     /// 把学习数据与输入日志落盘。壳在停用输入法时调，激活期间也可以定时调（进程被杀时少丢）：

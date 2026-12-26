@@ -199,6 +199,9 @@ fn poll_once(context: &PollContext) {
         super::service::with_active(|service| {
             service.apply_poll_commit(&reply.frame, reply.commit.clone());
         });
+    } else {
+        // 本地整句模型重排改了切分时，行内拼音跟着新帧更新，不用等下一键。
+        super::service::with_active(|service| service.apply_poll_frame(&reply.frame));
     }
 }
 

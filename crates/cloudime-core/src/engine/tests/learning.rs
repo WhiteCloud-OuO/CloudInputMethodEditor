@@ -209,6 +209,89 @@ fn commit_feeds_learner_and_reorders() {
 }
 
 #[test]
+fn choices_are_shared_between_typed_keys_and_full_pinyin_reading() {
+    let dictionary = || Dictionary::parse("我的\two de\t900\n沃德\two de\t1000\n").unwrap();
+    let pick = |engine: &mut Engine, input: &str, text: &str| {
+        engine.set_input(input);
+        let candidate = engine
+            .query()
+            .unwrap()
+            .candidates
+            .items
+            .into_iter()
+            .find(|candidate| candidate.text == text)
+            .unwrap_or_else(|| panic!("{input} 下找不到 {text}"));
+        engine.commit(&candidate);
+    };
+    let mut engine =
+        Engine::new(dictionary()).with_learner(Box::new(CountingLearner(HashMap::new())));
+    // 先在 `wod` 下选 我的，完整拼音 `wode` 也认这次选择
+    pick(&mut engine, "wod", "我的");
+    assert_eq!(engine.learner().choice_weight("wod", "我的"), 1);
+    assert_eq!(engine.learner().choice_weight("wo de", "我的"), 1);
+    engine.set_input("wode");
+    assert_eq!(engine.query().unwrap().candidates.items[0].text, "我的");
+
+    // 反向也成立：`wode` 下选过的词，简写 `wod` 也排在前面
+    let mut engine =
+        Engine::new(dictionary()).with_learner(Box::new(CountingLearner(HashMap::new())));
+    pick(&mut engine, "wode", "我的");
+    engine.set_input("wod");
+    assert_eq!(engine.query().unwrap().candidates.items[0].text, "我的");
+
+    // 撤掉这次上屏后，所有键上的记录一起退回
+    engine.note_backspace();
+    engine.note_backspace();
+    pick(&mut engine, "wode", "沃德");
+    assert_eq!(engine.learner().choice_weight("wode", "我的"), 0);
+    assert_eq!(engine.learner().choice_weight("wo de", "我的"), 0);
+}
+
+#[test]
+fn reset_learning_clears_learner_meter_and_vocabulary_even_when_learning_is_off() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct ResetSpy(Arc<AtomicBool>);
+    impl Learner for ResetSpy {
+        fn record(&mut self, _candidate: &Candidate) {}
+        fn weight(&self, _text: &str) -> u32 {
+            0
+        }
+        fn reset_learning(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+    struct MeterSpy(Arc<AtomicBool>);
+    impl UsageMeter for MeterSpy {
+        fn record(&mut self, _usage: Usage) {}
+        fn reset(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+    struct VocabSpy(Arc<AtomicBool>);
+    impl VocabularyTracker for VocabSpy {
+        fn record_exposure(&mut self, _word: &str) {}
+        fn record_commit(&mut self, _word: &str) {}
+        fn reset(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let learner = Arc::new(AtomicBool::new(false));
+    let meter = Arc::new(AtomicBool::new(false));
+    let vocabulary = Arc::new(AtomicBool::new(false));
+    let mut engine = engine()
+        .with_learner(Box::new(ResetSpy(Arc::clone(&learner))))
+        .with_usage_meter(Box::new(MeterSpy(Arc::clone(&meter))))
+        .with_vocabulary_tracker(Box::new(VocabSpy(Arc::clone(&vocabulary))));
+    engine.set_learning(false);
+    engine.reset_learning();
+    assert!(learner.load(Ordering::SeqCst));
+    assert!(meter.load(Ordering::SeqCst));
+    assert!(vocabulary.load(Ordering::SeqCst));
+}
+
+#[test]
 fn rare_polyphonic_reading_does_not_borrow_common_user_weight() {
     let dictionary = Dictionary::parse("的\tde\t48000000\n的\tdi\t10\n地\tdi\t300000\n").unwrap();
     let mut weights = HashMap::new();

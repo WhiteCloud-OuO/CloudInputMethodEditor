@@ -319,11 +319,16 @@ impl Engine {
         let previous = (!english)
             .then(|| last_word(&request.context, model))
             .flatten();
+        let lead_reading = crate::engine::reading_choice_key(&lead.syllables);
         let lead_learned = !english
-            && (self.learner.choice_weight(keys, &lead.text) > 0
+            && (self.choice_weight_with_reading(keys, &lead.text, lead_reading.as_deref()) > 0
                 || self.learner.weight(&lead.text) > 0
                 || corrections.iter().any(|correction| {
-                    self.learner.choice_weight(&correction.original, &lead.text) > 0
+                    self.choice_weight_with_reading(
+                        &correction.original,
+                        &lead.text,
+                        lead_reading.as_deref(),
+                    ) > 0
                 }));
         let context_han = request
             .context

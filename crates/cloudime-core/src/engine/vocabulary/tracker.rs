@@ -15,6 +15,9 @@ pub trait VocabularyTracker: Send {
     fn summary(&self) -> VocabularySummary {
         VocabularySummary::default()
     }
+
+    /// 清空生词本（「重置学习数据」一并清空）。
+    fn reset(&mut self) {}
 }
 
 /// 不记词汇。

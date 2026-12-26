@@ -108,7 +108,9 @@ mod session;
 /// v31 给 [`Frame`] 加了 `tip_label`（以词定字模式在翻译 Tip 位置显示的纯文本标签），并让 TSF 把
 /// 「组句里 `preedit` 为空、只剩候选」认成以词定字模式，空格按未组句处理以转发松开那一拍（智能符号生效）；
 /// 老 DLL 少一行标签、且智能符号在模式里不生效，+1 并重装 DLL。
-pub const PROTOCOL_VERSION: u32 = 31;
+/// v32 给 [`ClientMessage`] 加了 `ResetLearning`（设置页「重置学习数据」）与对应的
+/// [`ServerMessage::LearningReset`]；枚举变了，按规矩 +1 并同源重装。
+pub const PROTOCOL_VERSION: u32 = 32;
 
 /// 从哪个协议版本起 DLL 会在 `OpenSession` 后阻塞读一条 [`ServerMessage::SessionOpened`]。
 /// 门槛是固定值而不是当前版本：以后版本再升，没重启的应用里那些旧 DLL 仍在等这条回包，
@@ -167,6 +169,27 @@ mod tests {
                 message
             );
         }
+    }
+
+    #[test]
+    fn reset_learning_messages_round_trip() {
+        let request = ClientMessage::ResetLearning {
+            session: SessionId(0),
+        };
+        let encoded = serde_json::to_vec(&request).expect("encode");
+        assert_eq!(
+            serde_json::from_slice::<ClientMessage>(&encoded).expect("decode"),
+            request
+        );
+        let reply = ServerMessage::LearningReset {
+            ok: true,
+            error: None,
+        };
+        let encoded = serde_json::to_vec(&reply).expect("encode");
+        assert_eq!(
+            serde_json::from_slice::<ServerMessage>(&encoded).expect("decode"),
+            reply
+        );
     }
 
     #[test]

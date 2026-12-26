@@ -135,6 +135,7 @@ impl Engine {
         let mixed_literal_input = (candidate.kind == CandidateKind::Chinese)
             .then(|| self.mixed_literal_input(candidate))
             .flatten();
+        let mut full_choice = None;
         let (consumed, input) = match candidate.kind {
             CandidateKind::Chinese => {
                 if !proofread {
@@ -177,7 +178,11 @@ impl Engine {
                     None => self.consumed_by(candidate),
                 };
                 if !proofread {
-                    self.learner.record_choice(&input, &candidate.text);
+                    full_choice = self.record_choice_with_reading(
+                        &input,
+                        &candidate.text,
+                        &candidate.syllables,
+                    );
                     if mixed_literal_input.is_none() {
                         typos = self.accepted_typos(candidate);
                     }
@@ -271,10 +276,13 @@ impl Engine {
             }
         }
         // 一次整句上屏里的几个词不算分段选，只有这段拼音经过至少两次上屏才合起来看
-        let phrase = if split && !buffer_left {
-            self.finish_buffer()
+        let (phrase, phrase_full) = if split && !buffer_left {
+            match self.finish_buffer() {
+                Some((key, text, full)) => (Some((key, text)), full),
+                None => (None, None),
+            }
         } else {
-            None
+            (None, None)
         };
         self.punctuation.note_committed(text);
         self.digit_context.note_committed(text);
@@ -291,11 +299,13 @@ impl Engine {
                 syllables: candidate.syllables.clone(),
                 chosen: (candidate.kind == CandidateKind::Chinese && !proofread)
                     .then(|| candidate.text.clone()),
+                full_choice,
                 transitions: std::mem::take(&mut self.recording),
                 typos,
                 erased: 0,
                 log_id,
                 phrase,
+                phrase_full,
                 skipped_penalty,
             }
         } else {
@@ -325,7 +335,7 @@ impl Engine {
     /// 一段拼音分几次选完了（`jidiaole` 先选 挤、剩下的走整句 掉了）：这几个词合起来就是用户对这段拼音的答案。
     /// 记一次「整段拼音 → 合成词」的选择；选到 [`AUTO_WORD_THRESHOLD_SAME_BUFFER`] 次、词库里没有、
     /// 不超过 [`AUTO_WORD_MAX_CHARS`] 字就造成用户词，下次整段打出来它直接排第一。返回记下的选择，撤销时退回。
-    pub(super) fn finish_buffer(&mut self) -> Option<(String, String)> {
+    pub(super) fn finish_buffer(&mut self) -> Option<(String, String, Option<String>)> {
         let words = self.chain.buffer_words();
         if words.len() < 2 {
             return None;
@@ -337,7 +347,7 @@ impl Engine {
         if key.is_empty() || chars > AUTO_WORD_MAX_CHARS || chars != syllables.len() {
             return None;
         }
-        self.learner.record_choice(&key, &text);
+        let full = self.record_choice_with_reading(&key, &text, &syllables);
         let candidate = Candidate {
             text,
             display: None,
@@ -349,14 +359,15 @@ impl Engine {
             syllable_correction: None,
         };
         if !self.knows_word(&candidate)
-            && self.learner.choice_weight(&key, &candidate.text) >= AUTO_WORD_THRESHOLD_SAME_BUFFER
+            && self.choice_weight_with_reading(&key, &candidate.text, full.as_deref())
+                >= AUTO_WORD_THRESHOLD_SAME_BUFFER
         {
             tracing::debug!(text = %candidate.text, "整段拼音分次选完，自动造词");
             let weight = self.initial_user_weight(&candidate.text, &candidate.syllables);
             self.learner
                 .learn_word(&candidate.text, &candidate.syllables, weight);
         }
-        Some((key, candidate.text))
+        Some((key, candidate.text, full))
     }
 
     /// Ctrl + 数字 上屏整句候选时调：把「整段输入 → 这个整句」记一次选择，并（≤[`AUTO_WORD_MAX_CHARS`] 字、
@@ -374,9 +385,10 @@ impl Engine {
         if key.is_empty() {
             return false;
         }
-        self.learner.record_choice(&key, &candidate.text);
+        let full = self.record_choice_with_reading(&key, &candidate.text, &candidate.syllables);
         if self.knows_word(candidate)
-            || self.learner.choice_weight(&key, &candidate.text) < AUTO_WORD_THRESHOLD_SAME_BUFFER
+            || self.choice_weight_with_reading(&key, &candidate.text, full.as_deref())
+                < AUTO_WORD_THRESHOLD_SAME_BUFFER
         {
             return false;
         }
@@ -488,6 +500,9 @@ impl Engine {
         if let Some(chosen) = &last.chosen {
             self.learner.unrecord(chosen);
             self.learner.unrecord_choice(&last.input, chosen);
+            if let Some(full) = &last.full_choice {
+                self.learner.unrecord_choice(full, chosen);
+            }
         }
         for transition in &last.transitions {
             self.learner.unrecord_transition(
@@ -501,6 +516,9 @@ impl Engine {
         }
         if let Some((key, phrase)) = &last.phrase {
             self.learner.unrecord_choice(key, phrase);
+            if let Some(full) = &last.phrase_full {
+                self.learner.unrecord_choice(full, phrase);
+            }
         }
         if let Some(penalty) = &last.skipped_penalty {
             self.learner
@@ -976,7 +994,7 @@ impl Engine {
         let input = pinyin.replace('\'', "");
         if self.knows_word(&candidate) {
             self.learner.record(&candidate);
-            self.learner.record_choice(&input, &text);
+            self.record_choice_with_reading(&input, &text, &candidate.syllables);
         } else {
             tracing::debug!(text = %text, "特殊输入模式上屏前造词");
             self.learner.learn_word(&text, &candidate.syllables, 2000.0);

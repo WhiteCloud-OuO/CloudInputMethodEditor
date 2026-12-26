@@ -98,6 +98,40 @@ impl TextService_Impl {
         }
     }
 
+    /// 轮询拿到一帧新状态（本地整句模型重排 / 脚本异步结果等）：更新缓存；若行内拼音变了
+    /// （重排改了切分或自动隔音符），补一次编辑会话把应用里的行内拼音同步过去。
+    pub(crate) fn apply_poll_frame(&self, frame: &Frame) {
+        let previous = self.shared.with_ui_frame(Frame::clone);
+        if previous == *frame {
+            return;
+        }
+        let preedit = crate::com::composition::poll_preedit_change(&previous, frame);
+        self.shared.set_last_frame(frame.clone());
+        self.sync_ui_element();
+        let Some(preedit) = preedit else {
+            return;
+        };
+        let Some(context) = self.shared.last_context() else {
+            log("轮询帧改了行内拼音，但没有上下文，丢弃");
+            return;
+        };
+        log(&format!(
+            "轮询帧改了行内拼音，补一次编辑会话: 拼音行={preedit:?}"
+        ));
+        if let Err(error) = request_update(
+            &context,
+            self.client_id.get(),
+            self.engine.clone(),
+            self.shared.clone(),
+            Update {
+                preedit,
+                ..Update::default()
+            },
+        ) {
+            log(&format!("轮询行内拼音的编辑会话没被受理: {error}"));
+        }
+    }
+
     /// 经异步编辑会话把上屏文本 + 组句拼音行写进文档；`update` 里还有光标位移与要删的字符数
     /// （见 [`Update`](crate::com::composition::Update)）。
     pub(super) fn update_document(&self, pic: Ref<ITfContext>, update: Update) {
