@@ -2028,7 +2028,7 @@ Server 只按自己的语义处理 —— 谁先定义谁优先，脚本抢不�
 `combination_key` 看它；`time_range` / `candidate_context` / `focus_app` / 单键组合是**自动触发**，
 写了也忽略并 `warn!`。i 模式运行组合键脚本时按清单第一个 key + 修饰键合成 `key` 事件（`highlight` 为空），
 交给原来的键处理函数。
-`runtime.rs::parse_manifest` 解析（键名见 `parse_key_name`：`KEY_NAMES` 里的功能键 + 单个字母 / 数字 / 标点），
+`runtime.rs::parse_manifest` 解析（`combination_modifiers` 接受 `none` 或 `ctrl` / `alt` / `shift` / `win` 的任意非空组合，共 16 种位图：`ctrl` 1、`alt` 2、`shift` 4、`win` 8，`+` 顺序随意、大小写不敏感；其余字段与键名见 `parse_key_name`：`KEY_NAMES` 里的功能键 + 单个字母 / 数字 / 标点），
 `Manifest::accepts(event, key, pinyin)` 过滤：`startup` / `window` 谁都收；`key` 要 `(虚拟键码, 修饰键位图)`
 与清单**精确**对上（组句里 Server 会把所有按键派出去，运行时只转对得上的）；`candidates` 要规范化后的
 拼音串相等（载荷里的 `pinyin` 由 `engine.raw_preedit().text` 来）；`time` 要落在时间段里；`focus` 只给 `focus_app`。
@@ -2812,8 +2812,8 @@ TSF 那边 `key_sink::would_eat` / `eats_key` 在**组句里**（候选窗显示
 `Passthrough`，按键照旧交给应用。**没在组句时**默认一律归应用（`Ctrl+A` / `Ctrl+C` 这类快捷键不能被输入法吃掉），
 只有脚本声明过的那几套修饰键（`combination_key` 的 `combination_modifiers`，DLL 的 `wants_script_key`）与那几个具体的键本身
 （`combination_key` 的 `keys`；DLL 的 `wants_declared_key` 只认**不带修饰键时**按下的那些）才先问一趟
-（见「用户脚本」一节的触发条件）。`Alt` / `Win` 不碰
-（AltGr = Ctrl+Alt、Win 是系统键，都在外壳那一层）；右 Alt 不再被输入法占用，原样归应用（特殊输入模式改用主键盘 `/`）。
+（见「用户脚本」一节的触发条件）。没有脚本声明的 `Alt` / `Win` 组合不碰
+（AltGr = Ctrl+Alt、Win 是系统键，都在外壳那一层）；有 `combination_modifiers` 声明时（含 `win+ctrl` / `win+alt` / `win+ctrl+alt` / `win+ctrl+shift` 等）DLL 按 `script_key_modifiers` 位图（u16 第 0–15 位，`1 << mask`；四个修饰键全按是第 15 位）送上来。右 Alt 不再被输入法占用，原样归应用（特殊输入模式改用主键盘 `/`）。
 小牛翻译的两份实际脚本（候选版 / 独立窗口版）与其 `md5.lua` 已迁到脚本仓库
 `https://github.com/WhiteCloud-OuO/CloudIME_ScriptWarehouse` 的 `src\` 下；安装包只装
 `Scripts\template.lua`，源码仓库 `Scripts\examples` 里的示例都不随包。脚本拿到译文后会按
@@ -3238,4 +3238,5 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 - 2026-12-26 同步上游 CloudUI 控件边框统一（提交 `6fe947a`）：`view::border_points` 把物理像素线宽取整至少 1px 再按窗口 scale 换成点；文本按钮 / 图标按钮、面板（`add_panel` 与 `Element::Panel`）、篮子、按钮滑轨、方格悬停描边、ActivePanel 边框、列表盒复选框与对话框按钮统一改为固定物理像素，不再随 DPI 变粗；单行编辑框高度、`TextInputDialog` 文本区间隙也用同一换算。列表盒 / 文本列表原本在物理像素图层里按整像素描边，保持不变；单选 / 复选 / 开关 / 滑轨 / 色块 / 提示图标原本已按物理像素。新增按钮与面板在 150% 下的回归测试。
 - 2026-12-26 IMM32 兼容层专项：`edit/imm32.rs`（默认位置指纹、CANDIDATEFORM 三级降级、IMN_OPEN/CLOSE 线程状态机、DPI 行高合成）、`edit/transitory.rs`（`TS_SS_TRANSITORY` 与 Win32 Edit/RichEdit 后字探测）、锚点日志来源与 GUI caret 兜底、UIElement 改为组合建立后再注册、`cloudime-uiless-host --imm`、`host_drawn_candidates` 缺省内置 `MapleStory.exe`。
 - 2026-12-26 输入体验与数据治理三项：选择记录按候选完整全拼归一化（`wod` / `wode` 共享 `wo de` 键，查询取输入键与完整拼音键最大，撤销一并退回）；TSF 轮询帧变更时同步已写进应用的行内拼音；配置增加 `config_version` 版本迁移（旧标点改名先于旧键搬迁），设置「调试」页新增「重置学习数据」（协议 v32 `ResetLearning` / `LearningReset`，`Engine::reset_learning` 清空词频 / 用户词 / 自造词 / 选择 / n-gram / 敲错 / 个人英文 / 形码词 / 统计 / 生词本并落盘）。
+- 2026-12-26 Lua 脚本 `combination_modifiers` 放全：`ctrl` / `alt` / `shift` / `win` 的任意非空组合都接受（共 16 种位图，新增 `win` / `win+alt+shift` / `win+ctrl+alt+shift` / `ctrl+alt+shift` / `shift` 等），`+` 顺序与大小写随意；TSF 的 `InputSettings.script_key_modifiers`（u16 位图）与 `system_hotkey`（`MOD_WIN`）原本就按位图通用，协议不变。`lua.md`、`Scripts/template.lua`、`docs/design/script.md`、用户文档同步。
 - 2026-12-26 仓颉五代接入 Z 模式：`cangjie/scheme.toml` 写 `ZModes = true`、`Wildcard = false`（标准 / 速成共用；非开头的 `z` 仍是编码字母），第一个键 `z` 走临时拼音并在候选右侧标仓颉完整码（标准 1–5 码 / 速成 1–2 码，简繁输出后按显示字形重查）；`[Options] ZModeAutoLearn = true` 让「Z 模式自动造词」对仓颉生效，`learn_z_mode_word` 按 `encode_cangjie_phrase` 写入当前标准 / 速成用户词（码表已有则跳过，权重沿用 `z_auto_learn_weight`）。仓颉的用户选项独立存 `cangjie/config.toml`（`mode` / `extended_chars` / `z_auto_learn` / `z_auto_learn_weight`，与 `wubi/config.toml` 互不影响），安装包像 `wubi/config.toml` 一样只在没有时铺一份（`Excludes: "config.toml"` + `onlyifdoesntexist`）。

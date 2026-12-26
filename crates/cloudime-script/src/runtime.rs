@@ -244,34 +244,44 @@ fn parse_key_name(name: &str) -> Option<u32> {
 /// 键名的说明（报错时用）。
 const KEY_NAME_HELP: &str = "enter / tab / space / backspace / delete / esc / left / up / right / down / home / end / pageup / pagedown / f1..f12，或单个字母、数字、标点（a–z、0–9、` - = [ ] \\ ; ' , . /）";
 
-/// 清单里 `combination_modifiers` 认的那几套修饰键（位图：bit0 ctrl / bit1 alt / bit2 shift / bit3 win）。
-/// `"none"` = 不按修饰键（单键，走 DLL 的 `script_keys` 那条路）。
-/// 别的组合（单独的 `shift` / `win`、以及没列到的多键组合）一概不接受。
-const COMBINATION_MODIFIERS: [(u8, &str); 11] = [
+/// 清单里 `combination_modifiers` 认的那些修饰键组合（位图：bit0 ctrl / bit1 alt / bit2 shift / bit3 win）。
+/// `"none"` = 不按修饰键（单键，走 DLL 的 `script_keys` 那条路）；
+/// 其余是 `ctrl` / `alt` / `shift` / `win` 的全部非空组合（`+` 连接的顺序随意、大小写不敏感）。
+const COMBINATION_MODIFIERS: [(u8, &str); 16] = [
     (0b0000, "none"),
     (0b0001, "ctrl"),
+    (0b0010, "alt"),
     (0b0011, "ctrl+alt"),
+    (0b0100, "shift"),
     (0b0101, "ctrl+shift"),
     (0b0110, "alt+shift"),
-    (0b0010, "alt"),
+    (0b0111, "ctrl+alt+shift"),
+    (0b1000, "win"),
     (0b1001, "win+ctrl"),
     (0b1010, "win+alt"),
+    (0b1011, "win+ctrl+alt"),
     (0b1100, "win+shift"),
-    (0b1011, "win+alt+ctrl"),
     (0b1101, "win+ctrl+shift"),
+    (0b1110, "win+alt+shift"),
+    (0b1111, "win+ctrl+alt+shift"),
 ];
 
-/// 解析清单里的 `combination_modifiers`（`"ctrl"` / `"ctrl+alt"` / …；`+` 连接的顺序随意，
-/// 大小写不敏感）。不在 [`COMBINATION_MODIFIERS`] 里的一律报错。
+/// 报错里列出的 `combination_modifiers` 可选值。
+fn combination_modifiers_help() -> String {
+    COMBINATION_MODIFIERS
+        .iter()
+        .map(|(_, name)| *name)
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+
+/// 解析清单里的 `combination_modifiers`（`"ctrl"` / `"ctrl+alt"` / `"win+ctrl+alt"` / …；
+/// `+` 连接的顺序随意，大小写不敏感）。`ctrl` / `alt` / `shift` / `win` 的任意非空组合都认。
 fn parse_combination_modifiers(text: &str) -> mlua::Result<u8> {
     let invalid = || {
         mlua::Error::RuntimeError(format!(
             "清单的 combination_modifiers = \"{text}\" 不认识（只有这几种：{}）",
-            COMBINATION_MODIFIERS
-                .iter()
-                .map(|(_, name)| *name)
-                .collect::<Vec<_>>()
-                .join(" / ")
+            combination_modifiers_help()
         ))
     };
     // `"none"`（不按修饰键）单独一种写法：不能与别的修饰键混着写
@@ -3462,10 +3472,10 @@ fn parse_manifest(
         let text = options
             .get::<Option<String>>("combination_modifiers")?
             .ok_or_else(|| {
-                mlua::Error::RuntimeError(
-                    "trigger_condition = \"combination_key\" 时清单必须写 combination_modifiers（\"none\" / \"ctrl\" / \"ctrl+alt\" / \"ctrl+shift\" / \"alt+shift\" / \"alt\" / \"win+ctrl\" / \"win+alt\" / \"win+shift\" / \"win+alt+ctrl\" / \"win+ctrl+shift\"）"
-                        .to_owned(),
-                )
+                mlua::Error::RuntimeError(format!(
+                    "trigger_condition = \"combination_key\" 时清单必须写 combination_modifiers（{}）",
+                    combination_modifiers_help()
+                ))
             })?;
         let modifiers = parse_combination_modifiers(&text)?;
         (modifiers, parse_keys(options, modifiers)?)
@@ -6940,6 +6950,107 @@ error('boom')\n"
             1u16 << 0b0001,
             "ctrl 那一套要告诉 DLL"
         );
+    }
+
+    /// 四个修饰键（含 Win）的任意非空组合都认：顺序、大小写随意；`win+ctrl` / `win+alt` /
+    /// `win+ctrl+alt` / `win+ctrl+shift` / `win+ctrl+alt+shift` 等都有效，派发仍精确匹配。
+    #[test]
+    fn every_modifier_combination_including_win_is_accepted() {
+        for (text, mask) in [
+            ("ctrl", 0b0001u8),
+            ("alt", 0b0010),
+            ("ctrl+alt", 0b0011),
+            ("shift", 0b0100),
+            ("ctrl+shift", 0b0101),
+            ("alt+shift", 0b0110),
+            ("ctrl+alt+shift", 0b0111),
+            ("win", 0b1000),
+            ("win+ctrl", 0b1001),
+            ("win+alt", 0b1010),
+            ("alt+WIN+ctrl", 0b1011),
+            ("win+shift", 0b1100),
+            ("win+ctrl+shift", 0b1101),
+            ("win+alt+shift", 0b1110),
+            ("SHIFT+win+alt+ctrl", 0b1111),
+        ] {
+            let dir = script_dir(&format!("combo-modifiers-{mask:04b}"));
+            write_raw_script(
+                &dir,
+                "combo.lua",
+                &format!(
+                    "cloudime.script{{ api = 2, trigger_condition = 'combination_key', combination_modifiers = '{text}', keys = {{ 'a' }}, \
+                     budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }}\n\
+                     cloudime.on('key', function() return {{}} end)\n"
+                ),
+            );
+            let runtime = Runtime::load(&dir, &[]);
+            assert_eq!(runtime.scripts().len(), 1, "{text} 应有效");
+            assert_eq!(
+                runtime.combination_key_masks(),
+                1u16 << mask,
+                "{text} 的修饰键位图"
+            );
+            assert_eq!(
+                runtime.combination_hotkeys(),
+                vec![(mask, 0x41)],
+                "{text} 的 TSF 组合热键"
+            );
+            let press = |ctrl: bool, alt: bool, shift: bool, win: bool| {
+                let payload = runtime.lua().create_table().unwrap();
+                payload.set("vk", 0x41).unwrap();
+                payload.set("ctrl", ctrl).unwrap();
+                payload.set("alt", alt).unwrap();
+                payload.set("shift", shift).unwrap();
+                payload.set("win", win).unwrap();
+                payload
+            };
+            let matching = press(
+                mask & 0b0001 != 0,
+                mask & 0b0010 != 0,
+                mask & 0b0100 != 0,
+                mask & 0b1000 != 0,
+            );
+            assert_eq!(runtime.dispatch("key", matching, None).len(), 1, "{text}");
+            let wrong = press(
+                mask & 0b0001 == 0,
+                mask & 0b0010 != 0,
+                mask & 0b0100 != 0,
+                mask & 0b1000 != 0,
+            );
+            assert_eq!(
+                runtime.dispatch("key", wrong, None).len(),
+                0,
+                "{text} 多 / 少一个修饰键不算"
+            );
+        }
+
+        // 系统级热键也接受带 Win 的组合
+        let dir = script_dir("combo-modifiers-win-system");
+        write_raw_script(
+            &dir,
+            "system.lua",
+            "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'win+ctrl+alt', keys = { 'j' }, \
+             system_hotkey = true, budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+             cloudime.on('key', function() return {} end)\n",
+        );
+        let runtime = Runtime::load(&dir, &[]);
+        assert_eq!(runtime.system_hotkeys(), vec![(0b1011, 0x4A)]);
+
+        // 未知修饰键 / 重复 / 空串仍判无效
+        for bad in ["ctrl+meta", "ctrl+ctrl", "none+ctrl", ""] {
+            let dir = script_dir("combo-modifiers-invalid");
+            write_raw_script(
+                &dir,
+                "bad.lua",
+                &format!(
+                    "cloudime.script{{ api = 2, trigger_condition = 'combination_key', combination_modifiers = '{bad}', keys = {{ 'a' }}, \
+                     budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }}\n\
+                     cloudime.on('key', function() return {{}} end)\n"
+                ),
+            );
+            let runtime = Runtime::load(&dir, &[]);
+            assert!(runtime.scripts().is_empty(), "{bad:?} 应判无效");
+        }
     }
 
     /// 新触发条件的必填项：缺了 / 旧 API 版本 / 旧的触发名，一律判无效。

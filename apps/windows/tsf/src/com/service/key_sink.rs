@@ -1224,6 +1224,47 @@ mod tests {
             &with_modifiers(0x41, 'A', ctrl_shift),
             both
         ));
+        // 四个修饰键全按（位图 0b1111 → 第 15 位）也装得进 u16
+        let all = KeyModifiers {
+            ctrl: true,
+            alt: true,
+            shift: true,
+            win: true,
+            ..KeyModifiers::default()
+        };
+        assert!(wants_script_key(
+            &with_modifiers(0x41, 'a', all),
+            1u16 << 0b1111
+        ));
+        // Win 参与的几套（win+ctrl / win+alt / win+ctrl+alt / win+ctrl+shift）按位图精确匹配
+        let win_ctrl = KeyModifiers { win: true, ..ctrl };
+        let declared = (1u16 << 0b1001) | (1u16 << 0b1101);
+        assert!(wants_script_key(
+            &with_modifiers(0x41, 'a', win_ctrl),
+            declared
+        ));
+        assert!(wants_script_key(
+            &with_modifiers(
+                0x41,
+                'A',
+                KeyModifiers {
+                    win: true,
+                    ..ctrl_shift
+                }
+            ),
+            declared
+        ));
+        assert!(!wants_script_key(
+            &with_modifiers(
+                0x41,
+                'a',
+                KeyModifiers {
+                    win: true,
+                    ..KeyModifiers::default()
+                }
+            ),
+            declared
+        ));
         // 一个组合键脚本都没有：什么也不送
         assert!(!wants_script_key(&with_modifiers(0x41, 'a', ctrl), 0));
     }

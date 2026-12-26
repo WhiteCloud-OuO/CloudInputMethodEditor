@@ -46,8 +46,9 @@ cloudime.script{
     trigger_condition     = "combination_key",
 
     -- ② 组合键（trigger_condition = "combination_key" 时必写）：
-    --    修饰键：none（不按修饰键，单键）/ ctrl / ctrl+alt / ctrl+shift / alt+shift / alt /
-    --            win+ctrl / win+alt / win+shift / win+alt+ctrl / win+ctrl+shift
+    --    修饰键：none（不按修饰键，单键），或 ctrl / alt / shift / win 的任意组合（顺序随意）：
+    --            ctrl / alt / ctrl+alt / ctrl+shift / alt+shift / win+ctrl / win+alt /
+    --            win+ctrl+alt / win+ctrl+shift / win+ctrl+alt+shift 等（单独的 shift / win 也认）
     --    键：单个字母 / 数字 / 标点，或 enter / tab / space / backspace / delete / esc /
     --        left up right down / home / end / pageup / pagedown / f1..f12
     --    ⚠️ 输入法自己占用的组合不能绑（写了脚本判无效）：Ctrl+Enter / Ctrl+反引号 / Ctrl+数字 /

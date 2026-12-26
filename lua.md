@@ -117,7 +117,7 @@ end)
 |---|---|---|---|
 | `api` | **是** | 整数 | 面向的脚本 API 版本，现在只有 `2`。不认识 → 无效（`1` 是触发条件改版前的旧版，已不再接受） |
 | `trigger_condition` | **是** | 字符串 | **由什么触发**，五选一：`"combination_key"` 按下组合键（收 `key`）；`"time_range"` 某个时间段（收 `time`，每段只触发一次）；`"candidate_context"` 候选窗口出现且拼音串等于指定内容（收 `candidates`）；`"focus_app"` 编辑光标位于指定程序（收 `focus`）；`"manual"` 手动触发（列在 i 模式里，运行时收 `manual` 事件；不会自动派发）。写别的 → 无效 |
-| `combination_modifiers` | `combination_key` 时**是** | 字符串 | 要哪一套**修饰键**，11 选一：`"none"`（不按修饰键，单键）/ `"ctrl"` / `"ctrl+alt"` / `"ctrl+shift"` / `"alt+shift"` / `"alt"` / `"win+ctrl"` / `"win+alt"` / `"win+shift"` / `"win+alt+ctrl"` / `"win+ctrl+shift"`（`+` 连接的顺序随意）。**精确匹配**，多按一个修饰键就不算 |
+| `combination_modifiers` | `combination_key` 时**是** | 字符串 | 要哪一套**修饰键**：`"none"`（不按修饰键，单键），或 `"ctrl"` / `"alt"` / `"shift"` / `"win"` 的任意非空组合，例如 `"ctrl+alt"` / `"ctrl+shift"` / `"win+ctrl"` / `"win+alt"` / `"win+ctrl+alt"` / `"win+ctrl+shift"` / `"win+ctrl+alt+shift"`（`+` 连接的顺序随意，大小写不敏感；单独的 `"win"` / `"shift"` 也可以）。**精确匹配**，多按一个修饰键就不算 |
 | `keys` | `combination_key` 时**是** | 字符串数组 | 要哪几个键：`"enter"` / `"tab"` / `"space"` / `"backspace"` / `"delete"` / `"esc"` / `"left"` / `"up"` / `"right"` / `"down"` / `"home"` / `"end"` / `"pageup"` / `"pagedown"` / `"f1"`…`"f12"`，或单个字母 / 数字 / 标点（`a`–`z`、`0`–`9`、`` ` - = [ ] \ ; ' , . / ``）。可写多个；去重、忽略大小写与首尾空白。有一个不认识 → 整个脚本无效 |
 | `system_hotkey` | 否 | 布尔 | `true` = 把这套组合键用 Windows 系统级热键（`RegisterHotKey`）注册：即使光标不在输入框、没有编辑焦点也能触发。缺省 `false`。为 `true` 时必须同时写 `trigger_condition = "combination_key"`、`combination_modifiers`（不能是 `"none"`）与 `keys`，否则整个脚本无效。系统热键已被系统从应用手里截走：脚本返回 `commit` 才吃掉，否则输入法把组合键重放回前台应用 |
 | `time_range` | `time_range` 时**是** | 表 | `{ from = "20:00", to = "06:00" }`（本地时间，左闭右开；`from > to` 表示跨夜）。**每个时间段窗口只触发一次** |
@@ -172,7 +172,8 @@ end)
     脚本返回 `commit` 时：正在组句就走正常上屏会话写进文档，否则直接向前台窗口注入文本；
     没返回 `commit`（包括返回 `passthrough` 或空表）时输入法把组合键重放回前台应用。
   ⚠️ `Alt+Tab` / `Alt+F4` / `Win+L` / `Win+D` 这类**系统 / 外壳自己会处理的**组合，输入法根本收不到，
-  声明了也没用；`AltGr` 就是 `Ctrl+Alt`（打字用），声明 `ctrl+alt` 要当心吃掉它。
+  声明了也没用；部分 `Win` 组合也可能被系统 / 外壳先截走，声明 `system_hotkey = true` 时若被其它程序占用会在日志里记注册失败。
+  `AltGr` 就是 `Ctrl+Alt`（打字用），声明 `ctrl+alt` 要当心吃掉它。
 - **单个键**（比如「光按 Enter」）：`combination_modifiers = "none"` + `keys = { "enter" }`。
   `Shift+Enter` / `Ctrl+Enter` 是另外两套组合，没声明就归应用。
 - **输入法自己占用的组合键不能绑**：`Ctrl+Enter`（原样上屏）、`Ctrl+反引号`（翻译 Tip）、

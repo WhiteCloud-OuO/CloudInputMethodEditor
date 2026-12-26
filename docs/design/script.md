@@ -112,7 +112,7 @@ cloudime.script{
 | 字段 | 必写 | 语义 |
 |---|---|---|
 | `trigger_condition` | **是** | 五选一：`"combination_key"` 按下组合键（收 `key`）/ `"time_range"` 某个时间段（收 `time`，每段只触发一次）/ `"candidate_context"` 候选窗口出现且拼音串等于指定内容（收 `candidates`）/ `"focus_app"` 编辑光标位于指定程序（收 `focus`）/ `"manual"` 手动触发（i 模式列在候选里运行，收 `manual`）；写别的判无效 |
-| `combination_modifiers` | `combination_key` 时**是** | 要哪一套修饰键：`"none"`（不按修饰键，单键）/ `"ctrl"` / `"ctrl+alt"` / `"ctrl+shift"` / `"alt+shift"` / `"alt"` / `"win+ctrl"` / `"win+alt"` / `"win+shift"` / `"win+alt+ctrl"` / `"win+ctrl+shift"`；**精确匹配**，多按一个修饰键就不算 |
+| `combination_modifiers` | `combination_key` 时**是** | 要哪一套修饰键：`"none"`（不按修饰键，单键），或 `"ctrl"` / `"alt"` / `"shift"` / `"win"` 的任意非空组合（如 `"ctrl+alt"` / `"win+ctrl"` / `"win+alt"` / `"win+ctrl+alt"` / `"win+ctrl+shift"` / `"win+ctrl+alt+shift"`，`+` 顺序随意、大小写不敏感）；**精确匹配**，多按一个修饰键就不算 |
 | `keys` | `combination_key` 时**是** | 要哪几个键：`"enter"` / `"tab"` / `"space"` / `"backspace"` / `"delete"` / `"esc"` / `"left"` / `"up"` / `"right"` / `"down"` / `"home"` / `"end"` / `"pageup"` / `"pagedown"` / `"f1"`…`"f12"`，或单个字母 / 数字 / 标点（`"a"`–`"z"`、`"0"`–`"9"`、`` "`" `` `"-"` `"="` `"["` `"]"` `"\\"` `";"` `"'"` `","` `"."` `"/"`）。可写多个、自动去重；有一个不认识判无效 |
 | `system_hotkey` | 否 | 布尔，缺省 `false`。`true` = 这套组合键由 Server 用 Windows `RegisterHotKey` 注册成系统级热键（没有编辑焦点 / TSF 会话也能触发）；必须同时写 `trigger_condition = "combination_key"`、`combination_modifiers`（不能是 `"none"`）与 `keys`，否则判无效 |
 | `time_range` | `time_range` 时**是** | `{ from = "20:00", to = "06:00" }`（本地时间，左闭右开；`from > to` 表示跨夜）。**每个时间段窗口只触发一次**（例如 20:00 开的那一晚到次日 06:00 只派一次） |
