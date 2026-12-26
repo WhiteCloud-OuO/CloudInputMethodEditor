@@ -198,6 +198,10 @@ impl CandidateSink for UiHandle {
         self.viewport.get()
     }
 
+    fn is_showing(&self) -> bool {
+        self.viewport.is_showing()
+    }
+
     fn reversed_vertical(&self) -> bool {
         self.reversed.load(Ordering::Relaxed)
     }

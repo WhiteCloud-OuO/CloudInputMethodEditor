@@ -819,6 +819,14 @@ pub type KeyboardHook = Rc<dyn Fn(&str) -> Result<(), String>>;
 /// 把当前配置拼成一张 Lua 表（键名与 `config.toml` 一致，另加 `theme.available`；见 `lua.md`）。
 pub type ConfigHook = Rc<dyn Fn(&Lua) -> mlua::Result<Table>>;
 
+/// `cloudime.candidate.is_showing()` 背后的候选窗可见状态：由 Server 装
+/// （[`Runtime::set_candidate_showing_hook`]）。`true` = 候选窗当前实际可见。
+pub type CandidateShowingHook = Rc<dyn Fn() -> bool>;
+
+/// `cloudime.candidate.highlight.get_text()` 背后的当前高亮候选显示文本：由 Server 装
+/// （[`Runtime::set_candidate_highlight_hook`]）。没有高亮候选时给 `None`（脚本那边是 `nil`）。
+pub type CandidateHighlightHook = Rc<dyn Fn() -> Option<String>>;
+
 /// `cloudime.foreground_app` 背后的实现：由 Server 装（[`Runtime::set_app_hook`]），
 /// 返回当前聚焦的宿主程序 exe 名；没聚焦任何程序时给 `None`（脚本那边是 `nil`）。
 pub type AppHook = Rc<dyn Fn() -> Option<String>>;
@@ -977,6 +985,16 @@ pub struct Runtime {
     /// 候选窗最近一次画出来的内容区尺寸（点）；`cloudime.candidate.width()` 读它。
     viewport: Rc<RefCell<Option<(f32, f32)>>>,
 
+    /// 候选窗当前是否实际可见：`cloudime.candidate.is_showing()` 读它，Server 装 hook。
+    candidate_showing: Rc<RefCell<Option<CandidateShowingHook>>>,
+
+    /// 当前高亮候选的显示文本：`cloudime.candidate.highlight.get_text()` 读它，Server 装 hook。
+    candidate_highlight: Rc<RefCell<Option<CandidateHighlightHook>>>,
+
+    /// 脚本调过 `cloudime.candidate.highlight.set_text()`：待 Server 应用的高亮候选显示文本
+    /// （`None` = 没请求；`Some(None)` = 恢复默认显示；`Some(Some(text))` = 改成 `text`）。
+    highlight_text: Rc<RefCell<Option<Option<String>>>>,
+
     /// 量尺（`cloudime.ui.measure`）：Server 用 [`Runtime::set_measure`] 装进来。
     measure: Rc<RefCell<Option<MeasureHook>>>,
 
@@ -1060,6 +1078,9 @@ impl Runtime {
             size: Rc::new(RefCell::new(SizeRequest::default())),
             theme: Rc::new(RefCell::new(None)),
             viewport: Rc::new(RefCell::new(None)),
+            candidate_showing: Rc::new(RefCell::new(None)),
+            candidate_highlight: Rc::new(RefCell::new(None)),
+            highlight_text: Rc::new(RefCell::new(None)),
             measure: Rc::new(RefCell::new(None)),
             theme_hook: Rc::new(RefCell::new(None)),
             text_hook: Rc::new(RefCell::new(None)),
@@ -1599,6 +1620,12 @@ impl Runtime {
         std::mem::take(&mut *self.size.borrow_mut())
     }
 
+    /// 取一次「脚本要改当前高亮候选的显示文本」（`cloudime.candidate.highlight.set_text`）：
+    /// 取了就清。`None` = 没请求；`Some(None)` = 恢复默认显示；`Some(Some(text))` = 改成 `text`。
+    pub fn take_highlight_text_request(&self) -> Option<Option<String>> {
+        self.highlight_text.borrow_mut().take()
+    }
+
     /// 取一次「脚本要换的主题」（`cloudime.apply_theme`）：取了就清。
     /// `None` = 没提；`Some(None)` = 回配置里的主题；`Some(Some(名))` = 换到它。
     pub fn take_theme_request(&self) -> Option<Option<String>> {
@@ -1868,6 +1895,16 @@ impl Runtime {
     /// 那时脚本调 measure 会报「量不了」）。
     pub fn set_measure(&self, hook: MeasureHook) {
         *self.measure.borrow_mut() = Some(hook);
+    }
+
+    /// 装候选窗可见状态（`cloudime.candidate.is_showing()`）：由 Server 在加载脚本后装。
+    pub fn set_candidate_showing_hook(&self, hook: CandidateShowingHook) {
+        *self.candidate_showing.borrow_mut() = Some(hook);
+    }
+
+    /// 装当前高亮候选显示文本（`cloudime.candidate.highlight.get_text()`）：由 Server 在加载脚本后装。
+    pub fn set_candidate_highlight_hook(&self, hook: CandidateHighlightHook) {
+        *self.candidate_highlight.borrow_mut() = Some(hook);
     }
 
     /// 装「当前主题」（`cloudime.get_theme()`）：Server 每次调用现读当前生效的主题，
@@ -2148,6 +2185,9 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
     let size = &runtime.size;
     let theme = &runtime.theme;
     let viewport = &runtime.viewport;
+    let candidate_showing = &runtime.candidate_showing;
+    let candidate_highlight = &runtime.candidate_highlight;
+    let highlight_text = &runtime.highlight_text;
     let measure = &runtime.measure;
     let text_hook = &runtime.text_hook;
     let clipboard_set = &runtime.clipboard_set;
@@ -2421,6 +2461,62 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
             Ok(())
         })?,
     )?;
+    // 候选窗当前是否实际可见（由 Server 装 hook 提供；没装时按不可见）。
+    let showing_hook = candidate_showing.clone();
+    let showing_current = current.clone();
+    candidate.set(
+        "is_showing",
+        lua.create_function(move |_, ()| {
+            let showing = showing_hook.borrow().as_ref().is_some_and(|hook| hook());
+            tracing::debug!(script = %showing_current.borrow(), showing, "脚本问候选窗是否显示");
+            Ok(showing)
+        })?,
+    )?;
+    // 当前高亮候选：`get_text()` 读显示文本（没有候选时是 nil），`set_text(text)` 改显示文本
+    // （nil / 不带参数恢复默认显示）；只改显示，上屏仍是候选的 `text`。请求由 Server 在这一拍结束后落地。
+    let highlight = lua.create_table()?;
+    let highlight_get_hook = candidate_highlight.clone();
+    let highlight_get_current = current.clone();
+    highlight.set(
+        "get_text",
+        lua.create_function(move |_, ()| {
+            let text = highlight_get_hook
+                .borrow()
+                .as_ref()
+                .and_then(|hook| hook());
+            tracing::debug!(script = %highlight_get_current.borrow(), ?text, "脚本问高亮候选显示文本");
+            Ok(text)
+        })?,
+    )?;
+    let highlight_request = highlight_text.clone();
+    let highlight_set_current = current.clone();
+    highlight.set(
+        "set_text",
+        lua.create_function(move |_, value: Option<mlua::Value>| {
+            let text = match value {
+                None | Some(mlua::Value::Nil) => None,
+                Some(mlua::Value::String(text)) => Some(
+                    text.to_str()
+                        .map_err(|error| {
+                            mlua::Error::RuntimeError(format!(
+                                "cloudime.candidate.highlight.set_text 的文本不是合法 UTF-8：{error}"
+                            ))
+                        })?
+                        .to_owned(),
+                ),
+                Some(other) => {
+                    return Err(mlua::Error::RuntimeError(format!(
+                        "cloudime.candidate.highlight.set_text 要字符串或 nil（得到 {}）",
+                        other.type_name()
+                    )));
+                }
+            };
+            *highlight_request.borrow_mut() = Some(text);
+            tracing::debug!(script = %highlight_set_current.borrow(), "脚本改高亮候选显示文本");
+            Ok(())
+        })?,
+    )?;
+    candidate.set("highlight", highlight)?;
     // 尺寸三项：只在**本次组句**内有效（组句结束 Server 自己回配置值）；不带参数就是恢复默认。
     candidate.set(
         "set_min_width",
@@ -5569,6 +5665,84 @@ error('boom')\n"
                 .unwrap(),
             140.0
         );
+    }
+
+    /// `cloudime.candidate.is_showing()` 与 `highlight.get_text()` 读 Server 装的 hook；
+    /// `highlight.set_text()` 记一次请求（取一次就清），`nil` / 不带参数是恢复默认显示。
+    #[test]
+    fn candidate_showing_and_highlight_text_go_through_the_host() {
+        let runtime = Runtime::none();
+        let lua = runtime.lua();
+        assert!(
+            !lua.load("return cloudime.candidate.is_showing()")
+                .eval::<bool>()
+                .unwrap()
+        );
+        assert!(
+            lua.load("return cloudime.candidate.highlight.get_text() == nil")
+                .eval::<bool>()
+                .unwrap()
+        );
+
+        let showing = Rc::new(Cell::new(true));
+        let showing_hook = showing.clone();
+        runtime.set_candidate_showing_hook(Rc::new(move || showing_hook.get()));
+        let highlight = Rc::new(RefCell::new(Some("云朵".to_owned())));
+        let highlight_hook = highlight.clone();
+        runtime.set_candidate_highlight_hook(Rc::new(move || highlight_hook.borrow().clone()));
+
+        assert!(
+            lua.load("return cloudime.candidate.is_showing()")
+                .eval::<bool>()
+                .unwrap()
+        );
+        assert_eq!(
+            lua.load("return cloudime.candidate.highlight.get_text()")
+                .eval::<String>()
+                .unwrap(),
+            "云朵"
+        );
+        *highlight.borrow_mut() = None;
+        assert!(
+            lua.load("return cloudime.candidate.highlight.get_text() == nil")
+                .eval::<bool>()
+                .unwrap()
+        );
+        showing.set(false);
+        assert!(
+            !lua.load("return cloudime.candidate.is_showing()")
+                .eval::<bool>()
+                .unwrap()
+        );
+
+        assert!(runtime.take_highlight_text_request().is_none());
+        lua.load("cloudime.candidate.highlight.set_text('译①')")
+            .exec()
+            .unwrap();
+        assert_eq!(
+            runtime.take_highlight_text_request(),
+            Some(Some("译①".to_owned()))
+        );
+        assert!(
+            runtime.take_highlight_text_request().is_none(),
+            "取过一次就清"
+        );
+
+        lua.load("cloudime.candidate.highlight.set_text()")
+            .exec()
+            .unwrap();
+        assert_eq!(runtime.take_highlight_text_request(), Some(None));
+        lua.load("cloudime.candidate.highlight.set_text(nil)")
+            .exec()
+            .unwrap();
+        assert_eq!(runtime.take_highlight_text_request(), Some(None));
+
+        let error = lua
+            .load("cloudime.candidate.highlight.set_text(42)")
+            .exec()
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("set_text"), "{error}");
     }
 
     /// 指令预算：处理函数里死循环被中止，脚本整体销毁并登记异常，其他脚本照常。

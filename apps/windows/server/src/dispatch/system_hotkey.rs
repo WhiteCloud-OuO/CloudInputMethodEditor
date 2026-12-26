@@ -109,7 +109,11 @@ impl Router {
         }
         self.apply_size_request(actions.size);
         self.apply_candidate_layout_actions(actions);
-        if actions.notice.is_some() || actions.redraw || !actions.size.is_empty() {
+        if actions.notice.is_some()
+            || actions.redraw
+            || !actions.size.is_empty()
+            || actions.highlight_text.is_some()
+        {
             let frame = self.self_drawn_frame();
             self.reconcile_candidates(&frame);
         }

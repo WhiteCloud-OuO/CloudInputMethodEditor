@@ -28,6 +28,7 @@ mod word_locate;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -307,6 +308,9 @@ pub struct Router {
     /// 候选窗最近画出来的尺寸快照（点）：后台 worker 的 `cloudime.candidate.width()` 读它。
     script_viewport_snapshot: Arc<Mutex<Option<(f32, f32)>>>,
 
+    /// 候选窗当前是否实际可见的快照：`cloudime.candidate.is_showing()` 读它。
+    script_candidate_showing_snapshot: Arc<AtomicBool>,
+
     /// 当前这一屏候选的快照：主脚本线程 / 后台 worker 的异步回调第二参数读它。
     script_candidates_snapshot: Arc<Mutex<ScriptCandidatesSnapshot>>,
 
@@ -355,6 +359,7 @@ impl Router {
         let surrounding = Arc::new(Mutex::new(String::new()));
         let focused_app_snapshot = Arc::new(Mutex::new(None));
         let script_viewport_snapshot = Arc::new(Mutex::new(None));
+        let script_candidate_showing_snapshot = Arc::new(AtomicBool::new(false));
         let script_candidates_snapshot = Arc::new(Mutex::new(ScriptCandidatesSnapshot::default()));
         let script_windows: Arc<Mutex<Box<dyn ScriptWindowSink>>> =
             Arc::new(Mutex::new(Box::new(NoopScriptWindowSink)));
@@ -377,6 +382,7 @@ impl Router {
             focused_app: focused_app_snapshot.clone(),
             surrounding: surrounding.clone(),
             viewport: script_viewport_snapshot.clone(),
+            candidate_showing: script_candidate_showing_snapshot.clone(),
             candidates: script_candidates_snapshot.clone(),
             document: document.clone(),
             script_windows: script_windows.clone(),
@@ -499,6 +505,7 @@ impl Router {
             script_theme_name,
             focused_app_snapshot,
             script_viewport_snapshot,
+            script_candidate_showing_snapshot,
             script_candidates_snapshot,
             script_candidates_dirty: true,
             script_render_settings,

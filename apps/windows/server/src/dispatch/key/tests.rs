@@ -34,6 +34,8 @@ struct Recorded {
     special_symbols_opened: Mutex<u32>,
     /// u 模式辅助说明窗口的更新记录（`CandidateSink::set_u_mode_help`）。
     u_mode_help: Mutex<Vec<Option<UModeHelp>>>,
+    /// 模拟候选窗当前是否实际可见（`CandidateSink::is_showing`）。
+    showing: Mutex<bool>,
 }
 
 struct RecordingSink(Arc<Recorded>);
@@ -57,6 +59,10 @@ impl CandidateSink for RecordingSink {
 
     fn reversed_vertical(&self) -> bool {
         *self.0.reversed.lock().unwrap()
+    }
+
+    fn is_showing(&self) -> bool {
+        *self.0.showing.lock().unwrap()
     }
 
     fn open_special_symbols(&self) {
@@ -5421,9 +5427,24 @@ fn candidate_snapshot_is_rebuilt_only_when_dirty() {
     let frame = r.self_drawn_frame();
     assert_eq!(snapshot.candidates.len(), 9);
     assert_eq!(snapshot.candidates[0].text, frame.candidates.items[0].text);
+    assert_eq!(snapshot.highlight.as_deref(), Some("第1项"));
 
     r.tick();
     assert!(!r.script_candidates_dirty, "候选没变时下一拍不重建快照");
+    // 高亮挪动不置脏也刷新高亮快照（方向键 / 翻页 / 鼠标悬停走这条）
+    r.highlight = 2;
+    r.sync_script_snapshot();
+    assert!(!r.script_candidates_dirty, "只挪高亮不重建候选列表");
+    assert_eq!(
+        r.script_candidates_snapshot
+            .lock()
+            .unwrap()
+            .highlight
+            .as_deref(),
+        Some("第3项"),
+        "高亮快照跟着挪"
+    );
+    r.highlight = 0;
 
     let page_size = r.page_size();
     let original = snapshot.candidates.clone();
@@ -5439,6 +5460,19 @@ fn candidate_snapshot_is_rebuilt_only_when_dirty() {
     assert_eq!(snapshot.candidates[0].text, "第2项");
     assert_eq!(snapshot.candidates[1].text, "第1项");
     assert_eq!(snapshot.candidates[1].display.as_deref(), Some("快照①"));
+    assert_eq!(snapshot.highlight.as_deref(), Some("快照①"));
+
+    // 高亮改显示文本：只改 display，不改上屏 text；快照的 highlight 跟着变
+    let actions = crate::dispatch::script::ScriptActions {
+        highlight_text: Some(Some("高亮改显示".to_owned())),
+        ..Default::default()
+    };
+    r.apply_candidate_layout_actions(&actions);
+    r.sync_script_snapshot();
+    let snapshot = r.script_candidates_snapshot.lock().unwrap().clone();
+    assert_eq!(snapshot.candidates[1].display_text(), "高亮改显示");
+    assert_eq!(snapshot.candidates[1].text, "第1项");
+    assert_eq!(snapshot.highlight.as_deref(), Some("高亮改显示"));
 
     r.reset_composition();
     assert!(r.script_candidates_dirty, "清组句后应标记快照脏");
@@ -5451,6 +5485,116 @@ fn candidate_snapshot_is_rebuilt_only_when_dirty() {
             .is_empty()
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `cloudime.candidate.highlight.get_text()` / `set_text()`：读到高亮候选显示文本、
+/// 改显示不改上屏、`set_text(nil)` 恢复默认显示。
+#[test]
+fn script_can_read_and_replace_the_highlighted_candidates_display_text() {
+    let dir = std::env::temp_dir().join("cloudime-key-tests-highlight-text");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_script(
+        &dir,
+        "highlight.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'ctrl', keys = { 'z', 'x' }, budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+         cloudime.on('key', function(event)\n\
+             if event.ctrl and event.vk == 90 then\n\
+                 local text = cloudime.candidate.highlight.get_text()\n\
+                 cloudime.candidate.highlight.set_text((text or '') .. '译')\n\
+                 return { notice = text or 'nil' }\n\
+             end\n\
+             if event.ctrl and event.vk == 88 then\n\
+                 cloudime.candidate.highlight.set_text(nil)\n\
+                 return {}\n\
+             end\n\
+         end)\n",
+    )
+    .unwrap();
+
+    let mut r = router(9);
+    r.set_scripts_for_tests(&dir, &[]);
+    let normal = KeyModifiers::default();
+    let ctrl = KeyModifiers {
+        ctrl: true,
+        ..KeyModifiers::default()
+    };
+    compose(&mut r, "qq", normal);
+
+    let (_, _, frame) = key(&mut r, 0x5A, Some('z'), ctrl);
+    assert_eq!(frame.notice.as_deref(), Some("第1项"));
+    assert_eq!(frame.candidates.items[0].display_text(), "第1项译");
+    assert_eq!(frame.candidates.items[0].text, "第1项", "上屏文本不变");
+
+    // 高亮挪到第二项后 get_text 读到的也是第二项的显示文本
+    r.move_highlight(1);
+    r.sync_script_snapshot();
+    assert_eq!(
+        r.script_candidates_snapshot
+            .lock()
+            .unwrap()
+            .highlight
+            .as_deref(),
+        Some("第2项")
+    );
+
+    let (_, commit, _) = key(&mut r, 0x58, Some('x'), ctrl);
+    assert_eq!(commit, None);
+    assert_eq!(
+        r.self_drawn_frame().candidates.items[1].display_text(),
+        "第2项",
+        "set_text(nil) 恢复默认显示"
+    );
+
+    // 再改一次后直接按空格：上屏仍是原来的 word，不是改过的显示文本
+    key(&mut r, 0x5A, Some('z'), ctrl);
+    assert_eq!(
+        r.self_drawn_frame().candidates.items[1].display_text(),
+        "第2项译"
+    );
+    let (_, commit, _) = key(&mut r, 0x20, Some(' '), normal);
+    assert_eq!(commit.as_deref(), Some("第2项"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `cloudime.candidate.is_showing()`：读候选窗实际可见状态（随 sink 的 showing 变化）。
+#[test]
+fn script_can_query_whether_the_candidate_window_is_showing() {
+    let dir = std::env::temp_dir().join("cloudime-key-tests-candidate-showing");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_script(
+        &dir,
+        "showing.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'ctrl', keys = { 'z' }, budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+         cloudime.on('key', function(event)\n\
+             if event.ctrl and event.vk == 90 then\n\
+                 return { notice = cloudime.candidate.is_showing() and 'showing' or 'hidden' }\n\
+             end\n\
+         end)\n",
+    )
+    .unwrap();
+
+    let mut r = router(9);
+    let recorded = Arc::new(Recorded::default());
+    r.set_candidate_sink(Box::new(RecordingSink(recorded.clone())));
+    r.set_scripts_for_tests(&dir, &[]);
+    let normal = KeyModifiers::default();
+    let ctrl = KeyModifiers {
+        ctrl: true,
+        ..KeyModifiers::default()
+    };
+    compose(&mut r, "qq", normal);
+
+    let (_, _, frame) = key(&mut r, 0x5A, Some('z'), ctrl);
+    assert_eq!(frame.notice.as_deref(), Some("hidden"));
+    *recorded.showing.lock().unwrap() = true;
+    let (_, _, frame) = key(&mut r, 0x5A, Some('z'), ctrl);
+    assert_eq!(frame.notice.as_deref(), Some("showing"));
+    *recorded.showing.lock().unwrap() = false;
+    let (_, _, frame) = key(&mut r, 0x5A, Some('z'), ctrl);
+    assert_eq!(frame.notice.as_deref(), Some("hidden"));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

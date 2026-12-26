@@ -595,6 +595,7 @@ impl CandidateWindow {
         if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNA) };
             self.visible.set(true);
+            self.viewport.set_showing(true);
         }
         self.template.set_top_most(true);
     }
@@ -617,6 +618,7 @@ impl CandidateWindow {
         self.template.hide_assets();
         self.stop_animation();
         self.visible.set(false);
+        self.viewport.set_showing(false);
         let _ = unsafe { ShowWindow(self.template.hwnd(), SW_HIDE) };
     }
 
@@ -656,6 +658,7 @@ impl CandidateWindow {
         self.viewport.clear();
         self.stop_animation();
         self.visible.set(false);
+        self.viewport.set_showing(false);
         let _ = unsafe { ShowWindow(self.template.hwnd(), SW_HIDE) };
     }
 
@@ -829,6 +832,7 @@ impl CandidateWindow {
                 let _ = unsafe { ShowWindow(hwnd, SW_SHOWNA) };
                 self.template.set_top_most(true);
             }
+            self.viewport.set_showing(true);
         } else {
             self.hide();
         }

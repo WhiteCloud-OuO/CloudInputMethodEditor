@@ -256,6 +256,20 @@ Server 是一个进程、一条工人线程服务所有应用，所以脚本卡�
 - **问候选窗有多大**：`cloudime.candidate.width()` → 候选窗**内容区宽度**（点）；不在组句 / 还没画过时是 `nil`。
   折行就可以按它来（`online` 那一行左右各有 8 点内边距，再扣掉前缀宽度）。它是 UI 线程最近一次画出来的尺寸，
   由 Server 在每次派发前刷给脚本 —— 和 `cloudime.context` 同一个时机，看到的是「这一刻窗口多大」。
+- **候选窗是否可见**：`cloudime.candidate.is_showing()` → `bool`。UI 线程在候选窗 `show` / `redraw` / `keep_top_most`
+  显示后与 `hide` / `suppress` / 渲染失败收起时更新 `ui/viewport.rs::Viewport` 的可见原子量，
+  `CandidateSink::is_showing` 报给 Router；Router 在 `sync_script_snapshot` 写进脚本共享的 `AtomicBool`，
+  主运行时 / 后台 worker 都能读。它表示 Server 候选窗**实际可见**（不是逻辑 `composing`），
+  UI 线程异步处理命令，刚弹出 / 刚收起可能差一帧。
+- **当前高亮候选的显示文本**：`cloudime.candidate.highlight.get_text()` → 字符串 / `nil`；
+  `cloudime.candidate.highlight.set_text(文本 | nil)` 改当前高亮候选的**显示文本**（`display`，只改显示，
+  上屏仍是 `text`，排序 / 学习不变；`nil` 恢复默认显示）。`ScriptCandidatesSnapshot.highlight` 存当前高亮
+  候选的 `display_text()`，每次 `sync_script_snapshot` 都刷新（高亮随方向键 / 翻页 / 鼠标悬停变化，
+  不能只在候选列表脏时才更新）；没有候选时为 `None`。`set_text` 在 Runtime 里记一个
+  `Option<Option<String>>` 请求（`take_highlight_text_request`），随脚本动作 / 回调回传进
+  `ScriptActions.highlight_text`，由 `apply_candidate_actions` 在按原顺序改 `display` 后、重排前落到
+  当前高亮那一格；`apply_candidate_layout_actions`（按键 / 无按键回调 / 后台 worker / 系统热键）统一落实并刷新快照。
+  它是异步落地：同一段处理里 `get_text()` 仍读到旧值；没有高亮候选时忽略，非字符串且非 `nil` 当场报错。
 - **读输入框文本**：`cloudime.text.all(上限?)` / `before(上限?)` / `after(上限?)` → `{ text, truncated }`；
   拿不到（刚启动 / 换输入框后的第一次调用 / 私密框 / 那个控件不支持）给 `nil`。上限按**显示宽度**
   （中文 / 全角 2、西文 1），缺省 2^64-1；超上限时留**光标附近**（`before` 丢头、`after` 丢尾、

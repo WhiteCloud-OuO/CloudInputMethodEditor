@@ -57,6 +57,7 @@ use windows::Win32::Foundation::POINT;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 
 use super::Router;
@@ -139,6 +140,10 @@ pub(super) struct ScriptActions {
 
     /// 脚本调过 `cloudime.candidate.set_*`：本组句内改候选窗尺寸。
     pub size: SizeRequest,
+
+    /// 脚本调过 `cloudime.candidate.highlight.set_text`：改当前高亮候选的显示文本
+    /// （`None` = 没提，`Some(None)` = 恢复默认显示，`Some(Some(text))` = 改成 `text`）。
+    pub highlight_text: Option<Option<String>>,
 }
 
 /// 脚本要换的主题。
@@ -209,6 +214,9 @@ impl ScriptActions {
         if other.size.scale.is_some() {
             self.size.scale = other.size.scale;
         }
+        if other.highlight_text.is_some() {
+            self.highlight_text = other.highlight_text;
+        }
     }
 
     /// 有没有要改的东西。
@@ -224,6 +232,7 @@ impl ScriptActions {
             && !self.caret
             && !self.redraw
             && self.size.is_empty()
+            && self.highlight_text.is_none()
     }
 
     /// 把一张返回的表并进来：认得的键逐个读，读不动的（类型不对）记一条日志当没写。
@@ -657,6 +666,8 @@ impl Router {
         composing: bool,
         highlight: String,
     ) -> ScriptActions {
+        // 只有自动触发脚本处理按键时也要刷新共享快照（`highlight.get_text()` / `is_showing()` 读它）。
+        self.sync_script_snapshot();
         let background_owner = self.focused_background_key_owner();
         // 先真正把按键交给后台 worker：只有它接住了，才跳过主运行时里同文件夹的副本；
         // worker 已退出 / 通道断开时回退主运行时。
@@ -680,7 +691,6 @@ impl Router {
         let mut actions = ScriptActions::default();
         let mut windows = Vec::new();
         if self.scripts.has_handlers("key") {
-            self.sync_script_snapshot();
             let excluded = background.as_ref().map(|(_, folder, _)| folder.clone());
             let timeout = self.script_sync_timeout;
             if let Some(mut reply) = self.scripts.request(main_event(excluded, None), timeout) {
@@ -725,7 +735,6 @@ impl Router {
                 }
             } else if self.scripts.has_handlers("key") {
                 // 超时 / worker 在按键处理中途退出：主运行时里同文件夹的副本接手这一键。
-                self.sync_script_snapshot();
                 let timeout = self.script_sync_timeout;
                 if let Some(mut reply) = self
                     .scripts
@@ -1188,6 +1197,7 @@ impl Router {
             focused_app: self.focused_app_snapshot.clone(),
             surrounding: self.surrounding.clone(),
             viewport: self.script_viewport_snapshot.clone(),
+            candidate_showing: self.script_candidate_showing_snapshot.clone(),
             candidates: self.script_candidates_snapshot.clone(),
             document: self.document.clone(),
             script_windows: self.script_windows.clone(),
@@ -1211,11 +1221,20 @@ impl Router {
             .script_viewport_snapshot
             .lock()
             .unwrap_or_else(|error| error.into_inner()) = self.candidates.viewport();
+        self.script_candidate_showing_snapshot
+            .store(self.candidates.is_showing(), Ordering::Relaxed);
         *self
             .script_render_settings
             .lock()
             .unwrap_or_else(|error| error.into_inner()) = self.config.render_settings();
+        // 高亮会随方向键 / 翻页 / 鼠标悬停变化，不能等候选列表脏了才刷新：
+        // 列表只在脏时复制，高亮的显示文本每次同步便宜地写一份。
+        let highlight = self.highlighted_display_text();
         if !self.script_candidates_dirty {
+            self.script_candidates_snapshot
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .highlight = highlight;
             return;
         }
         let candidates = match &self.composed {
@@ -1224,6 +1243,7 @@ impl Router {
                     pinyin: self.engine.raw_preedit().text,
                     candidates: layout.local().to_vec(),
                     weights: self.candidate_weights.clone(),
+                    highlight,
                 }
             }
             _ => ScriptCandidatesSnapshot::default(),
@@ -1235,9 +1255,27 @@ impl Router {
         self.script_candidates_dirty = false;
     }
 
-    /// 把动作表里的 `order` / `display` 落到当前这一屏候选布局上（没有候选时什么也不做）。
+    /// 当前高亮候选的**显示文本**（有 `display` 用它，否则是上屏文本）；没有候选时 `None`。
+    /// 与 [`Self::highlighted_text`] 不同：后者给上屏 / 翻译 / 键载荷用，只看 `text`。
+    pub(super) fn highlighted_display_text(&self) -> Option<String> {
+        let Composed::Candidates { layout, .. } = self.composed.as_ref()? else {
+            return None;
+        };
+        if layout.is_empty() {
+            return None;
+        }
+        let index = self.highlight.min(layout.len() - 1);
+        layout
+            .candidate(index)
+            .map(|candidate| candidate.display_text().to_owned())
+    }
+
+    /// 把动作表里的 `order` / `display` / 高亮候选改显示落到当前这一屏候选布局上
+    /// （没有候选时什么也不做）。
     pub(super) fn apply_candidate_layout_actions(&mut self, actions: &ScriptActions) {
-        if (!actions.order.is_empty() || !actions.display.is_empty())
+        if (!actions.order.is_empty()
+            || !actions.display.is_empty()
+            || actions.highlight_text.is_some())
             && let Some(Composed::Candidates { layout, .. }) = self.composed.as_ref()
         {
             let page_size = layout.page_size();
@@ -1287,6 +1325,21 @@ impl Router {
                 ),
             }
         }
+        // `highlight.set_text()`：只改当前高亮候选的显示文本，上屏仍是 `text`。
+        // 先按原候选列表落到高亮那一格，再随 `order` 一起移动（高亮跟着原来那个候选走）。
+        let mut highlight_display_changed = false;
+        if let Some(edit) = &actions.highlight_text {
+            if let Some(target) = candidates.get_mut(self.highlight) {
+                target.display = edit.clone();
+                highlight_display_changed = true;
+            } else {
+                tracing::warn!(
+                    highlight = self.highlight,
+                    count = candidates.len(),
+                    "脚本改高亮候选显示文本时没有高亮候选，忽略"
+                );
+            }
+        }
         // 再重排：`order` 列到的按它的顺序排前面，没列到的按原顺序接在后面
         let mut taken = vec![false; candidates.len()];
         let mut items = Vec::with_capacity(candidates.len());
@@ -1319,6 +1372,8 @@ impl Router {
         self.highlight = moved.get(highlight).copied().unwrap_or(0);
         if let Some(Composed::Candidates { layout, .. }) = self.composed.as_mut() {
             *layout = CandidateLayout::new(items, page_size);
+            self.mark_script_candidates_dirty();
+        } else if highlight_display_changed {
             self.mark_script_candidates_dirty();
         }
     }

@@ -189,7 +189,7 @@
 
 - 脚本仓库 `https://github.com/WhiteCloud-OuO/CloudIME_ScriptWarehouse` 的「小牛候选翻译」文件夹里有完整实现：`example-niutrans.lua`（小牛翻译：签名、表单编码、抠译文都写好了）和它用的纯 Lua `md5.lua`。在「云朵输入法设置 → 脚本」页面点「在线脚本」，找到「小牛候选翻译」点「获取」就会装进 `Scripts\niutrans-candidate\`。填上自己的 appId / apikey、重启输入法服务就生效。译文太长时它会**按候选窗当前宽度折行显示**（最多 5 行、再长的末尾补「…」）。
 - **上屏**：写进那一行的译文也算「译文」—— 按 `Ctrl + 反引号` 时它跟本地词典的释义一起列出来、**排在最前面**（标着 `(在线)`）：只有它一条就直接上屏，和本地释义一起就进释义选择；上屏的是译文本身（候选窗画的「在线 」前缀不算）。那一行**不是给当前高亮候选**写的（挪过候选）就不算数。
-- 组合键怎么绑：脚本在清单里声明要哪一套修饰键（`combination_modifiers`，`Ctrl` / `Alt` / `Shift` / `Win` 的任意组合，如 `Win+Ctrl`、`Win+Alt`、`Win+Ctrl+Alt`、`Win+Ctrl+Shift`）或哪几个具体键（`keys`），输入法就把命中的键送进脚本——**没在组句时也一样**（脚本不吃就原样还给应用）。输入法自己的四个组合（`Ctrl + 数字` / `Ctrl + Enter` / `Ctrl + 反引号` / `Shift + 反引号`）脚本抢不走；部分 `Win` 组合可能被系统或外壳先截走。
+- 组合键怎么绑：脚本在清单里声明要哪一套修饰键（`combination_modifiers`，`Ctrl` / `Alt` / `Shift` / `Win` 的任意组合，如 `Win+Ctrl`、`Win+Alt`、`Win+Ctrl+Alt`、`Win+Ctrl+Shift`）或哪几个具体键（`keys`），输入法就把命中的键送进脚本——**没在组句时也一样**（脚本不吃就原样还给应用）。输入法自己的四个组合（`Ctrl + 数字` / `Ctrl + Enter` / `Ctrl + 反引号` / `Shift + 反引号`）脚本抢不走；部分 `Win` 组合可能被系统或外壳先截走。脚本还能用 `cloudime.candidate.is_showing()` 查候选窗是否显示，用 `cloudime.candidate.highlight.get_text()` / `set_text()` 读、改当前高亮候选的**显示文本**（只改显示，上屏内容不变）。
 - 系统级热键：脚本清单里写 `system_hotkey = true` 时，这套带修饰键的组合会注册成 Windows 系统级热键，**光标不在输入框、没有编辑焦点时也能触发**（不需要打开设置页「为脚本提供全局热键」）。被其它程序占用的组合会注册失败并记日志；脚本返回 `commit` 才吃掉按键，否则组合键会还给前台程序。
 - **发出去的那段文本会到第三方服务**（示例是小牛翻译），不想这样就不要放这个脚本。
 

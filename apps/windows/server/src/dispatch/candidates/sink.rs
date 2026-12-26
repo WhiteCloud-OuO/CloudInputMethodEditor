@@ -43,6 +43,12 @@ pub trait CandidateSink: Send {
         None
     }
 
+    /// 候选窗当前是否实际可见（脚本的 `cloudime.candidate.is_showing()` 读它）。
+    /// 不画的实现默认 `false`。
+    fn is_showing(&self) -> bool {
+        false
+    }
+
     /// 候选窗当前是否按**反向竖排**显示（竖排 + 窗口在光标上方 + 用户开了自动反向）。
     /// 方向键据此把上下反一下；不画的实现默认 `false`。
     fn reversed_vertical(&self) -> bool {

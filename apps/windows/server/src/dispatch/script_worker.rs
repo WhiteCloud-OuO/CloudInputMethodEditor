@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -33,6 +33,9 @@ pub(super) struct ScriptCandidatesSnapshot {
     pub pinyin: String,
     pub candidates: Vec<Candidate>,
     pub weights: HashMap<String, f64>,
+    /// 当前高亮候选的显示文本（`!layout.is_empty()`；没有候选时 `None`）：
+    /// `cloudime.candidate.highlight.get_text()` 读它。
+    pub highlight: Option<String>,
 }
 
 /// 后台 worker 与工人线程共用的只读能力快照。
@@ -45,6 +48,8 @@ pub(super) struct ScriptRuntimeShared {
     pub focused_app: Arc<Mutex<Option<String>>>,
     pub surrounding: Arc<Mutex<String>>,
     pub viewport: Arc<Mutex<Option<(f32, f32)>>>,
+    /// 候选窗当前是否实际可见：`cloudime.candidate.is_showing()` 读它。
+    pub candidate_showing: Arc<AtomicBool>,
     pub candidates: Arc<Mutex<ScriptCandidatesSnapshot>>,
     pub document: Document,
     pub script_windows: Arc<Mutex<Box<dyn ScriptWindowSink>>>,
@@ -1049,6 +1054,7 @@ fn collect_responses(
     actions.redraw = runtime.take_redraw_request();
     actions.size = runtime.take_size_request();
     actions.caret = runtime.take_caret_request();
+    actions.highlight_text = runtime.take_highlight_text_request();
     let windows = runtime.take_window_requests();
     for request in &windows {
         match request {
@@ -1106,6 +1112,11 @@ pub(super) fn install_shared_hooks(runtime: &Runtime, shared: &ScriptRuntimeShar
     let focused_app = shared.focused_app.clone();
     runtime.set_app_hook(Rc::new(move || lock(&focused_app).clone()));
 
+    let candidate_showing = shared.candidate_showing.clone();
+    runtime.set_candidate_showing_hook(Rc::new(move || candidate_showing.load(Ordering::Relaxed)));
+    let candidates = shared.candidates.clone();
+    runtime.set_candidate_highlight_hook(Rc::new(move || lock(&candidates).highlight.clone()));
+
     let document = shared.document.clone();
     runtime.set_text_hook(Rc::new(move |range, limit| document.slice(range, limit)));
 
@@ -1143,6 +1154,7 @@ mod tests {
             focused_app: Arc::new(Mutex::new(None)),
             surrounding: Arc::new(Mutex::new(String::new())),
             viewport: Arc::new(Mutex::new(None)),
+            candidate_showing: Arc::new(AtomicBool::new(false)),
             candidates: Arc::new(Mutex::new(ScriptCandidatesSnapshot::default())),
             document: Document::default(),
             script_windows: Arc::new(Mutex::new(Box::new(super::super::NoopScriptWindowSink))),
