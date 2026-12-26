@@ -330,7 +330,7 @@ impl Router {
         }
         self.engine.set_rare_enabled(config.word_bank.rare_items);
         // 标点全 / 半角是会话内状态（状态条可切、不进配置文件）：重建配置时沿用当前值，用户刚切的不被热加载冲掉；
-        // 但设置页的「全角 / 半角标点符号」选项本身变了时，要按新选项重置中文 / 英文两份状态。
+        // 但设置页的「中文 / 西文标点」选项本身变了时，要按新选项重置中文 / 英文两份状态。
         let punctuation_mode = config.input.full_half_punctuation_marks_toggle;
         let punctuation_mode_changed = self.config.full_half_punctuation != punctuation_mode;
         let full_width_punctuation = self.config.full_width_punctuation;

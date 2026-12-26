@@ -1138,7 +1138,7 @@
                 "width": "100%",
                 "layout": { "direction": "row", "gap": 8, "align": "center" },
                 "children": [
-                  { "type": "label", "text": "全角 / 半角标点符号", "width": 200 },
+                  { "type": "label", "text": "中文 / 西文标点", "width": 200 },
                   { "type": "flex_spacer" },
                   {
                     "type": "radio_button_with_label",
@@ -1154,7 +1154,7 @@
                     "group": "input-full-half",
                     "index": 1,
                     "value": "{{input_full_half_options.1}}",
-                    "text": "强制全角"
+                    "text": "中文标点"
                   },
                   {
                     "type": "radio_button_with_label",
@@ -1162,7 +1162,7 @@
                     "group": "input-full-half",
                     "index": 2,
                     "value": "{{input_full_half_options.2}}",
-                    "text": "强制半角"
+                    "text": "西文标点"
                   }
                 ],
                 "grow": 1

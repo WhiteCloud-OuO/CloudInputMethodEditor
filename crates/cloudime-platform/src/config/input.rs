@@ -192,18 +192,18 @@ impl SimpTrad {
     }
 }
 
-/// 标点符号的全角 / 半角。
+/// 中文 / 西文标点：中文模式输出中文全角标点，西文模式输出半角标点。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FullHalfPunctuation {
-    /// 跟随中文 / 英文模式：中文全角、英文半角（缺省）。
+    /// 跟随中文 / 英文模式：中文用中文标点、英文用西文标点（缺省）。
     #[default]
     Follow,
 
-    /// 一律全角。
+    /// 一律中文标点（全角）。
     Full,
 
-    /// 一律半角。
+    /// 一律西文标点（半角）。
     Half,
 }
 
@@ -222,12 +222,12 @@ impl FullHalfPunctuation {
     pub fn label(self) -> &'static str {
         match self {
             Self::Follow => "跟随中文 / 英文模式",
-            Self::Full => "强制全角",
-            Self::Half => "强制半角",
+            Self::Full => "中文标点",
+            Self::Half => "西文标点",
         }
     }
 
-    /// `english` 是当前模式；「跟随」时中文全角、英文半角（与以前一致）。
+    /// `english` 是当前模式；「跟随」时中文用中文标点（全角）、英文用西文标点（半角）。
     pub fn full_width(self, english: bool) -> bool {
         match self {
             Self::Follow => !english,
@@ -308,7 +308,7 @@ pub struct InputConfig {
     /// 英文拼写纠错的档位：关闭 / 基本 / 强化。缺省关闭。
     pub english_correction: cloudime_core::english::EnglishCorrection,
 
-    /// 标点符号全 / 半角。
+    /// 中文 / 西文标点（中文标点 = 全角，西文标点 = 半角；配置键沿用旧名）。
     pub full_half_punctuation_marks_toggle: FullHalfPunctuation,
 
     /// 智能符号：中文模式下没在组句时，空格按光标前一个字换成标点

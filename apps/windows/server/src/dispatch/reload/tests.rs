@@ -515,7 +515,7 @@ impl crate::dispatch::StatusSink for RecordingStatus {
     }
 }
 
-/// 设置页切「全角 / 半角标点符号」：热加载按新选项重置两份会话内状态，状态条图标跟着变，
+/// 设置页切「中文 / 西文标点」：热加载按新选项重置两份会话内状态，状态条图标跟着变，
 /// 开着状态切换提示时弹一次；之后再改无关配置，状态条会话内切换过的值不能被冲掉。
 #[test]
 fn punctuation_mode_setting_reload_syncs_status_and_tip() {
@@ -573,7 +573,7 @@ fn punctuation_mode_setting_reload_syncs_status_and_tip() {
     );
     assert!(recorder.tips.lock().unwrap().is_empty());
 
-    // 设置页切到「强制半角」：两份会话内状态都变半角，状态条刷新，状态切换提示只亮标点那一格。
+    // 设置页切到「西文标点」：两份会话内状态都变半角，状态条刷新，状态切换提示只亮标点那一格。
     write_config("half", None);
     modified_at(&config_path, 200);
     poll(&mut router);

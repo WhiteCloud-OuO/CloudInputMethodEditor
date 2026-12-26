@@ -111,7 +111,7 @@ mixture_input = true
 smart_space_between_english_words = true
 # 英文拼写纠错：off 关闭（缺省）/ basic 基本（只在拼音不像话时纠错）/ strong 强化（没有精确英文词就纠错）
 english_correction = "off"
-# 标点符号全 / 半角：follow 跟随中文 / 英文模式（中文全角、英文半角）/ full 一律全角 / half 一律半角
+# 中文 / 西文标点：follow 跟随中文 / 英文模式（中文用中文标点、英文用西文标点）/ full 一律中文标点 / half 一律西文标点
 full_half_punctuation_marks_toggle = "follow"
 # 数字后标点使用半角：23:06、2.36、25+9 里的标点保持半角
 use_half_wide_punctuation_marks_after_digital = true
