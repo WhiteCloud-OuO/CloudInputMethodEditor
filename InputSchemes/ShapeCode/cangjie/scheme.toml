@@ -11,7 +11,8 @@ Stem = "stem.tsv"
 Phrases = "phrases.tsv"
 MaxCodeLength = 5
 CodeAlphabet = "abcdefghijklmnopqrstuvwxyz"
-ZModes = false
+# z 开头进入 z 模式（临时拼音 + 仓颉反查码）；中间 / 末尾的 z 仍是普通编码键，不作通配。
+ZModes = true
 Wildcard = false
 DigitsAsCode = false
 NamePlate = false
@@ -31,3 +32,4 @@ PhraseEncoding = "quick5"
 [Options]
 ExtendedChars = true
 CangjieMode = true
+ZModeAutoLearn = true

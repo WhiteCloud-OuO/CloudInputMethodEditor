@@ -584,6 +584,21 @@ impl Engine {
                 candidate.text = traditional_text;
             }
         }
+        // 仓颉 z 模式的临时拼音候选经过简繁转换后文字会变：反查码按最终显示的文字重查一遍
+        // （五笔码表没有繁体码，沿用转换前的反查码）。
+        if self.shape_z_mode()
+            && let Some(table) = self.shape.as_ref().filter(|table| table.cangjie())
+        {
+            for candidate in &mut query.candidates.items {
+                if matches!(
+                    candidate.kind,
+                    CandidateKind::Chinese | CandidateKind::Sentence
+                ) {
+                    candidate.auxiliary = table.code_of(&candidate.text).map(str::to_owned);
+                    candidate.auxiliary_typed = None;
+                }
+            }
+        }
 
         Ok(query)
     }
@@ -659,9 +674,9 @@ impl Engine {
     /// 形码查询。两种分支：
     ///
     /// - **z 模式**（作用域以 `z` 开头）：`z` 后面的字母交给拼音引擎（软件默认词库 / 用户词库 /
-    ///   第三方词库），再给每条中文候选标上它的五笔完整码（`云朵 [fcms]`）；
-    /// - **纯五笔**：已经敲的整串当编码（`z` 是通配一位，显示成 `*`），命中码表里符合的条目。
-    ///   单键先放一级简码（`一 [①]`），英文混输开着时再在中文候选后面追加英文词。
+    ///   第三方词库），再给每条中文候选标上它当前方案的完整码（五笔 `云朵 [fcms]`；仓颉标准 / 速成码）；
+    /// - **纯形码**：已经敲的整串当编码（启用通配时中间 / 末尾的 `z` 是通配一位，显示成 `*`），
+    ///   命中码表里符合的条目。单键先放一级简码（`一 [①]`），英文混输开着时再在中文候选后面追加英文词。
     ///
     /// 拼音行里的 `z` 通配显示成 `*`（`fc*s`）；一个候选都没有时返回
     /// [`ParseError::NoSegmentation`]，壳按「切不动的串」原样画预编辑。
@@ -1113,9 +1128,10 @@ impl Engine {
         prompts
     }
 
-    /// z 模式：`z` 后面是一段临时拼音，候选由普通拼音引擎出，再标上五笔反查码。
+    /// z 模式：`z` 后面是一段临时拼音，候选由普通拼音引擎出，再标上当前形码方案的完整码
+    /// （五笔完整码，或仓颉标准 / 速成码）。
     ///
-    /// 反查码只在这里填（`Candidate::auxiliary`）：纯五笔与拼音输入都不会显示它。
+    /// 反查码只在这里填（`Candidate::auxiliary`）：纯形码与拼音输入都不会显示它。
     fn query_shape_z(
         &self,
         table: &crate::shape::Table,
@@ -1127,6 +1143,18 @@ impl Engine {
         }
         // 和普通拼音同一条 `query_reading` 管线：模糊音（`fuzzy.expand`）与一处敲错的纠错读法照常生效。
         let mut query = self.query_phonetic(rest_keys, String::new(), Instant::now(), true)?;
+        // 仓颉关闭扩展区时临时拼音候选也按基本区过滤（与纯仓颉一致）。
+        if table.cangjie() && !self.shape_include_extended {
+            query.candidates.items.retain(|candidate| {
+                !matches!(
+                    candidate.kind,
+                    CandidateKind::Chinese | CandidateKind::Sentence
+                ) || crate::shape::is_basic_cjk_text(&candidate.text)
+            });
+            if query.candidates.items.is_empty() {
+                return Err(ParseError::NoSegmentation);
+            }
+        }
         for candidate in &mut query.candidates.items {
             if let Some(code) = table.code_of(&candidate.text) {
                 candidate.auxiliary = Some(code.to_owned());

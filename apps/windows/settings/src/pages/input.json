@@ -924,7 +924,7 @@
                       {
                         "type": "hint_box",
                         "name": "hint-shape-z-auto-learn",
-                        "hint_text": "开启后，在Z模式（临时拼音）打出的词语会按五笔编码规则加入五笔用户词库；五笔自带词库里已有的词不会重复造词。"
+                        "hint_text": "开启后，在Z模式（临时拼音）打出的词语会按当前形码方案的造词规则（五笔词组规则或仓颉造词规则）加入本方案的形码用户词库；码表里已有的词不会重复造词。"
                       },
                       { "type": "flex_spacer" },
                       { "type": "switch", "name": "shape-z-auto-learn", "value": "{{shape_z_auto_learn}}" }

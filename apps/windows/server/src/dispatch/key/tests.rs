@@ -6204,11 +6204,11 @@ fn v_mode_script_candidates_are_installed_on_startup() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// 仓颉五代测试路由器：多码保留、无 z 模式 / 通配、无五笔自动上屏。
+/// 仓颉五代测试路由器：多码保留、有 z 模式 / 无通配、无五笔自动上屏。
 fn cangjie_router() -> Router {
     let options = cloudime_core::shape::TableOptions {
         alphabet: cloudime_core::shape::CodeAlphabet::new("abcdefghijklmnopqrstuvwxyz").unwrap(),
-        z_modes: false,
+        z_modes: true,
         wildcard: false,
         digits_as_code: false,
         name_plate: false,
@@ -6225,12 +6225,12 @@ fn cangjie_router() -> Router {
         cangjie_sentence: true,
     };
     let (table, problems) = cloudime_core::shape::Table::parse_with_options(
-        "abcd\t日\t1\nefgh\t月\t1\nefgi\t月\t1\nijkl\t山\t1\nz\t符\t1\n",
+        "abcd\t日\t1\nefgh\t月\t1\nefgi\t月\t1\nijkl\t山\t1\nmmi\t云\t1\n",
         5,
         options,
     );
     assert!(problems.is_empty(), "{problems:?}");
-    let mut engine = Engine::new(Dictionary::parse("云\t云\t100\n").unwrap());
+    let mut engine = Engine::new(Dictionary::parse("云\tyun\t100\n").unwrap());
     engine.set_shape(Some(table));
     let mut r = Router::new(
         engine,
@@ -6276,21 +6276,32 @@ fn cangjie_keys_keep_duplicate_codes_and_sentence_fallback() {
 }
 
 #[test]
-fn cangjie_z_is_a_code_key_and_never_z_mode() {
+fn cangjie_z_enters_z_mode_and_runs_pinyin() {
     let normal = KeyModifiers::default();
     let mut r = cangjie_router();
     let (_, commit, _) = key(&mut r, 0x5A, Some('z'), normal);
     assert_eq!(commit, None);
-    assert!(!r.engine.shape_z_mode());
+    assert!(r.engine.shape_z_mode());
     assert_eq!(r.engine.composition().text(), "z");
-    assert_eq!(r.engine.query().unwrap().candidates.items[0].text, "符");
+    compose(&mut r, "yun", normal);
+    let query = r.engine.query().unwrap();
+    let candidate = query
+        .candidates
+        .items
+        .iter()
+        .find(|candidate| candidate.text == "云")
+        .expect("拼音引擎出 云");
+    assert_eq!(candidate.auxiliary.as_deref(), Some("mmi"), "标仓颉完整码");
+    let (_, commit, _) = key(&mut r, 0x20, Some(' '), normal);
+    assert_eq!(commit.as_deref(), Some("云"));
+    assert!(!r.composing());
 }
 
 /// 仓颉速成测试路由器：单码分隔符、短语表与组句。
 fn quick_cangjie_router() -> Router {
     let options = cloudime_core::shape::TableOptions {
         alphabet: cloudime_core::shape::CodeAlphabet::new("abcdefghijklmnopqrstuvwxyz';").unwrap(),
-        z_modes: false,
+        z_modes: true,
         wildcard: false,
         digits_as_code: false,
         name_plate: false,

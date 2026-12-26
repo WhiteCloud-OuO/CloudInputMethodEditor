@@ -165,7 +165,7 @@ impl Engine {
                         );
                     }
                 }
-                // Z 模式（临时拼音）上屏的词语：按五笔词组规则造一条用户词，码表里已有就不造。
+                // Z 模式（临时拼音）上屏的词语：按当前形码方案的造词规则收进用户词库，码表里已有就不造。
                 if !proofread && self.z_session.get() && self.shape_z_auto_learn {
                     self.learn_z_mode_word(&candidate.text);
                 }
@@ -907,23 +907,29 @@ impl Engine {
 
     /// 特殊输入模式里选过字、整段即将上屏：把整段当作用户词处理。
     /// 词库里已有 → 按原有学习规则加重；没有 → 以 2000 为初始权重收进用户词库。
-    /// Z 模式上屏的词语按五笔词组规则加进形码用户词库；码表里已有（能查到这个文字）就不重复造。
-    /// 权重用设置里的「Z 模式自动造词默认权重」。
+    /// Z 模式上屏的词语按当前方案的造词规则（五笔词组规则，或仓颉标准 / 速成的词码规则）加进形码用户词库；
+    /// 码表里已有（能查到这个文字）就不重复造。权重用设置里的「Z 模式自动造词默认权重」。
     fn learn_z_mode_word(&mut self, text: &str) {
         if text.chars().count() < 2 {
             return;
         }
-        let Some(code) = (|| {
+        let Some(codes) = (|| {
             let table = self.shape.as_ref()?;
             if table.code_of(text).is_some() {
                 return None;
             }
-            table.word_code(text)
+            if table.cangjie() {
+                Some(table.encode_cangjie_phrase(text))
+            } else {
+                table.word_code(text).map(|code| vec![code])
+            }
         })() else {
             return;
         };
-        self.learner
-            .learn_shape_word(&code, text, f64::from(self.shape_z_auto_learn_weight));
+        let weight = f64::from(self.shape_z_auto_learn_weight);
+        for code in codes {
+            self.learner.learn_shape_word(&code, text, weight);
+        }
     }
 
     fn create_special_word(&mut self) {

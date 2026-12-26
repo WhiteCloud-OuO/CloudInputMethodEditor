@@ -2111,8 +2111,8 @@ mod tests {
         let scheme = load(&dir).unwrap();
         assert_eq!(scheme.name, "仓颉五代");
         assert_eq!(scheme.max_code_length, 5);
-        assert!(!scheme.options.z_modes);
-        assert!(!scheme.options.wildcard);
+        assert!(scheme.options.z_modes, "仓颉以 z 开头进入 z 模式");
+        assert!(!scheme.options.wildcard, "仓颉的 z 不作通配");
         assert!(!scheme.options.candidate_dedup);
         assert!(scheme.options.cangjie);
         assert!(scheme.options.cangjie_sentence);
@@ -2121,6 +2121,7 @@ mod tests {
         assert!(!read_options(&dir).cangjie_quick, "仓颉模式缺省标准");
         assert!(scheme.capabilities.extended_chars);
         assert!(scheme.capabilities.cangjie_mode);
+        assert!(scheme.capabilities.z_auto_learn);
         assert_eq!(scheme.table.len(), 236_729);
         let hits = scheme.table.candidates("shik", 10);
         assert_eq!(
@@ -2193,6 +2194,8 @@ mod tests {
         assert!(scheme.options.cangjie);
         assert!(scheme.options.cangjie_quick);
         assert!(scheme.options.candidate_dedup);
+        assert!(scheme.options.z_modes, "速成也沿用 z 模式");
+        assert!(!scheme.options.wildcard);
         assert_eq!(scheme.max_code_length, 10);
         assert!(scheme.options.alphabet.accepts('\''));
         assert!(scheme.options.alphabet.accepts(';'));

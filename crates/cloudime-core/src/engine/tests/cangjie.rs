@@ -11,7 +11,7 @@ ijkl\t山\t1
 
 fn engine() -> Engine {
     let options = crate::shape::TableOptions {
-        z_modes: false,
+        z_modes: true,
         wildcard: false,
         candidate_dedup: false,
         cangjie: true,
@@ -134,7 +134,7 @@ fn long_input_falls_back_to_cangjie_sentences() {
 fn quick_table(source: &str) -> crate::shape::Table {
     let options = crate::shape::TableOptions {
         alphabet: crate::shape::CodeAlphabet::new("abcdefghijklmnopqrstuvwxyz';").unwrap(),
-        z_modes: false,
+        z_modes: true,
         wildcard: false,
         candidate_dedup: true,
         cangjie: true,
@@ -225,6 +225,106 @@ fn cangjie_does_not_combine_codes_on_separator() {
         engine.shape_combine(crate::shape::ShapeCombine::Semicolon),
         None
     );
+}
+
+fn cangjie_pinyin_engine(source: &str, dictionary: &str, quick: bool) -> Engine {
+    let table = if quick {
+        quick_table(source)
+    } else {
+        let options = crate::shape::TableOptions {
+            z_modes: true,
+            wildcard: false,
+            candidate_dedup: false,
+            cangjie: true,
+            cangjie_sentence: true,
+            alphabet: crate::shape::CodeAlphabet::default(),
+            ..crate::shape::TableOptions::default()
+        };
+        let (table, problems) = crate::shape::Table::parse_with_options(source, 5, options);
+        assert!(problems.is_empty(), "{problems:?}");
+        table
+    };
+    let mut engine = Engine::new(Dictionary::parse(dictionary).unwrap())
+        .with_learner(Box::new(WordLearner::default()));
+    engine.set_shape(Some(table));
+    engine
+}
+
+#[test]
+fn cangjie_z_mode_runs_pinyin_and_annotates_longest_code() {
+    let mut engine = cangjie_pinyin_engine("abc\t日\t1\nabcd\t日\t10\n", "日\tri\t100\n", false);
+    engine.set_input("zri");
+    assert!(engine.shape_z_mode());
+    assert_eq!(engine.shape_code_len(), None, "z 模式不算纯仓颉");
+    let query = engine.query().unwrap();
+    assert_eq!(query.marked_text(), "zri", "z 模式不插拼音分隔符");
+    let candidate = query
+        .candidates
+        .items
+        .iter()
+        .find(|candidate| candidate.text == "日")
+        .expect("拼音引擎出 日");
+    assert_eq!(
+        candidate.auxiliary.as_deref(),
+        Some("abcd"),
+        "右侧标仓颉最长完整码"
+    );
+    assert_eq!(engine.commit(candidate).as_deref(), Some("日"));
+    assert!(engine.composition().is_empty(), "选完整段（含前导 z）");
+}
+
+#[test]
+fn quick_cangjie_z_mode_annotates_quick_code() {
+    let mut engine = cangjie_pinyin_engine("a\t日\t100\n", "日\tri\t100\n", true);
+    engine.set_input("zri");
+    assert!(engine.shape_z_mode());
+    let query = engine.query().unwrap();
+    let candidate = query
+        .candidates
+        .items
+        .iter()
+        .find(|candidate| candidate.text == "日")
+        .expect("拼音引擎出 日");
+    assert_eq!(candidate.auxiliary.as_deref(), Some("a"), "速成反查码");
+    assert_eq!(engine.commit(candidate).as_deref(), Some("日"));
+}
+
+#[test]
+fn cangjie_z_mode_auto_learn_uses_cangjie_phrase_codes() {
+    let mut engine =
+        cangjie_pinyin_engine("abc\t日\t1\ndef\t月\t1\n", "日月\tri yue\t100\n", false);
+    engine.set_shape_z_auto_learn(true, 1234);
+    engine.set_input("zriyue");
+    let query = engine.query().unwrap();
+    let candidate = query
+        .candidates
+        .items
+        .iter()
+        .find(|candidate| candidate.text == "日月")
+        .cloned()
+        .expect("拼音引擎出 日月");
+    assert_eq!(engine.commit(&candidate).as_deref(), Some("日月"));
+    let words = engine.learner().shape_words().expect("形码用户词");
+    assert_eq!(words.weight_of("acdef", "日月"), Some(1234));
+}
+
+#[test]
+fn quick_cangjie_z_mode_auto_learn_learns_both_quick_variants() {
+    let mut engine = cangjie_pinyin_engine("a\t日\t100\nb\t月\t100\n", "日月\tri yue\t100\n", true);
+    engine.set_shape_z_auto_learn(true, 1234);
+    engine.set_input("zriyue");
+    let query = engine.query().unwrap();
+    let candidate = query
+        .candidates
+        .items
+        .iter()
+        .find(|candidate| candidate.text == "日月")
+        .cloned()
+        .expect("拼音引擎出 日月");
+    assert_eq!(engine.commit(&candidate).as_deref(), Some("日月"));
+    let words = engine.learner().shape_words().expect("形码用户词");
+    assert_eq!(words.weight_of("a'b", "日月"), Some(1234));
+    assert_eq!(words.weight_of("ab", "日月"), Some(1234));
 }
 
 #[test]

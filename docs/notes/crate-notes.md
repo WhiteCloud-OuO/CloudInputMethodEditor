@@ -237,6 +237,10 @@ V 模式里 `=` 仍是翻页键，所以 `=>` 只能在面板里输入。普通�
 平台选项增加 `cangjie_quick`（`config.toml` 的 `mode = "standard" | "quick"`，缺省 standard；`set_cangjie_mode` 写回）、
 能力位 `[Options] CangjieMode = true`；`load_for_mode` 按模式选 `[Quick]` 覆盖项，速成 `MaxCodeLength = 10`、
 `CodeAlphabet = "a-z';"`；速成用户词写到 `WordBank\ShapeCode\cangjie-quick\user-words.tsv` 与标准分开。
+仓颉方案 `ZModes = true`、`Wildcard = false`（标准与速成共用）：第一个键 `z` 进 z 模式（临时拼音 + 仓颉反查码），
+非开头的 `z` 仍是编码字母；`[Options] ZModeAutoLearn = true` 让设置页显示「Z 模式自动造词」，`learn_z_mode_word`
+对仓颉调 `encode_cangjie_phrase` 写入当前标准 / 速成用户词（码表已有则跳过）；`query_shape_z` 对仓颉按扩展区开关
+过滤临时拼音候选，`query()` 末尾按简繁转换后的显示文字重查反查码。
 `cangjie/` 方案主表来自 Jackchows
 Cangjie5（MIT，132,440 行 / 103,601 字，简繁共用），`stem.tsv` 来自 Rime `cangjie5.stem.dict.yaml`（LGPL-3.0/GPL
 独立数据），`phrases.tsv` 由 `dict-convert cangjie5-phrases` 从云朵中文词库自动编码（2–10 字、权重 ≥1000、最多 10 万词）；
@@ -245,13 +249,15 @@ Cangjie5（MIT，132,440 行 / 103,601 字，简繁共用），`stem.tsv` 来自
 `candidates(pattern, limit)` 里的 `*` 是**一位通配**（纯五笔把敲的 `z` 换成 `*`，`fc*s` 命中 `fccs` / `fcis`；
 拼音行也按 `typed_display` 显示成 `*`）。`Table::load_level_one` 读 `[Shape] LevelOne`（缺省 `level1.tsv`，
 一行「键<TAB>字」，a–y，z 不占）；`query_shape` 单键时把它插到候选最前面、`auxiliary = "①"`。
-`shape_z_mode` 是「`z_session` 开着（或作用域以 `z` 开头）」：进 z 模式时置会话，选中一个词后剩下的拼音
-已经没有 `z` 前缀，但会话没关仍按拼音查；`clear()` 与组句上屏后为空时清会话。`query_shape_z` 把 `z` 后面的
+`shape_z_mode` 是「方案 `z_modes` 开着、且 `z_session` 开着（或作用域以 `z` 开头）」：进 z 模式时置会话，选中一个词后剩下的拼音
+已经没有 `z` 前缀，但会话没关仍按拼音查；`clear()` 与组句上屏后为空时清会话。五笔与仓颉都写 `ZModes = true`；
+仓颉另写 `Wildcard = false`（`z` 在非开头位置仍是编码字母，不作通配），声笔两项都关。`query_shape_z` 把 `z` 后面的
 字母交给 `query_phonetic`，再给每条候选用 `Table::code_of`（反向表按「最长码 → 权重 → 源文件顺序」挑）填
-`auxiliary`（`云朵 [fcms]`）；`consumed_by` 在 z 模式下按候选的音节在拼音串上对齐、只吃覆盖到的字节
+`auxiliary`（五笔 `云朵 [fcms]`，仓颉当前标准 / 速成完整码）；仓颉关闭扩展区时临时拼音候选也按基本区过滤，
+简体 / 繁体输出后在 `query()` 末尾按最终显示的文字重查一次仓颉反查码。`consumed_by` 在 z 模式下按候选的音节在拼音串上对齐、只吃覆盖到的字节
 （`zyun'duo'shu'ru'fa` 选「云朵」只吃 `zyun'duo`，剩下 `shu'ru'fa` 继续匹配）；`accepted_typos` 对形码一律不记；
-纯五笔不加用户短语、不自动造词。z 模式因为走 `query_phonetic`，**模糊音与一处编辑的纠错读法照常生效**（与拼音同一条 `query_reading` 管线，`fuzzy.expand` + `correction_hits`）；`accepted_typos` 对形码（含 z 模式）仍不记敲错学习。z 模式**本地模型照常生效**：`rerank_choices` 与
-`push_sentences` 会把作用域里前导的 `z` 去掉再对齐 / 算结构键，别让模式键算进结构键；纯五笔查询自己拼候选、
+纯形码不加用户短语、不自动造词。z 模式因为走 `query_phonetic`，**模糊音与一处编辑的纠错读法照常生效**（与拼音同一条 `query_reading` 管线，`fuzzy.expand` + `correction_hits`）；`accepted_typos` 对形码（含 z 模式）仍不记敲错学习。z 模式**本地模型照常生效**：`rerank_choices` 与
+`push_sentences` 会把作用域里前导的 `z` 去掉再对齐 / 算结构键，别让模式键算进结构键；纯形码查询自己拼候选、
 不调模型，码表顺序固定。
 **声笔飞单**（2026-11-27，`shengbi-feidan`）：`TableOptions` 里 `CodeAlphabet` 收 `a-z`、`'`、`;`、`,`、`.`、`/`、`0-9`，
 `ZModes = false` / `Wildcard = false`（`z` 是普通编码）、`DigitsAsCode = true`（数字进编码，壳不再用数字选词）、
@@ -309,7 +315,8 @@ Server 启动时 `migrate_shape_words` 把旧的共享 `%APPDATA%\CloudIME\user-
 `mixture_input`（英文混输，缺省关）、`unique_commit`（四码唯一自动上屏，缺省开）、
 `fifth_key_commit`（第五码顶字，缺省开）。`ShapeCapabilities` 读 `scheme.toml` 的 `[Options]`
 （`MixtureInput` / `UniqueCommit` / `FifthKeyCommit` / `KeyMap` / `EnglishCorrection` / `RemainingCodes` / `ZModeAutoLearn` / `ExtendedChars` / `CangjieMode`，bool），`current_options()` 按当前方案的能力位把
-不支持的那几项清成 `false` —— 这三项是五笔特有，仓颉 / 声笔没声明就不显示、也不生效；设置页的形码面板
+不支持的那几项清成 `false` —— 英文混输 / 四码唯一 / 第五码顶字 / 剩余编码是五笔特有，声笔没声明就不显示、也不生效；
+`ZModeAutoLearn` 五笔与仓颉都声明（仓颉 `cangjie/config.toml` 读写同一对键，自动造词按仓颉词码规则）；设置页的形码面板
 按 `ShapeScheme::capabilities` 决定放哪几个开关。键位映射参考的字根读 `[Shape] Roots`（缺省 `roots.tsv`，
 一行「键<TAB>字根 字根…」），`current_key_map_layout()` **只读 scheme.toml + roots.tsv、不加载码表**，
 生成三排键盘、`asdfghjkl` 没有 `;`、无零声母表的 `KeyMapLayout`（`roots = true`）；渲染器按这个标志把字根
@@ -3156,3 +3163,4 @@ cargo run --release -p cloudime-ids-build -- --derive --ids assets/ids/IDS.TXT `
 - 2026-12-22 同步上游 CloudUI 篮子（`basket`）动态控件：新增 `crates/cloud-ui/src/basket/`（文件占用句柄、唯一标识符、容量 / 扩展名过滤、`Stream` / `Text` / `Binary` 三种读写形式及 `discard` / `reload` / `clear` / `clone_to_file` / `pick_up` / `read_file` / `save_file` / `synchronize`）、`view/basket.rs`（圆角填充、实线 / 虚线边框与文字）、`AppLayout` 的 `basket` JSON 节点 / `basket_*` API / `LayoutEvent::BasketFilesDropped` / `LayoutEvent::BasketWarning`，以及窗口壳 `DragAcceptFiles` + `WM_DROPFILES` → `AppEvent::FilesDropped`；`cloud-ui` 的 windows features 增加 `Win32_Storage_FileSystem`。脚本窗口把 `BasketFilesDropped` / `BasketWarning` 转成 `window` 事件 `files_dropped` / `basket_warning`；`win:basket(name)` 通过同步钩子 `ScriptWindowSink::basket` → `HostCommand::Basket` → `WindowUpdate::Basket` 在 CloudUI 宿主线程执行 `files` / `picked` / `discard` / `reload` / `clear` / `clone_to_file` / `pick_up` / `read_file` / `save_file` / `synchronize`，`read_file("stream")` 返回 Lua 数据流对象。上游设计文档在 CloudUI 仓库 `docs/design/basket.md`。
 - 2026-12-23 同步上游 CloudUI 的 SSI 迁移前置能力：新增 `crates/cloud-ui/src/view/tile_grid.rs`（`View::tile_grid`、`TileGridStyle` / `TileItem` / `TileKind` / `TileSlot`）与 AppLayout `tile_grid` 节点（`items` 绑定、`grid_width` / `grid_height` / `tile_size` / `padding` / `text_size`，左键 `TileGridClicked`、右键 `TileGridSecondaryClicked`、悬停 `TileGridHovered`，区域名 `{name}.tile_grid.{index}`）；`text_button` 增加 `font_size` / 背景与文字四态颜色 / `selected` 绑定及选中配色；`label` / `text_block` 的 `color` / `size` / `font_family` 支持绑定；`button_slide_rail` 增加 `padding` / `gap` / `radius` / `thumb_inset` 且 `text_size` 支持绑定；新增 `AppLayout::blur()`；`tile_grid` 的悬停背景 / 文字 / 描边复用 `text_button` 的 120ms `hover_progress` 过渡（`TileGridStyle` 增加 `hover_text`，`Document.animating` 驱动 16ms 重绘），JSON 节点增加 `hover_background` / `hover_border` / `hover_text` 颜色覆盖；悬停动画状态的 key 按格子类型 / 逻辑坐标 / 文字标识而不是项下标，避免列表增删重排时旧悬停进度落到别的格子（日文假名切换变体隐藏部分假名时，左侧格子会误显悬停色）；`text_edit` 增加 `background` 字段（主题 token 或颜色字符串，覆盖编辑框内部填充色）。本仓库 `app_layout.rs` 原有的 IME 扩展（`numeric_slide_rail.maximum` 绑定、`custom` 图标按钮事件、`select_all_text` 等）与 Table 单元格纵向对齐保持不变。上游文档见 `D:\Programming\RUST\CloudUI\docs\design\app-layout.md`。
 - 2026-12-21 TSF 候选窗锚点与空对退格：`edit/anchor.rs` 增加 `has_layout` / `plausible`（高为正且宽高不能都不足 2 像素），过滤 AutoCAD 的 1×0 / 1×1 屏幕角残片并单独记录 `TS_E_NOLAYOUT`；组句文字写入前先量插入点作段首种子，组句期间量不到时按「本拍量到 → 本段锚点 → 系统 IME 小窗 → 同窗口上次位置 → 等待/鼠标」取锚点，失败时置补报标记，轮询每拍开只读会话重测，每键最多 6 次。成对补全后在 `edit/update.rs` 挂瞬态 `VK_BACK` 保留键，退格命中时核对光标前后一对（或补完 2 秒内读不到后文、250ms 内刚发过左移）后用 `VK_BACK + VK_DELETE` 一起删，否则只发普通退格；`CaretChanged` 同时清掉 Server 的 `pending_close`。
+- 2026-12-26 仓颉五代接入 Z 模式：`cangjie/scheme.toml` 写 `ZModes = true`、`Wildcard = false`（标准 / 速成共用；非开头的 `z` 仍是编码字母），第一个键 `z` 走临时拼音并在候选右侧标仓颉完整码（标准 1–5 码 / 速成 1–2 码，简繁输出后按显示字形重查）；`[Options] ZModeAutoLearn = true` 让「Z 模式自动造词」对仓颉生效，`learn_z_mode_word` 按 `encode_cangjie_phrase` 写入当前标准 / 速成用户词（码表已有则跳过，权重沿用 `z_auto_learn_weight`）。

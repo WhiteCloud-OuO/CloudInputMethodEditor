@@ -5,8 +5,8 @@
 - 输入方案由 `[input] input_schemes` **单选**决定（全键拼音 / 双键拼音 / 形码输入），**永不允许混合输入**：
   挂着形码码表时按键只按形码解释，不再走拼音切分、整句转换，`v` / `u` / `i` 也不是表达式 / 区位 / 符号面板
   （要用那三种面板走 `Ctrl + Alt + V` / `U` / `I`，见 `docs/design/input-modes.md`）。
-  唯一例外是 **z 模式**：以 `z` 开头的输入临时交给拼音引擎（见 §4.3）。
-- **本地模型**只影响拼音查询：纯五笔不接选词 / 整句模型（码表顺序固定，便于盲打），
+  唯一例外是 **z 模式**（五笔与仓颉）：以 `z` 开头的输入临时交给拼音引擎（见 §4.3）。
+- **本地模型**只影响拼音查询：纯五笔 / 纯仓颉不接选词 / 整句模型（码表顺序固定，便于盲打），
   但 z 模式走的是拼音引擎，启用了本地模型时临时拼音的候选与整句照常由模型排序，见 `docs/user/input/local-model.md`。
 - 形码方案与码表**随仓库提供**：`InputSchemes/ShapeCode/`（含 `use_input_scheme.cfg`、`wubi/` 与 `shengbi/` 全部文件）
   进版本库，装机时由安装包铺到安装目录；`InputSchemes/DoubleKeysPinyin/` 才是本机配置，不进版本库。
@@ -68,6 +68,8 @@ InputSchemes/ShapeCode/
 | `shengbi/config.toml` | `scheme` | 第一个可用子方案 | 当前声笔方案：`shengbi-feidan` / `shengbi-feitian` |
 | `cangjie/config.toml` | `mode` | `standard` | 仓颉模式：`standard` 标准仓颉 / `quick` 速成仓颉（设置页单选按钮组写入） |
 | `cangjie/config.toml` | `extended_chars` | `false` | 包括扩展区字符（标准 / 速成共用） |
+| `cangjie/config.toml` | `z_auto_learn` | `false` | Z 模式自动造词（仓颉；按仓颉造词规则写入当前标准 / 速成用户词） |
+| `cangjie/config.toml` | `z_auto_learn_weight` | `2000` | Z 模式自动造词权重（10–65535） |
 | `wubi/config.toml` | `mixture_input` | `false` | 英文混输 |
 | `wubi/config.toml` | `unique_commit` | `true` | 四码唯一时自动上屏 |
 | `wubi/config.toml` | `fifth_key_commit` | `true` | 第五码顶字上屏 |
@@ -123,8 +125,8 @@ PhraseAbbreviation = true
 | `[Shape] RootFontFamily` | 否 | 字符串 | 字根字体的字族名；缺省 `云朵字根`。只在该字体里找，不装系统字体 |
 | `[Shape] MaxCodeLength` | 否 | 整数 | 最长编码长度，1–10；缺省 4（五笔 4 键） |
 | `[Shape] CodeAlphabet` | 否 | 字符串 | 合法编码字符集；缺省 `a-z`。码表校验与输入层都用它 |
-| `[Shape] ZModes` | 否 | bool | 是否启用 `z` 开头 z 模式 / z 通配；缺省 `true`（五笔） |
-| `[Shape] Wildcard` | 否 | bool | 是否把 `z` 当通配一位；缺省 `true`（五笔） |
+| `[Shape] ZModes` | 否 | bool | 是否启用 `z` 开头 z 模式；缺省 `true`（五笔、仓颉）；声笔写 `false` |
+| `[Shape] Wildcard` | 否 | bool | 是否把非开头的 `z` 当通配一位；缺省 `true`（五笔）；仓颉与声笔写 `false`（仓颉的 `z` 仍是编码字母） |
 | `[Shape] CandidateDedup` | 否 | bool | 前缀候选是否按文字去重；缺省 `true`（仓颉设 `false`，同一字多码全保留） |
 | `[Shape] PhraseEncoding` | 否 | 字符串 | 造词规则：`cangjie5` 标准仓颉 / `quick5` 速成仓颉，空 = 无 |
 | `[Shape] Sentence` | 否 | bool | 仓颉连续输入无前缀命中时按单字码自动组句；缺省 `false` |
@@ -141,7 +143,7 @@ PhraseAbbreviation = true
 | `[Options] KeyMap` | 否 | bool | 支持「键位映射参考」（辅助窗口画字根） |
 | `[Options] EnglishCorrection` | 否 | bool | 支持形码混输时的「英文纠错」（五笔特有） |
 | `[Options] RemainingCodes` | 否 | bool | 支持「在候选项显示剩余编码」（五笔特有） |
-| `[Options] ZModeAutoLearn` | 否 | bool | 支持「Z 模式（临时拼音）自动造词」（五笔特有） |
+| `[Options] ZModeAutoLearn` | 否 | bool | 支持「Z 模式（临时拼音）自动造词」（五笔与仓颉声明） |
 | `[Options] PhraseAbbreviation` | 否 | bool | 支持五笔的长码缩写（前 3 + 末字母）；缺省关，仅五笔方案打开 |
 | `[Options] ExtendedChars` | 否 | bool | 支持「包括扩展区字符」开关（仓颉五代）；缺省关，关时只显示 CJK 基本区字符 |
 
@@ -268,7 +270,7 @@ RootFontFamily = "云朵字根"
 
 ### 4.2 通配键 `z`
 
-> 本节与 §4.3 只适用于 `[Shape] ZModes` / `Wildcard` 为 `true` 的方案（五笔）。声笔这类方案两项都写 `false`，`z` 是普通编码键，不进 z 模式、不当通配。
+> 通配（本节）只适用于 `[Shape] Wildcard = true` 的方案（五笔）；z 模式（§4.3）适用于 `[Shape] ZModes = true` 的方案（五笔与仓颉）。仓颉写 `ZModes = true`、`Wildcard = false`：`z` 开头进 z 模式，非开头的 `z` 仍是普通编码字母、不作通配（仓颉码表里有含 `z` 的扩展区 / 兼容区码）。声笔两项都写 `false`，`z` 是普通编码键，不进 z 模式、不当通配。
 
 - 编码中间 / 末尾的 `z` 是**通配一位**：`fc*s` 命中 `fccs` / `fcis` 等以 `fc` 开头、第四位是 `s` 的编码。
   只通配一位，不能“零位或多位”；模式比编码短时仍按前缀算（`aaa*` 能命中 `aaaa`）。
@@ -276,17 +278,19 @@ RootFontFamily = "云朵字根"
 - 纯五笔的 `z` 不参与英文混输匹配（那串是在查码表，不是在打英文）。
 - **第一个键**就是 `z` 时进 z 模式（§4.3），所以想通配第一位得先打别的键。
 
-### 4.3 z 模式：临时拼音 + 五笔反查
+### 4.3 z 模式：临时拼音 + 反查码
 
-`z` 后面是一段临时拼音（`zyunduo`）：
+`z` 后面是一段临时拼音（`zyunduo`），五笔与仓颉（标准 / 速成）共用：
 
 1. `z` 后面的字母交给**普通拼音引擎**（软件默认词库、用户词库、第三方词库、短语库都在这一条路上）；
-2. 每条中文候选右侧标上它的**五笔完整码**（`云朵 [fcms]`，`[fcms]` 用来源角标那套字体与颜色，
-   与候选之间隔一个空格）。完整码取该文字最长的编码（`的` → `rqyy`，不是一级简码 `r`）；
+2. 每条中文候选右侧标上它的**当前方案完整码**（五笔 `云朵 [fcms]`；仓颉标准 / 速成码，`zxianggang` → `香港 [haetu]`；
+   `[...]` 用来源角标那套字体与颜色，与候选之间隔一个空格）。完整码取该文字最长的编码（五笔 `的` → `rqyy`，
+   不是一级简码 `r`；仓颉按当前标准 / 速成码表；简体 / 繁体转换后按最终显示字形重查仓颉码）；
    表里没有这个文字（用户词、第三方词、英文词）就不标；
 3. 拼音行显示敲的原文（`zyunduo`），不插 `'`、不把前导 `z` 换成 `*`；
 4. 选词**整段上屏**（`z` 开头的整串都被吃掉），不留下前导 `z`；
-5. z 模式不做四码唯一 / 第五码顶字（它本来就不是五笔编码）。
+5. z 模式不做四码唯一 / 第五码顶字（它本来就不是五笔编码）；仓颉关闭扩展区时临时拼音候选也按基本区过滤；
+6. 仓颉的第一个键 `z` 进入 z 模式，因此原码表里 `z` 开头的兼容区 / 部首类编码让位给 z 模式（扩展区默认关闭时本来就不可见）。
 
 z 模式反查码只在这种候选上填（`Candidate::auxiliary`）；纯五笔的剩余编码是另一个开关（§4.5），两者不会同时出现。
 
@@ -313,14 +317,17 @@ z 模式反查码只在这种候选上填（`Candidate::auxiliary`）；纯五�
 
 ### 4.6 Z 模式自动造词
 
-`wubi/config.toml` 的 `z_auto_learn`（缺省 `false`；只有 `[Options] ZModeAutoLearn = true` 的方案生效）开着时，
-在 z 模式（临时拼音）上屏的中文词语会加入形码用户词库：
+方案目录 `config.toml` 的 `z_auto_learn`（缺省 `false`；只有 `[Options] ZModeAutoLearn = true` 的方案生效，
+五笔写 `wubi/config.toml`，仓颉写 `cangjie/config.toml`）开着时，在 z 模式（临时拼音）上屏的中文词语会加入
+本方案的形码用户词库：
 
 - 只处理**两个汉字及以上**的词语；单字不造（码表里本来就有）；
-- 词语在五笔码表里已经存在（`Table::code_of` 能查到）时不重复造词；
-- 不存在时按五笔词组规则算码：二字词各取前两码、三字词 1+1+2、四字词各取一码、五字及以上取前三字 +
-  末字第一码；任一个字没有编码就放弃；
-- 权重用 `z_auto_learn_weight`（10–65535，缺省 2000），写入形码用户词库；上屏仍走普通拼音的消耗路径。
+- 词语在当前方案码表里已经存在（`Table::code_of` 能查到）时不重复造词；
+- 不存在时按当前方案的造词规则算码：五笔按五笔词组规则（二字词各取前两码、三字词 1+1+2、四字词各取一码、
+  五字及以上取前三字 + 末字第一码）；仓颉按 `Table::encode_cangjie_phrase`（标准仓颉或速成，多码字会给出多条词码）；
+  任一个字没有编码就放弃；
+- 权重用 `z_auto_learn_weight`（10–65535，缺省 2000），写入该方案的用户词库（标准仓颉 / 速成分开存）；
+  上屏仍走普通拼音的消耗路径。
 
 ### 4.7 特殊输入模式（`/` 逐字选）
 
@@ -340,7 +347,7 @@ z 模式反查码只在这种候选上填（`Candidate::auxiliary`）；纯五�
 `cangjie/` 是第五代仓颉方案（Jackchows `Cangjie5.txt` 一般排序，简体繁体共用；`table.tsv` 132,440 行 / 103,601 字，同一字多码全部保留；扩展区默认过滤）：
 
 - **模式**：`cangjie/config.toml` 的 `mode`（设置页「仓颉模式」单选按钮组：标准仓颉 / 速成仓颉；`[Options] CangjieMode = true`）。`load` 按模式选 `[Shape]` 或 `[Quick]` 的码表与配置；切换模式时用户词分开存（标准 `cangjie\user-words.tsv`，速成 `cangjie-quick\user-words.tsv`）；
-- **按键**：`a`–`z` 都是编码键，`x` = 難、`z` = 符 / 重；`ZModes` / `Wildcard` 关闭，`z` 不进 z 模式、不当通配；标准最长 5 码，不启用五笔的一级简码 / 四码唯一 / 第五码顶字 / 特殊输入；
+- **按键与 z 模式**：`a`–`z` 字母是编码键（`x` = 難、`z` = 符 / 重）；`ZModes = true`、`Wildcard = false`，第一个键 `z` 进 z 模式（临时拼音 + 仓颉反查码，标准 / 速成共用），非开头的 `z` 仍是普通编码键、不作通配（`z` 开头的兼容区 / 部首码让位给 z 模式）；标准最长 5 码，不启用五笔的一级简码 / 四码唯一 / 第五码顶字 / 特殊输入；`[Options] ZModeAutoLearn = true`（Z 模式自动造词按仓颉造词规则写入当前标准 / 速成用户词）；
 - **扩展区开关**：`cangjie/config.toml` 的 `extended_chars`（设置页「包括扩展区字符」，缺省关；`[Options] ExtendedChars = true`），标准 / 速成共用。关闭时只显示 CJK 统一表意文字基本区（U+4E00–U+9FFF）的候选，单字查询、用户词、短语和自动组句都过滤；打开后包含扩展 A–J、兼容区等全部字符（码表始终完整加载，开关只影响输出）；
 - **多码字符**：标准模式 `CandidateDedup = false`，`Table::candidates` 与 `query_shape` 都不按文字去重（`髮` 的 `shike` / `shikk` 在 `shik` 下出两条）；速成按「码 + 字」去重后设 `CandidateDedup = true`；
 - **简繁输出**：简体模式沿用 T2S 把繁体候选转简体；繁体模式跳过「先 T2S 再 S2TW」的归一，码表原有繁体字形直接保留（`髮` / `發`、`裡` / `裏` 不再经简体合并），只有简体候选走 S2TW 转繁体；原有繁体候选不写入 `traditional_map`，自动造词按原字形算码保存；
@@ -405,7 +412,7 @@ z 模式反查码只在这种候选上填（`Candidate::auxiliary`）；纯五�
   选中写根 `use_input_scheme.cfg` 的 `scheme` 行；下面有 `[刷新方案] [应用方案] [打开方案目录]`。
 - **声笔方案**下拉：选中分组方案「声笔输入」时出现，列 `shengbi\` 下含 `scheme.toml` 的子目录
   （声笔飞单 / 声笔飞天），选中写 `shengbi\config.toml` 的 `scheme`。
-- **方案自己的设置项**按当前叶子方案 `scheme.toml` 的 `[Options]` 生成：仓颉显示**仓颉模式**单选（标准仓颉 / 速成仓颉，写 `cangjie\config.toml` 的 `mode`，能力位 `CangjieMode`；切换后自动触发服务重读码表）与**包括扩展区字符**开关（`extended_chars`，标准 / 速成共用）；五笔显示**中英文混合输入**（`mixture_input`）、
+- **方案自己的设置项**按当前叶子方案 `scheme.toml` 的 `[Options]` 生成：仓颉显示**仓颉模式**单选（标准仓颉 / 速成仓颉，写 `cangjie\config.toml` 的 `mode`，能力位 `CangjieMode`；切换后自动触发服务重读码表）、**包括扩展区字符**开关（`extended_chars`，标准 / 速成共用）与 **Z 模式自动造词**（`z_auto_learn` / `z_auto_learn_weight`，能力位 `ZModeAutoLearn`，按仓颉造词规则收进当前标准 / 速成用户词）；五笔显示**中英文混合输入**（`mixture_input`）、
   **英文纠错**（`EnglishCorrection`，复用 `[input] english_correction`）、**四码唯一时自动上屏**
   （`unique_commit`）、**第五码顶字上屏**（`fifth_key_commit`）、**在候选项显示剩余编码**
   （`remaining_codes`，缺省开）五个开关，中英文混合输入开着时第五码顶字置灰；
