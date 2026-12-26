@@ -161,6 +161,7 @@ pub struct TextEditStyle {
     /// 边框颜色；`None` = 渲染器缺省边框色。
     pub border: Option<Color>,
 
+    /// 边框宽度（物理像素，缺省 1，不随 DPI 缩放）。
     pub border_width: f32,
 
     /// 正文颜色；`None` = 主题正文色。
@@ -276,15 +277,26 @@ fn single_line_height(style: &TextEditStyle, shaper: &mut dyn TextShaper) -> f32
     font_height.max(style.size.max(1.0))
 }
 
+/// 边框线宽换算成点：`border_width` 按物理像素解释，不随 DPI 缩放；
+/// 正的宽度至少占 1 物理像素，保证四边落在整像素上不糊成两列。
+fn border_points(style: &TextEditStyle, scale: f32) -> f32 {
+    let width = style.border_width.max(0.0);
+    if width <= 0.0 {
+        return 0.0;
+    }
+    width.round().max(1.0) / scale.max(f32::EPSILON)
+}
+
 /// 边框 + 圆角：文字四周各留这么多间隙（原间隙规则不变）。
-fn control_gap(style: &TextEditStyle) -> f32 {
-    style.border_width.max(0.0) + style.radius.max(0.0)
+fn control_gap(style: &TextEditStyle, scale: f32) -> f32 {
+    border_points(style, scale) + style.radius.max(0.0)
 }
 
 pub(crate) fn measure(
     style: &TextEditStyle,
     constraints: cloud_ui_core::Constraints,
     multiline: bool,
+    scale: f32,
     shaper: &mut dyn TextShaper,
 ) -> cloud_ui_core::Size {
     // 单行高度 = 字体行高 + 上下间隙；有固定高度时直接用固定值。多行仍用显式 `height`。
@@ -293,7 +305,7 @@ pub(crate) fn measure(
     } else {
         style
             .single_line_height
-            .unwrap_or_else(|| single_line_height(style, shaper) + control_gap(style) * 2.0)
+            .unwrap_or_else(|| single_line_height(style, shaper) + control_gap(style, scale) * 2.0)
     };
     cloud_ui_core::Size::new(constraints.max_width, height.min(constraints.max_height))
 }
@@ -444,8 +456,8 @@ fn add_self_drawn_impl(
     } else {
         (border, fill, text_color, caret_color)
     };
-    let width = style.border_width.max(0.0).min(local.width * 0.5);
-    // 四边统一 `width`：之前左右各多 2 点，看起来比上下粗。
+    // 边框线宽按物理像素固定，换算成点后四边统一；外框与内填充在离屏层里按整像素吸附后宽度一致。
+    let width = border_points(style, scale).min(local.width * 0.5);
     let inner = cloud_ui_core::Rect::new(
         local.x + width,
         local.y + width,
@@ -920,18 +932,18 @@ mod tests {
         };
         let measure_text = |_: &str, _: FontSlot, size: f32| (size, size * 1.5);
         let mut shaper = crate::view::MeasureShaper::new(measure_text);
-        let single = measure(&style, constraints, false, &mut shaper);
+        let single = measure(&style, constraints, false, 1.0, &mut shaper);
         assert!(
             (single.height - (15.0 + (1.0 + 2.0) * 2.0)).abs() < 0.01,
             "单行高度 = 字体行高 + 上下边框/圆角间隙"
         );
-        let multiline = measure(&style, constraints, true, &mut shaper);
+        let multiline = measure(&style, constraints, true, 1.0, &mut shaper);
         assert!((multiline.height - 99.0).abs() < 0.01, "多行仍用显式高度");
         let fixed = TextEditStyle {
             single_line_height: Some(30.0),
             ..style
         };
-        let single = measure(&fixed, constraints, false, &mut shaper);
+        let single = measure(&fixed, constraints, false, 1.0, &mut shaper);
         assert!((single.height - 30.0).abs() < 0.01, "固定单行高度优先");
     }
 
@@ -1007,6 +1019,7 @@ mod tests {
     #[test]
     fn self_drawn_border_has_the_same_thickness_on_every_side() {
         let mut view = crate::view::View::new(200.0, 40.0);
+        view.set_dpi(96);
         let editor = Rc::new(RefCell::new(Editor::new("hi")));
         let geometry = Rc::new(TextGeometry::default());
         let style = TextEditStyle {
@@ -1062,6 +1075,72 @@ mod tests {
             })
             .expect("正文元素");
         assert!(text_x.abs() < f32::EPSILON, "正文相对内容面板左上角");
+    }
+
+    #[test]
+    fn self_drawn_border_is_fixed_physical_pixels_at_higher_dpi() {
+        for (dpi, width, border_width, expected) in [
+            (120, 203.0, 1.0, 1),
+            (144, 200.0, 1.0, 1),
+            (144, 203.0, 2.0, 2),
+            (168, 200.0, 1.0, 1),
+            (192, 201.0, 1.0, 1),
+        ] {
+            let scale = dpi as f32 / 96.0;
+            let mut view = crate::view::View::new(width, 40.0);
+            view.set_dpi(dpi);
+            let editor = Rc::new(RefCell::new(Editor::new("hi")));
+            let geometry = Rc::new(TextGeometry::default());
+            let style = TextEditStyle {
+                border_width,
+                radius: 6.0,
+                ..TextEditStyle::default()
+            };
+            view.self_drawn_text_edit(
+                "input",
+                Rc::clone(&editor),
+                geometry,
+                style,
+                false,
+                false,
+                false,
+            );
+            let document = view
+                .build(|text, _slot, size| (text.chars().count() as f32 * size * 0.6, size * 1.25));
+            let panel = document
+                .elements
+                .iter()
+                .find_map(|element| match element {
+                    cloud_ui_render::Element::SelfDrawingPanel(panel) => Some(panel),
+                    _ => None,
+                })
+                .expect("自绘编辑框面板");
+            let fill = panel
+                .draw
+                .iter()
+                .find_map(|element| match element {
+                    cloud_ui_render::Element::Rect {
+                        x,
+                        y,
+                        width,
+                        height,
+                        ..
+                    } if *y > 0.0 => Some((*x, *y, *width, *height)),
+                    _ => None,
+                })
+                .expect("内部填充矩形");
+            // 按渲染器吸附后的设备像素算四边实际厚度：四边都应是固定物理像素。
+            let outer_right = (panel.width * scale).round() as i32;
+            let outer_bottom = (panel.height * scale).round() as i32;
+            let inner_left = (fill.0 * scale).round() as i32;
+            let inner_top = (fill.1 * scale).round() as i32;
+            let inner_right = ((fill.0 + fill.2) * scale).round() as i32;
+            let inner_bottom = ((fill.1 + fill.3) * scale).round() as i32;
+            assert_eq!(inner_left, expected, "dpi={dpi} 左边框");
+            assert_eq!(outer_right - inner_right, expected, "dpi={dpi} 右边框");
+            assert_eq!(inner_top, expected, "dpi={dpi} 上边框");
+            assert_eq!(outer_bottom - inner_bottom, expected, "dpi={dpi} 下边框");
+        }
     }
 
     #[test]

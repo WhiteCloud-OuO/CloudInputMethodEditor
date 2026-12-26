@@ -2876,7 +2876,7 @@ impl Measure for MeasureAdapter<'_> {
             ),
             Widget::SelfDrawnTextEdit {
                 style, multiline, ..
-            } => text_edit::measure(style, constraints, *multiline, self.shaper),
+            } => text_edit::measure(style, constraints, *multiline, self.scale, self.shaper),
             Widget::IconButton { style, .. } => title_bar::measure_icon(style, constraints),
             Widget::ScrollablePage { style, .. } => Size::new(
                 constraints.max_width,
