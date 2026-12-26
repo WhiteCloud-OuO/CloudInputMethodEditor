@@ -1451,8 +1451,17 @@ fn create_window(
     })?;
 
     let shadow = options.shadow;
-    let dpi = near
-        .map(|hwnd| unsafe { GetDpiForWindow(hwnd) })
+    let work = near.map_or_else(monitor::primary_work_area, monitor::work_area_of_window);
+    let remembered = options
+        .remember_position
+        .as_deref()
+        .and_then(crate::placement::restore);
+    let target = options.position.or(remembered);
+    // PerMonitorV2 下 `GetDpiForSystem()` 固定返回 96，不能拿来算首帧的客户区 / 阴影留白：
+    // 窗口创建后按所在显示器的 DPI 渲染，两边留白差一拍就会让 `UpdateLayeredWindow` 每帧把窗口撑大。
+    let dpi = target
+        .and_then(|(x, y)| monitor::dpi_near(POINT { x, y }))
+        .or_else(|| monitor::dpi_near_rect(work))
         .unwrap_or_else(|| unsafe { GetDpiForSystem() })
         .max(96);
     let scale = dpi as f32 / 96.0;
@@ -1493,18 +1502,7 @@ fn create_window(
     let animated = options.use_window_animation && content_height > 1;
     let initial_height = if animated { 1 } else { content_height };
     let height = (initial_height + shadow_margin * 2).max(1);
-    let work = near.map_or_else(monitor::primary_work_area, monitor::work_area_of_window);
-    let remembered = options
-        .remember_position
-        .as_deref()
-        .and_then(crate::placement::restore);
-    let (x, y) = initial_window_origin(
-        options.position.or(remembered),
-        work,
-        content_width,
-        content_height,
-        shadow_margin,
-    );
+    let (x, y) = initial_window_origin(target, work, content_width, content_height, shadow_margin);
 
     let title = HSTRING::from(options.title.as_str());
     let hwnd = unsafe {
