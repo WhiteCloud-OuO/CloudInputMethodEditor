@@ -1,9 +1,10 @@
-//! 窗口壳层的几个小工具：模块句柄、鼠标穿透开关。
+//! 窗口壳层的几个小工具：模块句柄、鼠标穿透开关、置顶开关。
 
-use windows::Win32::Foundation::HINSTANCE;
+use windows::Win32::Foundation::{HINSTANCE, HWND};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_TRANSPARENT,
+    GWL_EXSTYLE, GetWindowLongPtrW, HWND_NOTOPMOST, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SetWindowLongPtrW, SetWindowPos, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
 };
 
 /// 本进程 exe 的模块句柄（注册窗口类 / 建窗口用）。
@@ -36,7 +37,39 @@ pub fn set_mouse_transparent(hwnd: windows::Win32::Foundation::HWND, transparent
 
 /// 这个窗口这会儿是不是鼠标穿透（窗口过程的 `WM_NCHITTEST` 照它回答，与 [`set_mouse_transparent`]
 /// 同一个位）。
-pub fn mouse_transparent(hwnd: windows::Win32::Foundation::HWND) -> bool {
+pub fn mouse_transparent(hwnd: HWND) -> bool {
     let style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
     style & WS_EX_TRANSPARENT.0 != 0
+}
+
+/// 这个窗口这会儿是不是**置顶**（`WS_EX_TOPMOST`）。
+pub fn is_top_most(hwnd: HWND) -> bool {
+    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+    style & WS_EX_TOPMOST.0 != 0
+}
+
+/// 设置窗口**置顶**。
+///
+/// 置顶时每次都重新提一次（让已经置顶的窗口回到 topmost 最前）；取消置顶时本来就没置顶就不动它 ——
+/// 这样对未置顶窗口调用不会改变它的层级状态。
+pub fn set_top_most(hwnd: HWND, top_most: bool) {
+    if !top_most && !is_top_most(hwnd) {
+        return;
+    }
+    let insert_after = if top_most {
+        HWND_TOPMOST
+    } else {
+        HWND_NOTOPMOST
+    };
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            Some(insert_after),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
 }

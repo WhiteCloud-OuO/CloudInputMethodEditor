@@ -17,9 +17,6 @@ pub(crate) struct CurrentWindow {
     /// 这块窗口共享的渲染器。
     pub(crate) painter: SharedPainter,
 
-    /// 独立窗口是不是置顶；对话框跟随。
-    pub(crate) top_most: bool,
-
     /// 跟着窗口一起平移的其它顶层窗口（例如蒙版）：dialog 拖拽带着所有者走时用。
     pub(crate) followers: Vec<HWND>,
 }
@@ -42,17 +39,11 @@ impl Drop for CurrentGuard {
 }
 
 /// 把 `hwnd` 设为当前窗口，直到返回的 guard 被丢弃。
-pub(crate) fn enter(
-    hwnd: HWND,
-    painter: SharedPainter,
-    top_most: bool,
-    followers: Vec<HWND>,
-) -> CurrentGuard {
+pub(crate) fn enter(hwnd: HWND, painter: SharedPainter, followers: Vec<HWND>) -> CurrentGuard {
     CURRENT.with(|current| {
         let previous = current.replace(Some(CurrentWindow {
             hwnd,
             painter,
-            top_most,
             followers,
         }));
         CurrentGuard { previous }

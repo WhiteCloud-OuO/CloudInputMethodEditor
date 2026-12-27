@@ -5,6 +5,9 @@
 //! 走**渲染**（`docs/design/windows.md` §6）：渲染器把整块（阴影 + 圆角 + 内容）出成预乘 RGBA 位图，
 //! `UpdateLayeredWindow` 一次贴上 —— 贴上去之后窗口刷新不会把它擦掉。
 //!
+//! **置顶**：模态期间这块面板始终置顶；所有者原本置顶时暂时取消所有者置顶，退出模态 / 销毁后恢复
+//! （见 `docs/design/windows.md` §4.1）。
+//!
 //! 三个属性：**宽 / 高 / 间隙**（[`AuxiliaryWindowSpec`]，物理像素）。没设过就按内容与宿主的形状来：
 //!
 //! - **有内容**：`Document` 自带尺寸，面板跟着内容走；
@@ -36,12 +39,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetWindowRect, HTCLIENT,
-    HTTRANSPARENT, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, IDC_ARROW, IsWindow, LoadCursorW,
-    MA_NOACTIVATE, SW_HIDE, SW_SHOWNA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SetCursor, SetWindowPos, ShowWindow, WM_CAPTURECHANGED, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONUP,
-    WM_SETCURSOR, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TRANSPARENT, WS_POPUP,
+    HTTRANSPARENT, HWND_TOP, HWND_TOPMOST, IDC_ARROW, IsWindow, LoadCursorW, MA_NOACTIVATE,
+    SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetCursor,
+    SetWindowPos, ShowWindow, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONUP, WM_SETCURSOR, WNDCLASSEXW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{PCWSTR, Result, w};
 
@@ -192,6 +194,15 @@ pub struct AuxiliaryWindowTemplate {
     /// 这会儿是不是**模态**（所有者经 [`super::auxiliary::Assets::set_modal`] 设的）。
     modal: Cell<bool>,
 
+    /// 显式设置的置顶意图（[`Self::set_top_most`]）；模态期间实际置顶，退出模态后回到它。
+    preferred_top_most: Cell<bool>,
+
+    /// 进入模态时把所有者窗口临时取消了置顶；退出模态 / 销毁时恢复。
+    suspended_owner_top_most: Cell<bool>,
+
+    /// 能不能用鼠标拖拽移动；缺省 `false`。内置对话框始终为 `true`。
+    allow_mouse_drag: Cell<bool>,
+
     /// 创建时声明的「允许获取焦点」（`able_to_get_focus`）：`false`（缺省）时**永远**不接输入。
     focusable: bool,
 
@@ -253,25 +264,26 @@ pub struct AuxiliaryWindowTemplate {
     /// 上次真画出来的是哪一幅（位置 / 尺寸 / 版面版本 / 渲染器代号）：一样就不再重画。
     painted: Cell<Option<Painted>>,
 
-    /// 建窗口时的所有者；dialog 拖拽时跟着一起挪。
+    /// 建窗口时的所有者；模态辅助窗口拖拽时跟着一起挪。
     owner: Option<HWND>,
 
-    /// dialog 拖拽的起点（光标 + 对话框 / 所有者窗口位置）；`None` = 没在拖。
-    drag: Cell<Option<DialogDrag>>,
+    /// 模态辅助窗口拖拽的起点（光标 + 自身 / 所有者窗口位置）；`None` = 没在拖。
+    drag: Cell<Option<ModalDrag>>,
 
     /// 这一按是否已经真的拖动过：拖动过的左键抬起不再当点击。
     dragged: Cell<bool>,
 
-    /// dialog 拖拽时跟着所有者一起挪的其它顶层窗口（例如蒙版）。
+    /// 模态辅助窗口拖拽时跟着所有者一起挪的其它顶层窗口（例如蒙版）。
     follow_windows: RefCell<Vec<HWND>>,
 }
 
-/// 一次 dialog 拖拽的起点。
+/// 一次辅助窗口拖拽的起点。
 #[derive(Debug, Clone, Copy)]
-struct DialogDrag {
+struct ModalDrag {
     cursor: (i32, i32),
-    dialog: (i32, i32),
-    owner: (i32, i32),
+    panel: (i32, i32),
+    /// 模态拖拽时要跟着移动的所有者（句柄 + 拖拽开始时位置）；非模态拖拽为 `None`。
+    owner: Option<(HWND, (i32, i32))>,
 }
 
 /// 拖动超过几个像素才算拖拽（与脚本窗口一致）。
@@ -324,6 +336,9 @@ impl AuxiliaryWindowTemplate {
             mask_applied: Cell::new(false),
             previous_mask: Cell::new(None),
             modal: Cell::new(false),
+            preferred_top_most: Cell::new(false),
+            suspended_owner_top_most: Cell::new(false),
+            allow_mouse_drag: Cell::new(false),
             focusable: able_to_get_focus,
             focused: Cell::new(false),
             painter,
@@ -356,6 +371,7 @@ impl AuxiliaryWindowTemplate {
     pub fn dialog(painter: SharedPainter, owner: HWND, options: DialogOptions) -> Result<Self> {
         let mut template = Self::new(painter, true, Some(owner))?;
         template.kind = AssetKind::Dialog;
+        template.set_allow_mouse_drag(true);
         template.set_top_most(true);
         if options.mask {
             template.mask = Some(WindowMask::dim(0.35));
@@ -407,23 +423,33 @@ impl AuxiliaryWindowTemplate {
     }
 
     /// 置顶开关；缺省不置顶（`new` 不写 `WS_EX_TOPMOST`）。
+    ///
+    /// 这是显式置顶意图；模态期间窗口照常实际置顶（见 [`Self::set_modal`]），退出模态后回到这里设的状态。
     pub fn set_top_most(&self, top_most: bool) {
-        let insert_after = if top_most {
-            Some(HWND_TOPMOST)
-        } else {
-            Some(HWND_NOTOPMOST)
-        };
-        unsafe {
-            let _ = SetWindowPos(
-                self.hwnd,
-                insert_after,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-            );
+        self.preferred_top_most.set(top_most);
+        self.sync_top_most();
+    }
+
+    /// 按「显式置顶意图或当前处于模态」同步实际置顶状态。
+    fn sync_top_most(&self) {
+        let top_most = self.preferred_top_most.get() || self.modal.get();
+        crate::window::set_top_most(self.hwnd, top_most);
+    }
+
+    /// 这件辅助窗口的 `allow_mouse_drag` 属性：能不能用鼠标拖拽移动，缺省 `false`。
+    pub fn allow_mouse_drag(&self) -> bool {
+        self.allow_mouse_drag.get()
+    }
+
+    /// 设置 `allow_mouse_drag` 属性。
+    ///
+    /// 内置对话框（[`AssetKind::Dialog`]）的 `allow_mouse_drag` **始终为 `true`**，传 `false` 会被忽略。
+    pub fn set_allow_mouse_drag(&self, allow: bool) {
+        if self.kind == AssetKind::Dialog {
+            self.allow_mouse_drag.set(true);
+            return;
         }
+        self.allow_mouse_drag.set(allow);
     }
 
     /// 设三个属性（物理像素）；`None` 的项回到默认算法。
@@ -433,17 +459,55 @@ impl AuxiliaryWindowTemplate {
 
     /// 设置 / 取消**模态**（由所有者经 [`super::auxiliary::Assets::set_modal`] 调）。
     ///
-    /// 打开时把这件资产重新提到最前 —— 所有者可能刚抬过别的资产；
-    /// 辅助窗口本身是宿主的 owned window（见 [`Self::new`]），所以**始终排在所有者上层**。
-    /// 关掉时只改状态，不改变 z-order 关系（辅助窗口本来就该在所有者上面）。
+    /// 模态辅助窗口资产**始终置顶**：进入模态时，若所有者原本置顶就先把所有者临时取消置顶，
+    /// 再让本窗口置顶；取消模态 / 销毁时恢复所有者的置顶状态（见 `docs/design/windows.md` §4.1）。
+    /// 所有者未被置顶时不碰所有者的置顶状态。
     pub fn set_modal(&self, modal: bool) {
         if self.modal.replace(modal) == modal {
             return;
         }
         if modal {
+            self.suspend_owner_top_most();
+            self.sync_top_most();
             self.raise_above_owner();
+        } else {
+            // 先让本窗口回到非模态的置顶状态，再恢复所有者：设置 owned window 取消置顶可能连带
+            // 影响置顶的所有者，所以所有者最后恢复。
+            self.sync_top_most();
+            self.restore_owner_top_most();
         }
         tracing::debug!(modal, "辅助窗口模板：模态开关");
+    }
+
+    /// 进入模态时临时取消所有者的置顶（仅当所有者当前确实置顶才记下来恢复）。
+    fn suspend_owner_top_most(&self) {
+        let Some(owner) = self.owner else {
+            return;
+        };
+        if !unsafe { IsWindow(Some(owner)) }.as_bool() {
+            return;
+        }
+        if !crate::window::is_top_most(owner) {
+            return;
+        }
+        crate::window::set_top_most(owner, false);
+        self.suspended_owner_top_most.set(true);
+    }
+
+    /// 模态销毁 / 取消后，按独立窗口的置顶意图恢复所有者置顶状态。
+    fn restore_owner_top_most(&self) {
+        if !self.suspended_owner_top_most.replace(false) {
+            return;
+        }
+        let Some(owner) = self.owner else {
+            return;
+        };
+        if !unsafe { IsWindow(Some(owner)) }.as_bool() {
+            return;
+        }
+        let top_most =
+            crate::independent_window_template::requested_top_most(owner).unwrap_or(true);
+        crate::window::set_top_most(owner, top_most);
     }
 
     /// 把窗口提到最前（模态资产在所有者抬了别的窗口之后重新露头时用）。
@@ -452,10 +516,15 @@ impl AuxiliaryWindowTemplate {
     }
 
     fn raise_above_owner(&self) {
+        let insert_after = if self.modal.get() {
+            HWND_TOPMOST
+        } else {
+            HWND_TOP
+        };
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
-                Some(HWND_TOP),
+                Some(insert_after),
                 0,
                 0,
                 0,
@@ -601,30 +670,31 @@ impl AuxiliaryWindowTemplate {
         (x, y, element, region)
     }
 
-    /// 指定 dialog 拖拽时要跟着所有者一起挪的其它顶层窗口（例如蒙版）。
+    /// 指定模态辅助窗口拖拽时要跟着所有者一起挪的其它顶层窗口（例如蒙版）。
     pub(crate) fn set_owner_followers(&self, windows: Vec<HWND>) {
         *self.follow_windows.borrow_mut() = windows;
     }
 
-    /// dialog 拖拽：按下时记起点；按在按钮 / 区域上留给点击，不拖窗口。
+    /// 辅助窗口拖拽：只有 `allow_mouse_drag = true` 才进入；按下时记起点，
+    /// 按在按钮 / 区域上留给点击，不拖窗口。模态辅助窗口会同步移动所有者。
     fn begin_drag(&self, client_x: i32, client_y: i32) {
-        if self.kind != AssetKind::Dialog {
+        if !self.allow_mouse_drag.get() || self.hit_at(client_x, client_y).3.is_some() {
             return;
         }
-        let Some(owner) = self.owner else {
-            return;
+        let modal = self.kind == AssetKind::Dialog || self.modal.get();
+        let owner = if modal {
+            self.owner.map(|owner| (owner, window_origin(owner)))
+        } else {
+            None
         };
-        if self.hit_at(client_x, client_y).3.is_some() {
-            return;
-        }
         let mut cursor = POINT::default();
         unsafe {
             let _ = GetCursorPos(&mut cursor);
         }
-        self.drag.set(Some(DialogDrag {
+        self.drag.set(Some(ModalDrag {
             cursor: (cursor.x, cursor.y),
-            dialog: window_origin(self.hwnd),
-            owner: window_origin(owner),
+            panel: window_origin(self.hwnd),
+            owner,
         }));
         self.dragged.set(false);
         unsafe {
@@ -632,35 +702,40 @@ impl AuxiliaryWindowTemplate {
         }
     }
 
-    /// 拖拽中：超过阈值后把对话框和所有者一起挪同样的位移。
+    /// 拖拽中：超过阈值后按鼠标位置移动辅助窗口。
     fn drag_to(&self) {
-        let Some(drag) = self.drag.get() else {
-            return;
-        };
-        let Some(owner) = self.owner else {
-            return;
-        };
         let mut cursor = POINT::default();
         unsafe {
             let _ = GetCursorPos(&mut cursor);
         }
-        let dx = cursor.x - drag.cursor.0;
-        let dy = cursor.y - drag.cursor.1;
+        self.drag_to_cursor(cursor.x, cursor.y);
+    }
+
+    /// 按给定光标位置推进拖拽：辅助窗口总是跟着移动；模态拖拽时所有者与跟随窗口同步移动。
+    fn drag_to_cursor(&self, cursor_x: i32, cursor_y: i32) {
+        let Some(drag) = self.drag.get() else {
+            return;
+        };
+        let dx = cursor_x - drag.cursor.0;
+        let dy = cursor_y - drag.cursor.1;
         if !self.dragged.get() && dx.abs().max(dy.abs()) < DRAG_THRESHOLD {
             return;
         }
         self.dragged.set(true);
-        let target = (drag.dialog.0 + dx, drag.dialog.1 + dy);
+        let target = (drag.panel.0 + dx, drag.panel.1 + dy);
         let before = window_origin(self.hwnd);
         move_window(self.hwnd, target.0, target.1);
         let (step_x, step_y) = (target.0 - before.0, target.1 - before.1);
-        // 蒙版等独立顶层窗口不会跟着 dialog 或所有者移动。
+        let Some((owner, owner_origin)) = drag.owner else {
+            return;
+        };
+        // 蒙版等独立顶层窗口不会跟着模态辅助窗口或所有者移动。
         for hwnd in self.follow_windows.borrow().iter() {
             let (x, y) = window_origin(*hwnd);
             move_window(*hwnd, x + step_x, y + step_y);
         }
         if unsafe { IsWindow(Some(owner)) }.as_bool() {
-            move_window(owner, drag.owner.0 + dx, drag.owner.1 + dy);
+            move_window(owner, owner_origin.0 + dx, owner_origin.1 + dy);
         }
     }
 
@@ -986,6 +1061,8 @@ fn default_size(painter: &mut Painter, layout: LayoutMode, dpi: u32) -> (i32, i3
 
 impl Drop for AuxiliaryWindowTemplate {
     fn drop(&mut self) {
+        // 模态辅助窗口销毁：先把进入模态时临时取消的所有者置顶恢复回来。
+        self.restore_owner_top_most();
         REGISTRY.with(|map| {
             map.borrow_mut().remove(&(self.hwnd.0 as isize));
         });
@@ -1097,7 +1174,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             with_template(hwnd, AuxiliaryWindowTemplate::emit_leave);
             LRESULT(0)
         }
-        // dialog：按在非区域处开始拖拽（连同所有者一起挪）。
+        // 辅助窗口：按在非区域处开始拖拽（模态时连同所有者一起挪）。
         WM_LBUTTONDOWN => {
             with_template(hwnd, |template| {
                 template.begin_drag(client_x(lparam), client_y(lparam));
@@ -1207,9 +1284,20 @@ fn with_template(hwnd: HWND, act: impl FnOnce(&AuxiliaryWindowTemplate)) {
 
 #[cfg(test)]
 mod tests {
-    use super::{MIN_KEY_MAP_HEIGHT, center_in, key_map_height, key_map_target, place_in};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use super::{
+        AuxiliaryWindowTemplate, DialogOptions, MIN_KEY_MAP_HEIGHT, center_in, key_map_height,
+        key_map_target, place_in, window_origin,
+    };
+    use crate::window::{is_top_most, module_handle};
     use cloud_ui_types::LayoutMode;
-    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_EX_TOPMOST, WS_POPUP,
+    };
+    use windows::core::w;
 
     fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
         RECT {
@@ -1218,6 +1306,31 @@ mod tests {
             right,
             bottom,
         }
+    }
+
+    fn hidden_window(top_most: bool) -> HWND {
+        let style = if top_most {
+            WS_EX_TOPMOST
+        } else {
+            WINDOW_EX_STYLE(0)
+        };
+        unsafe {
+            CreateWindowExW(
+                style,
+                w!("STATIC"),
+                w!("cloud-ui-test"),
+                WS_POPUP,
+                0,
+                0,
+                120,
+                80,
+                None,
+                None,
+                Some(module_handle()),
+                None,
+            )
+        }
+        .expect("建测试窗口")
     }
 
     #[test]
@@ -1330,5 +1443,124 @@ mod tests {
         assert!((key_map_height(None, 100.0, 144) - MIN_KEY_MAP_HEIGHT / 1.5).abs() < 0.01);
         assert_eq!(key_map_height(None, 469.0, 144), 469.0);
         assert_eq!(key_map_height(Some(500.0), 469.0, 144), 500.0);
+    }
+
+    /// 置顶的所有者显示模态辅助窗口资产时暂时取消置顶、资产置顶；模态销毁后恢复所有者置顶。
+    #[test]
+    fn modal_auxiliary_window_takes_top_most_and_restores_top_most_owner() {
+        let owner = hidden_window(true);
+        assert!(is_top_most(owner));
+        let painter = Rc::new(RefCell::new(None));
+        let template = AuxiliaryWindowTemplate::new(painter, true, Some(owner)).expect("辅助窗口");
+        template.set_modal(true);
+        assert!(is_top_most(template.hwnd()), "模态辅助窗口置顶");
+        assert!(!is_top_most(owner), "置顶独立窗口在模态期间暂时取消置顶");
+        template.set_modal(false);
+        assert!(is_top_most(owner), "取消模态后恢复所有者置顶");
+        template.set_modal(true);
+        assert!(is_top_most(template.hwnd()), "再次进入模态仍置顶");
+        assert!(!is_top_most(owner));
+        drop(template);
+        assert!(is_top_most(owner), "模态辅助窗口销毁后恢复所有者置顶");
+        unsafe {
+            let _ = DestroyWindow(owner);
+        }
+    }
+
+    /// 未置顶的所有者不受模态辅助窗口影响：只让模态资产置顶。
+    #[test]
+    fn modal_auxiliary_window_leaves_non_top_most_owner_unchanged() {
+        let owner = hidden_window(false);
+        assert!(!is_top_most(owner));
+        let painter = Rc::new(RefCell::new(None));
+        let template = AuxiliaryWindowTemplate::new(painter, true, Some(owner)).expect("辅助窗口");
+        template.set_modal(true);
+        assert!(is_top_most(template.hwnd()), "模态辅助窗口置顶");
+        assert!(!is_top_most(owner), "未置顶独立窗口保持不变");
+        template.set_modal(false);
+        assert!(!is_top_most(owner), "取消模态后独立窗口仍不置顶");
+        template.set_modal(true);
+        drop(template);
+        assert!(!is_top_most(owner), "模态销毁后独立窗口仍不置顶");
+        unsafe {
+            let _ = DestroyWindow(owner);
+        }
+    }
+
+    /// `allow_mouse_drag` 缺省 false；打开后非模态拖拽只移动自身、模态拖拽连同所有者同步移动。
+    #[test]
+    fn mouse_drag_requires_allow_and_only_modal_moves_owner() {
+        let owner = hidden_window(false);
+        let painter = Rc::new(RefCell::new(None));
+        let template = AuxiliaryWindowTemplate::new(painter, true, Some(owner)).expect("辅助窗口");
+        assert!(
+            !template.allow_mouse_drag(),
+            "allow_mouse_drag 缺省为 false"
+        );
+        template.begin_drag(0, 0);
+        assert!(template.drag.get().is_none(), "缺省不能用鼠标拖拽");
+
+        template.set_allow_mouse_drag(true);
+        let owner_before = window_origin(owner);
+        let panel_before = window_origin(template.hwnd());
+        template.begin_drag(0, 0);
+        let drag = template
+            .drag
+            .get()
+            .expect("允许拖拽的非模态辅助窗口可鼠标拖拽");
+        assert!(drag.owner.is_none(), "非模态拖拽不带所有者");
+        template.drag_to_cursor(drag.cursor.0 + 30, drag.cursor.1 + 20);
+        assert_eq!(
+            window_origin(template.hwnd()),
+            (panel_before.0 + 30, panel_before.1 + 20),
+            "非模态辅助窗口跟着鼠标移动"
+        );
+        assert_eq!(window_origin(owner), owner_before, "非模态拖拽不移动所有者");
+        template.end_drag();
+
+        template.set_modal(true);
+        let owner_before = window_origin(owner);
+        let panel_before = window_origin(template.hwnd());
+        template.begin_drag(0, 0);
+        let drag = template.drag.get().expect("模态辅助窗口可鼠标拖拽");
+        assert!(drag.owner.is_some(), "模态拖拽带所有者");
+        template.drag_to_cursor(drag.cursor.0 - 20, drag.cursor.1 + 15);
+        assert_eq!(
+            window_origin(template.hwnd()),
+            (panel_before.0 - 20, panel_before.1 + 15),
+            "模态辅助窗口跟着鼠标移动"
+        );
+        assert_eq!(
+            window_origin(owner),
+            (owner_before.0 - 20, owner_before.1 + 15),
+            "模态拖拽同步移动所有者"
+        );
+        template.end_drag();
+        drop(template);
+        unsafe {
+            let _ = DestroyWindow(owner);
+        }
+    }
+
+    /// 对话框模板的 `allow_mouse_drag` 始终为 true，不能设成 false。
+    #[test]
+    fn dialog_template_always_allows_mouse_drag() {
+        let owner = hidden_window(false);
+        let painter = Rc::new(RefCell::new(None));
+        let dialog = AuxiliaryWindowTemplate::dialog(painter, owner, DialogOptions::default())
+            .expect("对话框");
+        assert!(
+            dialog.allow_mouse_drag(),
+            "对话框 allow_mouse_drag 始终为 true"
+        );
+        dialog.set_allow_mouse_drag(false);
+        assert!(dialog.allow_mouse_drag(), "对话框不能关闭 allow_mouse_drag");
+        dialog.begin_drag(0, 0);
+        assert!(dialog.drag.get().is_some(), "对话框可鼠标拖拽");
+        dialog.end_drag();
+        drop(dialog);
+        unsafe {
+            let _ = DestroyWindow(owner);
+        }
     }
 }

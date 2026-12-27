@@ -195,7 +195,8 @@ impl BlockingPanel {
             DialogOptions { mask: false },
         )?);
         template.attach();
-        template.set_top_most(current.top_most);
+        // 模态辅助窗口无论所有者是否置顶都置顶；所有者原本置顶时由 `set_modal(true)` 暂存并取消，
+        // 对话框销毁时恢复（见 `docs/design/windows.md` §4.1）。
         // 拖拽时这些独立顶层窗口要跟着所有者一起挪（蒙版）。
         template.set_owner_followers(current.followers.clone());
         // 背景 / 圆角由对话框文档自己画；关掉模板底色，避免两套圆角在边缘叠出亮边。

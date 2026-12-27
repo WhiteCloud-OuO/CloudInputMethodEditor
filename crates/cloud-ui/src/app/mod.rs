@@ -2221,7 +2221,7 @@ impl AppWindow {
             .map(|window| window.hwnd())
             .into_iter()
             .collect::<Vec<_>>();
-        let current = crate::current::enter(hwnd, self.painter.clone(), self.top_most, followers);
+        let current = crate::current::enter(hwnd, self.painter.clone(), followers);
         self.app.update(&mut ctx);
         let document = self.app.view(&ctx);
         // 这一帧的滚动条几何交给窗口壳，鼠标拖拽 / 滚轮直接用。
@@ -2785,7 +2785,7 @@ impl AppWindow {
             .map(|window| window.hwnd())
             .into_iter()
             .collect::<Vec<_>>();
-        let current = crate::current::enter(hwnd, self.painter.clone(), self.top_most, followers);
+        let current = crate::current::enter(hwnd, self.painter.clone(), followers);
         self.app.update(&mut ctx);
         drop(current);
         if ctx.close.get() {
