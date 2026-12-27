@@ -1282,6 +1282,14 @@ fn with_template(hwnd: HWND, act: impl FnOnce(&AuxiliaryWindowTemplate)) {
     }
 }
 
+/// 真正创建窗口 / 改置顶或拖拽状态的测试串行执行：多个线程同时操作隐藏顶层窗口时
+/// Windows 的 z-order 状态更新会出现偶发不同步，纯排版测试不受影响。
+#[cfg(test)]
+pub(crate) fn window_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -1289,7 +1297,7 @@ mod tests {
 
     use super::{
         AuxiliaryWindowTemplate, DialogOptions, MIN_KEY_MAP_HEIGHT, center_in, key_map_height,
-        key_map_target, place_in, window_origin,
+        key_map_target, place_in, window_origin, window_test_lock,
     };
     use crate::window::{is_top_most, module_handle};
     use cloud_ui_types::LayoutMode;
@@ -1448,6 +1456,7 @@ mod tests {
     /// 置顶的所有者显示模态辅助窗口资产时暂时取消置顶、资产置顶；模态销毁后恢复所有者置顶。
     #[test]
     fn modal_auxiliary_window_takes_top_most_and_restores_top_most_owner() {
+        let _guard = window_test_lock();
         let owner = hidden_window(true);
         assert!(is_top_most(owner));
         let painter = Rc::new(RefCell::new(None));
@@ -1470,6 +1479,7 @@ mod tests {
     /// 未置顶的所有者不受模态辅助窗口影响：只让模态资产置顶。
     #[test]
     fn modal_auxiliary_window_leaves_non_top_most_owner_unchanged() {
+        let _guard = window_test_lock();
         let owner = hidden_window(false);
         assert!(!is_top_most(owner));
         let painter = Rc::new(RefCell::new(None));
@@ -1490,6 +1500,7 @@ mod tests {
     /// `allow_mouse_drag` 缺省 false；打开后非模态拖拽只移动自身、模态拖拽连同所有者同步移动。
     #[test]
     fn mouse_drag_requires_allow_and_only_modal_moves_owner() {
+        let _guard = window_test_lock();
         let owner = hidden_window(false);
         let painter = Rc::new(RefCell::new(None));
         let template = AuxiliaryWindowTemplate::new(painter, true, Some(owner)).expect("辅助窗口");
@@ -1545,6 +1556,7 @@ mod tests {
     /// 对话框模板的 `allow_mouse_drag` 始终为 true，不能设成 false。
     #[test]
     fn dialog_template_always_allows_mouse_drag() {
+        let _guard = window_test_lock();
         let owner = hidden_window(false);
         let painter = Rc::new(RefCell::new(None));
         let dialog = AuxiliaryWindowTemplate::dialog(painter, owner, DialogOptions::default())

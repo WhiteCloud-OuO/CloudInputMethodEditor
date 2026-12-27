@@ -307,6 +307,7 @@ mod tests {
 
     #[test]
     fn modal_asset_suspends_and_restores_top_most_independent_window() {
+        let _guard = crate::auxiliary_window_template::window_test_lock();
         let mut owner = independent_window();
         let panel = panel_of(&owner);
         owner.assets_mut().add(Box::new(Panel {
@@ -338,6 +339,7 @@ mod tests {
 
     #[test]
     fn modal_asset_leaves_non_top_most_independent_window_alone() {
+        let _guard = crate::auxiliary_window_template::window_test_lock();
         let mut owner = independent_window();
         let panel = panel_of(&owner);
         owner.assets_mut().add(Box::new(Panel {
