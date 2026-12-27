@@ -1538,7 +1538,7 @@ LuaJIT 源码随 crate 编译进二进制，装机包不依赖机器上装的 Lu
 随后登记 `ScriptFailure` 并由 `Runtime::remove_script` 销毁该实例（撤回它的处理函数 / 定时器 / 挂起请求 / V 模式候选，其他脚本继续）；
 `cloudime` 表锁成**只读代理**（`__index` 指向本体、`__newindex` 报错），本体留在 `Runtime::host` 里
 给运行时自己写 `context`；`rawset` 能绕过这道锁，但只改到脚本自己看到的那份（运行时的函数本体不受影响）。
-`cloudime.on` 只在加载期允许（`loading` 标记）；`http_get` 的响应时间限制不能超过清单里的 `timeout`。
+`cloudime.on` 只在加载期允许（`loading` 标记）；`http_get` / `http_post` / `http_request` 的响应时间限制不能超过清单里的 `timeout`。
 `cloudime.every(毫秒, 回调)` 也在加载期登记到 `Runtime::timers`，主脚本线程 / 后台 worker 循环先问 `timers_due()`，
 再调 `run_due_timers()`；worker 循环还会问 `time_due()` 派 `time`；回调按登记它的清单 `arm` 限额，返回值走
 「没有按键的那一拍」那套合并。
@@ -1638,7 +1638,9 @@ worker 的通用能力通过 `ScriptRuntimeShared`（`Arc<Mutex<…>>` 快照 + 
 `Runtime::window_requests`，Server 每次派发后 `take_window_requests` 取走；窗口句柄是普通表 + 闭包，
 `id` 由可替换的窗口编号分配器（`window_ids`；主运行时从 1 递增，后台 worker 共用 `0x4000_0000` 起的高号段计数器）
 分配；`window` 事件载荷在 `event_payload` 里拼。`WindowSpec` / `AuxiliarySpec` 与
-`ScriptWindowEvent` 都带 `script_instance`（建窗脚本实例），`window` 事件载荷带 `script_instance` 字段。
+`ScriptWindowEvent` 都带 `script_instance`（建窗脚本实例），`window` 事件载荷带 `script_instance` 字段。辅助窗口 `create_auxiliary` 支持 `modal` / `center`：`modal = true` 在显示时用
+`EnableWindow(host, FALSE)` 禁用宿主窗口、隐藏 / 关闭后恢复（同一宿主有可见模态辅助窗口时保持禁用）；`center = true`
+每次显示都按宿主**内容区**（窗口外框扣掉阴影留白）居中计算物理坐标并经 `WindowRequest::Show` 定位，覆盖自动贴边与 `gap`。
 脚本窗口宿主在 `AppEvent::Moved` / `Resized`（非最大化）时派 `WindowAction::Moved` / `Resized`，载荷多
 `window_x` / `window_y`（内容区左上角屏幕坐标，点）与 `width` / `height`（内容区尺寸，点），供脚本
 持久化窗口几何（云朵记事本的 `saved/window.json` 就靠这两个事件记位置和尺寸）。
@@ -1648,15 +1650,50 @@ worker 的通用能力通过 `ScriptRuntimeShared`（`Arc<Mutex<…>>` 快照 + 
 `set_modal` 请求、`LayoutMeasureHook` 与 `ImageCache` 已全部删除；`cloud-ui-render` 里对应的旧 `Element::TextEdit` /
 `TextBox` 标记也已删除，Lua 侧文本 / 列表状态只通过 AppLayout 控件 API 读写。
 
-**HTTP**（`http.rs`）：`cloudime.http_get(url, timeout_ms, callback)` 与
-`cloudime.http_post(url, body, { timeout_ms, headers }, callback)` 共用同一条管线
+**HTTP**（`http/` 子模块）：`cloudime.http_get(url, timeout_ms, callback)`、
+`cloudime.http_post(url, body, { timeout_ms, headers }, callback)` 与
+`cloudime.http_request(url, { method, timeout_ms, headers, body, redirect, auth }, callback)` 共用同一条管线
 （`Pending { url, deadline, callback, manifest }` + 一个 `mpsc` 回信通道）。请求在**一次性线程**里跑
 （与 `cloudime-update` 同一套 reqwest + 单线程 tokio），派发线程只做「收结果 → 调回调」——不阻塞输入；
-`http_post` 的表头在 Lua 那层先验一遍（名字 / 值不合法当场报 Lua 错），免得后台线程 panic。
+方法 / 表头 / `redirect` / `auth` 在 Lua 那层先验一遍（不合法当场报 Lua 错），免得后台线程 panic。
 **`timeout_ms` 都是必给参数**（给 0 / 不给直接报错、请求不发，且不能超过清单里的 `timeout`），
 `Runtime::poll_requests(候选表)` 交付结果时还会再比一次时限：**超过时限才回来的收信直接丢掉**（记一条日志）。
-结果表成功是 `{url, status, body}`、失败是 `{url, error}`；`poll_requests` 返回回调**返回的表**
-（同事件那套语义），另给 `has_pending_requests()` 让调用方在没挂着请求时跳过整段。
+结果表成功是 `{url, status, headers, body}`、失败是 `{url, error}`；`headers` 名字统一小写、同名多值按出现顺序用 `, ` 连接，
+`body` 是原始响应字节（Lua 字符串，不保证 UTF-8）；旧 `http_get` / `http_post` 的调用签名保持不变。
+`poll_requests` 返回回调**返回的表**（同事件那套语义），另给 `has_pending_requests()` 让调用方在没挂着请求时跳过整段。
+
+`http/` 按职责拆文件：`mod.rs` 建 reqwest 客户端、选 `follow`（默认限 10 次，跨源时 reqwest 丢掉 Authorization 等敏感头）
+或 `manual`（`Policy::none()`），并提供 `send_once` / 参数校验；`request.rs` / `outcome.rs` / `redirect.rs` /
+`response.rs` 只放数据结构与响应读取。`response.rs` 读响应体时必须把 `bytes()` 读完，连接才会回到连接池；
+同名响应头用 `HeaderMap::keys()` + `get_all()` 分组，避免漏值。
+认证在 `http/auth/`：`basic` / `bearer` 直接生成 `Authorization` 头；`digest` 用 `digest_auth` 解析 401 的
+`WWW-Authenticate`（支持一个头里挤多个挑战与参数里的引号逗号）并重发一次，第二次仍 401 就原样返回；`ntlm` 用
+`negotiate-auth`（sans-io NTLMv2，无 FFI）生成 Type1 / Type3，客户端随机挑战由 `getrandom` 提供，NTLM 客户端固定
+`http1_only()`，同一请求内 Type1 响应体读完后再发 Type3 以复用同一 TCP 连接并重放请求体；Digest / NTLM 都只对
+同源 challenge 回发凭据，跨源重定向后不重试。认证凭据不实现 `Debug`、不写日志、不拼进错误文本。NTLM 目前只发
+unbound 的 channel binding 对（`negotiate-auth` 默认），没有把 reqwest 的 TLS 证书接进认证层，启用强制 Extended
+Protection 的服务器可能拒绝。依赖版本在根 `[workspace.dependencies]`：`base64` / `digest_auth` / `negotiate-auth` / `getrandom`。
+
+WebDAV 协议本身不在运行时内建：脚本按需在自己的 `shared\webdav.lua` 用 `cloudime.http_request` 实现（`redirect = "manual"`、
+XML / URL 编码、`If-None-Match: *` / `If-Match` 条件写入与 `412` 冲突检查）；不做全局公共模块，仓库 `index.json`
+只给需要的脚本登记 `shared` 文件。当前试点是脚本仓库 `src\云朵记事本\shared\` 的三个私有文件：
+`xml.lua`（无 DTD / 外部实体的轻量 XML，兼容默认命名空间与任意前缀、XML 实体和数字字符引用）、
+`webdav.lua`（异步客户端：`options` / `propfind` / `list` / `stat` / `mkdir` / `mkdir_p` / `get` / `put` / `delete` /
+`move` / `copy`；路径逐段百分号编码、`href` 百分号解码并去掉 `base_url` 路径；响应 2xx 检查与
+`network` / `timeout` / `auth` / `not_found` / `conflict` / `server` / `xml_parse` / `invalid` 错误分类；
+`GET` / `PUT` 等回调把最终用户回调的返回值原样透传，动作表可以回到运行时）、`webdav_state.lua`（状态与手动同步）。
+状态文件是脚本 `saved\webdav-state.json`：`{ version, files = { [远端相对路径] = { etag, last_modified,
+content_length, local_hash, synced_at } } }`；`local_hash` 用两路 32 位滚动指纹 + 长度做变更检测（非加密哈希）。
+新建上传带 `If-None-Match: *`，更新带上次 ETag 的 `If-Match`；`412` 补一次 `PROPFIND` 取远端当前 ETag 后返回
+`error.kind = "conflict"`、`status = 412`、`expected_etag`、`remote_etag`，不重试、不写文件、不改状态；拉取 / 同步时
+若本地自上次同步后改过且远端也变化，返回 `conflict`（`reason = local_changed / both_changed / no_base`）且不覆盖本地。
+`pull` / `push` / `sync` 都按原始字节 `rb` / `wb` 读写，状态只在成功后落盘；云朵记事本在 `saved\webdav.json` 配置
+WebDAV 地址与认证（窗口「配置」按钮打开固定尺寸、无关闭按钮的 `layouts\webdav-config.json` 表单：认证方式用 combo_box，
+各设置项提示用 hint_box，支持可选 `port` 覆盖 URL 端口、`webdav.new` 接受 1–65535 的 `port` 并重写 base_url 端口；
+保存时保留原有 `headers` 与 NTLM 的 `domain` / `workstation`；凭据只写本机文件），窗口按钮手动触发，操作结果 / 冲突 / 错误
+改用 `cloudime.window.message_dialog` 提示（不再在按钮旁用 `text_block` 显示），不默认后台自动同步。
+测试用本地 mock WebDAV 服务覆盖命名空间 / 实体、目录创建、
+二进制往返、条件写入 412、COPY / MOVE / DELETE、XML 损坏、403 / 507 和状态冲突不前进；测试夹具不随脚本分发。
 
 **脚本拿到的是 mlua 的「安全子集」标准库**（`io` / `os` / `package` 都在，`debug` 没有）加上几处刻意改动
 （`os.exit` / `os.execute` / `io.popen` / `io.stdin` / `coroutine`，见 `docs/design/script.md`）—— 定调是
@@ -2047,8 +2084,9 @@ Server 用 `apply_size_request` 落到 `RouterConfig` 的 `script_min_width` / `
 Server 只按自己的语义处理 —— 谁先定义谁优先，脚本抢不走输入法的核心操作。别的 `Ctrl` 组合与不带修饰键的键
 照旧派发（脚本能 `passthrough` / `commit`）。
 
-**异步请求**：`cloudime.http_get(url, timeout_ms, callback)` 与
-`cloudime.http_post(url, body, options, callback)`（见 `crates/cloudime-script`）的结果在**以后某一拍**由
+**异步请求**：`cloudime.http_get(url, timeout_ms, callback)`、
+`cloudime.http_post(url, body, options, callback)` 与 `cloudime.http_request(url, options, callback)`
+（见 `crates/cloudime-script`）的结果在**以后某一拍**由
 脚本线程自己的循环里轮询，结果由 `tick()` 里的 `poll_main_script_outputs` 收：调
 `Runtime::poll_requests`（第二个参数是**那一刻**的候选，回调不必依赖请求发出时的旧下标），回调返回的表按同一套
 动作语义合并后落到当前这一屏，再 `reconcile_candidates` 重画。这一拍**没有按键**，所以 `passthrough` / `commit`

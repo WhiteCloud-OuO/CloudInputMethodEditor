@@ -106,6 +106,12 @@ tokio = { version = "1.53.1", features = ["rt", "time"] }
 # 检查更新：releases.json 的 ed25519 签名（发版时 tools/release-sign 签，客户端验）
 ed25519-dalek = "3.0.0"
 base64 = "0.23.1"
+# 脚本 HTTP 的 Digest 认证头计算
+digest_auth = "0.4.0"
+# 脚本 HTTP 的 NTLMv2 握手（sans-io，纯 Rust，无 FFI）
+negotiate-auth = "0.4.0"
+# 随机字节（NTLM 客户端挑战）
+getrandom = "0.3"
 
 # 自绘渲染器：CPU 栅格 + 文字整形/回退/栅格（fontdb / rustybuzz / swash）
 tiny-skia = "0.12.0"

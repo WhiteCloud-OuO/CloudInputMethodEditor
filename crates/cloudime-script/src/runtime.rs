@@ -17,6 +17,9 @@
 //! - `cloudime.http_post(url, body, options, callback)`：异步发一次 POST，`options` 是
 //!   `{ timeout_ms = …, headers = { ["Content-Type"] = "application/json" } }`（表头可选）。
 //!   结果表与 `http_get` 完全一样。
+//! - `cloudime.http_request(url, options, callback)`：异步发任意合法 HTTP 方法，支持请求头、
+//!   原始字节请求 / 响应体、响应头、重定向策略与 Basic / Bearer / Digest / NTLM 认证；
+//!   `options` 必给 `method` 与 `timeout_ms`。
 //! - `cloudime.candidate.redraw()`：请 Server 把当前这一屏**重算一遍再重画**
 //!   （会重新派发 `candidates` 事件）—— 脚本在异步回调里改了自己的状态之后用它。
 //! - `cloudime.run(命令)`：启动一个外部程序（**启动就返回、不等它**）；`os.execute` 转发到它。
@@ -79,8 +82,8 @@ enum Handover {
     /// 同步：处理函数算完返回就交回（配 `sync = true`）。
     Return,
 
-    /// 异步：结果在 `cloudime.http_get` / `cloudime.http_post` 的回调里给，
-    /// 回调返回时交回（配 `sync = false`）。
+    /// 异步：结果在 `cloudime.http_get` / `cloudime.http_post` / `cloudime.http_request`
+    /// 的回调里给，回调返回时交回（配 `sync = false`）。
     Callback,
 }
 
@@ -713,7 +716,7 @@ struct Timer {
     function: Function,
 }
 
-/// 一次挂着的异步请求（`cloudime.http_get` / `cloudime.http_post` / `cloudime.mcp.*` 共用这套管线）。
+/// 一次挂着的异步请求（`cloudime.http_get` / `cloudime.http_post` / `cloudime.http_request` / `cloudime.mcp.*` 共用这套管线）。
 struct Pending {
     /// 日志里用的名字（HTTP 地址，或 `server/tool`）。
     label: String,
@@ -733,7 +736,7 @@ struct Pending {
 
 /// 挂着的请求是 HTTP 还是 MCP。
 enum PendingKind {
-    /// `http_get` / `http_post`。
+    /// `http_get` / `http_post` / `http_request`。
     Http { url: String },
 
     /// `cloudime.mcp.tools` / `cloudime.mcp.call`。
@@ -3003,29 +3006,21 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 }
                 let (timeout, manifest) =
                     check_timeout("cloudime.http_get", timeout_ms, &requests_manifest)?;
-                let id = start_request(
+                spawn_http_request(
                     &requests_state,
-                    Pending {
-                        label: url.clone(),
-                        kind: PendingKind::Http { url: url.clone() },
-                        deadline: Instant::now() + timeout,
-                        callback,
-                        manifest,
+                    &requests_current,
+                    callback,
+                    manifest,
+                    http::Request {
+                        method: "GET".to_owned(),
+                        url,
+                        headers: Vec::new(),
+                        body: Vec::new(),
+                        timeout,
+                        redirect: http::Redirect::Follow,
+                        auth: None,
                     },
                 );
-                tracing::debug!(
-                    script = %requests_current.borrow(),
-                    url = %url,
-                    timeout_ms,
-                    "脚本发起 HTTP GET"
-                );
-                // 请求在自己的线程里跑，派发线程立刻回去处理输入（见 `http`）
-                let tx = requests_state.tx.clone();
-                std::thread::spawn(move || {
-                    let outcome = http::request(http::Method::Get, &url, "", &[], timeout);
-                    // 收不到（Runtime 已经没了）就算了
-                    let _ = tx.send((id, outcome));
-                });
                 Ok(())
             },
         )?,
@@ -3038,7 +3033,7 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
     table.set(
         "http_post",
         lua.create_function(
-            move |_, (url, body, options, callback): (String, String, Table, Function)| {
+            move |_, (url, body, options, callback): (String, mlua::LuaString, Table, Function)| {
                 if url.trim().is_empty() {
                     return Err(mlua::Error::RuntimeError(
                         "cloudime.http_post 的地址是空的".to_owned(),
@@ -3062,28 +3057,95 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
                 }
                 let (timeout, manifest) =
                     check_timeout("cloudime.http_post", timeout_ms, &post_manifest)?;
-                let id = start_request(
+                spawn_http_request(
                     &post_state,
-                    Pending {
-                        label: url.clone(),
-                        kind: PendingKind::Http { url: url.clone() },
-                        deadline: Instant::now() + timeout,
-                        callback,
-                        manifest,
+                    &post_current,
+                    callback,
+                    manifest,
+                    http::Request {
+                        method: "POST".to_owned(),
+                        url,
+                        headers,
+                        body: body.as_bytes().to_vec(),
+                        timeout,
+                        redirect: http::Redirect::Follow,
+                        auth: None,
                     },
                 );
-                tracing::debug!(
-                    script = %post_current.borrow(),
-                    url = %url,
-                    bytes = body.len(),
-                    timeout_ms,
-                    "脚本发起 HTTP POST"
+                Ok(())
+            },
+        )?,
+    )?;
+    // 通用请求：任意合法方法、原始字节体、响应头、重定向策略与认证。
+    let request_state = requests.clone();
+    let request_current = current.clone();
+    let request_manifest = manifest.clone();
+    table.set(
+        "http_request",
+        lua.create_function(
+            move |_, (url, options, callback): (String, Table, Function)| {
+                if url.trim().is_empty() {
+                    return Err(mlua::Error::RuntimeError(
+                        "cloudime.http_request 的地址是空的".to_owned(),
+                    ));
+                }
+                let timeout_ms = options.get::<Option<u64>>("timeout_ms")?.ok_or_else(|| {
+                    mlua::Error::RuntimeError(
+                        "cloudime.http_request 的 options 里必须给 timeout_ms（毫秒，> 0）".to_owned(),
+                    )
+                })?;
+                let method = options.get::<Option<String>>("method")?.ok_or_else(|| {
+                    mlua::Error::RuntimeError(
+                        "cloudime.http_request 的 options 里必须给 method（如 GET / PUT / PROPFIND）"
+                            .to_owned(),
+                    )
+                })?;
+                let redirect = match options.get::<Option<String>>("redirect")? {
+                    Some(name) => match name.trim().to_ascii_lowercase().as_str() {
+                        "follow" => http::Redirect::Follow,
+                        "manual" => http::Redirect::Manual,
+                        _ => {
+                            return Err(mlua::Error::RuntimeError(format!(
+                                "cloudime.http_request 的 redirect 只能是 follow / manual，给的是 {name}"
+                            )));
+                        }
+                    },
+                    None => http::Redirect::Follow,
+                };
+                let mut headers = Vec::new();
+                if let Some(table) = options.get::<Option<Table>>("headers")? {
+                    for entry in table.pairs::<String, String>() {
+                        headers.push(entry?);
+                    }
+                }
+                let body = options
+                    .get::<Option<mlua::LuaString>>("body")?
+                    .map(|body| body.as_bytes().to_vec())
+                    .unwrap_or_default();
+                let auth = parse_auth(&options, "cloudime.http_request")?;
+                let request = http::Request {
+                    method,
+                    url: url.clone(),
+                    headers,
+                    body,
+                    timeout: Duration::ZERO,
+                    redirect,
+                    auth,
+                };
+                if let Err(error) = http::check_request(&request) {
+                    return Err(mlua::Error::RuntimeError(format!(
+                        "cloudime.http_request：{error}"
+                    )));
+                }
+                let (timeout, manifest) =
+                    check_timeout("cloudime.http_request", timeout_ms, &request_manifest)?;
+                spawn_http_request(
+                    &request_state,
+                    &request_current,
+                    callback,
+                    manifest,
+                    http::Request { timeout, ..request },
                 );
-                let tx = post_state.tx.clone();
-                std::thread::spawn(move || {
-                    let outcome = http::request(http::Method::Post, &url, &body, &headers, timeout);
-                    let _ = tx.send((id, outcome));
-                });
                 Ok(())
             },
         )?,
@@ -3372,7 +3434,7 @@ fn install_host_api(runtime: &Runtime) -> mlua::Result<()> {
         "popen",
         lua.create_function(|_, _: mlua::MultiValue| -> mlua::Result<()> {
             Err(mlua::Error::RuntimeError(
-                "io.popen 是同步的，会把输入法卡住（所有应用都打不了字）；要发网络请求用 cloudime.http_get"
+                "io.popen 是同步的，会把输入法卡住（所有应用都打不了字）；要发网络请求用 cloudime.http_get / cloudime.http_request"
                     .to_owned(),
             ))
         })?,
@@ -4198,11 +4260,123 @@ fn text_table(
     Ok(mlua::Value::Table(table))
 }
 
-/// `http_get` / `http_post` 共用的参数检查：**响应时间限制必给**（不然不知道该等到什么时候，
-/// 宁可不发），而且不能超过脚本清单里声明的最长等候时间（规则一：开销得声明清楚）。
+/// 把一条校验好的 HTTP 请求挂到异步管线，并在自己的线程里跑传输。
+/// 结果回到 [`Runtime::poll_requests`] 时按请求号找回调；超时结果会被丢掉。
+fn spawn_http_request(
+    requests: &Rc<Requests>,
+    current: &Rc<RefCell<String>>,
+    callback: Function,
+    manifest: Rc<Manifest>,
+    request: http::Request,
+) {
+    let timeout_ms = request.timeout.as_millis() as u64;
+    let url = request.url.clone();
+    let method = request.method.clone();
+    let bytes = request.body.len();
+    let has_auth = request.auth.is_some();
+    let id = start_request(
+        requests,
+        Pending {
+            label: url.clone(),
+            kind: PendingKind::Http { url: url.clone() },
+            deadline: Instant::now() + request.timeout,
+            callback,
+            manifest,
+        },
+    );
+    tracing::debug!(
+        script = %current.borrow(),
+        url = %url,
+        method = %method,
+        bytes,
+        timeout_ms,
+        auth = has_auth,
+        "脚本发起 HTTP 请求"
+    );
+    // 请求在自己的线程里跑，派发线程立刻回去处理输入（见 `http`）
+    let tx = requests.tx.clone();
+    std::thread::spawn(move || {
+        let outcome = http::request(request);
+        // 收不到（Runtime 已经没了）就算了
+        let _ = tx.send((id, outcome));
+    });
+}
+
+/// 解析 `cloudime.http_request` 的 `auth` 表；凭据只在内存里，不写日志。
+fn parse_auth(options: &Table, tool: &str) -> mlua::Result<Option<http::Auth>> {
+    let Some(auth) = options.get::<Option<Table>>("auth")? else {
+        return Ok(None);
+    };
+    let scheme = auth
+        .get::<Option<String>>("scheme")?
+        .ok_or_else(|| {
+            mlua::Error::RuntimeError(format!(
+                "{tool} 的 auth 里必须给 scheme（basic / bearer / digest / ntlm）"
+            ))
+        })?
+        .trim()
+        .to_ascii_lowercase();
+    let required = |field: &str| -> mlua::Result<String> {
+        auth.get::<Option<String>>(field)?.ok_or_else(|| {
+            mlua::Error::RuntimeError(format!("{tool} 的 auth（{scheme}）缺少 {field}"))
+        })
+    };
+    let auth = match scheme.as_str() {
+        "basic" => http::Auth::Basic {
+            username: required("username")?,
+            password: required("password")?,
+        },
+        "bearer" => {
+            let token = required("token")?;
+            if token.is_empty() {
+                return Err(mlua::Error::RuntimeError(format!(
+                    "{tool} 的 auth.token 不能为空"
+                )));
+            }
+            http::Auth::Bearer { token }
+        }
+        "digest" => http::Auth::Digest {
+            username: required("username")?,
+            password: required("password")?,
+        },
+        "ntlm" => {
+            let mut username = required("username")?;
+            let password = required("password")?;
+            let mut domain = auth.get::<Option<String>>("domain")?.unwrap_or_default();
+            if domain.is_empty()
+                && let Some((left, right)) = username.split_once('\\')
+            {
+                domain = left.to_owned();
+                username = right.to_owned();
+            }
+            let workstation = match auth.get::<Option<String>>("workstation")? {
+                Some(value) if !value.is_empty() => value,
+                _ => std::env::var("COMPUTERNAME")
+                    .or_else(|_| std::env::var("HOSTNAME"))
+                    .unwrap_or_default(),
+            };
+            http::Auth::Ntlm {
+                username,
+                password,
+                domain,
+                workstation,
+            }
+        }
+        _ => {
+            return Err(mlua::Error::RuntimeError(format!(
+                "{tool} 的 auth.scheme 不认识：{scheme}（支持 basic / bearer / digest / ntlm）"
+            )));
+        }
+    };
+    Ok(Some(auth))
+}
+
+/// `http_get` / `http_post` / `http_request` / MCP 共用的参数检查：**响应时间限制必给**
+///（不然不知道该等到什么时候，宁可不发），而且不能超过脚本清单里声明的最长等候时间
+///（规则一：开销得声明清楚）。
 ///
 /// 返回「时限 + 发请求那个脚本的清单」：回调属于发请求那个脚本，限额与 `on_error` 都按它的清单来
-///（这两个 API 只能在处理函数里调，那会儿清单必然在）。
+///（这些 API 只能在处理函数里调，那会儿清单必然在）。
 #[allow(clippy::too_many_arguments)]
 fn enqueue_mcp(
     requests: &Rc<Requests>,
@@ -4251,7 +4425,7 @@ fn check_timeout(
 ) -> mlua::Result<(Duration, Rc<Manifest>)> {
     if timeout_ms == 0 {
         return Err(mlua::Error::RuntimeError(format!(
-            "{tool} 的第二个参数必须是响应时间限制（毫秒，> 0）"
+            "{tool} 的 timeout_ms 必须是响应时间限制（毫秒，> 0）"
         )));
     }
     let Some(manifest) = manifest.borrow().clone() else {
@@ -4293,7 +4467,12 @@ fn http_payload(lua: &Lua, url: &str, outcome: http::Outcome) -> mlua::Result<Ta
         Some(error) => payload.set("error", error)?,
         None => {
             payload.set("status", outcome.status.unwrap_or(0))?;
-            payload.set("body", outcome.body)?;
+            let headers = lua.create_table()?;
+            for (name, value) in outcome.headers {
+                headers.set(name, value)?;
+            }
+            payload.set("headers", headers)?;
+            payload.set("body", lua.create_string(outcome.body.as_slice())?)?;
         }
     }
     Ok(payload)
@@ -6395,7 +6574,7 @@ error('boom')\n"
             &format!(
                 "local win = cloudime.window.create{{ name = \"面板\", layout = [[{path}]], interactive = true }}\n\
                  win:show{{ x = 10, y = 20 }}\n\
-                 local aux = cloudime.window.create_auxiliary{{ owner = win, layout = [[{path}]] }}\n\
+                 local aux = cloudime.window.create_auxiliary{{ owner = win, modal = true, center = true, layout = [[{path}]] }}\n\
                  aux:show()\n\
                  aux:focus(true)\n\
                  win:hide()\n\
@@ -6435,6 +6614,8 @@ error('boom')\n"
             window::Request::CreateAuxiliary(id, spec) => {
                 assert_eq!(*id, 2);
                 assert_eq!(spec.owner, 1, "owner 读的是句柄上的 id");
+                assert!(spec.modal, "modal = true 要透传");
+                assert!(spec.center, "center = true 要透传");
                 assert_eq!((spec.width, spec.height), (Some(200.0), Some(80.0)));
             }
             other => panic!("第四条该是建辅助窗口：{other:?}"),

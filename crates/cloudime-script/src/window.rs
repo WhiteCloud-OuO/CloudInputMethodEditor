@@ -284,6 +284,12 @@ pub struct AuxiliarySpec {
     /// 与宿主之间的间隙（点）；`None` = 模板默认。
     pub gap: Option<f32>,
 
+    /// 是否模态：显示时禁用宿主输入，隐藏 / 关闭后恢复。
+    pub modal: bool,
+
+    /// 是否每次显示都居中盖在宿主内容区上（覆盖自动贴边与 `gap`）。
+    pub center: bool,
+
     /// 接不接鼠标（`true` 才在创建时声明 `able_to_get_focus`）。
     pub interactive: bool,
 
@@ -1258,6 +1264,8 @@ pub(crate) fn parse_auxiliary(
         gap: options
             .get::<Option<f32>>("gap")?
             .map(|gap| gap.clamp(0.0, 256.0)),
+        modal: options.get::<Option<bool>>("modal")?.unwrap_or(false),
+        center: options.get::<Option<bool>>("center")?.unwrap_or(false),
         interactive: options.get::<Option<bool>>("interactive")?.unwrap_or(false),
         shadow: options.get::<Option<bool>>("shadow")?.unwrap_or(true),
     })

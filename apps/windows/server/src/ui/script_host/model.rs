@@ -18,6 +18,10 @@ struct Entry {
     owner: Option<WindowId>,
     /// 辅助窗口与宿主之间的间隙（点）。
     gap: f32,
+    /// 辅助窗口是不是模态（显示时禁用宿主）。
+    modal: bool,
+    /// 辅助窗口每次显示是否居中盖在宿主上。
+    center: bool,
     open: bool,
     visible: bool,
 }
@@ -30,6 +34,16 @@ pub(super) struct CreatePlan {
     pub list_items: HashMap<String, Vec<String>>,
     pub owner: Option<WindowId>,
     pub gap: f32,
+    pub modal: bool,
+    pub center: bool,
+}
+
+/// 已经建过的窗口再次显示时需要的信息。
+pub(super) struct ShowInfo {
+    pub owner: Option<WindowId>,
+    pub center: bool,
+    pub modal: bool,
+    pub spec: WindowSpec,
 }
 
 /// 显示请求该做什么。
@@ -37,7 +51,7 @@ pub(super) enum ShowPlan {
     /// 还没建 CloudUI 窗口：按这份参数建一块。
     Create(Box<CreatePlan>),
     /// 已经建过：显示 / 提到前台。
-    Show,
+    Show(Box<ShowInfo>),
     /// 没有这块窗口（已经被关掉）。
     Missing,
 }
@@ -84,6 +98,8 @@ impl ScriptWindowTable {
                 list_items: HashMap::new(),
                 owner: None,
                 gap: 0.0,
+                modal: false,
+                center: false,
                 open: false,
                 visible: false,
             },
@@ -114,6 +130,8 @@ impl ScriptWindowTable {
                 list_items: HashMap::new(),
                 owner: Some(spec.owner),
                 gap: spec.gap.unwrap_or(16.0),
+                modal: spec.modal,
+                center: spec.center,
                 open: false,
                 visible: false,
             },
@@ -172,7 +190,12 @@ impl ScriptWindowTable {
         };
         entry.visible = true;
         if entry.open {
-            return ShowPlan::Show;
+            return ShowPlan::Show(Box::new(ShowInfo {
+                owner: entry.owner,
+                center: entry.center,
+                modal: entry.modal,
+                spec: entry.spec.clone(),
+            }));
         }
         ShowPlan::Create(Box::new(CreatePlan {
             spec: entry.spec.clone(),
@@ -181,7 +204,25 @@ impl ScriptWindowTable {
             list_items: entry.list_items.clone(),
             owner: entry.owner,
             gap: entry.gap,
+            modal: entry.modal,
+            center: entry.center,
         }))
+    }
+
+    /// 这块窗口是可见模态辅助窗口时，返回它禁用的宿主编号。
+    pub(super) fn modal_owner(&self, id: WindowId) -> Option<WindowId> {
+        let entry = self.windows.get(&id)?;
+        if !entry.modal {
+            return None;
+        }
+        entry.owner
+    }
+
+    /// 某个宿主名下有没有可见的模态辅助窗口。
+    pub(super) fn owner_has_visible_modal(&self, owner: WindowId) -> bool {
+        self.windows
+            .values()
+            .any(|entry| entry.owner == Some(owner) && entry.modal && entry.visible)
     }
 
     /// 当前窗口的 AppLayout 布局（换数据 / 重载时宿主要用）。
@@ -330,6 +371,8 @@ mod tests {
                 width: Some(180.0),
                 height: Some(90.0),
                 gap: Some(12.0),
+                modal: true,
+                center: true,
                 interactive: true,
                 shadow: false,
             }
@@ -339,10 +382,25 @@ mod tests {
             ShowPlan::Create(plan) => {
                 assert_eq!(plan.owner, Some(10));
                 assert_eq!(plan.gap, 12.0);
+                assert!(plan.modal);
+                assert!(plan.center);
                 assert_eq!((plan.spec.width, plan.spec.height), (180.0, 90.0));
                 assert!(!plan.spec.shadow);
             }
             _ => panic!("辅助窗口应该带宿主参数建出来"),
+        }
+        table.mark_open(11);
+        assert_eq!(table.modal_owner(11), Some(10));
+        assert!(table.owner_has_visible_modal(10));
+        assert!(table.hide(11));
+        assert!(!table.owner_has_visible_modal(10));
+        match table.show(11) {
+            ShowPlan::Show(info) => {
+                assert_eq!(info.owner, Some(10));
+                assert!(info.modal);
+                assert!(info.center);
+            }
+            _ => panic!("第二次显示应复用并带回居中 / 模态信息"),
         }
     }
 
@@ -352,11 +410,11 @@ mod tests {
         table.create(7, spec("面板"));
         table.mark_open(7);
 
-        assert!(matches!(table.show(7), ShowPlan::Show));
+        assert!(matches!(table.show(7), ShowPlan::Show(_)));
         // 收起之后再显示还是同一块窗口。
         assert!(table.hide(7));
         assert!(!table.hide(7), "已经收起就不要再发一次 hide");
-        assert!(matches!(table.show(7), ShowPlan::Show));
+        assert!(matches!(table.show(7), ShowPlan::Show(_)));
     }
 
     #[test]

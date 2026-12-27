@@ -124,7 +124,7 @@ end)
 | `candidate_pinyin` | `candidate_context` 时**是** | 字符串 | 候选窗口出现且拼音串等于它才触发；比较时忽略 `'` 与空白、不区分大小写（`Ni'Hao` = `nihao`） |
 | `needs_context` | 否 | 布尔 | `true` = 每次派发前刷新 `cloudime.context`（按键前多读一次光标前文）；读前文的脚本要写它 |
 | `show_in_i_mode` | 否 | 布尔 | 手动触发脚本要不要也列进 **i 模式**；缺省 `false`，不写不报错。只对带修饰键的组合键脚本有意义（`manual` 本来就在 i 模式里）；自动触发脚本写了会忽略并记警告 |
-| `sync` | **是** | 布尔 | `true` = 同步（处理函数算完就返回）；`false` = 只用异步回调（配 `http_get` / `http_post` 或 MCP 异步调用） |
+| `sync` | **是** | 布尔 | `true` = 同步（处理函数算完就返回）；`false` = 只用异步回调（配 `http_get` / `http_post` / `http_request` 或 MCP 异步调用） |
 | `handover` | **是** | 字符串 | `"return"` / `"callback"`，**必须与 `sync` 一致**（`true`↔`"return"`、`false`↔`"callback"`） |
 | `timeout` | **是** | 整数 | 单次调用的**墙钟上限**（毫秒，`1`–`60000`）：同步处理函数与异步回调都按它算，到点视作运行期异常（该脚本被销毁） |
 | `on_error` | **是** | 函数 / `false` | 形式 `function(event, message)`：这个脚本运行期出错时先调它，随后提示异常并销毁脚本。写 `false` = 不调它，仍提示异常并销毁脚本 |
@@ -151,7 +151,7 @@ end)
 - **不许改 `cloudime` 表**：脚本拿到的是只读代理，写会报错。脚本自己的状态放普通全局变量里。
 - **持久状态写当前脚本文件夹的 `saved\`**：用 `cloudime.saved_path(...)` 拿路径（会自动建子目录）；
   不要写安装目录其它位置，也别忘了**卸载会删掉安装目录整棵**（脚本和 saved 数据记得备份）。
-- **不许长时间占住工人线程**：唯一允许的「等」是**异步** HTTP（`http_get` / `http_post`）与异步 MCP 调用
+- **不许长时间占住工人线程**：唯一允许的「等」是**异步** HTTP（`http_get` / `http_post` / `http_request`）与异步 MCP 调用
   （`mcp.start` / `stop` / `tools` / `call`，时限必给）。
 - `apps` 除了当 `focus_app` 的触发条件，还会过滤 `key` / `candidates` / `time` / `manual` / `caret` / `window`
   （都按当时聚焦的程序）；`startup` 早于任何应用、异步回调在请求发出时就已经判过。
@@ -245,14 +245,17 @@ end)
 
 ### 异步回调的载荷
 
-`cloudime.http_get(url, timeout_ms, callback)` 与
-`cloudime.http_post(url, body, options, callback)` 的 `callback` 收两个参数：
+`cloudime.http_get(url, timeout_ms, callback)`、
+`cloudime.http_post(url, body, options, callback)` 与 `cloudime.http_request(url, options, callback)`
+的 `callback` 收两个参数：
 
 ```lua
 callback(result, candidates)
 ```
 
-- `result`：成功是 `{ url = …, status = 整数, body = 字符串 }`；连不上 / 超时是 `{ url = …, error = 字符串 }`。
+- `result`：成功是 `{ url = …, status = 整数, headers = { … }, body = 字符串 }`；连不上 / 超时是 `{ url = …, error = 字符串 }`。
+  - `headers`：响应头表，**名字统一小写**，同名多值按出现顺序用 `, ` 连接（如 `result.headers.etag`、`result.headers["content-type"]`）。
+  - `body`：**原始响应字节**（Lua 字符串不保证是 UTF-8，可含 NUL / 二进制；写文件用 `io.open(path, "wb"):write(result.body)`）。
 - `candidates`：回调**这一刻**的候选表（与 `candidates` 事件那张一样，可能是空的表）。
   这张表里也带 `app`（回调那一刻**聚焦**的宿主程序名）；要按「发请求时那个应用」分支，才需要自己用闭包记下 `event.app`。
 
@@ -444,15 +447,48 @@ cloudime.http_post(url, body, {
     timeout_ms = 6000,                                  -- 必给，> 0，且不能超过清单里的 timeout
     headers    = { ["Content-Type"] = "application/json" },
 }, function(result, candidates) … end)
+
+cloudime.http_request(url, {
+    method     = "PROPFIND",                            -- 必给：任意合法 HTTP method（GET / PUT / DELETE / PROPFIND …）
+    timeout_ms = 6000,                                  -- 必给，> 0，且不能超过清单里的 timeout
+    headers    = { Depth = "1", ["Content-Type"] = "application/xml" }, -- 可选
+    body       = "<d:propfind/>",                       -- 可选：Lua 字符串按原始字节发送
+    redirect   = "manual",                              -- 可选："follow"（缺省）或 "manual"
+    auth       = { scheme = "basic", username = "u", password = "p" }, -- 可选
+}, function(result, candidates) … end)
 ```
 
 - **时限必给**：给 `0` 或不给直接报 Lua 错、请求不发；超过清单 `timeout` 也当场报错。
 - 请求在自己的线程上跑，工人线程只收结果；**超过时限才回来的结果一律丢掉**。
-- `http_post` 的表头名字 / 值会当场校验，不合法当场报错（不给后台线程 panic 的机会）。
-- 输入法**不解析 JSON**：`result.body` 是原始响应文本，要抠字段就自己用 `string.match` 或带个小解析
+- `http_post` / `http_request` 的表头名字 / 值、`method`、`redirect` 与 `auth` 在 Lua 那层先校验，不合法当场报错
+  （不给后台线程 panic 的机会）；`auth` 与 `headers.Authorization` 不能同时给。
+- `http_get` / `http_post` 的调用签名保持兼容；现在的结果同样带 `headers`，`body` 也按原始字节返回。
+- 输入法**不解析 JSON / XML**：`result.body` 是原始字节，要抠字段就自己用 `string.match` 或带个小解析
   （脚本仓库「小牛候选翻译」里的 `example-niutrans.lua` 用最朴素的
   `:match('"tgtText"%s*:%s*"(.-)"')`）。
 - 想让回调生效，清单按 `sync = false, handover = "callback"` 写（两者必须自洽：`true` 配 `"return"`）。
+
+`http_request` 的 `redirect` 与 `auth`：
+
+- `redirect` 缺省 `follow`：跨源重定向会由运行时丢掉 `Authorization` 等敏感头（Digest / NTLM 也不会跨源回发凭据）；
+  `manual` 不跟随，3xx 的状态码、`Location` 等响应头和响应体原样交给脚本（WebDAV 模块应显式用 `manual`）。
+- `auth.scheme` 支持四种：
+  - `"basic"`：`{ scheme = "basic", username = "…", password = "…" }`
+  - `"bearer"`：`{ scheme = "bearer", token = "…" }`
+  - `"digest"`：`{ scheme = "digest", username = "…", password = "…" }` —— 第一次收到 `401` 的 Digest challenge 后
+    由运行时计算摘要并重发一次（请求体可重放）；再次 `401` 直接返回状态码，不循环重试。
+  - `"ntlm"`：`{ scheme = "ntlm", username = "…", password = "…", domain = "…", workstation = "…" }` ——
+    `domain` / `workstation` 可选（用户名也可写 `DOMAIN\user`）；运行时在同一 HTTP/1.1 连接上完成 NTLMv2 握手
+    （Type1 → Type2 → Type3）并重放请求体。只支持 NTLMv2，不支持 NTLMv1 / LM；未接 TLS 通道绑定（channel binding），
+    强制 Extended Protection 的服务器可能拒绝。
+- 认证凭据只在请求内存里使用，不写日志、不拼进 Lua 错误文本；`http://` 明文传输时凭据在网络上是明文的，
+  除本机 / 可信内网外请用 `https://`。
+- 目前**没有内建的 WebDAV API**：需要 WebDAV 的脚本在各自脚本文件夹的 `shared\webdav.lua` 里用
+  `cloudime.http_request` 实现协议（XML / 路径编码 / `If-Match` 等条件头）；冲突只报告不覆盖时，用
+  `If-None-Match: *` / `If-Match: <ETag>` 并由脚本检查 `412`，不要把 `http_request` 的结果当成自动同步状态。
+  云朵记事本（脚本 `notepad`）带了一份私有参考实现：`shared\xml.lua`、`shared\webdav.lua`、`shared\webdav_state.lua`，
+  支持 `PROPFIND` / `MKCOL` / `GET` / `PUT` / `DELETE` / `MOVE` / `COPY`、条件写入和 `saved\webdav-state.json` 冲突状态；
+  其他脚本需要时从脚本仓库复制到自己脚本的 `shared\`，不要做成全局公共模块。
 
 ### MCP（异步，调用外部 MCP Server）
 
@@ -620,9 +656,10 @@ aux:show()
 ```
 
 - `create{ name, width?, height?, interactive?, shadow?, layout?, data? }`：`width` / `height` 没写时加载 AppLayout 后以 `window.size` 为准；显式写了则覆盖布局的默认尺寸（恢复上次窗口大小用）；不写 `layout` 时先建空窗，之后再 `load_layout`。
-- `create_auxiliary{ owner, name?, width?, height?, gap?, interactive?, shadow?, layout?, data? }`：
+- `create_auxiliary{ owner, name?, width?, height?, gap?, modal?, center?, interactive?, shadow?, layout?, data? }`：
   `owner` 必给（脚本建过的独立窗口句柄）；忽略布局里的标题栏字段，自动贴在宿主右侧（放不下改左侧），
-  保持置顶并随宿主关闭。
+  保持置顶并随宿主关闭。`modal = true` 是模态辅助窗口：显示期间宿主窗口不接受鼠标 / 键盘输入，隐藏或关闭后恢复
+  （同一宿主同时只应开一个模态辅助窗口）；`center = true` 每次显示都按宿主**内容区**正中重新居中（覆盖自动贴边与 `gap`）。
 - AppLayout 控件可以写 `"events": { "clicked": "on_save", "text_changed": "on_title" }`，
   宿主会把处理器名放进 `event.handler`；按钮是 `clicked`，文本是 `text_changed`，列表选中是
   `selected_index_changed`，开关 / 复选 / 滑轨 / 下拉 / 日历 / 颜色 / 字体是 `value_changed`。
@@ -744,7 +781,7 @@ basket:discard("file-1", true)        -- 丢弃并释放占用；第二个参数
 |---|---|
 | `os.exit(…)` | 只记一条日志，不退进程（退了所有应用都会断线） |
 | `os.execute(命令)` | 转发到 `cloudime.run`：**启动就返回、不等子进程**（`os.execute('notepad.exe')` 照常能开程序） |
-| `io.popen(…)` | 直接报错（它是同步的，会把输入法卡住）。发网络请求用 `cloudime.http_get` |
+| `io.popen(…)` | 直接报错（它是同步的，会把输入法卡住）。发网络请求用 `cloudime.http_get` / `cloudime.http_request` |
 | `io.stdin` | 关掉（Server 由控制台启动时 `io.read()` 会一直等输入） |
 | `coroutine.create` / `coroutine.wrap` | 直接报错（Lua 的预算钩子每个线程一份，协程里的死循环拦不住） |
 
@@ -765,7 +802,7 @@ basket:discard("file-1", true)        -- 丢弃并释放占用；第二个参数
 然后用 message dialog 提示异常内容，并把这只脚本从脚本池销毁（关闭它名下的窗口、撤回它的处理函数 / 定时器 / V 模式候选）；
 同一进程里的其他脚本继续运行。
 
-**允许的「等」只有 `cloudime.http_get`、`cloudime.http_post` 与 `cloudime.mcp.start` / `stop` / `tools` / `call`**
+**允许的「等」只有 `cloudime.http_get`、`cloudime.http_post`、`cloudime.http_request` 与 `cloudime.mcp.start` / `stop` / `tools` / `call`**
 （都在自己的线程或 sidecar 进程里跑、时限必给）。在同步处理函数里自己等 = 卡住所有应用。
 
 已知的残余风险（没法在 Lua 层便宜地堵）：`io.open` 打开**设备 / 管道路径**（`\\.\pipe\…`、`COM1:`）
@@ -831,7 +868,7 @@ end
 | 改了脚本没反应 | 等约 1 秒热加载；文件不在 `Scripts\<文件夹>\` 的加载规则里，或配置热加载被关掉 / 输入法服务没在运行 |
 | 脚本完全没加载 | 清单没写在最前面 / `api` 不是 `2` / `sync` 与 `handover` 对不上 / 缺必写字段 / 脚本不在 `Scripts\<文件夹>\` 根部（文件夹根部必须正好一个 `.lua`；`shared\` 等子目录里的不加载）/ 在禁用名单里 |
 | 运行期登记处理函数报错 | `cloudime.on` 只能在加载期调 |
-| `cloudime.http_get` 报「时限」错 | 第二个参数给 `0` / 没给，或给了比清单 `timeout` 更大的值 |
+| `cloudime.http_get` / `cloudime.http_request` 报「时限」错 | `timeout_ms` 给 `0` / 没给，或给了比清单 `timeout` 更大的值（`http_get` 是第二个参数，`http_request` 在 options 里） |
 | 返回 `commit = 42` 没上屏 | `commit` 要**字符串**，数字不会被悄悄转成字符串（写错会记日志） |
 | 在 `candidates` 里返回 `passthrough` / `commit` | 没有按键的那两拍不认这两项，只记日志 |
 | `startup` 里返回动作没生效 | `startup` 的返回值会被丢掉（只用来做准备、发首个请求） |

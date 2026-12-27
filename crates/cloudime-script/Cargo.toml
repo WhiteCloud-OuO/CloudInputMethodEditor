@@ -10,11 +10,15 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+base64.workspace = true
 cloud-ui-core.workspace = true
 cloudime-mcp-client.workspace = true
 cloud-ui-render.workspace = true
+digest_auth.workspace = true
+getrandom.workspace = true
 jiff.workspace = true
 mlua.workspace = true
+negotiate-auth.workspace = true
 reqwest = { workspace = true, features = ["native-tls", "system-proxy"] }
 serde_json.workspace = true
 tokio.workspace = true

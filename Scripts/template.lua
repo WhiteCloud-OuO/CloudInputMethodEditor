@@ -13,7 +13,7 @@
 --   3. 清单里 api / trigger_condition / sync / handover / timeout / on_error 必写；budget 只能比全局上限小。
 --   4. 不许改 cloudime 表；脚本自己的持久状态用 cloudime.saved_path(...) 写到
 --      当前脚本文件夹的 saved\ 下（可再建子目录），不要写安装目录其它位置。
---   5. 唯一允许的「等」是异步 HTTP（cloudime.http_get / cloudime.http_post）与异步 MCP 调用（cloudime.mcp.start / stop / tools / call）；时限必给，且不能超过清单里的 timeout。
+--   5. 唯一允许的「等」是异步 HTTP（cloudime.http_get / cloudime.http_post / cloudime.http_request）与异步 MCP 调用（cloudime.mcp.start / stop / tools / call）；时限必给，且不能超过清单里的 timeout。
 --   6. 建脚本窗口时默认把控件布局写进 JSON 布局文件（放当前脚本文件夹的 layouts\，用 cloudime.layout_path）；
 --      独立窗口只支持 Cloud UI AppLayout（顶层 window + page，{{...}} 绑定数据）；
 --      每个脚本窗口与 window 事件都带 script_instance（这一次运行的实例编号；每个脚本最多只有 1 个运行实例）；
@@ -111,3 +111,9 @@ end)
 --         end
 --     end)
 -- end)
+--
+-- 需要任意方法 / 请求头 / 原始字节体 / 响应头 / 重定向策略 / 认证时用 cloudime.http_request：
+-- cloudime.http_request(url, {
+--     method = "GET", timeout_ms = 6000, redirect = "manual",
+--     headers = { Accept = "application/xml" },
+-- }, function(result) cloudime.log(tostring(result.status) .. " " .. tostring(result.headers.etag)) end)

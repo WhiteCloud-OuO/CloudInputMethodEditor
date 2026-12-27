@@ -30,13 +30,15 @@ use cloudime_script::{
 };
 use serde_json::json;
 use windows::Win32::Foundation::{HWND, POINT, RECT};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_LWIN, VK_MENU, VK_RWIN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    EnableWindow, GetKeyState, VK_LWIN, VK_MENU, VK_RWIN,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowRect, MB_ICONERROR, MB_OK, MB_TOPMOST, MessageBoxW,
 };
 use windows::core::HSTRING;
 
-use self::model::{ClosePlan, CreatePlan, ScriptWindowTable, ShowPlan};
+use self::model::{ClosePlan, CreatePlan, ScriptWindowTable, ShowInfo, ShowPlan};
 use crate::dispatch::ScriptWindowSink;
 use crate::ui::{dpi_near, work_area_near};
 
@@ -252,9 +254,13 @@ fn host_tick(
         .map(|(id, _)| *id)
         .collect::<Vec<_>>();
     for id in closed {
+        let modal_owner = table.modal_owner(id);
         open.remove(&id);
         close_dependents(table, open, events, id);
         table.closed(id);
+        if let Some(owner) = modal_owner {
+            sync_owner_enabled(open, table, owner);
+        }
     }
 
     loop {
@@ -456,11 +462,19 @@ fn apply_request(
         WindowRequest::Show(id, position) => match table.show(id) {
             ShowPlan::Create(plan) => {
                 let name = plan.spec.name.clone();
-                let physical = position.map(physical_position).or_else(|| {
+                let owner_id = plan.owner;
+                let modal = plan.modal;
+                let physical = if plan.center {
                     plan.owner
                         .and_then(|owner| open.get(&owner))
-                        .and_then(|owner| aux_position(owner, plan.gap, &plan.spec))
-                });
+                        .and_then(|owner| centered_position(owner, &plan.spec))
+                } else {
+                    position.map(physical_position).or_else(|| {
+                        plan.owner
+                            .and_then(|owner| open.get(&owner))
+                            .and_then(|owner| aux_position(owner, plan.gap, &plan.spec))
+                    })
+                };
                 let Some((options, app, updates)) =
                     build_window(id, *plan, physical, events.clone())
                 else {
@@ -479,44 +493,72 @@ fn apply_request(
                         updates,
                     },
                 );
+                if modal && let Some(owner) = owner_id {
+                    sync_owner_enabled(open, table, owner);
+                }
                 tracing::info!(id, name = %name, "脚本独立窗口已由 CloudUI 宿主建出");
             }
-            ShowPlan::Show => {
+            ShowPlan::Show(info) => {
+                let ShowInfo {
+                    owner,
+                    center,
+                    modal,
+                    spec,
+                } = *info;
+                let physical = if center {
+                    owner
+                        .and_then(|owner| open.get(&owner))
+                        .and_then(|owner| centered_position(owner, &spec))
+                } else {
+                    position.map(physical_position)
+                };
                 if let Some(window) = open.get(&id) {
-                    window.window.show(position.map(physical_position));
+                    window.window.show(physical);
+                }
+                if modal && let Some(owner) = owner {
+                    sync_owner_enabled(open, table, owner);
                 }
             }
             ShowPlan::Missing => tracing::warn!(id, "脚本窗口：显示时找不到这块窗口"),
         },
         WindowRequest::Hide(id) => {
-            if table.hide(id)
-                && let Some(window) = open.get(&id)
-            {
-                window.window.hide();
-            }
-        }
-        WindowRequest::Close(id) => match table.take_close(id) {
-            Some(closing) => {
-                close_dependents(table, open, events, id);
-                match closing.plan {
-                    ClosePlan::Close => {
-                        if let Some(window) = open.remove(&id) {
-                            window.window.close();
-                        } else {
-                            emit(
-                                events,
-                                closed_event(id, &closing.name, closing.script_instance),
-                            );
-                        }
-                    }
-                    ClosePlan::Drop => emit(
-                        events,
-                        closed_event(id, &closing.name, closing.script_instance),
-                    ),
+            if table.hide(id) {
+                if let Some(window) = open.get(&id) {
+                    window.window.hide();
+                }
+                if let Some(owner) = table.modal_owner(id) {
+                    sync_owner_enabled(open, table, owner);
                 }
             }
-            None => tracing::warn!(id, "脚本窗口：关闭时找不到这块窗口"),
-        },
+        }
+        WindowRequest::Close(id) => {
+            let modal_owner = table.modal_owner(id);
+            match table.take_close(id) {
+                Some(closing) => {
+                    close_dependents(table, open, events, id);
+                    match closing.plan {
+                        ClosePlan::Close => {
+                            if let Some(window) = open.remove(&id) {
+                                window.window.close();
+                            } else {
+                                emit(
+                                    events,
+                                    closed_event(id, &closing.name, closing.script_instance),
+                                );
+                            }
+                        }
+                        ClosePlan::Drop => emit(
+                            events,
+                            closed_event(id, &closing.name, closing.script_instance),
+                        ),
+                    }
+                    if let Some(owner) = modal_owner {
+                        sync_owner_enabled(open, table, owner);
+                    }
+                }
+                None => tracing::warn!(id, "脚本窗口：关闭时找不到这块窗口"),
+            }
+        }
         WindowRequest::Focus(id) => {
             if let Some(window) = open.get(&id) {
                 window.window.focus();
@@ -539,6 +581,8 @@ fn build_window(
         list_items,
         owner,
         gap: _,
+        modal: _,
+        center: _,
     } = plan;
     let spec = &spec;
     let auxiliary = owner.is_some();
@@ -1493,6 +1537,44 @@ fn aux_position(owner: &OpenWindow, gap: f32, spec: &WindowSpec) -> Option<(i32,
     Some((x, y))
 }
 
+/// 辅助窗口居中盖在宿主**内容区**正中间（每边保留同样的间隙；阴影在内容区外对称）。
+fn centered_position(owner: &OpenWindow, spec: &WindowSpec) -> Option<(i32, i32)> {
+    let mut rect = RECT::default();
+    unsafe {
+        GetWindowRect(HWND(owner.window.raw() as *mut _), &mut rect).ok()?;
+    }
+    let dpi = dpi_near(POINT {
+        x: rect.right,
+        y: rect.top,
+    })
+    .unwrap_or_else(system_dpi);
+    let owner_margin = owner.window.shadow_margin().unwrap_or(0);
+    let owner_left = rect.left + owner_margin;
+    let owner_top = rect.top + owner_margin;
+    let owner_width = (rect.right - rect.left - owner_margin * 2).max(1);
+    let owner_height = (rect.bottom - rect.top - owner_margin * 2).max(1);
+    let (width, height) = points_to_pixels(spec.width, spec.height, dpi);
+    let x = owner_left + (owner_width - width) / 2;
+    let y = owner_top + (owner_height - height) / 2;
+    Some((x, y))
+}
+
+/// 模态辅助窗口显示 / 收起 / 关闭后，同步宿主窗口的可用状态。
+fn sync_owner_enabled(
+    open: &HashMap<WindowId, OpenWindow>,
+    table: &ScriptWindowTable,
+    owner: WindowId,
+) {
+    let Some(window) = open.get(&owner) else {
+        return;
+    };
+    let enabled = !table.owner_has_visible_modal(owner);
+    let hwnd = HWND(window.window.raw() as *mut _);
+    unsafe {
+        let _ = EnableWindow(hwnd, enabled);
+    }
+}
+
 fn points_to_pixels(x: f32, y: f32, dpi: u32) -> (i32, i32) {
     let scale = dpi.max(1) as f32 / 96.0;
     ((x * scale).round() as i32, (y * scale).round() as i32)
@@ -1646,6 +1728,8 @@ mod tests {
                 width: Some(200.0),
                 height: Some(120.0),
                 gap: Some(16.0),
+                modal: false,
+                center: false,
                 interactive: true,
                 shadow: true,
             },

@@ -346,6 +346,8 @@ mod tests {
             width: None,
             height: None,
             gap: None,
+            modal: false,
+            center: false,
             interactive: false,
             shadow: true,
         };

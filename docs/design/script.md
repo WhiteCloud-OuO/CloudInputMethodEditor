@@ -124,7 +124,7 @@ cloudime.script{
 | `needs_context` | 否 | `true` = 每次派发前刷新 `cloudime.context`（DLL 会在按键前多读一次光标前文）。读前文的脚本（自动序号之类）要写它 |
 | `show_in_i_mode` | 否 | 手动触发脚本要不要同时列进 **i 模式**；缺省 `false`，不写不报错。只对带修饰键的组合键脚本有意义（`manual` 脚本本来就在 i 模式里）；自动触发脚本写了会**忽略并记一条警告** |
 | `apps` | 否（`focus_app` 时**是**） | 只在哪些应用里跑（**exe 文件名，大小写不敏感**，与「不显示候选框的程序名单」同一套口径）。空 / 不写 = 所有应用。**`startup` 与异步回调不按它过滤**：前者早于任何应用，后者在请求发出时已经判过 |
-| `sync` | **是** | `true` = 同步：处理函数当场算完就返回；`false` = 只用 `cloudime.http_get` 的异步回调 |
+| `sync` | **是** | `true` = 同步：处理函数当场算完就返回；`false` = 只用 `cloudime.http_get` / `http_post` / `http_request` 的异步回调 |
 | `handover` | **是** | `"return"` = 算完返回就交回控制权；`"callback"` = 回调返回时交回。**必须与 `sync` 一致**，对不上判无效 |
 | `on_error` | **是** | 形式为 `function(event, message)` 的函数：这个脚本运行期出错时先调它（`event` 是事件名、`message` 是错误）。之后仍会弹 message dialog 提示异常并把脚本从脚本池销毁；写 `false` = 不调它，同样提示并销毁 |
 | `priority` | 否 | 多个脚本都要改同一项时的合并顺序：大的盖小的；同值按加载顺序（文件夹名） |
@@ -153,7 +153,7 @@ i 模式运行带修饰键的组合键脚本时，会按清单里**第一个** `
 - **运行期异常 = 提示 + 销毁该脚本**：处理函数 / 定时器 / 异步回调出错（含超预算 / 超时）时，先调 `on_error`，
   再用 `MessageDialog` 提示异常内容（脚本名、文件夹、事件与错误），并把该脚本从脚本池销毁：撤回处理函数 / 定时器 /
   挂起请求 / V 模式候选、关闭它名下窗口、移出实例表；同一进程里的其他脚本继续运行。
-- **不许长时间占住工人线程**：允许的「等」只有异步 API —— `cloudime.http_get`、`cloudime.http_post`
+- **不许长时间占住工人线程**：允许的「等」只有异步 API —— `cloudime.http_get`、`cloudime.http_post`、`cloudime.http_request`
   与 `cloudime.mcp.tools` / `cloudime.mcp.call`（HTTP 在自己的线程上跑，MCP 走独立 sidecar；时限必给）；
   同步处理函数里自己等 = 卡住所有应用。
 - 加载期违规只进日志（「哪个脚本无效、为什么」）—— 以后设置页的「脚本」页要把它显示出来。
@@ -170,7 +170,7 @@ Server 是一个进程、一条工人线程服务所有应用，所以脚本卡�
 | **没有 `debug` 库** | mlua 的 `Lua::new()` 只开**安全子集**：脚本连 `debug.sethook` 都没有 | 脚本主动 / 无意摘掉预算钩子 |
 | **不给协程** | `coroutine.create` / `coroutine.wrap` 直接报错（Lua 的钩子每个线程一份，协程里的循环预算拦不住） | 「把死循环藏在协程里绕过预算」 |
 | **关掉标准输入** | `io.stdin = nil` | `io.read()` 在 Server 由控制台启动时一直等输入，把工人线程堵死 |
-| **换掉会退进程 / 会卡住的入口** | `os.exit` → 只记日志；`os.execute` → 走 `cloudime.run`（**启动就返回、不等子进程**）；`io.popen` → 报错并指向 `cloudime.http_get` | 脚本退掉整个 Server（所有应用断线几秒）；同步等子进程把工人线程堵死 |
+| **换掉会退进程 / 会卡住的入口** | `os.exit` → 只记日志；`os.execute` → 走 `cloudime.run`（**启动就返回、不等子进程**）；`io.popen` → 报错并指向 `cloudime.http_get` / `cloudime.http_request` | 脚本退掉整个 Server（所有应用断线几秒）；同步等子进程把工人线程堵死 |
 
 `cloudime.run` 与 `os.execute` 保留「启动可执行文件」的能力（例：`os.execute('notepad.exe')`），只是**不等它**。
 
@@ -211,7 +211,7 @@ Server 是一个进程、一条工人线程服务所有应用，所以脚本卡�
 | `candidates` | **引擎排完之后**（`recompose`） | 只有**拼音串等于清单 `candidate_pinyin`** 的脚本才收；看这一屏候选（含 `pinyin` 与 Core 的 `weight`）；`order`（临时接管顺序）、`display`（改显示）、`notice`、`adjust`、`online`、`theme`；`passthrough` / `commit` 不认 |
 | `focus` | 焦点**切进**清单 `apps` 里的某个程序（前台 DLL 的 `SyncMode` 与首次按键都会更新焦点） | 同「没有按键的那一拍」：`order` / `display` / `notice` / `adjust` / `online` / `theme`；载荷 `{ app }`。同一程序里换输入框不重复派 |
 | `caret` | 脚本调过 `cloudime.caret()`，DLL 量到插入点之后（`ClientMessage::Caret`） | 同「没有按键的那一拍」：`order` / `display` / `notice` / `adjust` / `online` / `theme`；载荷是插入点矩形 + 所在显示器工作区（屏幕坐标 / **点**）。不受 `trigger_condition` 限制 |
-| 异步回调 | 结果回来那一拍 `tick`（`http_get` / `http_post`） | 同 `candidates`：`order` / `display` / `notice` / `adjust` / `online` / `theme`；`passthrough` / `commit` 不认 |
+| 异步回调 | 结果回来那一拍 `tick`（`http_get` / `http_post` / `http_request`） | 同 `candidates`：`order` / `display` / `notice` / `adjust` / `online` / `theme`；`passthrough` / `commit` 不认 |
 | `time` | 本地时间**第一次**落进清单 `time_range` 那个时间段（跨夜按「昨晚开的窗口」算） | 同「没有按键的那一拍」：`order` / `display` / `notice` / `adjust` / `online` / `theme`；载荷同 `cloudime.get_time()` 另加 `app`。**每个时间段窗口只派一次** |
 | `manual` | i 模式在候选里选中脚本后 | 只派给选中的那一个脚本；载荷 `{ app, file = 脚本文件夹名, entry = 入口文件名, source = "i_mode" }`；`commit` 直接上屏并结束 i 模式，`notice` / `online` / `theme` / 窗口请求照常生效 |
 
@@ -353,7 +353,15 @@ Server 是一个进程、一条工人线程服务所有应用，所以脚本卡�
 - 脚本能看到 `cloudime.context`（光标前文 —— 应用里已经输入、不在候选窗口里的那段文本）。
 - `key` 的载荷里另有 **`highlight`**：这一刻高亮候选的文本（没有候选时是空串）—— 想自己翻它就用它
   （`cloudime.http_post(event.highlight, "……", { timeout_ms = 6000 }, …)`，见 `docs/design/online-translate.md`）。
-- 脚本能看到的 `cloudime.http_get` / `cloudime.http_post` 都是异步、时限必给（见「其余硬规则」）。
+- 脚本能看到的 `cloudime.http_get` / `cloudime.http_post` / `cloudime.http_request` 都是异步、时限必给（见「其余硬规则」）。
+- HTTP 传输层支持任意合法方法、请求头 / 响应头、原始字节请求 / 响应体、`follow` / `manual` 重定向与
+  Basic / Bearer / Digest / NTLMv2 认证；Digest / NTLM 握手与凭据处理留在运行时，不要求脚本各写一套。
+- **WebDAV 协议层不做成 Rust 内建 API**：需要 WebDAV 的脚本在自己的 `shared\webdav.lua` 里基于
+  `cloudime.http_request` 实现 XML、路径编码、`PROPFIND` / `MKCOL` / `PUT` 等；模块按脚本私有分发与演进，
+  仓库 `index.json` 只给需要的脚本登记 `shared` 文件。云朵记事本（`notepad`）是首个私有模块试点：
+  `shared\xml.lua`（轻量 XML）、`shared\webdav.lua`（异步客户端，固定 `redirect = "manual"`）、
+  `shared\webdav_state.lua`（`saved\webdav-state.json` 状态与冲突策略）；窗口按钮提供手动拉取 / 推送 / 同步 / 列表，
+  不默认后台覆盖。冲突策略由脚本层用 `If-None-Match` / `If-Match` 与 `412` 检查实现，默认只报告不覆盖。
 - 脚本能看到的 `cloudime.mcp.*` 也是异步（`servers()` 除外），经独立 sidecar 调外部 MCP Server。
 - **脚本热加载**：Server 的配置热加载每秒检查 `[script] disabled` 与脚本目录快照（各脚本根部的入口 `.lua` + `shared\*.lua`
   的路径 / mtime / 长度，`saved\` 不算）；变化后走同一条 `Router::install_scripts` 重装路径：停掉旧主脚本线程与自动触发
@@ -443,6 +451,8 @@ local aux = cloudime.window.create_auxiliary{
     width = 160,          -- 可选：布局缺省尺寸
     height = 200,
     gap = 16,             -- 与宿主之间的间隙（点；缺省 16）
+    modal = false,        -- 可选：true = 显示期间禁用宿主输入（关闭 / 隐藏后恢复）
+    center = false,       -- 可选：true = 每次显示都居中盖在宿主内容区正中间
     layout = cloudime.layout_path("aux.json"),
     data = { note = "附注" },
     interactive = false,
@@ -693,6 +703,10 @@ Server 从**安装目录**取 `Scripts\`、安装包装 `Scripts\template.lua` �
 - **加载期出错**：那一个脚本跳过（记日志），其余照常加载。
 - **处理函数出错**：那一次跳过（记日志），按键照旧走引擎 —— 输入法不会因为脚本写错而失灵。
 - **HTTP**：请求在一次性线程里跑，不阻塞输入；**响应时间限制必给**，超过时限才回来的结果一律丢掉。
+  `http_get` / `http_post` / `http_request` 共用同一条管线；请求 / 响应体按原始字节透传，响应头名字统一小写、
+  同名多值用 `, ` 连接。`follow` 重定向跨源时丢掉敏感头；Digest / NTLM 只对同源 challenge 回发凭据，
+  认证失败最多重试一次；凭据不写日志、不进入 Lua 错误文本。WebDAV 协议、XML 解析、路径编码和冲突状态都在
+  各脚本私有的 `shared\webdav.lua`（脚本仓库按需分发），不改 Server / TSF 协议。
 - **风险边界**：脚本拿到的是「安全子集 + 刻意例外」的那套标准库（见「目标与边界」），能读写文件、起进程。
   它跑在 Server 进程里，所以最坏情况是 Server 崩掉（宿主应用不受影响；DLL 发现连不上会重新拉起 Server）。
   「崩」由用户自担，输入法不替脚本兜底。
