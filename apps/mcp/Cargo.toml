@@ -1,6 +1,6 @@
 [package]
 name = "cloudime-mcp-server"
-description = "云朵输入法的只读 stdio MCP Server：向外部 AI 客户端提供词库与拼音查询"
+description = "云朵输入法的 stdio MCP Server：查询词库与拼音，管理配置 / 词库 / 短语 / 词典 / 输入方案与配置备份"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,14 +15,22 @@ workspace = true
 
 [dependencies]
 clap.workspace = true
+cloudime-backup.workspace = true
 cloudime-core.workspace = true
 cloudime-dictionary.workspace = true
+cloudime-learning.workspace = true
 cloudime-platform.workspace = true
+cloudime-translate.workspace = true
 rmcp.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+toml.workspace = true
+toml_edit.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[dev-dependencies]
+cloudime-format.workspace = true

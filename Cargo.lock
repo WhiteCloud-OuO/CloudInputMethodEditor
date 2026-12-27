@@ -518,6 +518,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "cloudime-backup"
+version = "0.0.3"
+dependencies = [
+ "cloudime-core",
+ "cloudime-learning",
+ "cloudime-platform",
+ "flate2",
+ "jiff 0.2.46",
+ "serde_json",
+ "sha2 0.11.3",
+ "zip",
+]
+
+[[package]]
 name = "cloudime-cli"
 version = "0.0.3"
 dependencies = [
@@ -696,15 +710,21 @@ name = "cloudime-mcp-server"
 version = "0.0.3"
 dependencies = [
  "clap",
+ "cloudime-backup",
  "cloudime-core",
  "cloudime-dictionary",
+ "cloudime-format",
+ "cloudime-learning",
  "cloudime-platform",
+ "cloudime-translate",
  "rmcp",
  "schemars",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
  "tokio",
+ "toml",
+ "toml_edit",
  "tracing",
  "tracing-subscriber",
 ]
@@ -829,6 +849,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cloudime-webdav"
+version = "0.0.3"
+dependencies = [
+ "base64 0.23.1",
+ "digest_auth",
+ "getrandom 0.3.4",
+ "negotiate-auth",
+ "reqwest",
+ "tokio",
+]
+
+[[package]]
 name = "cloudime-windows-ids"
 version = "0.0.3"
 dependencies = [
@@ -882,6 +914,7 @@ version = "0.2.4"
 dependencies = [
  "cloud-ui",
  "cloud-ui-render",
+ "cloudime-backup",
  "cloudime-core",
  "cloudime-dictionary",
  "cloudime-glossary-store",
@@ -889,6 +922,7 @@ dependencies = [
  "cloudime-platform",
  "cloudime-script-store",
  "cloudime-translate",
+ "cloudime-webdav",
  "jiff 0.2.46",
  "serde",
  "serde_json",

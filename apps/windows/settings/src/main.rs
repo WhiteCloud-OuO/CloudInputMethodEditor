@@ -18,9 +18,6 @@ mod candidate;
 /// 配置读写：统一 `config.toml` 路径与失败日志。
 #[cfg(windows)]
 mod config;
-/// 配置备份：导出 / 导入用户数据 zip。
-#[cfg(windows)]
-mod config_backup;
 /// 调试页：输入统计、开关与日志 / 数据目录入口。
 #[cfg(windows)]
 mod debug;
@@ -39,6 +36,9 @@ mod icons;
 mod input;
 #[cfg(windows)]
 mod log;
+/// 调试页的「管理在线配置」辅助窗口：WebDAV 上的配置备份 zip 列表与同步。
+#[cfg(windows)]
+mod online_config;
 /// 短语页：短语库 CRUD 与分页。
 #[cfg(windows)]
 mod phrase;

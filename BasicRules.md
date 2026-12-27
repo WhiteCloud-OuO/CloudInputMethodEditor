@@ -1,4 +1,4 @@
-# BasicRules.md
+﻿# BasicRules.md
 
 本文件是云朵输入法的基本规则：仓库现状、目录地图、常用命令和不能踩的坑。给 AI 编码助手的补充速查见 `AGENTS.md`。
 
@@ -10,7 +10,7 @@
 
 ## 仓库现状
 
-Windows 输入法（只做 Windows，上游的 macOS / Linux 壳已删除）。Core 平台无关，壳只做接入：`apps/windows/{server,tsf,settings,installer}`；另有 MCP 的 `apps/mcp`（只读 Server）与 `apps/mcp-client`（Client sidecar）。
+Windows 输入法（只做 Windows，上游的 macOS / Linux 壳已删除）。Core 平台无关，壳只做接入：`apps/windows/{server,tsf,settings,installer}`；另有 MCP 的 `apps/mcp`（查询与管理 Server）与 `apps/mcp-client`（Client sidecar）。
 本仓库从青简 fork、版本号独立，从 `0.0.1` 起，唯一来源是根目录 `version.txt`（发版时与 `CHANGELOG.md` 顶上那一节一致，发版后进入下一个 `-dev` 开发版时 `CHANGELOG` 顶部仍是最新已发版）。
 阶段与已完成项见 `docs/plan/roadmap.md`，待办见 `docs/plan/todo.md`。
 
@@ -37,7 +37,9 @@ Windows 输入法（只做 Windows，上游的 macOS / Linux 壳已删除）。C
 - `crates/cloud-ui-text`：CloudUI 自绘文本编辑核心（从 CloudUI 同步）。
 - `crates/cloudime-update`：检查更新：读官网的 `releases.json`、验 ed25519 签名、按平台与渠道挑新版本，只提示不安装；发版侧的签名工具是 `tools/release-sign`。见 `docs/design/update.md`。
 - `apps/cli`：Core 的验证工具：查询、逐键计时、输入日志回放、整句评测、常数扫描。排序 / 整句 / 纠错的改动先跑它再合。
-- `apps/mcp`：只读 stdio MCP Server `cloudime-mcp-server`，给外部 AI 客户端查询拼音 / 词库；不依赖 TSF DLL，不接触当前输入会话。见 `docs/plan/mcp-server.md`。
+- `crates/cloudime-backup`：配置备份 zip 的导出 / 导入实现（设置页与 MCP Server 共用，格式见 crate-notes）。
+- `crates/cloudime-webdav`：设置页「管理在线配置」用的同步 WebDAV 客户端（PROPFIND / GET / PUT / MKCOL，Basic / Bearer / Digest / NTLM）。
+- `apps/mcp`：stdio MCP Server `cloudime-mcp-server`，给外部 AI 客户端查询拼音 / 词库，并管理配置、词库、短语、翻译词典、形码 / 双键方案与配置备份；不依赖 TSF DLL，不接触当前输入会话。见 `docs/plan/mcp-server.md`。
 - `apps/mcp-client`：MCP Client sidecar `cloudime-mcp-client`，由 Server 在脚本显式 `cloudime.mcp.start` 时启动，经命名管道把 Lua 的 `cloudime.mcp.*` 转给外部 MCP Server。见 `docs/plan/mcp-client.md`。
 - `apps/cloud-ui-demo`：已迁到 `D:\Programming\RUST\CloudUI\apps\cloud-ui-demo`；本仓库不再保留该示例与安装包。
 - `apps/windows`：`server`（Server 进程：Engine + IPC + 自绘候选窗、状态条与脚本窗口宿主）+ `tsf`（TSF DLL）+ `settings`（Cloud UI 自绘设置程序）+ `ids`（组字查字）+ `ssi`（特殊字符输入器）+ `installer`（Inno）+ `tools`（开发辅助工具）。DLL 不能带 Engine 的依赖树，所以是两个 package。

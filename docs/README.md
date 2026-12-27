@@ -34,7 +34,7 @@ README.md 只介绍项目，所有技术内容放在这里，分四类：前三�
 | [design/in-process-candidate-window.md](design/in-process-candidate-window.md) | 进程内候选窗（2026-12-12）：在开始菜单 / 搜索 / Shell 浮层这类高 z-band 宿主与名单内全屏游戏里，由 TSF DLL 在宿主进程用 GDI 自绘分层窗，owner 跟宿主 HWND；协议 27 的 `CandidateStyle`、`in_process_candidates` / `in_process_programs`、与 UI-less P1 的优先级、失败回退 |
 | [plan/roadmap.md](plan/roadmap.md) | 分阶段路线图、各阶段的依赖关系与已完成项 |
 | [plan/todo.md](plan/todo.md) | 待办清单，按「从自用到能给别人用」排 |
-| [plan/mcp-server.md](plan/mcp-server.md) | 只读 stdio MCP Server（2026-10-28）：给外部 AI 客户端查询词库的边界、工具契约、数据来源、发布与验证 |
+| [plan/mcp-server.md](plan/mcp-server.md) | stdio MCP Server（2026-10-28 查询；2026-12-27 增加配置 / 词库 / 短语 / 词典 / 输入方案管理与配置备份）：工具契约、数据边界、发布与验证 |
 | [plan/0.1.4-beta.1-acceptance.md](plan/0.1.4-beta.1-acceptance.md) | 0.1.4-beta.1 集成与验收（2026-11-27）：冻结范围、数据与构建前置、自动化 / 人工测试矩阵、评测与性能门禁、文档同步清单、本机打包与回滚 |
 | [plan/0.1.4-beta.1-implementation.md](plan/0.1.4-beta.1-implementation.md) | 0.1.4-beta.1 实现计划（2026-11-27）：声笔静态表、V 脚本注册、英文纠错三档的任务拆分、文件清单、测试命令与提交顺序 |
 | [plan/0.1.4-beta.2-feasibility.md](plan/0.1.4-beta.2-feasibility.md) | 0.1.4-beta.2 可行性评估（2026-11-27）：飞单顶功 / 大写模式、飞天 extended 数据规模、辅助能力与建议拆分 |
@@ -43,7 +43,7 @@ README.md 只介绍项目，所有技术内容放在这里，分四类：前三�
 | [plan/mcp-client.md](plan/mcp-client.md) | MCP Client（2026-10-28）：独立 sidecar + 命名管道 + Lua 异步调用，配置、生命周期与验收 |
 | [plan/game-compat-tsf-uielement.md](plan/game-compat-tsf-uielement.md) | 游戏兼容 P1/P2 实施计划（2026-11-10）：协议 v24、DLL 帧缓存、UIElement COM、服务端抑制与动作、本地测试宿主；安装方式选择、系统目录/兜底副本、开发脚本、签名门槛与 CS2 验收 |
 | [plan/settings-cloud-ui-migration.md](plan/settings-cloud-ui-migration.md) | 设置程序迁到 cloud-ui（2026-11-29）：宿主与系统对话框决策、8 个分节页的逐页控件缺口、先补的 cloud-ui 能力（尺寸 / 段落 / 表格 / 下拉 / 数字框 / 图片 / 焦点 / 后台投递）、分阶段迁移与验证矩阵 |
-| [notes/crate-notes.md](notes/crate-notes.md) | 各 crate / app / tool 的实现要点：入口类型、数据文件、常数、生成命令 |
+| [notes/crate-notes.md](notes/crate-notes.md) | 各 crate / app / tool 的实现要点：入口类型、数据文件、常数、生成命令（含共享配置备份 `cloudime-backup`） |
 | [notes/performance.md](notes/performance.md) | 历次性能优化：起因、定位方法、改法、数字前后对比与经验 |
 | [notes/release.md](notes/release.md) | 发版流程：CHANGELOG、标签触发的 CI 打包、产品数据包、签名的 Secrets、官网用的 `releases.json` |
 | [notes/phrase-layer.md](notes/phrase-layer.md) | 短语层（2026-09-12）：常用词表收不到的 我的 / 不知道 怎么从语料挖、怎么进语言模型而不伤整句、两把尺子的前后数字 |

@@ -36,7 +36,6 @@ pub(crate) struct DebugPage {
     pub(crate) vocabulary: String,
     /// 数据与组件说明，整段显示。
     pub(crate) data_text: String,
-    pub(crate) notice: String,
 }
 
 impl DebugPage {
@@ -61,30 +60,19 @@ impl DebugPage {
             since: since_line(&usage),
             vocabulary: vocabulary_line(&vocabulary),
             data_text: data_lines(&data_dir, &root),
-            notice: String::new(),
         }
     }
 
     pub(crate) fn set_auto_disable(&mut self, value: bool) {
-        self.auto_disable = save_bool(
-            "debugging",
-            "auto_disable_without_text_input",
-            value,
-            &mut self.notice,
-        );
+        self.auto_disable = save_bool("debugging", "auto_disable_without_text_input", value);
     }
 
     pub(crate) fn set_show_bar(&mut self, value: bool) {
-        self.show_bar = save_bool("status_bar", "show_status_bar", value, &mut self.notice);
+        self.show_bar = save_bool("status_bar", "show_status_bar", value);
     }
 
     pub(crate) fn set_auto_hide_bar(&mut self, value: bool) {
-        self.auto_hide_bar = save_bool(
-            "debugging",
-            "auto_hide_float_tool_bar",
-            value,
-            &mut self.notice,
-        );
+        self.auto_hide_bar = save_bool("debugging", "auto_hide_float_tool_bar", value);
     }
 
     pub(crate) fn set_verbose_log(&mut self, value: bool) {
@@ -93,39 +81,32 @@ impl DebugPage {
         } else {
             LogLevel::Info
         };
-        match config::set_value("general", "log_level", level.key()) {
-            Ok(()) => {
-                self.verbose_log = value;
-                self.notice = "".to_owned();
-            }
-            Err(error) => self.notice = error,
+        if config::set_value("general", "log_level", level.key()).is_ok() {
+            self.verbose_log = value;
         }
     }
 
     pub(crate) fn set_learning(&mut self, value: bool) {
-        self.learning = save_bool("general", "learning", value, &mut self.notice);
+        self.learning = save_bool("general", "learning", value);
     }
 
     pub(crate) fn set_record_vocabulary(&mut self, value: bool) {
-        self.record_vocabulary = save_bool("general", "vocabulary", value, &mut self.notice);
+        self.record_vocabulary = save_bool("general", "vocabulary", value);
     }
 
     pub(crate) fn set_input_log(&mut self, value: bool) {
-        self.input_log = save_bool("general", "input_log", value, &mut self.notice);
+        self.input_log = save_bool("general", "input_log", value);
     }
 
     pub(crate) fn open_data_dir(&mut self) {
         crate::shell::open_with_explorer(&data_dir().to_string_lossy());
-        self.notice = "已打开数据目录。".to_owned();
     }
 
     pub(crate) fn open_log_dir(&mut self) {
         let Some(dir) = log_dir() else {
-            self.notice = "拿不到日志目录。".to_owned();
             return;
         };
         crate::shell::open_with_explorer(&dir.to_string_lossy());
-        self.notice = "已打开日志目录。".to_owned();
     }
 
     /// 导出配置备份：用户自造词、短语、脚本及数据、词库、设置、主题与词典。
@@ -140,25 +121,10 @@ impl DebugPage {
             .show(owner)
         {
             Outcome::Selected(paths) if !paths.is_empty() => paths[0].clone(),
-            Outcome::Selected(_) => {
-                self.notice = "导出配置：没有选择文件。".to_owned();
-                return;
-            }
-            Outcome::Cancelled => {
-                self.notice = "导出配置：已取消。".to_owned();
-                return;
-            }
-            Outcome::Failed(error) => {
-                self.notice = format!("导出配置：{error}");
-                return;
-            }
+            Outcome::Selected(_) | Outcome::Cancelled | Outcome::Failed(_) => return,
         };
-        match crate::config_backup::export(&path) {
-            Ok(summary) => {
-                self.notice.clear();
-                export_done_dialog(summary.files, &path).show();
-            }
-            Err(error) => self.notice = format!("导出配置失败：{error}"),
+        if let Ok(summary) = cloudime_backup::export(&path) {
+            export_done_dialog(summary.files, &path).show();
         }
     }
 
@@ -169,18 +135,7 @@ impl DebugPage {
             .show(owner)
         {
             Outcome::Selected(paths) if !paths.is_empty() => paths[0].clone(),
-            Outcome::Selected(_) => {
-                self.notice = "导入配置：没有选择文件。".to_owned();
-                return false;
-            }
-            Outcome::Cancelled => {
-                self.notice = "导入配置：已取消。".to_owned();
-                return false;
-            }
-            Outcome::Failed(error) => {
-                self.notice = format!("导入配置：{error}");
-                return false;
-            }
+            Outcome::Selected(_) | Outcome::Cancelled | Outcome::Failed(_) => return false,
         };
         let mut dialog = MessageDialog::new(
             "导入配置",
@@ -190,28 +145,22 @@ impl DebugPage {
         );
         style_dialog(&mut dialog);
         if dialog.show() != 1 {
-            self.notice = "已取消导入配置。".to_owned();
             return false;
         }
         crate::server::flush_learning();
-        match crate::config_backup::import(&path) {
+        match cloudime_backup::import(&path) {
             Ok(summary) => {
-                self.notice.clear();
                 let restart = crate::server::restart();
                 import_done_dialog(summary.files, restart).show();
                 true
             }
-            Err(error) => {
-                self.notice = format!("导入配置失败：{error}");
-                false
-            }
+            Err(_) => false,
         }
     }
 
     /// 把日志目录与 `config.toml` 打成 zip 放到桌面，并在资源管理器里选中。
     pub(crate) fn export_logs(&mut self) {
         let Some(logs) = log_dir() else {
-            self.notice = "拿不到日志目录，导不了。".to_owned();
             return;
         };
         let mut sources = vec![format!("'{}\\*'", logs.display())];
@@ -227,13 +176,12 @@ impl DebugPage {
             sources.join(",")
         );
         let script_path = std::env::temp_dir().join("cloudime-export-logs.ps1");
-        if let Err(error) = std::fs::write(&script_path, script) {
-            self.notice = format!("写导出脚本失败：{error}");
+        if std::fs::write(&script_path, script).is_err() {
             return;
         }
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let spawned = std::process::Command::new("powershell")
+        let _ = std::process::Command::new("powershell")
             .args([
                 "-NoProfile",
                 "-NonInteractive",
@@ -244,10 +192,6 @@ impl DebugPage {
             .arg(&script_path)
             .creation_flags(CREATE_NO_WINDOW)
             .spawn();
-        match spawned {
-            Ok(_) => self.notice = "正在把日志打包到桌面…".to_owned(),
-            Err(error) => self.notice = format!("导出日志失败：{error}"),
-        }
     }
 
     /// 重置学习数据：确认后请 Server 清空内存与磁盘上的个人学习数据，成功后刷新本页统计。
@@ -260,40 +204,28 @@ impl DebugPage {
         );
         style_dialog(&mut dialog);
         if dialog.show() != 1 {
-            self.notice = "已取消重置学习数据。".to_owned();
             return;
         }
-        match crate::server::reset_learning() {
-            Ok(()) => {
-                *self = Self::load();
-                self.notice = "已重置学习数据。".to_owned();
-            }
-            Err(error) => self.notice = format!("重置学习数据失败：{error}"),
+        if crate::server::reset_learning().is_ok() {
+            *self = Self::load();
         }
     }
 
     pub(crate) fn clear_input_log(&mut self) {
         let log = data_dir().join("input-log.jsonl");
-        match std::fs::remove_file(&log) {
-            Ok(()) => self.notice = "已清空输入日志。".to_owned(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                self.notice = "输入日志不存在，无需清空。".to_owned();
-            }
-            Err(error) => self.notice = format!("清空输入日志失败：{error}"),
-        }
+        let _ = std::fs::remove_file(&log);
     }
 
     pub(crate) fn open_repository(&mut self) {
         crate::shell::open_with_explorer(REPOSITORY_URL);
-        self.notice = "已在浏览器打开项目页面。".to_owned();
     }
 
     pub(crate) fn open_manual(&mut self) {
-        self.notice = open_document("tutorial.md", "使用手册");
+        open_document("tutorial.md");
     }
 
     pub(crate) fn open_thanks(&mut self) {
-        self.notice = open_document("thanks.md", "致谢清单");
+        open_document("thanks.md");
     }
 }
 
@@ -338,16 +270,10 @@ fn data_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-fn save_bool(section: &str, key: &str, value: bool, notice: &mut String) -> bool {
+fn save_bool(section: &str, key: &str, value: bool) -> bool {
     match config::set_value(section, key, value) {
-        Ok(()) => {
-            *notice = "".to_owned();
-            value
-        }
-        Err(error) => {
-            *notice = error;
-            !value
-        }
+        Ok(()) => value,
+        Err(_) => !value,
     }
 }
 
@@ -458,19 +384,17 @@ pub(crate) fn log_dir() -> Option<PathBuf> {
     Some(dir)
 }
 
-/// 随包根下的文档；老版本安装包可能没有，返回一句给用户看的原因。
+/// 随包根下的文档；老版本安装包可能没有。
 fn document_path(name: &str) -> Option<PathBuf> {
     let path = cloudime_platform::resources::bundled_root()?.join(name);
     path.is_file().then_some(path)
 }
 
 /// 用系统默认程序打开文档；没有默认打开方式时退回记事本。
-fn open_document(name: &str, label: &str) -> String {
-    let Some(path) = document_path(name) else {
-        return format!("找不到{label}（{name}），老版本安装包可能没有。");
-    };
-    crate::shell::open_document(&path);
-    format!("已打开{label}。")
+fn open_document(name: &str) {
+    if let Some(path) = document_path(name) {
+        crate::shell::open_document(&path);
+    }
 }
 
 #[cfg(test)]

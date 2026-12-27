@@ -21,7 +21,7 @@ C:\Program Files\CloudIME\
     cloudime-dict-convert.exe 词库转换（设置页「导入词库」把 .qj / .tsv / .txt / Rime .yaml / 搜狗 .scel / 百度 .bcd 转成云朵 .db）
     cloudime-ids.exe          组字查字工具（状态条「工具 → 组字查字」起的独立窗口，数据在 data\generated\ids.qj）
     SpecialSymbolsInserter.exe 特殊字符输入器（随包带的独立小工具，悬浮状态条「特殊字符」按钮起它）
-    cloudime-mcp-server.exe   只读 stdio MCP Server（供外部 AI 客户端按需拉起，不开机启动）
+    cloudime-mcp-server.exe   stdio MCP Server（查询词库与拼音，管理配置 / 词库 / 短语 / 词典 / 输入方案与配置备份；供外部 AI 客户端按需拉起，不开机启动）
     cloudime-mcp-client.exe   MCP Client sidecar（脚本显式 cloudime.mcp.start 时由 Server 启动）
     cloudime.ico              开始菜单 / 启动项快捷方式的图标（exe 里也嵌了一份）
     LICENSE                   项目许可证

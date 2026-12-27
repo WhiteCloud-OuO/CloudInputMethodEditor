@@ -1,0 +1,45 @@
+{
+  "version": 2,
+  "window": {
+    "title": "推送配置",
+    "size": [560, 300],
+    "minimum_width": 560,
+    "minimum_height": 300,
+    "title_bar": true,
+    "caption_height": 36,
+    "corner_radius": 12,
+    "background": "#FFFFFFFF",
+    "show_close": false,
+    "show_maximize": false,
+    "show_minimize": false,
+    "allow_resize": false
+  },
+  "page": {
+    "layout": { "direction": "column", "gap": 10, "padding": 16, "align": "stretch" },
+    "children": [
+      { "type": "label", "text": "远端文件名", "weight": 600 },
+      {
+        "type": "text_edit",
+        "name": "online-prompt-input",
+        "text": "{{filename}}",
+        "placeholder": "cloudime-config-2026-01-01-120000.zip"
+      },
+      {
+        "type": "text_block",
+        "text": "文件会上传到「WebDAV 参数」里设置的远端目录。文件名自动以 .zip 结尾；远端已有同名文件时会先询问是否覆盖。",
+        "style": "muted",
+        "auto_wrap": true
+      },
+      { "type": "flex_spacer" },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "flex_spacer" },
+          { "type": "text_button", "name": "online-prompt-cancel", "text": "取消" },
+          { "type": "text_button", "name": "online-prompt-confirm", "text": "确定" }
+        ]
+      }
+    ]
+  }
+}

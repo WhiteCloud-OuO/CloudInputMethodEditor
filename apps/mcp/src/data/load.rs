@@ -101,7 +101,8 @@ fn resolve_bank(options: &LoadOptions) -> Option<WordBank> {
     if options.dict.is_some() {
         return None;
     }
-    resources::bundled_root().map(|root| WordBank::locate(&root))
+    let root = options.root.clone().or_else(resources::bundled_root)?;
+    Some(WordBank::locate(&root))
 }
 
 fn info_of(dictionary: &Dictionary, kind: &str) -> DictionaryInfo {

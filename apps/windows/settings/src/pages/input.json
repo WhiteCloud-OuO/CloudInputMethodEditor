@@ -474,7 +474,7 @@
                     "layout": { "direction": "row", "gap": 8, "align": "center" },
                     "children": [
                       { "type": "label", "text": "在候选项显示辅助码" },
-                      { "type": "hint_box", "name": "hint-candidate-aux", "hint_text": "候选词右边隔一个空格显示辅助码（爱情 [XQ]），显示的是光标前那个音节对应的那个字的码。" },
+                      { "type": "hint_box", "name": "hint-candidate-aux", "hint_text": "候选词右边隔一个空格显示辅助码（云朵 [JM]），显示的是光标前那个音节对应的那个字的码。" },
                       { "type": "flex_spacer" },
                       { "type": "switch", "name": "dual-candidate-aux", "value": "{{dual_candidate_auxiliary}}" }
                     ],
@@ -1219,7 +1219,7 @@
                 "layout": { "type": "grid", "min_item_width": 160, "gap": 6 },
                 "children": [
                   { "type": "check_box_with_label", "name": "input-mapping-0", "text": "/ → 、", "value": "{{input_mapping.0}}" },
-                  { "type": "check_box_with_label", "name": "input-mapping-1", "text": "小键盘 / → 、", "value": "{{input_mapping.1}}" },
+                  { "type": "check_box_with_label", "name": "input-mapping-1", "text": "小键盘 / → ÷", "value": "{{input_mapping.1}}" },
                   { "type": "check_box_with_label", "name": "input-mapping-2", "text": "小键盘 * → ×", "value": "{{input_mapping.2}}" },
                   { "type": "check_box_with_label", "name": "input-mapping-3", "text": "~ → ～", "value": "{{input_mapping.3}}" },
                   { "type": "check_box_with_label", "name": "input-mapping-4", "text": "· → `", "value": "{{input_mapping.4}}" }

@@ -5,6 +5,8 @@ members = [
     "crates/cloudime-dictionary",
     "crates/cloudime-plate",
     "crates/cloudime-learning",
+    "crates/cloudime-backup",
+    "crates/cloudime-webdav",
     "crates/cloudime-platform",
     "crates/cloudime-lm",
     "crates/cloudime-format",
@@ -39,6 +41,8 @@ cloudime-core = { path = "crates/cloudime-core" }
 cloudime-dictionary = { path = "crates/cloudime-dictionary" }
 cloudime-plate = { path = "crates/cloudime-plate" }
 cloudime-learning = { path = "crates/cloudime-learning" }
+cloudime-backup = { path = "crates/cloudime-backup" }
+cloudime-webdav = { path = "crates/cloudime-webdav" }
 cloudime-platform = { path = "crates/cloudime-platform" }
 cloudime-lm = { path = "crates/cloudime-lm" }
 cloudime-format = { path = "crates/cloudime-format" }

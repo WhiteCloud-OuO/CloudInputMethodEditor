@@ -4,14 +4,18 @@
 //! `phrases/user-phrases.db`（只含 `user` 表的短语库）、`scripts/…`、`word-banks/…`、
 //! `settings/config.toml`（及 `intelligent-symbol.json` / `ids.toml`，存在才带）、
 //! `themes/…`、`dictionaries/…`（用户下载的本地词典）。
+//!
+//! 设置页与 `cloudime-mcp-server` 共用这一份实现：前者用 [`Paths::current`]，
+//! 后者按自己的命令行目录参数构造 [`Paths`]。
 
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cloudime_learning::user_word_bank;
 use cloudime_platform::{Config, PhraseStore, ThemeFile, WordBank};
+use sha2::{Digest, Sha256};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
@@ -35,22 +39,32 @@ const MAX_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// 一次导出 / 导入实际处理的文件数。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Summary {
-    pub(crate) files: usize,
+pub struct Summary {
+    /// 处理的文件数。
+    pub files: usize,
 }
 
 /// 本机与配置备份相关的根目录。
 #[derive(Debug, Clone)]
-struct Paths {
-    root: PathBuf,
-    user_dir: PathBuf,
-    local_dictionary_dir: PathBuf,
+pub struct Paths {
+    /// 随包根（安装目录）：其下有 `WordBank\`、`Scripts\`、`LocalDictionary\`。
+    pub root: PathBuf,
+
+    /// 用户数据目录 `%APPDATA%\CloudIME`：配置文件在这里。
+    pub user_dir: PathBuf,
+
+    /// 用户下载的本地词典目录 `%LOCALAPPDATA%\CloudIME\LocalDictionary`。
+    pub local_dictionary_dir: PathBuf,
 }
 
 impl Paths {
-    fn current() -> Self {
+    /// 本机当前用户的目录约定。
+    pub fn current() -> Self {
         let user_dir = cloudime_platform::dirs::user_dir()
-            .or_else(|| crate::config::path().parent().map(Path::to_path_buf))
+            .or_else(|| {
+                cloudime_platform::dirs::config_path()
+                    .and_then(|path| path.parent().map(Path::to_path_buf))
+            })
             .unwrap_or_else(|| PathBuf::from("."));
         let root = cloudime_platform::resources::bundled_root().unwrap_or_else(|| user_dir.clone());
         let local_dictionary_dir = cloudime_platform::dirs::local_dictionary_dir()
@@ -62,7 +76,8 @@ impl Paths {
         }
     }
 
-    fn config_path(&self) -> PathBuf {
+    /// 配置文件 `config.toml` 的路径。
+    pub fn config_path(&self) -> PathBuf {
         self.user_dir.join("config.toml")
     }
 
@@ -85,16 +100,12 @@ impl Paths {
 }
 
 /// 导出一份配置备份到 `destination`（覆盖已有文件）。
-pub(crate) fn export(destination: &Path) -> Result<Summary, String> {
+pub fn export(destination: &Path) -> Result<Summary, String> {
     export_to(destination, &Paths::current())
 }
 
-/// 从 `source` 导入一份配置备份。
-pub(crate) fn import(source: &Path) -> Result<Summary, String> {
-    import_from(source, &Paths::current())
-}
-
-fn export_to(destination: &Path, paths: &Paths) -> Result<Summary, String> {
+/// 按给定的目录约定导出一份配置备份到 `destination`（覆盖已有文件）。
+pub fn export_to(destination: &Path, paths: &Paths) -> Result<Summary, String> {
     if let Some(parent) = destination
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -109,8 +120,108 @@ fn export_to(destination: &Path, paths: &Paths) -> Result<Summary, String> {
             .unwrap_or_default(),
         std::process::id()
     ));
-    let phrase_temp = work_file("phrases.db");
     let result = (|| -> Result<Summary, String> {
+        let (files, phrase_temp) = collect_backup_files(paths)?;
+        let outcome = (|| -> Result<Summary, String> {
+            let count = files.len();
+            let manifest = serde_json::json!({
+                "app": APP,
+                "version": FORMAT_VERSION,
+                "exported_at": jiff::Zoned::now().strftime("%Y-%m-%d %H:%M:%S").to_string(),
+                "files": count,
+            });
+            let file =
+                File::create(&temporary).map_err(|error| format!("创建压缩包失败：{error}"))?;
+            let mut zip = ZipWriter::new(file);
+            zip.start_file(MANIFEST_FILE, file_options())
+                .map_err(zip_error)?;
+            let manifest = serde_json::to_string_pretty(&manifest)
+                .map_err(|error| format!("生成配置清单失败：{error}"))?;
+            zip.write_all(manifest.as_bytes())
+                .map_err(|error| format!("写入压缩包失败：{error}"))?;
+
+            for (name, source) in &files {
+                zip.start_file(name.as_str(), file_options())
+                    .map_err(zip_error)?;
+                let mut input = File::open(source)
+                    .map_err(|error| format!("打不开 {}：{error}", source.display()))?;
+                io::copy(&mut input, &mut zip)
+                    .map_err(|error| format!("写入压缩包失败：{error}"))?;
+            }
+            zip.finish()
+                .map_err(|error| format!("生成压缩包失败：{error}"))?;
+            fs::rename(&temporary, destination)
+                .map_err(|error| format!("保存压缩包失败：{error}"))?;
+            Ok(Summary { files: count })
+        })();
+        let _ = fs::remove_file(&phrase_temp);
+        outcome
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+/// 按与导出配置相同的文件集合算内容指纹（不含 `manifest.json` 的导出时间），
+/// 供在线配置同步判断本机配置有没有变化。
+pub fn fingerprint_local(paths: &Paths) -> Result<String, String> {
+    let (files, phrase_temp) = collect_backup_files(paths)?;
+    let result = fingerprint_files(&files);
+    let _ = fs::remove_file(&phrase_temp);
+    result
+}
+
+/// 算一份配置备份 zip 的内容指纹（忽略 `manifest.json` 的导出时间），
+/// 与 [`fingerprint_local`] 用同一套算法。
+pub fn fingerprint_archive(path: &Path) -> Result<String, String> {
+    let file = File::open(path).map_err(|error| format!("打不开配置文件：{error}"))?;
+    let archive =
+        ZipArchive::new(file).map_err(|error| format!("不是有效的 zip 配置文件：{error}"))?;
+    fingerprint_archive_reader(archive)
+}
+
+/// 同 [`fingerprint_archive`]，直接算内存里一份 zip 字节的内容指纹。
+pub fn fingerprint_archive_bytes(bytes: &[u8]) -> Result<String, String> {
+    let archive = ZipArchive::new(std::io::Cursor::new(bytes))
+        .map_err(|error| format!("不是有效的 zip 配置文件：{error}"))?;
+    fingerprint_archive_reader(archive)
+}
+
+fn fingerprint_archive_reader<R: Read + std::io::Seek>(
+    mut archive: ZipArchive<R>,
+) -> Result<String, String> {
+    let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).map_err(zip_error)?;
+        if entry.encrypted() {
+            return Err("配置文件带密码，只支持无密码 zip".to_owned());
+        }
+        let name = entry
+            .name()
+            .map_err(|error| format!("压缩包文件名不是 UTF-8：{error}"))?
+            .replace('\\', "/");
+        if entry.is_dir() || !is_recognized(&name) || name == MANIFEST_FILE {
+            continue;
+        }
+        let mut body = Vec::new();
+        entry
+            .read_to_end(&mut body)
+            .map_err(|error| format!("读压缩包里的 {name} 失败：{error}"))?;
+        entries.push((name, body));
+    }
+    entries.sort_by(|left, right| left.0.cmp(&right.0));
+    entries.dedup_by(|left, right| left.0 == right.0);
+    let mut hasher = Sha256::new();
+    for (name, body) in &entries {
+        hash_entry(&mut hasher, name, body);
+    }
+    Ok(hex(&hasher.finalize()))
+}
+
+fn collect_backup_files(paths: &Paths) -> Result<(Vec<(String, PathBuf)>, PathBuf), String> {
+    let phrase_temp = work_file("phrases.db");
+    let result = (|| -> Result<Vec<(String, PathBuf)>, String> {
         let mut files: Vec<(String, PathBuf)> = Vec::new();
 
         let user_bank = paths.user_word_bank();
@@ -147,43 +258,45 @@ fn export_to(destination: &Path, paths: &Paths) -> Result<Summary, String> {
 
         files.sort_by(|left, right| left.0.cmp(&right.0));
         files.dedup_by(|left, right| left.0 == right.0);
-        let count = files.len();
-
-        let manifest = serde_json::json!({
-            "app": APP,
-            "version": FORMAT_VERSION,
-            "exported_at": jiff::Zoned::now().strftime("%Y-%m-%d %H:%M:%S").to_string(),
-            "files": count,
-        });
-        let file = File::create(&temporary).map_err(|error| format!("创建压缩包失败：{error}"))?;
-        let mut zip = ZipWriter::new(file);
-        zip.start_file(MANIFEST_FILE, file_options())
-            .map_err(zip_error)?;
-        let manifest = serde_json::to_string_pretty(&manifest)
-            .map_err(|error| format!("生成配置清单失败：{error}"))?;
-        zip.write_all(manifest.as_bytes())
-            .map_err(|error| format!("写入压缩包失败：{error}"))?;
-
-        for (name, source) in &files {
-            zip.start_file(name.as_str(), file_options())
-                .map_err(zip_error)?;
-            let mut input = File::open(source)
-                .map_err(|error| format!("打不开 {}：{error}", source.display()))?;
-            io::copy(&mut input, &mut zip).map_err(|error| format!("写入压缩包失败：{error}"))?;
-        }
-        zip.finish()
-            .map_err(|error| format!("生成压缩包失败：{error}"))?;
-        fs::rename(&temporary, destination).map_err(|error| format!("保存压缩包失败：{error}"))?;
-        Ok(Summary { files: count })
+        Ok(files)
     })();
-    let _ = fs::remove_file(&phrase_temp);
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary);
+    match result {
+        Ok(files) => Ok((files, phrase_temp)),
+        Err(error) => {
+            let _ = fs::remove_file(&phrase_temp);
+            Err(error)
+        }
     }
-    result
 }
 
-fn import_from(source: &Path, paths: &Paths) -> Result<Summary, String> {
+fn fingerprint_files(files: &[(String, PathBuf)]) -> Result<String, String> {
+    let mut hasher = Sha256::new();
+    for (name, path) in files {
+        let body =
+            fs::read(path).map_err(|error| format!("读 {} 失败：{error}", path.display()))?;
+        hash_entry(&mut hasher, name, &body);
+    }
+    Ok(hex(&hasher.finalize()))
+}
+
+fn hash_entry(hasher: &mut Sha256, name: &str, body: &[u8]) {
+    hasher.update(name.as_bytes());
+    hasher.update([0u8]);
+    hasher.update((body.len() as u64).to_le_bytes());
+    hasher.update(body);
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// 从 `source` 导入一份配置备份。
+pub fn import(source: &Path) -> Result<Summary, String> {
+    import_from(source, &Paths::current())
+}
+
+/// 按给定的目录约定从 `source` 导入一份配置备份。
+pub fn import_from(source: &Path, paths: &Paths) -> Result<Summary, String> {
     let staging = work_dir();
     let result = (|| -> Result<Summary, String> {
         fs::create_dir_all(&staging).map_err(|error| format!("创建临时目录失败：{error}"))?;
@@ -547,6 +660,32 @@ mod tests {
             fs::read(paths.local_dictionary_dir.join("zh.db")).unwrap(),
             b"dict"
         );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn local_fingerprint_matches_exported_archive_and_tracks_changes() {
+        let (root, paths) = fixture("fingerprint");
+        write(&paths.config_path(), "[input]\nuse_jian_pin = false\n");
+        PhraseStore::locate(&paths.root)
+            .save_user(&[CustomPhrase {
+                code: "aa".to_owned(),
+                text: "你好".to_owned(),
+                title: None,
+                position: 1,
+            }])
+            .unwrap();
+        let archive = root.join("fingerprint.zip");
+        export_to(&archive, &paths).unwrap();
+        let local = fingerprint_local(&paths).unwrap();
+        let remote = fingerprint_archive(&archive).unwrap();
+        assert_eq!(local, remote);
+        // manifest 的导出时间不参与指纹：再导出一次仍然相同。
+        export_to(&archive, &paths).unwrap();
+        assert_eq!(fingerprint_archive(&archive).unwrap(), local);
+        // 配置内容变化后指纹跟着变。
+        write(&paths.config_path(), "[input]\nuse_jian_pin = true\n");
+        assert_ne!(fingerprint_local(&paths).unwrap(), local);
         let _ = fs::remove_dir_all(root);
     }
 

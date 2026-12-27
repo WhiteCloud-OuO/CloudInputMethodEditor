@@ -11,6 +11,9 @@ pub struct LoadOptions {
     /// 覆盖 `WordBank\` 目录。
     pub word_bank: Option<PathBuf>,
 
+    /// 安装根目录（随包根）；没给时按 exe 位置找。
+    pub root: Option<PathBuf>,
+
     /// 是否加载主词库的稀有组。
     pub include_rare: bool,
 

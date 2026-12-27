@@ -1,0 +1,22 @@
+[package]
+name = "cloudime-backup"
+description = "配置备份：把用户数据导出成无密码 zip，或从 zip 恢复到本机"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cloudime-learning.workspace = true
+cloudime-platform.workspace = true
+flate2.workspace = true
+jiff.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+cloudime-core.workspace = true

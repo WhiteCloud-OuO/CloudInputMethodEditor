@@ -11,8 +11,10 @@ name = "cloudime-settings"
 path = "src/main.rs"
 
 [dependencies]
+cloudime-backup.workspace = true
 cloudime-core.workspace = true
 cloudime-platform.workspace = true
+cloudime-webdav.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml_edit.workspace = true

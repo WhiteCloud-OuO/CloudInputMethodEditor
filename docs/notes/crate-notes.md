@@ -613,6 +613,10 @@ CREATE TABLE entries (dictionary TEXT, word TEXT, input_times INTEGER, learned I
 （拼音首字母 / 拼音 / 中文词的索引，`reading` 与 `pinyin` 同值；查词先走它、再回总表；副表要列全，漏登记的词查不到）。
 读取端对**没有 `reading` 列的老结构**降级兼容（`Db::has_reading`，查不到读音、其余照常）。
 `Learning::record_commit` 把译文上屏的次数 +1、到 `need_times` 就把 `learned` 置上；「重置学习内容」= `reset`（删掉该词典的行）。
+`.db` 词条的写入 API 在 `glossary/edit.rs`（`create_database` / `list_database_entries` / `save_database_entry` /
+`delete_database_entry`）：只改 SQLite 词典，短事务并等锁（2 秒）、兼容无 `reading` 列的旧表；
+保存时同时重写 `contents` 副表的那一行，`pinyin` 留空则索引行不带拼音；`.qj` 仍是只读容器。
+`TranslateError::Invalid` 用于空词条 / 空释义 / 词典已存在等调用方输入错误（文案中文，`#[error]` 直接透出）。
 
 两种词典的查词开销（`cargo test -p cloudime-translate --release -- --ignored --nocapture lookup_latency`，
 拿 `glossary-en.qj`（232213 词）与它转出来的 `.db` 各查 2 万次命中 + 2 万次未命中，三轮取稳）：
@@ -1721,15 +1725,56 @@ WebDAV 地址与认证（窗口「配置」按钮打开固定尺寸、无关闭�
   （首选命中率 / 字准确率 / 查询耗时；不依赖日志里当时选了什么，给整句排序与语言模型的改动当尺子），`--eval-save` 冻结成 `句子\t拼音\t上文` 三列文件，
   之后直接 `--eval-text` 它保证比的是同一份句子（本机的在 `data/eval/sentences.tsv`）。排序、整句、纠错的改动先跑它们再合。
 
+## crates/cloudime-backup
+
+配置备份 zip 的共享实现（2026-12-27 从设置页 `config_backup.rs` 抽出，设置页与 MCP Server 共用）。
+`Paths { root, user_dir, local_dictionary_dir }`（`Paths::current` 用环境变量约定，MCP 按命令行目录构造）+
+`export_to` / `import_from`（`export` / `import` 走当前用户目录）。包内固定布局 `manifest.json`
+（`app = CloudIME`、`version = 1`、`exported_at`、`files`）+ `user-words/UserWordBank.db`、`phrases/user-phrases.db`
+（只含 `user` 表）、`scripts/…`、`word-banks/…`、`settings/{config.toml,intelligent-symbol.json,ids.toml}`（存在才带）、
+`themes/…`、`dictionaries/…`。导入校验清单与主题 / 词库 / 短语 / 用户自造词 / `config.toml` 后才覆盖文件，
+单文件 512 MB、解压总计 2 GB 上限，路径走 `enclosed_name` 拒绝越界。依赖 `cloudime-platform` / `cloudime-learning` /
+`zip` / `jiff` / `sha2`；单独编这个 crate 时同时带 `flate2.workspace = true` 打开默认压缩后端（`zip` 的 `deflate-flate2` 自己不带后端）。
+在线配置同步另用 `fingerprint_local(paths)` 与 `fingerprint_archive(path)` / `fingerprint_archive_bytes(bytes)` 算内容指纹：
+两者都按 `is_recognized` 的数据文件排序后做 SHA-256（`路径 + \0 + 长度 + 内容`），**跳过 `manifest.json` 的导出时间**，所以重复导出同一份配置指纹不变。
+
+## crates/cloudime-webdav
+
+设置页「管理在线配置」用的同步 WebDAV 客户端（2026-12-27）：`Client` 只做 `list`（PROPFIND depth 1）/ `stat`（depth 0）/
+`get` / `put` / `mkdir_p`，重定向固定 manual、请求与响应原始字节透传；认证支持 none / Basic / Bearer / Digest / NTLM，
+Digest 与 NTLM 的挑战拆分 / 重发沿用脚本 HTTP 层同一套做法（`digest_auth` / `negotiate-auth`，`Worker` 每次请求一个单线程 tokio 运行时）。
+`base_url` 走 `reqwest::Url` 解析并可按 `port` 覆盖端口，远端目录 / 文件名用 `/` 相对路径、逐段拒绝 `.` / `..` / 反斜杠 / 控制字符；
+PROPFIND 的 `multistatus` 由 `xml.rs` 极简解析器读（元素名、子元素、文本、实体解码），`href` 解码后相对 `base_url` 路径；
+401/403/407 归 Auth、404/410 归 NotFound、405/409/412/423 归 Conflict，给设置页区分列表 404 自动建目录和条件写入冲突。
+
 ## apps/mcp
 
-只读 stdio MCP Server（`cloudime-mcp-server`），给外部 AI 客户端查询词库；不依赖 TSF DLL，也不碰当前输入会话。
-用 `rmcp 3.8` 的 server + stdio transport；stdout 只能有 JSON-RPC，日志走 stderr。
+stdio MCP Server（`cloudime-mcp-server`），给外部 AI 客户端查询词库并管理输入法数据；不依赖 TSF DLL，
+也不碰当前输入会话。用 `rmcp` 的 server + stdio transport；stdout 只能有 JSON-RPC，日志走 stderr。
 
-数据：默认按安装根定位 `WordBank\`，主词库用 `DictDb::from_path_without_rare`，第三方词库用 `WordBank::load_except(Some(main))`；
-`UserWordBank.db` 是内置文件，按设计跳过。`--dict` / `--word-bank` / `--include-rare` / `--no-extras` 控制来源。
-Engine 不注入 Learner、LM 或神经模型；查询在 blocking 线程执行。三个工具是 `cloudime_segment_pinyin`、`cloudime_lookup_pinyin`、`cloudime_dictionary_info`。
-排序与词库查询仍由 Core 提供；MCP 只做参数校验、DTO 和协议适配。
+数据与目录：`Workspace`（`workspace/mod.rs`）统一解析安装根 / 用户目录 / 本地词典目录 / 第三方词库目录与管道名；
+`--root` / `--user-dir` / `--local-dictionary-dir` / `--pipe-name` 可覆盖，另保留 `--dict` / `--word-bank` /
+`--include-rare` / `--no-extras`。默认按安装根定位 `WordBank\`，主词库用 `DictDb::from_path_without_rare`，
+第三方词库用 `WordBank::load_except(Some(main))`；`UserWordBank.db` 不在查询里加载（原有测试守住）。
+Engine 不注入 Learner、LM 或神经模型；查询在 blocking 线程执行，导入词库 / 移除词库 / 导入配置备份后
+在 blocking 线程重载 Engine 与 `dictionary_info`。
+
+工具（`server.rs`）：原有三个查询工具 `cloudime_segment_pinyin` / `cloudime_lookup_pinyin` / `cloudime_dictionary_info`；
+管理工具 `cloudime_config_get` / `cloudime_config_set`、`cloudime_word_bank`、`cloudime_phrase`、
+`cloudime_translate_dictionary`、`cloudime_shape_code`、`cloudime_double_pinyin`、`cloudime_backup_export` /
+`cloudime_backup_import`，后几种用请求里的 `action` 选择动作（请求 DTO 在 `tools/`，实现与单元测试在 `admin/`）。
+
+实现要点：
+- 配置写入先按 `Config` 缺省序列化结构检查节 / 键存在与类型，再在同目录临时文件上 `Config::set_value` + `Config::load`
+  校验通过后才覆盖原文件；
+- 用户自造词改权重 / 删除优先发 `ClientMessage::UserWord`（与设置页同款，连不上才改文件）；新增 / 改拼音或语言
+  先 flush Server 学习数据再写文件并请求重启；
+- 双键方案改完 / 形码码表改完都把 `[input] input_schemes` 原样再写一次触发 Server 配置热加载；
+  双键方案选择 / 保存 / 删除且当前输入方案是双键时再请求 Server 重启（方案 `WordBank` 要重新装配）；
+- 翻译词典管理操作 `LocalDictionary` 分层清单与用户目录文件，词条编辑只支持 `.db`（调 `cloudime-translate`
+  的 `glossary/edit.rs`）；
+- `workspace/ipc.rs` 复用 `cloudime_platform::protocol` 的管道帧；测试用不存在的 `--pipe-name` 走「服务没在跑」分支；
+- 配置备份走 `cloudime_backup::export_to` / `import_from`，导入前 flush 学习数据、导入后重载本进程查询引擎并默认请求重启。
 
 `rmcp` 需要 `AuxiliaryTable: Send` 才能让 `Engine` 跨 blocking 线程；辅助码表本来都是内存数据，加这个约束。
 安装包把 `cloudime-mcp-server.exe` 放在 `{app}`，不注册服务、不开机启动。
@@ -1813,13 +1858,28 @@ Lua 结果：`start` 回 `{ server, started, client_owned }`，`stop` 回 `{ ser
 - 调试页（`src/debug.rs`）：统计读数据目录的 `usage.tsv` / `user-vocab.tsv`；「重置学习数据」弹确认框后经 `ClientMessage::ResetLearning` 同步让 Server 清空内存与磁盘个人学习数据并立即落盘（`Engine::reset_learning` 清 learner / 输入统计 / 生词本 / 会话链 / 格子缓存，Server 另外清掉各形码方案的用户词文件），成功后重载本页统计；7 个开关分别写
   `[debugging]` / `[status_bar]` / `[general]`（含「记录生词本」→ `[general] vocabulary`）；日志打包写临时
   PowerShell 脚本调 `Compress-Archive`，zip 放桌面并在资源管理器里选中；帮助 / 致谢用 `AssocQueryStringW`
-  判断默认打开方式，没有就退回记事本。数据目录按钮右侧有「导入配置」「导出配置」（`src/config_backup.rs`）：
+  判断默认打开方式，没有就退回记事本。数据目录按钮右侧有「导入配置」「导出配置」（走共享 `cloudime-backup`）：
   走 `IFileOpenDialog` / `IFileSaveDialog`（`file_dialog.rs`）选无密码 `.zip`；包内有 `manifest.json`
   （`app = CloudIME`、`version = 1`），以及 `user-words/UserWordBank.db`、`phrases/user-phrases.db`
   （只含 `user` 表）、`scripts/…`、`word-banks/…`、`settings/{config.toml,intelligent-symbol.json,ids.toml}`、
   `themes/…`、`dictionaries/…`；导出用 `zip` crate deflate 压缩写临时文件再改名，导入先解到临时目录校验
   manifest、短语库、自造词库、`config.toml` 和主题 JSON（拒绝带密码条目、不安全路径及与内置词库同名的文件）
-  再覆盖写入，导入前先 `flush_learning` 让 Server 落盘旧自造词，成功后重启输入法服务并重读设置页缓存；导出 / 导入成功后都清空调试页状态并用带 `success` 图标的 `MessageDialog` 提示（导出显示文件数与保存位置，导入显示文件数与服务重启结果）。
+  再覆盖写入，导入前先 `flush_learning` 让 Server 落盘旧自造词，成功后重启输入法服务并重读设置页缓存；导出 / 导入成功都用带 `success` 图标的 `MessageDialog` 提示（导出显示文件数与保存位置，导入显示文件数与服务重启结果）。调试页不再有底部状态提示行，打开数据 / 日志目录、帮助手册、致谢清单等按钮只执行动作不显示提示。
+  「导出配置」右侧还有「管理在线配置」（`src/online_config/` + `pages/online-config.json` / `online-webdav.json` / `online-prompt.json`）：
+  独立窗口（不置顶、不阻塞设置页；点击按钮后设置窗口 `ctx.hide()` 暂时隐藏，在线配置窗口析构时用 `ShowWindowAsync(SW_SHOW)` 先显示设置窗口再投递 `Closed` 收尾），
+  列出 WebDAV `remote_dir` 下直接一层的 `.zip`（按修改时间倒序，行内「选择 / 已选」+ 文件名 / 修改时间 / 大小）；
+  底部四个文本按钮 `WebDAV参数 / 同步配置 / 推送配置 / 拉取配置`。「WebDAV参数」与推送文件名输入是它上面的模态子窗口
+  （禁用并遮住本窗口，淡入期间显式 `set_top_most` + `SetForegroundWindow`），其它结果全部用 `MessageDialog`，窗口里不留状态文字；列表打开、保存参数、推送 / 拉取 / 同步完成后自动刷新。
+  WebDAV 参数窗口高度不写死：打开时用真实字体按当前 DPI 量一遍布局，取最后一行按钮底部再留 12 点。
+  WebDAV 参数存数据目录 `webdav.toml`（与脚本记事本的 `saved\webdav.json` 完全隔离），字段 `base_url` / `remote_dir` /
+  `port` / `timeout_ms` / `[auth]`（scheme / username / password / token / domain / workstation）/ `[headers]`（自定义请求头，
+  UI 只改表单字段，保存时保留 `[headers]` 与未知字段 / 注释）；同步状态存数据目录 `webdav-state.json`，按远端相对路径记
+  ETag（无 ETag 时退回 `last_modified|length` 作为 revision）、大小、本机内容指纹与时间。推送导出当前配置 zip 后 PUT 到
+  `remote_dir/文件名`（默认时间戳名，同名先确认覆盖；带 `If-Match` / `If-None-Match` 防误覆盖）；拉取先确认覆盖，GET 后
+  写临时 zip，走与「导入配置」同一套 `flush_learning` → `cloudime_backup::import` → `server::restart`，成功后置 `changed`
+  让设置窗口关闭本窗口后重读各页；同步比较本机 `fingerprint_local` 与选中远端文件的基线：只本地变了推送、只远端变了拉取、
+  两边都变或没有基线且内容不同弹「覆盖 / 取消」（覆盖 = 用远端覆盖本地），没有基线但内容一致只补记基线；`remote_dir`
+  不存在时列表 / 推送用 `mkdir_p` 自动创建。
 - 短语页（`src/phrase.rs`）：读 / 写 `PhraseStore`（`Phrases\Phrase.db` 的 `user` 表），每页 50 条；
   列表上方有查找编辑框（`phrase-query`）、「查找短语」「重置查找」与「添加短语」：查找按短语内容或候选显示内容做不区分大小写的子串匹配，`visible` 缓存命中的原始下标，分页、编辑、删除都经它映射回 `phrases`；增删改都调 `save_user`，失败在页面状态栏显示；列表下方「导入短语」「导出短语」走 `.db` 交换文件（结构同 `Phrases\Phrase.db`：导出写全部用户短语到 `user` 表、`cloudime_default` 为空；导入优先读非空 `user`、否则读 `cloudime_default`，按 `(code, text)` 去重后合并进用户短语）；`启用软件自带短语` 写 `[phrase] use_default_phrases`；
   「添加短语」与每行「编辑」都打开 `src/phrase_editor.rs` 的独立辅助窗口（`Context::open_window` + `AppLayout`，

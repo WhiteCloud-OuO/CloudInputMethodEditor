@@ -97,6 +97,19 @@ fn talks_mcp_over_stdio_and_reads_the_bundled_dictionary() {
     assert!(names.contains(&"cloudime_lookup_pinyin"));
     assert!(names.contains(&"cloudime_segment_pinyin"));
     assert!(names.contains(&"cloudime_dictionary_info"));
+    for name in [
+        "cloudime_config_get",
+        "cloudime_config_set",
+        "cloudime_word_bank",
+        "cloudime_phrase",
+        "cloudime_translate_dictionary",
+        "cloudime_shape_code",
+        "cloudime_double_pinyin",
+        "cloudime_backup_export",
+        "cloudime_backup_import",
+    ] {
+        assert!(names.contains(&name), "缺少工具 {name}");
+    }
 
     let response = lookup(&mut reader, &mut writer, 3, "kaifa");
     let result = &response["result"]["structuredContent"];
@@ -175,6 +188,101 @@ fn imports_third_party_dictionaries_but_skips_the_user_word_bank() {
         dictionaries
             .iter()
             .all(|dictionary| dictionary["name"] != "UserWordBank.db")
+    );
+
+    drop(writer);
+    assert!(process.wait().unwrap().success());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn manages_config_and_phrases_through_stdio() {
+    let root = std::env::temp_dir().join(format!("cloudime-mcp-stdio-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let app = root.join("app");
+    let user = root.join("user");
+    let local = root.join("local");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::create_dir_all(&local).unwrap();
+    std::fs::write(
+        user.join("config.toml"),
+        "# 测试配置\n[input]\nuse_jian_pin = false\n",
+    )
+    .unwrap();
+
+    let app_arg = app.to_string_lossy().into_owned();
+    let user_arg = user.to_string_lossy().into_owned();
+    let local_arg = local.to_string_lossy().into_owned();
+    let sample = sample_dict();
+    let mut process = child(&[
+        "--dict",
+        sample.to_str().unwrap(),
+        "--root",
+        &app_arg,
+        "--user-dir",
+        &user_arg,
+        "--local-dictionary-dir",
+        &local_arg,
+        "--pipe-name",
+        r"\\.\pipe\cloudime-mcp-stdio-test-no-such-pipe",
+    ]);
+    let mut writer = process.stdin.take().unwrap();
+    let mut reader = BufReader::new(process.stdout.take().unwrap());
+    initialize(&mut reader, &mut writer);
+
+    let response = request(
+        &mut reader,
+        &mut writer,
+        2,
+        "tools/call",
+        json!({
+            "name": "cloudime_config_get",
+            "arguments": {"section": "input", "key": "use_jian_pin"}
+        }),
+    );
+    assert_eq!(response["result"]["structuredContent"]["value"], false);
+
+    let response = request(
+        &mut reader,
+        &mut writer,
+        3,
+        "tools/call",
+        json!({
+            "name": "cloudime_config_set",
+            "arguments": {"section": "candidate", "key": "candidate_count", "value": 4}
+        }),
+    );
+    assert_eq!(response["result"]["structuredContent"]["value"], 4);
+    let text = std::fs::read_to_string(user.join("config.toml")).unwrap();
+    assert!(text.contains("# 测试配置"), "{text}");
+    assert!(text.contains("use_jian_pin = false"), "{text}");
+
+    let response = request(
+        &mut reader,
+        &mut writer,
+        4,
+        "tools/call",
+        json!({
+            "name": "cloudime_phrase",
+            "arguments": {"action": "save", "code": "aa", "text": "你好"}
+        }),
+    );
+    assert_eq!(response["result"]["structuredContent"]["action"], "added");
+    let response = request(
+        &mut reader,
+        &mut writer,
+        5,
+        "tools/call",
+        json!({
+            "name": "cloudime_phrase",
+            "arguments": {"action": "list"}
+        }),
+    );
+    assert_eq!(response["result"]["structuredContent"]["total"], 1);
+    assert_eq!(
+        response["result"]["structuredContent"]["items"][0]["text"],
+        "你好"
     );
 
     drop(writer);

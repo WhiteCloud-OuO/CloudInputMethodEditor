@@ -18,7 +18,9 @@ mod manifest;
 mod model;
 
 pub use error::TranslateError;
-pub use glossary::Glossary;
+pub use glossary::{
+    Glossary, create_database, delete_database_entry, list_database_entries, save_database_entry,
+};
 pub use learning::{Entry, Learning};
 pub use manifest::{Item, Manifest, remove_file, upsert};
 pub use model::{Sense, Tip};

@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "window": {
+    "title": "管理在线配置",
+    "size": [840, 560],
+    "minimum_width": 840,
+    "minimum_height": 560,
+    "show_close": true,
+    "show_maximize": false,
+    "show_minimize": false,
+    "allow_resize": false
+  },
+  "page": {
+    "layout": { "direction": "column", "gap": 10, "padding": 16 },
+    "children": [
+      {
+        "type": "text_block",
+        "text": "列表显示 WebDAV 服务器上的配置备份 zip（只显示 .zip 文件，按修改时间倒序）。点击「选择」选中文件后，可用「拉取配置」或「同步配置」；「推送配置」把当前配置导出成新的 zip 上传。",
+        "style": "muted",
+        "auto_wrap": true
+      },
+      {
+        "type": "table",
+        "columns": [80, "1fr", 190, 100],
+        "header": ["选择", "文件名", "修改时间", "大小"],
+        "row_template": [
+          { "type": "text_button", "name": "online-select", "text": "{{select_text}}" },
+          { "type": "label", "text": "{{select_name}}", "weight": 600 },
+          { "type": "label", "text": "{{modified}}" },
+          { "type": "label", "text": "{{size}}" }
+        ],
+        "rows": "{{rows}}"
+      },
+      { "type": "label", "text": "远端目录里还没有配置 zip 文件。", "style": "muted", "visible": "{{empty}}" },
+      { "type": "flex_spacer" },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "text_button", "name": "online-webdav", "text": "WebDAV参数" },
+          { "type": "text_button", "name": "online-sync", "text": "同步配置" },
+          { "type": "text_button", "name": "online-push", "text": "推送配置" },
+          { "type": "text_button", "name": "online-pull", "text": "拉取配置" },
+          { "type": "flex_spacer" }
+        ]
+      }
+    ]
+  }
+}

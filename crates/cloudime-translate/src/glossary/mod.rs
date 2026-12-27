@@ -1,7 +1,12 @@
 //! 一个本地词典文件：按扩展名分 `.qj`（mmap 零拷贝）与 `.db`（SQLite）。
 
 mod db;
+mod edit;
 mod qj;
+
+pub use edit::{
+    create_database, delete_database_entry, list_database_entries, save_database_entry,
+};
 
 use std::path::{Path, PathBuf};
 

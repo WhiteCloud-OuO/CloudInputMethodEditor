@@ -78,6 +78,8 @@ pub(crate) struct SettingsApp {
     glossary_download: Option<crate::glossary_download::Session>,
     /// 「在线脚本」辅助窗口。
     scripts_online: Option<crate::scripts_online::Session>,
+    /// 「管理在线配置」辅助窗口。
+    online_config: Option<crate::online_config::Session>,
     /// 编辑侧遮罩的淡出。
     aux_mask_fade: Option<MaskFade>,
     /// 候选页状态。
@@ -133,6 +135,7 @@ impl SettingsApp {
             phrase_editor: None,
             glossary_download: None,
             scripts_online: None,
+            online_config: None,
             aux_mask_fade: None,
             candidate,
             candidate_combo_seeded: false,
@@ -295,7 +298,6 @@ impl SettingsApp {
             "debug_since": self.debug.since,
             "debug_vocabulary": self.debug.vocabulary,
             "debug_data_text": self.debug.data_text,
-            "debug_status": self.debug.notice,
             "use_default_phrases": self.phrase.use_default_phrases,
             "phrase_query": self.phrase.query,
             "phrase_rows": phrase_rows,
@@ -828,6 +830,7 @@ impl SettingsApp {
                         }
                     }
                     "export-config" => self.debug.export_config(ctx.hwnd()),
+                    "online-config-manage" => self.open_online_config(ctx),
                     "open-log-dir" => self.debug.open_log_dir(),
                     "export-logs" => self.debug.export_logs(),
                     "clear-log" => self.debug.clear_input_log(),
@@ -1096,9 +1099,8 @@ impl SettingsApp {
         }
     }
 
-    /// 导入配置后本机数据都换了：各页重新从盘上读一遍，状态栏提示保留。
+    /// 导入配置后本机数据都换了：各页重新从盘上读一遍。
     fn reload_after_config_import(&mut self) {
-        let notice = self.debug.notice.clone();
         self.rare_items = config::load().word_bank.rare_items;
         self.word_banks = bank::rows(&bank::bank());
         self.user_words = bank::user_word_rows();
@@ -1108,7 +1110,6 @@ impl SettingsApp {
         self.translate = TranslatePage::load();
         self.translate_combo_seeded = false;
         self.debug = DebugPage::load();
-        self.debug.notice = notice;
         self.phrase = PhrasePage::load();
         self.candidate = CandidatePage::load();
         self.candidate_combo_seeded = false;
@@ -1161,6 +1162,35 @@ impl SettingsApp {
         }
         if changed {
             self.scripts.refresh();
+        }
+    }
+
+    /// 打开独立「管理在线配置」窗口：暂时隐藏设置窗口，等它销毁前一刻再显示设置窗口。
+    fn open_online_config(&mut self, ctx: &Context) {
+        if self.online_config.is_some() {
+            return;
+        }
+        if let Some(session) = crate::online_config::open(ctx) {
+            self.online_config = Some(session);
+            ctx.hide();
+        }
+    }
+
+    /// 在线配置窗口关掉后收尾；拉取应用过配置就重新读各页。
+    fn poll_online_config(&mut self, ctx: &Context) {
+        let Some(session) = self.online_config.as_ref() else {
+            return;
+        };
+        if session.window.is_open() {
+            return;
+        }
+        let changed = session.changed.load(std::sync::atomic::Ordering::Relaxed);
+        self.online_config = None;
+        unsafe {
+            let _ = SetForegroundWindow(ctx.hwnd());
+        }
+        if changed {
+            self.reload_after_config_import();
         }
     }
 
@@ -1263,6 +1293,7 @@ impl Application for SettingsApp {
         self.poll_phrase_editor(ctx);
         self.poll_glossary_download(ctx);
         self.poll_scripts_online(ctx);
+        self.poll_online_config(ctx);
         for event in ctx.events() {
             match event {
                 AppEvent::Key { vk, pressed: true } if *vk == 0x1B => {
@@ -1292,15 +1323,21 @@ impl Application for SettingsApp {
                         self.poll_scripts_online(ctx);
                         return;
                     }
-                    Err(original) => {
-                        // 短语编辑窗口关掉了（✓ / ✕ / Alt+F4）：解遮罩、恢复设置窗口并取回结果。
-                        if original
-                            .into_inner::<crate::phrase_editor::PhraseEditorClosed>()
-                            .is_ok()
-                        {
-                            self.poll_phrase_editor(ctx);
+                    Err(original) => match original.into_inner::<crate::online_config::Closed>() {
+                        Ok(_) => {
+                            self.poll_online_config(ctx);
+                            return;
                         }
-                    }
+                        Err(original) => {
+                            // 短语编辑窗口关掉了（✓ / ✕ / Alt+F4）：解遮罩、恢复设置窗口并取回结果。
+                            if original
+                                .into_inner::<crate::phrase_editor::PhraseEditorClosed>()
+                                .is_ok()
+                            {
+                                self.poll_phrase_editor(ctx);
+                            }
+                        }
+                    },
                 },
             }
         }

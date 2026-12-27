@@ -17,4 +17,7 @@ pub enum TranslateError {
 
     #[error("词典文件坏了：{0}")]
     Corrupt(&'static str),
+
+    #[error("{0}")]
+    Invalid(String),
 }

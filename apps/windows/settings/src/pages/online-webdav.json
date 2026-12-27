@@ -1,0 +1,210 @@
+{
+  "version": 2,
+  "window": {
+    "title": "WebDAV 参数",
+    "size": [620, 413.25],
+    "minimum_width": 620,
+    "minimum_height": 413.25,
+    "title_bar": true,
+    "caption_height": 36,
+    "corner_radius": 12,
+    "background": "#FFFFFFFF",
+    "show_close": false,
+    "show_maximize": false,
+    "show_minimize": false,
+    "allow_resize": false
+  },
+  "page": {
+    "layout": { "direction": "column", "gap": 8, "padding": 16, "align": "stretch" },
+    "children": [
+      {
+        "type": "stem",
+        "layout": { "direction": "column", "gap": 4, "align": "stretch" },
+        "children": [
+          {
+            "type": "stem",
+            "layout": { "direction": "row", "gap": 6, "align": "center" },
+            "children": [
+              { "type": "label", "text": "WebDAV 地址" },
+              {
+                "type": "hint_box",
+                "name": "hint-online-base-url",
+                "hint_text": "WebDAV 服务根地址（base_url），例如 https://dav.example.com/cloudime-configs/；必须以 http:// 或 https:// 开头，不能带查询串或片段。"
+              }
+            ]
+          },
+          {
+            "type": "text_edit",
+            "name": "online-webdav-base-url",
+            "text": "{{base_url}}",
+            "placeholder": "https://dav.example.com/cloudime-configs/"
+          }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "direction": "column", "gap": 4, "align": "stretch" },
+        "children": [
+          {
+            "type": "stem",
+            "layout": { "direction": "row", "gap": 6, "align": "center" },
+            "children": [
+              { "type": "label", "text": "远端目录" },
+              {
+                "type": "hint_box",
+                "name": "hint-online-remote-dir",
+                "hint_text": "配置 zip 所在的远端目录（remote_dir），相对 WebDAV 地址；留空表示根目录。目录不存在时列表 / 推送会自动创建。"
+              }
+            ]
+          },
+          {
+            "type": "text_edit",
+            "name": "online-webdav-remote-dir",
+            "text": "{{remote_dir}}",
+            "placeholder": "留空 = 根目录"
+          }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 10, "align": "start" },
+        "children": [
+          {
+            "type": "stem",
+            "layout": { "direction": "column", "gap": 4, "align": "stretch" },
+            "width": 120,
+            "children": [
+              {
+                "type": "stem",
+                "layout": { "direction": "row", "gap": 6, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "端口号" },
+                  {
+                    "type": "hint_box",
+                    "name": "hint-online-port",
+                    "hint_text": "WebDAV 服务端口号（可选，1–65535）；留空使用 WebDAV 地址里的端口或协议默认端口（HTTP 80 / HTTPS 443）。"
+                  }
+                ]
+              },
+              {
+                "type": "text_edit",
+                "name": "online-webdav-port",
+                "text": "{{port}}",
+                "placeholder": "可选"
+              }
+            ]
+          },
+          {
+            "type": "stem",
+            "layout": { "direction": "column", "gap": 4, "align": "stretch" },
+            "width": 190,
+            "children": [
+              {
+                "type": "stem",
+                "layout": { "direction": "row", "gap": 6, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "超时（毫秒）" },
+                  {
+                    "type": "hint_box",
+                    "name": "hint-online-timeout",
+                    "hint_text": "单次 HTTP 请求的超时时间（timeout_ms），单位毫秒，范围 1–30000，默认 15000。"
+                  }
+                ]
+              },
+              {
+                "type": "text_edit",
+                "name": "online-webdav-timeout",
+                "text": "{{timeout_ms}}",
+                "placeholder": "15000"
+              }
+            ]
+          },
+          {
+            "type": "stem",
+            "layout": { "direction": "column", "gap": 4, "align": "stretch" },
+            "width": 248,
+            "children": [
+              {
+                "type": "stem",
+                "layout": { "direction": "row", "gap": 6, "align": "center" },
+                "children": [
+                  { "type": "label", "text": "认证方式" },
+                  {
+                    "type": "hint_box",
+                    "name": "hint-online-auth-scheme",
+                    "hint_text": "支持 none（无认证）/ basic / bearer / digest / ntlm；NTLM 只支持 NTLMv2，且未接 TLS 通道绑定。"
+                  }
+                ]
+              },
+              {
+                "type": "combo_box",
+                "name": "online-webdav-auth-scheme",
+                "items": "{{auth_schemes}}",
+                "selected": 0,
+                "width": 248,
+                "max_visible_items": 6
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "direction": "column", "gap": 4, "align": "stretch" },
+        "children": [
+          {
+            "type": "stem",
+            "layout": { "direction": "row", "gap": 6, "align": "center" },
+            "children": [
+              { "type": "label", "text": "用户名" },
+              {
+                "type": "hint_box",
+                "name": "hint-online-auth-username",
+                "hint_text": "basic / digest / ntlm 认证必填；NTLM 可直接写 DOMAIN\\user；bearer 认证可留空。"
+              }
+            ]
+          },
+          {
+            "type": "text_edit",
+            "name": "online-webdav-auth-username",
+            "text": "{{auth_username}}",
+            "placeholder": "用户名"
+          }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "direction": "column", "gap": 4, "align": "stretch" },
+        "children": [
+          {
+            "type": "stem",
+            "layout": { "direction": "row", "gap": 6, "align": "center" },
+            "children": [
+              { "type": "label", "text": "密码 / Token" },
+              {
+                "type": "hint_box",
+                "name": "hint-online-auth-secret",
+                "hint_text": "认证密码或 Bearer Token；只保存在本机数据目录的 webdav.toml，不写入日志。"
+              }
+            ]
+          },
+          {
+            "type": "text_edit",
+            "name": "online-webdav-auth-secret",
+            "text": "{{auth_secret}}",
+            "placeholder": "密码或 Token"
+          }
+        ]
+      },
+      {
+        "type": "stem",
+        "layout": { "direction": "row", "gap": 8, "align": "center" },
+        "children": [
+          { "type": "flex_spacer" },
+          { "type": "text_button", "name": "online-webdav-cancel", "text": "取消" },
+          { "type": "text_button", "name": "online-webdav-save", "text": "保存" }
+        ]
+      }
+    ]
+  }
+}
