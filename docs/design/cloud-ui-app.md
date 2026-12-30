@@ -12,13 +12,13 @@
 > **2026-12-14**：`cloudime-ui` 的 `script_window` 已删除；脚本独立窗口 / 辅助窗口 / 同步消息与文本输入对话框
 > 由 Server 的 CloudUI 宿主线程处理（`apps/windows/server/src/ui/script_host/`）。本文提到
 > `script_window` / `ScriptWindows` / `script` 特性的内容均为历史说明；当前 Cloud UI 集成架构见
-> `docs/notes/crate-notes.md` 的「crates/cloudime-script」「crates/cloudime-ui」「crates/cloud-ui」几节。
+> `docs/notes/crate-notes.md` 的“crates/cloudime-script”“crates/cloudime-ui”“crates/cloud-ui”几节。
 >
 > 2026-12-08 文本编辑迁移：`text_edit` 的 windowless RichEdit 宿主已删除，`text_edit` / `text_box`
 > 改由 `text_edit::SelfDrawnTextHost` 承载；本文里 “RichEdit 宿主 / `text_edit/` 目录” 的描述是历史记录，
-> 当前实现见 `docs/notes/crate-notes.md` 的「文本编辑宿主」。
+> 当前实现见 `docs/notes/crate-notes.md` 的“文本编辑宿主”。
 
-目标：把 `cloud-ui` 从「Server 进程内的 IME 悬浮窗壳」扩展成 **Windows 专用的应用 UI 库**，
+目标：把 `cloud-ui` 从“Server 进程内的 IME 悬浮窗壳”扩展成 **Windows 专用的应用 UI 库**，
 让独立 exe 也能复用它，方向类似 egui / gpui，但**不做跨平台**。
 
 ## 分层
@@ -413,7 +413,7 @@ CloudUI 脚本宿主线程处理。
   `show_border` 缺省 true，设为 false 后不画边框，也不占边框内缩。
 - 行间隙：固定视口装不下全部行时，和列表盒一样把剩余高度平均进可见行之间，
   行始终完整显示、相邻行垂直空隙相等；悬停与命中都按这份平均后的位置计算。
-- 长文本：`TextListStyle.allow_text_wrapping = true`（缺省）时一行放不下就截断并在末尾补「…」；
+- 长文本：`TextListStyle.allow_text_wrapping = true`（缺省）时一行放不下就截断并在末尾补“…”；
   `false` 时不截断，底部出现水平滚动条；滚动条由窗口壳内建拖拽，滚轮只竖向响应。
   脚本窗口里横向可以拖滑块（滚轮同样只竖向）。
 - `query` 做模糊匹配（子序列，大小写不敏感；整串相等 > 前缀 > 子串 > 子序列），
@@ -474,7 +474,7 @@ CloudUI 脚本宿主线程处理。
   `include_str!` 读进 `view/title_bar.rs`；关闭始终用 SVG，其余三个在 `pixel_icons = false` 时作为 fallback；
 - 默认 `TitleBarStyle::pixel_icons = true`：最小化 / 最大化 / 还原生成 `Element::WindowIcon`，
   渲染器按当前 DPI 把图标盒取整到设备像素，线宽统一为 `round(1.2 × DPI/96)` 个像素；
-  三个字形共用同一线宽，不经过 SVG 等比缩放，因此不会出现「最小化 2px、最大化 1px」；
+  三个字形共用同一线宽，不经过 SVG 等比缩放，因此不会出现“最小化 2px、最大化 1px”；
 - 关闭图标和 `pixel_icons = false` 的自定义 SVG 走 `Element::Svg`：形状用 `fill="currentColor"`，
   生成时把 `IconButtonStyle::icon` / `hover_icon` 写进根节点 `color`，`tint` 留空，所以 SVG 自己的
   填充色（包括多色）会参与显示，只有 `currentColor` 部分跟随主题变（深色白、浅色深）；
@@ -531,7 +531,7 @@ CloudUI 脚本宿主线程处理。
   z-order 来回切导致编辑框背景闪；连续重复的 `WM_MOUSEMOVE` 按坐标去重，避免贴图 / 重绘互相触发；
 - 隐藏 / 最小化时蒙版和 RichEdit 宿主一起收起（`hide_owned`），恢复后下一帧再同步；
 - 系统边框窗口只盖客户区，不盖系统标题栏；要连标题栏一起变暗就用 `Decorations::None` 自绘标题栏；
-- 示例：demo 的「窗口蒙版」按钮；蒙版开着时仍能点击按钮、输入文字。
+- 示例：demo 的“窗口蒙版”按钮；蒙版开着时仍能点击按钮、输入文字。
 
 ## 模态辅助窗口与蒙版的配合
 
@@ -555,7 +555,7 @@ Cloud UI 内置 **dialog**（`AuxiliaryWindowTemplate::dialog` / 脚本 `create_
 `show` 在 `Application::update` / `view` 里同步阻塞、自动禁用当前窗口：消息对话框返回按钮下标，
 文本输入对话框返回字符串，文本列表选择对话框返回选中项下标（0 起；取消 / 关闭 / 空列表 / 未选中返回 `-1`）。
 消息对话框的 `buttons` 1–4 个，没有标题栏关闭按钮；文本列表对话框每次显示都从未选中（-1）开始，
-点行只更新选中项，滚轮滚动列表，「确定」返回选中项，「取消」返回 `-1`，双击一行等同选中并确定。
+点行只更新选中项，滚轮滚动列表，“确定”返回选中项，“取消”返回 `-1`，双击一行等同选中并确定。
 
 打开对话框时：
 
@@ -581,12 +581,12 @@ Cloud UI 内置 **dialog**（`AuxiliaryWindowTemplate::dialog` / 脚本 `create_
 - 显示 / 隐藏窗口由应用自己决定：`Context::show()` / `Context::hide()`，和最小化 / 最大化一样
   先排队，窗口借用结束后再 `ShowWindow`；显示时会顺带还原最小化的窗口；
 - 窗口隐藏或最小化时没有 `WM_PAINT`，托盘消息里会当场跑一遍 `Application::update`（只跑 update，
-  不渲染），否则菜单里的「显示窗口 / 退出」永远不会生效；窗口可见时仍走正常的一帧；
+  不渲染），否则菜单里的“显示窗口 / 退出”永远不会生效；窗口可见时仍走正常的一帧；
 - 主窗口隐藏 / 最小化 / 不在前台时它不能当前台窗口（或会被强行提到前面），`TrackPopupMenuEx` 会一弹就收；
   这时菜单改用一个离屏（-32000, -32000）的 1×1 `WS_POPUP | WS_EX_TOOLWINDOW` 窗口做 owner，
   弹完把前台还给原窗口；主窗口本来就是前台时仍用它做 owner；
 - 监听 `TaskbarCreated` 广播，Explorer 重启后自动重新 `NIM_ADD`；
-- 示例：`apps/cloud-ui-demo` 的托盘菜单「显示窗口 / 隐藏到托盘 / 退出」，左键 / 双击显示窗口。
+- 示例：`apps/cloud-ui-demo` 的托盘菜单“显示窗口 / 隐藏到托盘 / 退出”，左键 / 双击显示窗口。
 
 ## 独立应用打包（示例）
 
@@ -613,7 +613,7 @@ manifest 名、图标与数据文件清单；需要装 Program Files 或高权�
    模糊 / 渐变 / 输入拦截不做）；应用菜单、拖拽缩放与 Aero Snap 还没封装。
 3. **文本编辑的边界**：单行 / 多行编辑已可输入（含 IME / 选区 / 剪贴板 / 内部滚动条），
    但显式 `focus_text` API、`Tab` 焦点切换还没接进 `View`。
-4. **输入事件细节**：目前是「输入 -> 失效 -> 下一帧 update + view」，还没有事件队列预算、
+4. **输入事件细节**：目前是“输入 -> 失效 -> 下一帧 update + view”，还没有事件队列预算、
    指针捕获（拖拽滚动条要用）。
 5. **发布**：`apps/cloud-ui-demo` 已有独立安装包（`apps/cloud-ui-demo/installer/`，不混入输入法安装包）；
    真正产品化时再按模板换品牌、图标、数据清单与签名流程。
@@ -626,7 +626,7 @@ manifest 名、图标与数据文件清单；需要装 Program Files 或高权�
 - 阶段 3（本次）：无 Lua 的 `View` / label / button / 行列 / 面板 / 区域点击；无边框窗口（阴影 + 圆角）
   与 `top_most` 属性。
 - 阶段 4（本次）：`view::Theme`、列表盒、单行文本编辑（RichEdit 宿主从 `script_window` 抽成
-  `text_edit` 模块，独立应用与脚本窗口共用）；补了布局核心「带 padding 容器给子节点减内边距」。
+  `text_edit` 模块，独立应用与脚本窗口共用）；补了布局核心“带 padding 容器给子节点减内边距”。
 - 阶段 5（本次）：`scrollable_page`（可滚动页面，控件容器：`SelfDrawingPanel` 裁剪 + 区域裁剪 + 滚动条）、多行 `text_box`
   （`ensure_layout` + 内部滚动条回写）；渲染器的编辑框 placement 会合并裁剪面板的 clip。
 - 阶段 6（本次）：自绘标题栏（`View::title_bar` + 四个 SVG 图标：减号 / 最大化 / 还原窗口 / 打叉）、`caption_height`

@@ -23,6 +23,7 @@ pub mod sentence;
 pub mod shape;
 pub mod shortcut;
 pub mod shuangpin;
+pub mod spacing;
 pub mod storage;
 
 pub use custom_phrase::CustomPhrase;

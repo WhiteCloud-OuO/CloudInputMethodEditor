@@ -39,7 +39,7 @@ cargo run --release -p cloudime-dict-convert -- word-bank --chinese data/generat
 
 ## 旧中文词库（已停用）
 
-原来的「规范汉字 / 现代汉语常用词 / THUOCL 领域词」链路已停用，源数据不再随仓库；
+原来的“规范汉字 / 现代汉语常用词 / THUOCL 领域词”链路已停用，源数据不再随仓库；
 内置中文词库现在由上面的万象拼音替代。下面只留历史记录，`CLOUDIME.md` 里的旧命令不再使用。
 
 - **源数据**：`01_characters/`（规范汉字）、`02_common/`（现代汉语常用词）、`03_domains/`（11 类领域词）、`04_internet_slang/`、`00_meta/`

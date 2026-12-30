@@ -80,8 +80,15 @@ impl Router {
         if actions.passthrough {
             self.system_hotkeys
                 .replay_system_hotkey(modifiers, virtual_key);
-        } else if let Some(text) = actions.commit.as_deref() {
-            self.commit_system_hotkey(text);
+        } else if let Some(command) = actions.commit.as_ref() {
+            let selected = match command {
+                super::script::CommitCommand::WithSelected(_) => {
+                    self.engine.composition().selected_text()
+                }
+                super::script::CommitCommand::Replace(_) => String::new(),
+            };
+            let text = command.clone().into_text(&selected);
+            self.commit_system_hotkey(&text);
         } else {
             self.system_hotkeys
                 .replay_system_hotkey(modifiers, virtual_key);
@@ -115,6 +122,7 @@ impl Router {
         if let Some(command) = &actions.theme {
             self.apply_script_theme(Some(command.clone()));
         }
+        self.apply_extra_actions(actions);
         self.apply_online_actions(actions);
         if actions.caret {
             // 系统热键没有 DLL 的 `KeyResult` 可以捎 `want_caret`，也没有下一次按键可等；

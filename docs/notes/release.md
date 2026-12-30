@@ -23,18 +23,18 @@
    本地装的、CI 中间构建的都显示 `0.0.1-dev-1a2b3c4`（工作区有改动加 `+`），测试时一眼知道装的是哪个提交；版本号干净的一定是线上包；带 `-dev` 的标签 CI 直接拒绝。
    Inno 的 `VersionInfoVersion` 只认数字点号，`build.ps1` 去掉后缀再传，文件名保留完整版本。
    本仓库第一次发版就是 `0.0.1`（发版提交里 `version.txt` 是 `0.0.1`，没有可去的 `-dev`）。
-2. `CHANGELOG.md` 顶上那一节把「未发布」换成日期：`## <版本> · <日期> · <渠道>`，一行一条、面向用户的措辞（当前只有 Windows 一个平台，条目不加平台前缀）。
-   同一提交里更新根目录 **`tutorial.md`（使用手册）**：它随安装包装进 `{app}\tutorial.md` 发给用户，凡是这一版有用户能感知的按键 / 鼠标 / 候选窗改动都要写进去
+2. `CHANGELOG.md` 顶上那一节把“未发布”换成日期：`## <版本> · <日期> · <渠道>`，一行一条、面向用户的措辞（当前只有 Windows 一个平台，条目不加平台前缀）。
+   同一提交里更新 **`assets/documents/tutorial.md`（使用手册）**：它随安装包装进 `{app}\assets\documents\tutorial.md` 发给用户，凡是这一版有用户能感知的按键 / 鼠标 / 候选窗改动都要写进去
    （`build-installer.ps1` 在手册比 `CHANGELOG.md` 旧时会提醒一句，但那只是提醒）。
    随包发的还有 **`lua.md`（脚本作者的技术文档）**，装到 `{app}\lua.md`：只在脚本接口（`cloudime` 表、事件、动作、清单字段）变了的那一版动它。
    渠道是**更新渠道**（2026-09-17 定，2026-12-26 扩为 `alpha` / `beta` / `stable` / `fixed` / `preview`）：定期发的版本标 `stable`、修复版标 `fixed`（都可干净版本号），
    中间放给测试者的版本标 `alpha` / `beta` / `preview`，版本号带同名预发布后缀（`0.0.1-beta.1`），`release.yml` 见到后缀就把 GitHub Release 标成预发布、不抢 latest。
-   「产品还在测试期」由 0.x 的版本号表达，不占渠道字段；从青简带过来的历史条目不回改。
+   “产品还在测试期”由 0.x 的版本号表达，不占渠道字段；从青简带过来的历史条目不回改。
    **更新日志手写，不由提交自动生成**：发版前按上个标签以来的 `git log` 起草几条，人审一遍再定稿。
    标题下可以写一行 `网盘：[夸克网盘](链接)`（GitHub 下载不方便的用户用）：它不算更新条目，Release 说明把它放在最前面，`releases.json` 单独输出成 `mirrors`，官网显示成按钮。
    网盘文件在 CI 跑完后手动上传。
 3. 提交，打注释标签并推：`git tag -a v0.0.1 -m "云朵输入法 0.0.1" && git push origin main v0.0.1`。
-   `windows-v<版本>` 也认（Release 标题带「Windows」），当前与 `v<版本>` 打的是同一个包。
+   `windows-v<版本>` 也认（Release 标题带“Windows”），当前与 `v<版本>` 打的是同一个包。
 4. 标签推出去之后紧接一个普通提交把 `version.txt` 改成下一个开发版（`0.0.2-dev`，再跑 `cargo-build.ps1 -OnlyVersion` 同步三个壳），CHANGELOG 顶上加 `## 0.0.2 · 未发布 · stable`；-dev 版本永远没有标签与 Release。
 
 `release.yml` 的流程：
@@ -66,14 +66,14 @@ Rust 工具链由 `rust-toolchain.toml` 钉版本（现在 1.101.0），`ci.yml`
   把指纹写进 `CLOUDIME_CERT_THUMBPRINT`，然后跑 `build.ps1 -Sign -SystemDeploy`：
   `sign-local.ps1` 按指纹签名（找不到私钥直接失败、不退回自签）、对每个签名加 DigiCert 的 RFC 3161 时间戳，
   签完逐个 `Get-AuthenticodeSignature` 校验必须是 `Valid`；安装包 exe 本身在 ISCC 之后单独再签一次。
-  没配 secret 就打内测包，draft Release 说明里自动加「无签名」提示。
+  没配 secret 就打内测包，draft Release 说明里自动加“无签名”提示。
   `-SystemDeploy` 只跟 `-Sign` 一起用（未签名构建只能推荐安装）；系统目录里的未签名模块会被 Trusted Mode / 反作弊拦。
   验收门槛：真实 CS2 / Valorant 各跑一遍（Valorant 有 Vanguard 内核反作弊，可能直接禁止第三方 IME，结论要写进 CHANGELOG）。
-- **官网**：安装包按文件名识别平台（`ASSET_KINDS`），下载页按访问者平台取「有该平台安装包的最新版本」（`latestFor`）。
+- **官网**：安装包按文件名识别平台（`ASSET_KINDS`），下载页按访问者平台取“有该平台安装包的最新版本”（`latestFor`）。
 
 ## 提交前检查与 CI
 
-本地 `git config core.hooksPath .githooks` 启用一次后，每次提交前 `.githooks/pre-commit` 先拒绝装饰性分隔注释（`// ====` / `// ────`，只做视觉分组不带「为什么」），再跑 `cargo fmt --check` 与 `cargo clippy -D warnings`；
+本地 `git config core.hooksPath .githooks` 启用一次后，每次提交前 `.githooks/pre-commit` 先拒绝装饰性分隔注释（`// ====` / `// ────`，只做视觉分组不带“为什么”），再跑 `cargo fmt --check` 与 `cargo clippy -D warnings`；
 `.githooks/pre-push` 在推之前跑全 workspace 测试。外部 PR 走同一套 `ci.yml`，不过不合。
 
 供应链：workflow 里的 actions 一律钉到 commit（注释写对应标签），`.github/dependabot.yml` 每周一提 Cargo 与 actions 的更新 PR；`audit.yml` 每周与 Cargo.lock 变动时跑 `cargo audit`；
@@ -102,7 +102,7 @@ cargo 命令全 `--locked`（含 `build.ps1`）。普通 CI 只有 `contents: re
   两份包都解到**仓库根**（`WordBank/`、`data/generated/`、`data/local_models/` 各就各位）。`release.yml` 的打包 job 和离线自编译走同一个脚本；
   `cloudime.iss` 把 `WordBank\*.db`（主词库 `Dict.db`）装进 `{app}\WordBank`、`data\generated` 与 `assets` 里的文件按仓库相对路径装进 `{app}`，模型装进 `{app}\Models`：含章 `data\local_models\*.qjm` 与知意 `Models\laya-zhen-long-l12-int8g\`（没有就不装，Server 不重排）。
   知意（增强档）是例外：模型直接放在仓库 `Models\laya-zhen-long-l12-int8g\`，随 git 与安装包，不经过数据 Release。
-  仓库根的使用手册 `tutorial.md`、脚本文档 `lua.md`、致谢清单 `thanks.md` 也随包装进 `{app}` 根目录，改完后发版即同步。
+  `assets/documents/tutorial.md`（使用手册）、`assets/documents/thanks.md`（致谢清单）随包装进 `{app}\assets\documents\`，仓库根目录的 `Guidance/`（键位引导 `guidance.md` 与配图 SVG）随包装进 `{app}\assets\documents\Guidance\`，脚本文档 `lua.md` 仍装在 `{app}` 根目录，改完后发版即同步。
   标签与两个哈希记进 `build-info.json`（`data_tag` / `data_sha256` / `model_sha256`）。
 
 数据重生成之后（重跑 `wanxiang` / `bigram`）或模型重训之后跑一次 `data-bundle.sh`（三件套比 `.qjm` 新会自动重打），
@@ -120,7 +120,7 @@ cargo 命令全 `--locked`（含 `build.ps1`）。普通 CI 只有 `contents: re
 
 ## 版本索引的签名
 
-软件内「检查更新」只认签过名的 `releases.json`（设计见 `docs/design/update.md`）。`publish-releases-json.sh` 生成索引后用 `tools/release-sign` 签出 `releases.json.sig`，
+软件内“检查更新”只认签过名的 `releases.json`（设计见 `docs/design/update.md`）。`publish-releases-json.sh` 生成索引后用 `tools/release-sign` 签出 `releases.json.sig`，
 两个文件一起挂到本次 Release 与 GitHub latest；官网构建时原样拷到 `https://cloudime.app/releases.json` 与 `.sig`。
 
 - 私钥是仓库 Secret `CLOUDIME_INDEX_SIGNING_KEY`（base64 的 32 字节）；没配时 `release.yml` 的门禁直接失败。维护者本机留一份在 `~/.config/cloudime/index-signing.key`（不进仓库）。
@@ -176,12 +176,12 @@ cargo 命令全 `--locked`（含 `build.ps1`）。普通 CI 只有 `contents: re
 }
 ```
 
-- `releases` 从新到旧，`latest` 是第一条的版本号；官网「当前版本」取它，历史版本列表就是整个数组。
+- `releases` 从新到旧，`latest` 是第一条的版本号；官网“当前版本”取它，历史版本列表就是整个数组。
 - `channel` 是 `alpha` / `beta` / `stable` / `fixed` / `preview`，显示成什么字由官网定；`commit` / `built_at` / `sha256` 给用户核对下载的包，下载页应显示 sha256 与提交短哈希。
 - 安装包文件名固定为 `cloudime-<版本>-windows-x86_64-setup.exe`（全小写，2026-09-17 定，包管理器的地址模板与检查更新都靠它稳定），
   平台与架构由文件名判定（`ASSET_KINDS`，历史 Release 上更早的包名也认），`arch` 给人看，`cpu` 给程序比对。
 - `schema_version` 现在是 1：只加字段不用动，改了已有字段的含义或结构才加一。
-- `mirrors` 来自 CHANGELOG 那一节的「网盘：」行，没有就是空数组；官网在下载按钮旁单独显示。
+- `mirrors` 来自 CHANGELOG 那一节的“网盘：”行，没有就是空数组；官网在下载按钮旁单独显示。
 - `SHA256SUMS` 与 `releases.json` 自己不列进 `assets`。
 - 官网侧要做的：构建时下载这个文件替代手写的 `releases` 数组（与拉 `docs/user` 的 `sync-docs.mjs` 同一处、同一个令牌），
   `downloadsOpen` 开关仍由官网自己控制。

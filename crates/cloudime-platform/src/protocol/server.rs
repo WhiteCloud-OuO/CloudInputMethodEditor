@@ -5,7 +5,7 @@ use super::indicator::IndicatorState;
 use super::key::KeyOutcome;
 use super::mode::InputMode;
 use super::session::SessionId;
-use crate::config::SwitchKeys;
+use crate::config::{SwitchKeys, SwitchShiftSide};
 
 /// 脚本组合热键（由 Server 从脚本清单收集，DLL 用来登记 TSF 保留键）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -142,6 +142,11 @@ pub struct InputSettings {
     /// 中英切换键：固定单击 Shift（设置里已不再提供选择，Server 恒发这个缺省值）。
     pub switch_mode: SwitchKeys,
 
+    /// 单击 Shift 切中英时认哪一侧（`[input] switch_shift_side`）：left 左 / right 右 / both 两侧。
+    /// 可选字段：老 DLL 忽略它、仍按两侧处理；新 DLL 读不到时也回退两侧。
+    #[serde(default)]
+    pub switch_shift_side: SwitchShiftSide,
+
     /// 内置英文模式：固定开着（设置里已不再提供开关，Server 恒发 `true`，英文模式只由切换键进）。
     pub english_mode: bool,
 
@@ -202,6 +207,12 @@ pub struct InputSettings {
     #[serde(default)]
     pub script_wants_text: bool,
 
+    /// `cloud_input` 脚本清单声明的上屏组合键列表；`key == 0` 的空槽表示结束。
+    /// DLL 据此在**组句里**把这几个组合键精确匹配着送来 Server 问一趟；脚本不吃就回 Passthrough、
+    /// 按键重放回应用。空数组 = 没有云输入快捷键，按键路径不变。
+    #[serde(default)]
+    pub cloud_hotkeys: [ScriptHotkey; MAX_SCRIPT_HOTKEYS],
+
     /// 「键位映射参考」那套组合键（`use_input_scheme.cfg` 的 `key_map_hotkey`，设置页写）：修饰键位图
     /// （与 [`Self::script_key_modifiers`] 同一套位数）+ 虚拟键码。**只在「按下组合键时」那种显示方式下有用**
     /// （Server 那边不是那种方式就发 `0`），DLL 据此在**组句里**把这一个组合键送来问一趟 ——
@@ -239,6 +250,7 @@ impl Default for InputSettings {
     fn default() -> Self {
         Self {
             switch_mode: SwitchKeys::default(),
+            switch_shift_side: SwitchShiftSide::Both,
             english_mode: true,
             shift_letter_compose: false,
             full_width_chars: false,
@@ -251,6 +263,7 @@ impl Default for InputSettings {
             script_hotkeys: [ScriptHotkey::default(); MAX_SCRIPT_HOTKEYS],
             script_keys: [0; 4],
             script_wants_text: false,
+            cloud_hotkeys: [ScriptHotkey::default(); MAX_SCRIPT_HOTKEYS],
             key_map_modifiers: 0,
             key_map_key: 0,
             in_process_candidates: false,

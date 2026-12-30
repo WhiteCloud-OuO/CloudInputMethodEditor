@@ -2,6 +2,8 @@ use serde::de::{self, Deserializer, SeqAccess, Visitor};
 use serde::ser::{SerializeSeq, Serializer};
 use serde::{Deserialize, Serialize};
 
+use super::input::SwitchShiftSide;
+
 /// 一个中 / 英切换键（Windows）。`shift` / `control` 是**单击**那个修饰键；`ctrl+alt+space` 是组合键
 /// （走 TSF 保留键登记，与「翻译选中文字」同一套机制）。
 ///
@@ -55,8 +57,8 @@ impl SwitchKey {
 
 /// 勾选了哪些中 / 英切换键，可以多选，一个都不勾就只剩按钮能切。
 ///
-/// 只在协议里走（设置里已不再提供选择，Server 恒发缺省的单击 Shift）：JSON 写成数组
-/// `["shift", "control"]`，单个字符串（`"shift"`、`"none"`）也认。
+/// 只在协议里走（设置里已不再提供键位勾选，Server 恒发缺省的单击 Shift；Shift 左右侧别另见 `[input] switch_shift_side`）：
+/// JSON 写成数组 `["shift", "control"]`，单个字符串（`"shift"`、`"none"`）也认。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SwitchKeys {
     pub shift: bool,
@@ -111,7 +113,21 @@ impl SwitchKeys {
 
     /// 日志与提示用：`单击 Shift、单击 Ctrl`，一个都没勾时 `无`。
     pub fn describe(self) -> String {
-        let labels: Vec<&str> = self.keys().map(SwitchKey::label).collect();
+        self.describe_with_shift_side(SwitchShiftSide::Both)
+    }
+
+    /// 同上，但 Shift 的写法按配置的左右侧别（左 / 右 / 两侧缺省仍写 `Shift`）。
+    pub fn describe_with_shift_side(self, shift_side: SwitchShiftSide) -> String {
+        let labels: Vec<String> = self
+            .keys()
+            .map(|key| match key {
+                SwitchKey::Shift if shift_side == SwitchShiftSide::Both => {
+                    SwitchKey::Shift.label().to_owned()
+                }
+                SwitchKey::Shift => format!("单击{}", shift_side.shift_label()),
+                other => other.label().to_owned(),
+            })
+            .collect();
         if labels.is_empty() {
             "无".to_owned()
         } else {
@@ -213,6 +229,14 @@ mod tests {
             .with(SwitchKey::Shift, true);
         assert_eq!(keys.config_values(), ["shift", "ctrl+alt+space"]);
         assert_eq!(keys.describe(), "单击 Shift、Ctrl + Alt + Space");
+        assert_eq!(
+            keys.describe_with_shift_side(SwitchShiftSide::Left),
+            "单击左 Shift、Ctrl + Alt + Space"
+        );
+        assert_eq!(
+            keys.describe_with_shift_side(SwitchShiftSide::Right),
+            "单击右 Shift、Ctrl + Alt + Space"
+        );
         assert_eq!(SwitchKeys::NONE.describe(), "无");
         let json = serde_json::to_string(&keys).unwrap();
         assert_eq!(json, r#"["shift","ctrl+alt+space"]"#);

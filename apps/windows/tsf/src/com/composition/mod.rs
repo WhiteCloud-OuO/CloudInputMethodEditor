@@ -22,6 +22,16 @@ use windows::core::{Interface, Result};
 use cloudime_platform::protocol::{Frame, PreeditKind, ScreenRect};
 
 pub(crate) use self::shared::Shared;
+
+/// 空 UTF-16 文本给 TSF / 宿主回调用的有效非空指针。
+///
+/// `&[]` 的切片指针是 Rust 的对齐悬空指针（u16 为地址 `0x2`）：有的宿主在
+/// `ITextStoreACP::InsertTextAtSelection` / `SetText` 里即使 `cch == 0` 也会先读 `pchText`，
+/// 读地址 `0x2` 会直接访问冲突崩溃（三角洲行动实测）。用静态数组的零长度切片保证指针可读。
+fn empty_utf16() -> &'static [u16] {
+    static EMPTY: [u16; 1] = [0];
+    &EMPTY[..0]
+}
 use self::sink::CompositionSink;
 use super::edit::{
     InputContext, candidate_anchor, composition_ended, composition_started, immersive_window,
@@ -688,7 +698,7 @@ fn pull_start_back(range: &ITfRange, ec: u32, count: i32) -> bool {
     if unsafe { range.ShiftStart(ec, -count, &mut shifted, std::ptr::null()) }.is_err() {
         return false;
     }
-    let deleted = shifted > 0 && unsafe { range.SetText(ec, 0, &[]) }.is_ok();
+    let deleted = shifted > 0 && unsafe { range.SetText(ec, 0, empty_utf16()) }.is_ok();
     super::log::log(&format!(
         "删光标前 {count} 个字符：收成起点 + ShiftStart 挪了 {shifted}"
     ));
@@ -712,7 +722,8 @@ fn delete_by_acp(caret: &ITfRange, ec: u32, count: i32) -> bool {
         return false;
     };
     // 空范围上 SetText 本来就什么都不删，不必先用 IsEmpty 挡一道（那个在部分宿主上会失败）
-    unsafe { acp.SetExtent(start, count) }.is_ok() && unsafe { acp.SetText(ec, 0, &[]) }.is_ok()
+    unsafe { acp.SetExtent(start, count) }.is_ok()
+        && unsafe { acp.SetText(ec, 0, empty_utf16()) }.is_ok()
 }
 
 /// 光标后删除：选区 / 组句范围先收成结束端，再往后扩 `count` 个字符。
@@ -751,7 +762,7 @@ fn pull_end_forward(range: &ITfRange, ec: u32, count: i32) -> bool {
     if unsafe { range.ShiftEnd(ec, count, &mut shifted, std::ptr::null()) }.is_err() {
         return false;
     }
-    let deleted = shifted > 0 && unsafe { range.SetText(ec, 0, &[]) }.is_ok();
+    let deleted = shifted > 0 && unsafe { range.SetText(ec, 0, empty_utf16()) }.is_ok();
     super::log::log(&format!(
         "删光标后 {count} 个字符：收成终点 + ShiftEnd 挪了 {shifted}"
     ));
@@ -767,7 +778,8 @@ fn delete_by_acp_after(caret: &ITfRange, ec: u32, count: i32) -> bool {
         return false;
     }
     let start = anchor.saturating_add(extent).max(0);
-    unsafe { acp.SetExtent(start, count) }.is_ok() && unsafe { acp.SetText(ec, 0, &[]) }.is_ok()
+    unsafe { acp.SetExtent(start, count) }.is_ok()
+        && unsafe { acp.SetText(ec, 0, empty_utf16()) }.is_ok()
 }
 
 fn update_preedit(shared: &Rc<Shared>, context: &ITfContext, ec: u32, preedit: &str) -> Result<()> {
@@ -786,7 +798,7 @@ fn update_preedit(shared: &Rc<Shared>, context: &ITfContext, ec: u32, preedit: &
 /// 在当前选区处起一个空组句；组句 sink 交给框架持有。
 fn start_composition(shared: &Rc<Shared>, context: &ITfContext, ec: u32) -> Result<ITfComposition> {
     let insert: ITfInsertAtSelection = context.cast()?;
-    let range = unsafe { insert.InsertTextAtSelection(ec, TF_IAS_QUERYONLY, &[])? };
+    let range = unsafe { insert.InsertTextAtSelection(ec, TF_IAS_QUERYONLY, empty_utf16())? };
     let context_composition: ITfContextComposition = context.cast()?;
     let sink: ITfCompositionSink = CompositionSink::new(shared.clone()).into();
     let composition = unsafe { context_composition.StartComposition(ec, &range, &sink)? };
@@ -799,7 +811,7 @@ fn start_composition(shared: &Rc<Shared>, context: &ITfContext, ec: u32) -> Resu
 fn end_composition(shared: &Shared, context: &ITfContext, ec: u32) -> Result<()> {
     if let Some(composition) = shared.take_composition() {
         let range = unsafe { composition.GetRange()? };
-        unsafe { range.SetText(ec, 0, &[])? };
+        unsafe { range.SetText(ec, 0, empty_utf16())? };
         unsafe { composition.EndComposition(ec)? };
         composition_ended(context);
     }
@@ -926,6 +938,18 @@ mod tests {
             auxiliary: None,
             auxiliary_typed: None,
         }
+    }
+
+    #[test]
+    fn empty_utf16_has_a_readable_non_dangling_pointer() {
+        let empty = super::empty_utf16();
+        assert!(empty.is_empty());
+        assert_ne!(
+            empty.as_ptr() as usize,
+            2,
+            "空切片不能用 Rust 的对齐悬空指针"
+        );
+        assert_eq!(unsafe { *empty.as_ptr() }, 0);
     }
 
     #[test]

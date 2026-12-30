@@ -78,7 +78,7 @@ impl Composition {
         self.selected.iter().map(|s| s.text.as_str()).collect()
     }
 
-    /// 最近一次并进组句的文本是不是英文（特殊输入模式里回车原样输出的那段字母）。
+    /// 最近一次并进组句的文本是不是英文（逐字输入模式里回车原样输出的那段字母）。
     /// 拼音行据此把剩下的拼音整段画角标色：提交过字母之后，下一个音节不再当「当前音节」高亮。
     pub fn last_selected_is_letters(&self) -> bool {
         self.selected.last().is_some_and(|selected| {
@@ -262,6 +262,45 @@ impl Composition {
     /// [`Self::scope`] 的原样形式。
     pub fn typed_scope(&self) -> String {
         self.typed(self.scope().len())
+    }
+
+    /// 作用域里去掉隔音符后的原样字母串（小写）与逐字母是否大写敲入的标记。
+    /// 全拼的字面量与双拼的 Shift 辅助码都按原样大小写体现。
+    pub fn typed_letters(&self) -> (String, Vec<bool>) {
+        let mut letters = String::new();
+        let mut upper = Vec::new();
+        for character in self.typed_scope().chars() {
+            if character == '\'' {
+                continue;
+            }
+            letters.push(character.to_ascii_lowercase());
+            upper.push(character.is_ascii_uppercase());
+        }
+        (letters, upper)
+    }
+
+    /// 把「去掉隔音符后的字母偏移」换算到 [`Self::typed_letters`] 的下标：
+    /// 只算严格在它之前的字面量，正好落在同一偏移上的字面量算作这一段开头。
+    pub fn typed_letter_offset(&self, letter_offset: usize) -> usize {
+        let mut seen = 0usize;
+        let mut byte = self.buffer.len();
+        for (index, character) in self.buffer.char_indices() {
+            if character == '\'' {
+                continue;
+            }
+            if seen == letter_offset {
+                byte = index;
+                break;
+            }
+            seen += 1;
+        }
+        let literals_before: usize = self
+            .literals
+            .iter()
+            .filter(|literal| literal.at < byte)
+            .map(|literal| literal.text.chars().count())
+            .sum();
+        letter_offset.min(seen) + literals_before
     }
 
     /// 前 `len` 字节的原样形式，英文字面量按位置插回去。
@@ -464,7 +503,7 @@ impl Composition {
     pub fn select_prefix(&mut self, text: &str, consumed: usize) {
         let mut len = self.floor_char_boundary(consumed.min(self.buffer.len()));
         // 选中音节后面的 `'` 跟着一起吃掉：`yun'duo` 选 云 之后剩 `duo`，
-        // 不留下一个空的 `'`（特殊输入逐音节选字时会卡在最后一个 `'` 上）。
+        // 不留下一个空的 `'`（逐字输入模式逐音节选字时会卡在最后一个 `'` 上）。
         if consumed > 0 && self.buffer[len..].starts_with('\'') {
             len += 1;
         }
@@ -472,12 +511,14 @@ impl Composition {
         let pinyin = self.buffer[..len].to_owned();
         let shifted: Vec<bool> = self.shifted.drain(..removed).collect();
         // 夹在这段拼音里的英文字面量跟着并进已选文本：开头的排在候选前（`K'ba` 选 吧 → `K吧`），
-        // 末尾的排在候选后（`su'A` 选 苏 → `苏A`）。
+        // 末尾的排在候选后（`su'A` 选 苏 → `苏A`）；后面还有未选拼音时，正好落在边界上的字面量
+        // 属于后面的拼音（`quGitHub…` 选 去 后剩下的仍是 `GitHub…`，不能被吃掉 `G`）。
+        let has_remaining = len < self.buffer.len();
         let mut literals = Vec::new();
         let mut prefix = String::new();
         let mut suffix = String::new();
         self.literals.retain(|literal| {
-            if literal.at <= len {
+            if literal.at < len || (literal.at == len && !has_remaining) {
                 if literal.at == 0 {
                     prefix.push_str(&literal.text);
                 } else {
@@ -513,9 +554,10 @@ impl Composition {
         let removed = self.char_index(len);
         let pinyin = self.buffer[..len].to_owned();
         let shifted: Vec<bool> = self.shifted.drain(..removed).collect();
+        let has_remaining = len < self.buffer.len();
         let mut literals = Vec::new();
         self.literals.retain(|literal| {
-            if literal.at <= len {
+            if literal.at < len || (literal.at == len && !has_remaining) {
                 literals.push(literal.clone());
                 false
             } else {

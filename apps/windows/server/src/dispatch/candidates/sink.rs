@@ -29,7 +29,15 @@ pub enum UModeHelp {
 pub trait CandidateSink: Send {
     /// 把候选窗口摆到 `rect`（组句范围的屏幕矩形）下方并按 `frame` 重绘。
     /// `badges` 与 `frame.candidates.items` 一一对应，是每个候选右侧的来源角标（没有为 `None`）。
-    fn show(&self, frame: Frame, badges: Vec<Option<char>>, rect: ScreenRect);
+    /// `sentence_pending` 表示整句模型 / 异步重排还在路上（停键延时、防抖或后台打分中），
+    /// 横排内容尺寸变化时先不触发过渡动画。
+    fn show(
+        &self,
+        frame: Frame,
+        badges: Vec<Option<char>>,
+        rect: ScreenRect,
+        sentence_pending: bool,
+    );
 
     fn hide(&self);
 
@@ -99,7 +107,14 @@ pub trait CandidateSink: Send {
 pub struct NoopSink;
 
 impl CandidateSink for NoopSink {
-    fn show(&self, _frame: Frame, _badges: Vec<Option<char>>, _rect: ScreenRect) {}
+    fn show(
+        &self,
+        _frame: Frame,
+        _badges: Vec<Option<char>>,
+        _rect: ScreenRect,
+        _sentence_pending: bool,
+    ) {
+    }
 
     fn hide(&self) {}
 

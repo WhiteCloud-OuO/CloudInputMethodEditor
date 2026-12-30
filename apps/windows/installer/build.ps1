@@ -223,9 +223,9 @@ if (-not $iscc) { throw '找不到 ISCC.exe：装 Inno Setup 7 或用 CLOUDIME_I
 Write-Host "用 $iscc" -ForegroundColor Cyan
 
 # 4) 编安装包。
-# 打包前提醒一句：tutorial.md（使用手册）随包装进 {app}\tutorial.md，用户可见的改动要写进它；
-# 拿 CHANGELOG.md 的修改时间当参照，只提醒不拦（修 bug 的发版可能确实不用动它）。
-$tutorial = Join-Path $Repo 'tutorial.md'
+# 打包前提醒一句：assets\documents\tutorial.md（使用手册）随包装进 {app}\assets\documents\tutorial.md，
+# 用户可见的改动要写进它；拿 CHANGELOG.md 的修改时间当参照，只提醒不拦（修 bug 的发版可能确实不用动它）。
+$tutorial = Join-Path $Repo 'assets\documents\tutorial.md'
 $changelog = Join-Path $Repo 'CHANGELOG.md'
 if ((Test-Path $tutorial) -and (Test-Path $changelog) -and
     (Get-Item $tutorial).LastWriteTime -lt (Get-Item $changelog).LastWriteTime) {

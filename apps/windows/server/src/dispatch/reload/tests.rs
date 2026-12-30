@@ -90,6 +90,48 @@ fn import_replace_and_remove_without_config_changes() {
 }
 
 #[test]
+fn switch_shift_side_reloads_into_input_settings() {
+    let dir = std::env::temp_dir().join(format!(
+        "cloudime-reload-switch-side-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let config_path = dir.join("config.toml");
+    std::fs::write(&config_path, "[input]\nswitch_shift_side = \"left\"\n").unwrap();
+    modified_at(&config_path, 100);
+    let config = Config::load(&config_path).unwrap();
+    let mut router = Router::new(
+        Engine::new(Dictionary::default()),
+        RouterConfig::from(&config),
+    );
+    router.watch_config(
+        &config,
+        config_path.clone(),
+        DataDirs {
+            user_root: Some(dir.clone()),
+            ..DataDirs::default()
+        },
+    );
+    let session = cloudime_platform::protocol::SessionId(1);
+    assert_eq!(
+        router.input_settings(session).switch_shift_side,
+        cloudime_platform::SwitchShiftSide::Left
+    );
+
+    std::fs::write(&config_path, "[input]\nswitch_shift_side = \"right\"\n").unwrap();
+    modified_at(&config_path, 200);
+    poll(&mut router);
+    assert_eq!(
+        router.input_settings(session).switch_shift_side,
+        cloudime_platform::SwitchShiftSide::Right
+    );
+
+    drop(router);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn script_worker_threads_follow_config_reload() {
     let dir = std::env::temp_dir().join(format!("cloudime-reload-workers-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -485,6 +527,83 @@ fn rare_items_load_lazily_from_main_dict() {
     assert!(
         router.engine.rare_dictionary().is_some(),
         "再打开时重新按需加载"
+    );
+
+    drop(router);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 输入方案：设置页改配置热加载后状态条视图跟着换（下次右键菜单按它打勾）；
+/// 状态条右键菜单选方案则立即写回 `config.toml` 并更新菜单选中 / 状态条视图。
+#[test]
+fn input_scheme_menu_switch_persists_and_updates_status_view() {
+    use crate::dispatch::StatusEvent;
+    use cloudime_platform::InputScheme;
+
+    let dir = std::env::temp_dir().join(format!(
+        "cloudime-reload-input-scheme-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let config_path = dir.join("config.toml");
+    std::fs::write(
+        &config_path,
+        "[input]\ninput_schemes = \"dual_key_pinyin\"\n",
+    )
+    .unwrap();
+    modified_at(&config_path, 100);
+    let config = Config::load(&config_path).unwrap();
+    let mut router = Router::new(
+        Engine::new(Dictionary::default()),
+        RouterConfig::from(&config),
+    );
+    router.watch_config(&config, config_path.clone(), DataDirs::default());
+    let recorder = RecordingStatus::default();
+    router.set_status_sink(Box::new(recorder.clone()));
+    router.ime_active = true;
+    router.reconcile_status();
+    assert!(
+        recorder
+            .views
+            .lock()
+            .unwrap()
+            .last()
+            .is_some_and(|view| view.input_scheme == InputScheme::DualKeyPinyin),
+        "初始状态条视图带当前双键拼音"
+    );
+
+    // 设置 → 输入 → 输入方案改成全键拼音：热加载后状态条视图里的方案跟着变。
+    std::fs::write(&config_path, "[input]\ninput_schemes = \"full_pinyin\"\n").unwrap();
+    modified_at(&config_path, 200);
+    poll(&mut router);
+    assert_eq!(router.config.input_scheme, InputScheme::FullPinyin);
+    assert!(
+        recorder
+            .views
+            .lock()
+            .unwrap()
+            .last()
+            .is_some_and(|view| view.input_scheme == InputScheme::FullPinyin),
+        "设置页改输入方案后状态条视图同步"
+    );
+
+    // 状态条中 / 英按钮右键菜单选形码输入：立即写回配置并更新选中效果。
+    router.handle_status_event(StatusEvent::SetInputScheme(InputScheme::ShapeCode));
+    assert_eq!(router.config.input_scheme, InputScheme::ShapeCode);
+    assert!(
+        recorder
+            .views
+            .lock()
+            .unwrap()
+            .last()
+            .is_some_and(|view| view.input_scheme == InputScheme::ShapeCode),
+        "右键菜单切换后状态条视图同步"
+    );
+    let saved = std::fs::read_to_string(&config_path).unwrap();
+    assert!(
+        saved.contains("input_schemes = \"shape_code\""),
+        "菜单选择写回 config.toml：{saved}"
     );
 
     drop(router);

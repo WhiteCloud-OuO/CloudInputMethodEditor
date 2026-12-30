@@ -147,6 +147,13 @@ struct AuxiliaryText {
     typed_width: i32,
 }
 
+/// 「额外内容」区的一行：正文 + 可选角标（云输入候选的「云」/「☁️」）。
+#[derive(Clone)]
+struct HintLine {
+    text: Text,
+    badge: Option<Text>,
+}
+
 /// 底部那一行在线翻译：第一行有小字前缀（在线 / 在线翻译失败：），正文可以有多行。
 #[derive(Clone)]
 struct OnlineText {
@@ -202,8 +209,8 @@ pub(crate) struct Layout {
     notice: Option<Text>,
     /// 在线翻译（可多行）。
     online: Option<OnlineText>,
-    /// 通用额外按键提示，逐行画。
-    hints: Vec<Text>,
+    /// 通用额外内容提示，逐行画（每行可带角标）。
+    hints: Vec<HintLine>,
     /// u 模式符号窗口的右侧键位映射面板。
     symbol_aux: Option<SymbolPanel>,
     /// 说明面板（u 模式提示 / V 模式 / 高级计算）。
@@ -811,15 +818,34 @@ impl Resources {
         let min_width = (self.style.min_width.max(0.0).round() as i32).max(1);
         let min_content = (min_width - padding * 2).max(0);
         let notice_text = frame.notice.clone().unwrap_or_default();
-        // 额外按键提示与在线翻译也要放得下：窗口按最长的提示行加宽，而不是一律截断。
-        let hints: Vec<String> = if choices.is_some() {
+        // 额外内容与在线翻译也要放得下：窗口按最长的提示行加宽，而不是一律截断。
+        let hints: Vec<(String, Option<String>)> = if choices.is_some() {
             Vec::new()
         } else {
-            frame.hints.clone()
+            frame
+                .hints
+                .iter()
+                .enumerate()
+                .map(|(index, hint)| {
+                    let badge = frame
+                        .hint_badges
+                        .get(index)
+                        .cloned()
+                        .flatten()
+                        .filter(|badge| !badge.is_empty());
+                    (hint.clone(), badge)
+                })
+                .collect()
         };
         let hints_width = hints
             .iter()
-            .map(|hint| self.text_width(hdc, self.tip_font, &utf16(hint)))
+            .map(|(hint, badge)| {
+                let mut width = self.text_width(hdc, self.tip_font, &utf16(hint));
+                if let Some(badge) = badge {
+                    width += INDEX_GAP + self.index_width(hdc, &utf16(badge));
+                }
+                width
+            })
             .max()
             .unwrap_or(0);
         // 在线翻译：前缀只画在第一行，正文显式 `\n` 分行。
@@ -1121,15 +1147,46 @@ impl Resources {
         } else {
             block_top + footer_height + online_height
         };
-        for hint in &hints {
-            layout.hints.push(Text {
-                text: self.fit_font_text(hdc, self.tip_font, hint, base_content),
+        for (hint, badge) in &hints {
+            let badge_text = badge.as_deref().map(utf16);
+            let badge_width = badge_text
+                .as_ref()
+                .map(|badge| self.index_width(hdc, badge))
+                .unwrap_or(0);
+            let badge_space = if badge_width > 0 {
+                INDEX_GAP + badge_width
+            } else {
+                0
+            };
+            let text = self.fit_font_text(
+                hdc,
+                self.tip_font,
+                hint,
+                (base_content - badge_space).max(0),
+            );
+            let text_width = self.text_width(hdc, self.tip_font, &text);
+            let badge = badge_text.map(|text| Text {
+                text,
                 rect: RECT {
-                    left: padding,
-                    top: hint_top,
+                    left: padding + text_width + INDEX_GAP,
+                    top: hint_top + (self.tip_height - self.index_height).max(0) / 2,
                     right: layout.width - padding,
-                    bottom: hint_top + self.tip_height,
+                    bottom: hint_top
+                        + (self.tip_height - self.index_height).max(0) / 2
+                        + self.index_height,
                 },
+            });
+            layout.hints.push(HintLine {
+                text: Text {
+                    text,
+                    rect: RECT {
+                        left: padding,
+                        top: hint_top,
+                        right: layout.width - padding,
+                        bottom: hint_top + self.tip_height,
+                    },
+                },
+                badge,
             });
             hint_top += self.tip_height + self.row_gap;
         }
@@ -1751,8 +1808,14 @@ impl Resources {
         for hint in &layout.hints {
             self.with_font(hdc, self.tip_font, || {
                 unsafe { SetTextColor(hdc, rgb(over(style.extra, paper))) };
-                text_out(hdc, hint);
+                text_out(hdc, &hint.text);
             });
+            if let Some(badge) = &hint.badge {
+                self.with_font(hdc, self.index_font, || {
+                    unsafe { SetTextColor(hdc, rgb(over(style.badge, paper))) };
+                    text_out(hdc, badge);
+                });
+            }
         }
         if let Some(panel) = &layout.symbol_aux {
             let line_color = over(style.badge, paper);
@@ -1954,7 +2017,10 @@ fn shift_left_content(layout: &mut Layout, shift: i32) {
         }
     }
     for hint in &mut layout.hints {
-        move_text(hint);
+        move_text(&mut hint.text);
+        if let Some(badge) = &mut hint.badge {
+            move_text(badge);
+        }
     }
 }
 
@@ -2409,7 +2475,7 @@ mod tests {
         let hints: Vec<String> = layout
             .hints
             .iter()
-            .map(|hint| String::from_utf16_lossy(&hint.text))
+            .map(|hint| String::from_utf16_lossy(&hint.text.text))
             .collect();
         assert_eq!(hints, ["按Ctrl+主键盘/关闭", "按Escape退出输入"]);
         assert!(layout.width > plain_layout.width, "提示整句应把窗口加宽");
@@ -2594,7 +2660,7 @@ mod tests {
         let texts: Vec<String> = wide
             .hints
             .iter()
-            .map(|hint| String::from_utf16(&hint.text).unwrap_or_default())
+            .map(|hint| String::from_utf16(&hint.text.text).unwrap_or_default())
             .collect();
         assert_eq!(
             texts,
@@ -2603,6 +2669,49 @@ mod tests {
                 "按Tab打开特殊字符输入器".to_owned()
             ],
             "提示整句都要显示"
+        );
+    }
+
+    /// 额外内容的角标（云输入候选的「云」/「☁️」）：排在正文右边，窗口把角标宽度也算进去。
+    #[test]
+    fn hint_badges_follow_the_extra_text() {
+        let resources = Resources::new(
+            &CandidateStyle {
+                min_width: 60.0,
+                ..CandidateStyle::default()
+            },
+            96,
+        );
+        let screen = unsafe { GetDC(None) };
+        if screen.is_invalid() {
+            return;
+        }
+        let mut frame = Frame {
+            candidates: cloudime_core::CandidateList {
+                items: vec![candidate("云")],
+            },
+            hints: vec!["云候选".to_owned()],
+            ..Frame::default()
+        };
+        let plain = resources.layout(screen, &frame, false);
+        frame.hint_badges = vec![Some("☁️".to_owned())];
+        let badged = resources.layout(screen, &frame, false);
+        unsafe {
+            let _ = ReleaseDC(None, screen);
+        }
+        let line = &badged.hints[0];
+        assert_eq!(String::from_utf16_lossy(&line.text.text), "云候选");
+        let badge = line.badge.as_ref().expect("角标");
+        assert_eq!(String::from_utf16_lossy(&badge.text), "☁️");
+        assert!(
+            badge.rect.left > line.text.rect.left && badge.rect.right > badge.rect.left,
+            "角标排在正文右侧"
+        );
+        assert!(
+            badged.width >= plain.width,
+            "角标不会把窗口挤窄：{} -> {}",
+            plain.width,
+            badged.width
         );
     }
 

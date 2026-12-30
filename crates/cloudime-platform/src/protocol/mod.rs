@@ -110,6 +110,8 @@ mod session;
 /// 老 DLL 少一行标签、且智能符号在模式里不生效，+1 并重装 DLL。
 /// v32 给 [`ClientMessage`] 加了 `ResetLearning`（设置页「重置学习数据」）与对应的
 /// [`ServerMessage::LearningReset`]；枚举变了，按规矩 +1 并同源重装。
+/// 同一周期后续给 [`InputSettings`] 加了可选字段 `switch_shift_side`（带 `serde(default)`，缺省 `both`）：
+/// 老 DLL 忽略该字段、仍按两侧 Shift 切换；新 DLL 读不到也回退两侧，两边仍能对话，不另升版本。
 pub const PROTOCOL_VERSION: u32 = 32;
 
 /// 从哪个协议版本起 DLL 会在 `OpenSession` 后阻塞读一条 [`ServerMessage::SessionOpened`]。
@@ -196,5 +198,22 @@ mod tests {
     fn input_settings_host_reads_opt_in_defaults_to_false() {
         assert!(!InputSettings::default().host_reads_opt_in);
         assert!(!InputSettings::default().in_process_excluded);
+    }
+
+    #[test]
+    fn input_settings_shift_side_defaults_to_both_and_ignores_missing_field() {
+        assert_eq!(
+            InputSettings::default().switch_shift_side,
+            crate::SwitchShiftSide::Both
+        );
+        let mut value = serde_json::to_value(InputSettings::default()).expect("encode");
+        let object = value.as_object_mut().expect("object");
+        assert!(object.remove("switch_shift_side").is_some());
+        let decoded: InputSettings = serde_json::from_value(value).expect("decode old payload");
+        assert_eq!(decoded.switch_shift_side, crate::SwitchShiftSide::Both);
+        let mut value = serde_json::to_value(InputSettings::default()).expect("encode");
+        value["switch_shift_side"] = serde_json::json!("left");
+        let decoded: InputSettings = serde_json::from_value(value).expect("decode left");
+        assert_eq!(decoded.switch_shift_side, crate::SwitchShiftSide::Left);
     }
 }

@@ -64,12 +64,12 @@ beta.2 使用的扩展表：
 
 `dict-convert` 转换时：
 
-1. 读取 YAML 头部之后的 `text<TAB>code<TAB>weight[<TAB>stem]` 行；`weight` 省略的 15 行（`sbf` 的「增加条目」）按 `1` 处理；
+1. 读取 YAML 头部之后的 `text<TAB>code<TAB>weight[<TAB>stem]` 行；`weight` 省略的 15 行（`sbf` 的“增加条目”）按 `1` 处理；
 2. 只保留 `text`、`code`、`weight`，不保留 `stem`；
 3. 权重 `0` 写成 `1`；同一 `(文字, 编码)` 去重，权重取最大；
 4. 编码只允许 `a-z`、`'`、`;`、`,`、`.`、`/`、`0-9`，最大长度 4；
 5. 不把 Rime 的 `encoder` 规则套到 beta.1 静态表上；词组用源文件里已有的编码；
-6. 输出格式沿用 `InputSchemes/ShapeCode/shengbi/<子方案>/table.tsv` 的「编码 + 制表符 + 文字 + 制表符 + 权重」。
+6. 输出格式沿用 `InputSchemes/ShapeCode/shengbi/<子方案>/table.tsv` 的“编码 + 制表符 + 文字 + 制表符 + 权重”。
 
 beta.1 只做静态前缀查询，不实现顶功；因此 `sbf` 中含 `;` / `'` 等“选字 / 顶屏”语义的编码，在 beta.1 里只按普通编码字符处理，具体交互在 D1 设计。
 

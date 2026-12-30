@@ -5,7 +5,7 @@
 - 随包：安装目录 `LocalDictionary\`，清单 `dictionaries.list` 一行 `显示名=文件名`；
 - 下载：`%LOCALAPPDATA%\CloudIME\LocalDictionary\`，同样有 `dictionaries.list`，同名文件优先。
 
-随包目前只有英文词典 `glossary-en.db`。其他语言在「设置 → 翻译 → 下载其他词典」里获取，下载后**不会自动切换**，要在「本地词典」下拉里手动选。
+随包目前只有英文词典 `glossary-en.db`。其他语言在“设置 → 翻译 → 下载其他词典”里获取，下载后**不会自动切换**，要在“本地词典”下拉里手动选。
 
 ## 来源与许可
 

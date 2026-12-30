@@ -498,8 +498,8 @@ impl Engine {
         query.selected = self.composition.selected_text();
         // 五笔也出短语：完整输入码直接命中，超过 4 个字母的长码还可以只敲「前 3 + 最后一个字母」。
         self.insert_custom_phrases(&mut query.candidates.items);
-        // 特殊输入模式：只留当前（第一个）音节的单字候选，选完一个字后剩余的拼音留给下一次查询。
-        if self.special_input {
+        // 逐字输入模式：只留当前（第一个）音节的单字候选，选完一个字后剩余的拼音留给下一次查询。
+        if self.character_input {
             let first = query
                 .segmentations
                 .first()
@@ -638,6 +638,10 @@ impl Engine {
                 }
             }
         }
+        // 所有候选匹配、结构排序都做完后再换显示切分：只影响拼音行里 `'` 的位置。
+        if let Some(display) = query.display_segmentations.take() {
+            query.segmentations = display;
+        }
 
         Ok(query)
     }
@@ -761,6 +765,7 @@ impl Engine {
         }
         Ok(Query {
             segmentations: Vec::new(),
+            display_segmentations: None,
             candidates: CandidateList { items },
             weights,
             tail: keys.to_owned(),
@@ -820,18 +825,18 @@ impl Engine {
         keys: &str,
         typed: &str,
     ) -> Result<Query, ParseError> {
-        // 五笔特殊输入模式：只按当前单字码段查询，`;` 是空码、`'` 是分隔符。
-        let special = self.special_input && table.supports_special_input();
+        // 五笔逐字输入模式：只按当前单字码段查询，`;` 是空码、`'` 是分隔符。
+        let character = self.character_input && table.supports_character_input();
         let raw_keys = keys;
-        let segment = special
-            .then(|| super::shape_special_segment(raw_keys))
+        let segment = character
+            .then(|| super::shape_character_segment(raw_keys))
             .flatten();
-        let keys = if special {
+        let keys = if character {
             segment.as_ref().map_or("", |segment| segment.code.as_str())
         } else {
             raw_keys
         };
-        if !special && table.z_modes() {
+        if !character && table.z_modes() {
             if let Some(rest_keys) = raw_keys.strip_prefix('z') {
                 // 进 z 模式：记下会话，选中一个词后剩下的拼音没有 `z` 前缀了，也还按拼音查
                 self.z_session.set(true);
@@ -870,10 +875,10 @@ impl Engine {
             .into_iter()
             .filter(|entry| {
                 !table.filters_phrase(entry, keys.len())
-                    && (!special || entry.text.chars().count() == 1)
+                    && (!character || entry.text.chars().count() == 1)
             })
             .collect();
-        let user_hits = if special {
+        let user_hits = if character {
             Vec::new()
         } else {
             self.learner
@@ -906,7 +911,7 @@ impl Engine {
         } else {
             None
         };
-        let extended_hits = if !special
+        let extended_hits = if !character
             && keys.len() == 4
             && keys.bytes().all(|byte| byte.is_ascii_lowercase())
             && let Some((min_chars, max_chars)) = length_filter
@@ -956,8 +961,8 @@ impl Engine {
                 syllable_correction: None,
             });
         }
-        // 一级简码：单键（不是通配）一定排第一，右侧画 `[①]`；五笔特殊输入模式严格按单字全码，不用一级简码。
-        if !special
+        // 一级简码：单键（不是通配）一定排第一，右侧画 `[①]`；五笔逐字输入模式严格按单字全码，不用一级简码。
+        if !character
             && keys.len() == 1
             && !has_wildcard
             && let Some(text) = keys.chars().next().and_then(|key| table.level_one(key))
@@ -1010,7 +1015,7 @@ impl Engine {
             });
         }
         // 仓颉连续输入没有前缀命中时，按单字码自动拼成整句候选。
-        if items.is_empty() && table.cangjie_sentence() && !has_wildcard && !special {
+        if items.is_empty() && table.cangjie_sentence() && !has_wildcard && !character {
             for sentence in table.cangjie_sentences_filtered(keys, |text| keep_text(text)) {
                 let text = sentence.text;
                 weights.entry(text.clone()).or_insert(1.0);
@@ -1028,7 +1033,7 @@ impl Engine {
         }
         // 英文混输：按敲的键给英文词，追加在五笔候选后面（不参与五笔的排序）。通配码不掺英文。
         // 单键的英文补全没有意义、还要扫几千个词，所以两键起才出。
-        if !special && self.shape_mixture_input && !has_wildcard && keys.len() >= 2 {
+        if !character && self.shape_mixture_input && !has_wildcard && keys.len() >= 2 {
             for word in self.shape_english_candidates(keys) {
                 if items
                     .iter()
@@ -1057,14 +1062,14 @@ impl Engine {
         if items.is_empty() {
             return Err(ParseError::NoSegmentation);
         }
-        if !special && let Some(hints) = self.shape_hints.as_ref() {
+        if !character && let Some(hints) = self.shape_hints.as_ref() {
             for item in &mut items {
                 if item.kind == CandidateKind::Chinese && item.reading.is_none() {
                     item.reading = shape_hint_text(hints, &item.text, keys);
                 }
             }
         }
-        if !special && let Some(first) = items.first().map(|item| item.text.clone()) {
+        if !character && let Some(first) = items.first().map(|item| item.text.clone()) {
             let prompts = self.shape_prompt_candidates(table, keys, &first);
             if !prompts.is_empty() {
                 let at = items.len().min(1);
@@ -1083,6 +1088,7 @@ impl Engine {
         };
         Ok(Query {
             segmentations: Vec::new(),
+            display_segmentations: None,
             candidates: CandidateList { items },
             weights,
             // 形码没有「切不动的尾巴」：作用域整段就是编码，日志里的 pinyin 也记敲的原文
@@ -1582,6 +1588,14 @@ impl Engine {
                         .collect();
                     (vec![Segmentation { syllables }], "")
                 } else {
+                    // 整段拼音切不动、但按中英混合（如开头大写英文词 `GitHub上下载`）能切成
+                    // 「英文词 + 拼音」时直接出这条整句；不然会先在 english_only_query 里查不到而报错。
+                    if allow_extras
+                        && !self.sentence_delay_pending()
+                        && let Some((candidate, weight, _score)) = self.mixed_candidate(keys, None)
+                    {
+                        return Ok(self.mixed_only_query(candidate, weight, keys, rest, start));
+                    }
                     if !english {
                         return Err(error);
                     }
@@ -1621,7 +1635,9 @@ impl Engine {
         // 才收：别处的英文词（`me` / `an` 这类也拼得出来的）不足以推翻正常的拼音读法。
         // 有大写字母段（`CPU` / `API`）时也要试：大写段按英文文字读，不按拼音读。
         let mixed = if allow_extras
-            && (!plain_ok || self.composition.has_uppercase_run())
+            && (!plain_ok
+                || self.composition.has_uppercase_run()
+                || self.composition.has_literals())
             && !self.sentence_delay_pending()
         {
             self.mixed_candidate(keys, mixed_anchor)
@@ -1642,8 +1658,10 @@ impl Engine {
             usize::MAX
         };
         let mut original_exact = false;
-        // 每种切分里最强的“正好覆盖整个切分”的词；用来决定拼音行显示哪一种切分。
+        // 每种切分里最强的“正好覆盖整个切分”的词；内部候选流程沿用它保持原有排序。
         let mut segmentation_quality: Vec<Option<(u32, usize)>> = vec![None; segmentations.len()];
+        // 只给输入字母串显示用的严格匹配（音节写法完全一致、不是模糊音 / 前后缀扩展）最高原始词频。
+        let mut strict_quality: Vec<Option<u32>> = vec![None; segmentations.len()];
         let lookup_count = if strict {
             segmentations.len().min(CANDIDATE_READING_LIMIT)
         } else {
@@ -1703,6 +1721,22 @@ impl Engine {
                     }
                 }
                 let penalty = expanded.penalty(hit.syllables());
+                if !strict && hit.exact && penalty == 0.0 {
+                    let mut matched = hit.syllables();
+                    let strict_match = segmentation.syllables.iter().all(|syllable| {
+                        syllable.complete
+                            && matched.next().is_some_and(|typed| {
+                                cloudime_dictionary::canonical_syllable(&syllable.text)
+                                    == cloudime_dictionary::canonical_syllable(typed)
+                            })
+                    }) && matched.next().is_none();
+                    if strict_match
+                        && strict_quality[segmentation_index]
+                            .is_none_or(|best| hit.frequency > best)
+                    {
+                        strict_quality[segmentation_index] = Some(hit.frequency);
+                    }
+                }
                 scored.push(Scored {
                     coverage,
                     full_last: last.complete
@@ -1832,8 +1866,37 @@ impl Engine {
             clean,
             typed,
         };
+        // 输入字母串显示用切分顺序（只影响 preedit 的半角单引号位置，不参与候选匹配）：
+        // 1. 能不切分就不切分（音节数少优先，`xian` 不因为命中 西安 就显示成 `xi'an`）；
+        // 2. 同音节数 / 同完整度的歧义切分，取严格匹配候选项原始词频最高者对应的切分
+        //    （`shangou` 比较 `shan'gou` 与 `shang'ou` 各自最高词频）。
+        let display_segmentations = if strict {
+            None
+        } else {
+            let mut order: Vec<usize> = (0..segmentations.len()).collect();
+            order.sort_by(|&a, &b| {
+                segmentations[a]
+                    .syllables
+                    .len()
+                    .cmp(&segmentations[b].syllables.len())
+                    .then_with(|| {
+                        segmentations[a]
+                            .incomplete_count()
+                            .cmp(&segmentations[b].incomplete_count())
+                    })
+                    .then_with(|| strict_quality[b].cmp(&strict_quality[a]))
+                    .then_with(|| a.cmp(&b))
+            });
+            Some(
+                order
+                    .into_iter()
+                    .map(|index| segmentations[index].clone())
+                    .collect(),
+            )
+        };
         // 词库能证明某种切分更像一个词时，把它挪到最前：`shangou` 的 `shan gou`（山沟）
         // 要压过解析器按“最长音节”先给出的 `shang ou`。没有精确命中的切分保持原顺序。
+        // 有完整切分时，残缺切分（`jin` 被词库里的 `ji n…` 命中 机能）不能靠词频压过完整音节。
         tracing::debug!(
             scored = scored.len(),
             segmentations = segmentations.len(),
@@ -1842,9 +1905,13 @@ impl Engine {
         if !strict {
             let mut order: Vec<usize> = (0..segmentations.len()).collect();
             order.sort_by(|&a, &b| {
+                let complete_a = segmentations[a].incomplete_count() == 0;
+                let complete_b = segmentations[b].incomplete_count() == 0;
                 let qa = segmentation_quality[a].unwrap_or((0, 0));
                 let qb = segmentation_quality[b].unwrap_or((0, 0));
-                qb.0.cmp(&qa.0)
+                complete_b
+                    .cmp(&complete_a)
+                    .then_with(|| qb.0.cmp(&qa.0))
                     .then_with(|| qb.1.cmp(&qa.1))
                     .then_with(|| a.cmp(&b))
             });
@@ -2079,7 +2146,7 @@ impl Engine {
             && let Some(best) = segmentations.first()
         {
             let patterns = best.patterns();
-            self.convert_sentence(&patterns)
+            self.convert_sentence_cached(&patterns)
                 .and_then(|raw| self.boundary_transpose_candidate(scope, &patterns, &raw))
         } else {
             None
@@ -2120,11 +2187,15 @@ impl Engine {
         });
         if english {
             // 英文候选按**敲的按键**算结构键：双拼下 `scope` 是展开后的拼音，不是用户敲的
-            let (full, abbreviated, full_last) = if allow_extras {
-                (scope_letters, reading_structure.0, reading_structure.1)
+            let full = if self.composition.has_literals() {
+                self.composition.typed_letters().0.len()
             } else {
                 let keys = self.composition.scope();
-                let full = keys.chars().filter(|key| *key != '\'').count();
+                keys.chars().filter(|key| *key != '\'').count()
+            };
+            let (full, abbreviated, full_last) = if allow_extras {
+                (full, reading_structure.0, reading_structure.1)
+            } else {
                 (full, 0, true)
             };
             self.push_english(&mut pool, unlikely, full, abbreviated, full_last);
@@ -2167,11 +2238,16 @@ impl Engine {
         } else {
             self.composition.has_shifted().then(|| {
                 // 双键拼音 Shift 敲的大写辅助码：匹配按小写算，拼音行仍按敲的样子显示。
-                join_marked_typed(&self.composition.typed_scope(), &segmentations, tail)
+                join_marked_typed(
+                    &self.composition.typed_scope(),
+                    display_segmentations.as_deref().unwrap_or(&segmentations),
+                    tail,
+                )
             })
         };
         Ok(Query {
             segmentations,
+            display_segmentations,
             candidates: CandidateList { items },
             weights,
             tail: tail.to_owned(),
@@ -2202,6 +2278,7 @@ impl Engine {
                 .unwrap_or(scope);
             return Query {
                 segmentations: Vec::new(),
+                display_segmentations: None,
                 candidates: CandidateList {
                     items: shortcut::result_candidates(body),
                 },
@@ -2287,6 +2364,7 @@ impl Engine {
         }
         Query {
             segmentations: Vec::new(),
+            display_segmentations: None,
             candidates: CandidateList { items },
             weights: HashMap::new(),
             tail: scope.to_owned(),
@@ -2320,6 +2398,7 @@ impl Engine {
         }];
         Query {
             segmentations: Vec::new(),
+            display_segmentations: None,
             candidates: CandidateList { items },
             weights: HashMap::new(),
             tail: scope.to_owned(),
@@ -2364,6 +2443,7 @@ impl Engine {
         self.rerank_choices(&mut items, &keys, &[]);
         Query {
             segmentations: Vec::new(),
+            display_segmentations: None,
             candidates: CandidateList { items },
             weights: HashMap::new(),
             tail: scope.to_owned(),
@@ -2561,6 +2641,15 @@ impl Engine {
         self.convert_sentence_with(patterns, false)
     }
 
+    /// 同 [`Self::convert_sentence`]，但不把缺失的按音节字分布记进后台出字队列（只读已有缓存）。
+    /// 用于比分、纠错试探与学习复盘等一次查询里会跑很多遍的转换。
+    pub(super) fn convert_sentence_cached(
+        &self,
+        patterns: &[cloudime_dictionary::SyllablePattern<'_>],
+    ) -> Option<Conversion> {
+        self.convert_sentence_with_cached(patterns, false)
+    }
+
     /// 同 [`Self::convert_sentence`]，`whole` 为真时末尾单字母也读（[`sentence::convert_whole`]），只给比分用。
     /// 接了神经重打分器时取前 [`RESCORE_PATHS`] 条路径，按「路径分 + λ·(神经分 − 静态分)」重排（[`Self::rescore_paths`]）：
     /// 返回重排后的第一条，并带上模型系数（见 `Conversion::neural_factor`）；只有一条路径或模型还没给分时原样返回。
@@ -2570,6 +2659,17 @@ impl Engine {
         whole: bool,
     ) -> Option<Conversion> {
         self.sentence_paths(patterns, whole, 1).into_iter().next()
+    }
+
+    /// 同 [`Self::convert_sentence_with`]，但不请求后台补算缺失的按音节字分布。
+    pub(super) fn convert_sentence_with_cached(
+        &self,
+        patterns: &[cloudime_dictionary::SyllablePattern<'_>],
+        whole: bool,
+    ) -> Option<Conversion> {
+        self.sentence_paths_with_rescore(patterns, whole, 1, None, true, false)
+            .into_iter()
+            .next()
     }
 
     /// 整句词图的多条路径（重排后按得分降序）。`want` 是要交给选词模型的条数：
@@ -2592,11 +2692,12 @@ impl Engine {
         want: usize,
         extra: Option<&Dictionary>,
     ) -> Vec<Conversion> {
-        self.sentence_paths_with_rescore(patterns, whole, want, extra, true)
+        self.sentence_paths_with_rescore(patterns, whole, want, extra, true, true)
     }
 
     /// 同上，`rescore` 为假时只生成词图路径、不调用整句神经重打分：
     /// 双拼多读法组句先合并各读法路径、去重并截断，再统一重打分一次。
+    /// `request_compose` 为假时只读已有的按音节字分布缓存，不往后台出字队列里加请求。
     pub(super) fn sentence_paths_with_rescore(
         &self,
         patterns: &[cloudime_dictionary::SyllablePattern<'_>],
@@ -2604,6 +2705,7 @@ impl Engine {
         want: usize,
         extra: Option<&Dictionary>,
         rescore: bool,
+        request_compose: bool,
     ) -> Vec<Conversion> {
         let mut dictionaries = self.all_dictionaries();
         if let Some(extra) = extra {
@@ -2611,7 +2713,7 @@ impl Engine {
         }
         let expanded = self.expand_positions(patterns);
         // 选词模型的按音节字分布：本次没有就先记下，后台算好后重查时再用。
-        let table = self.char_table(patterns);
+        let table = self.char_table(patterns, request_compose);
         // 混合档：短输入只走知意，不跑整句打分器。
         let use_sentence_scorer = self.sentence_scorer_applies_patterns(patterns);
         let rescored = use_sentence_scorer || table.is_some();
@@ -2805,16 +2907,59 @@ impl Engine {
         if lists.is_empty() {
             return;
         }
-        let text = self.composition.scope();
-        if text.contains('\'') {
+        let scope = self.composition.scope();
+        if scope.contains('\'') {
             return;
         }
+        // 全拼里的大写字母是不进缓冲区的英文字面量：按整段原样（带字面量）去匹配英文词，
+        // `Run` / `GitHub` 才能查到 `run` / `github`。字面量的大写位置套回候选文本。
+        let typed_scope = self
+            .composition
+            .has_literals()
+            .then(|| self.composition.typed_scope());
+        let typed_upper: Vec<bool> = typed_scope
+            .as_deref()
+            .map(|typed| {
+                typed
+                    .chars()
+                    .filter(|character| *character != '\'')
+                    .map(|character| character.is_ascii_uppercase())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let text: std::borrow::Cow<'_, str> = match typed_scope.as_deref() {
+            Some(typed) => std::borrow::Cow::Owned(
+                typed
+                    .chars()
+                    .filter(|character| *character != '\'')
+                    .map(|character| character.to_ascii_lowercase())
+                    .collect(),
+            ),
+            None => std::borrow::Cow::Borrowed(scope),
+        };
+        let text = text.as_ref();
         // `exact` 为真时整段就是这个词；补全比输入长，排在整段精确词之后
         let case = self.english_case;
+        let apply_case = |word: &str| -> String {
+            let base = case.apply(word);
+            if typed_upper.is_empty() {
+                return base;
+            }
+            let mut chars: Vec<char> = base.chars().collect();
+            for (index, upper) in typed_upper.iter().enumerate() {
+                if *upper
+                    && let Some(character) = chars.get_mut(index)
+                    && character.is_ascii_lowercase()
+                {
+                    *character = character.to_ascii_uppercase();
+                }
+            }
+            chars.into_iter().collect()
+        };
         let push =
             |pool: &mut Vec<(Candidate, PoolRank)>, word: &str, frequency: u32, exact: bool| {
                 // 反引号轮换的大小写套在展示与上屏文本上；选择次数按这个文本记，查也按它查
-                let text = case.apply(word);
+                let text = apply_case(word);
                 let weight =
                     f64::from(frequency.max(1)) * (1.0 + f64::from(self.learner.weight(&text)));
                 pool.push((
@@ -2834,7 +2979,7 @@ impl Engine {
             };
         let push_correction =
             |pool: &mut Vec<(Candidate, PoolRank)>, word: &str, frequency: u32, factor: f64| {
-                let text = case.apply(word);
+                let text = apply_case(word);
                 if pool.iter().any(|(candidate, _)| {
                     candidate.kind == CandidateKind::English
                         && candidate.text.eq_ignore_ascii_case(&text)
@@ -2950,24 +3095,71 @@ impl Engine {
         }
     }
 
+    /// 拼音切不动、只有一条中英混合整句时的查询结果（`GitHub上下载`）：
+    /// 候选只有这一条，拼音行按原样显示。
+    fn mixed_only_query(
+        &self,
+        candidate: Candidate,
+        weight: f64,
+        keys: &str,
+        rest: String,
+        start: Instant,
+    ) -> Query {
+        let mut weights = HashMap::new();
+        weights.insert(candidate.text.clone(), weight);
+        Query {
+            segmentations: Vec::new(),
+            display_segmentations: None,
+            candidates: CandidateList {
+                items: vec![candidate],
+            },
+            weights,
+            tail: keys.to_owned(),
+            text: self.composition.display_text(),
+            cursor: self.composition.display_cursor(),
+            rest,
+            typed_display: self
+                .composition
+                .has_literals()
+                .then(|| self.composition.typed_scope()),
+            expanded_pinyin: false,
+            selected: String::new(),
+            correction: None,
+            display_correction: None,
+            timings: Timings {
+                parse: start.elapsed(),
+                lookup: Duration::ZERO,
+                rank: Duration::ZERO,
+            },
+        }
+    }
+
     /// 「拼音这边一个候选都出不来」时的兜底查询：按**整段英文词 + 前缀补全 + 配置档位的纠错**
     /// 出候选，拼音行留原样的按键（`tail`），没有切分。候选为空由调用方决定报不报错。
     pub(super) fn english_only_query(&self, keys: &str, rest: String, start: Instant) -> Query {
         let mut pool: Vec<(Candidate, PoolRank)> = Vec::new();
-        let full = keys.chars().filter(|c| *c != '\'').count();
+        let full = if self.composition.has_literals() {
+            self.composition.typed_letters().0.len()
+        } else {
+            keys.chars().filter(|c| *c != '\'').count()
+        };
         self.push_english(&mut pool, true, full, 0, false);
         let ranked = rank_pool(pool);
         let weights = pool_weights(&ranked);
         let items: Vec<Candidate> = ranked.into_iter().map(|(candidate, _)| candidate).collect();
         Query {
             segmentations: Vec::new(),
+            display_segmentations: None,
             candidates: CandidateList { items },
             weights,
             tail: keys.to_owned(),
             text: self.composition.typed_text(),
             cursor: self.composition.display_cursor(),
             rest,
-            typed_display: None,
+            typed_display: self
+                .composition
+                .has_literals()
+                .then(|| self.composition.typed_scope()),
             expanded_pinyin: false,
             selected: String::new(),
             correction: None,
@@ -3075,7 +3267,7 @@ fn rank_pool(mut pool: Vec<(Candidate, PoolRank)>) -> Vec<(Candidate, f64)> {
         .collect()
 }
 
-/// 特殊输入模式只留「一个汉字、一个音节」的候选；没有单字候选时退回原列表，避免死路。
+/// 逐字输入模式只留「一个汉字、一个音节」的候选；没有单字候选时退回原列表，避免死路。
 /// 正常候选池里本来就有输入前缀的单字（`yun'duo` 会有 `云`），这里只做筛选，不改排序。
 fn keep_single_characters(items: &mut Vec<Candidate>, first: Option<(&str, bool)>) {
     let Some((first_text, complete)) = first else {

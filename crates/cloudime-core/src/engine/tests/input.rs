@@ -29,9 +29,9 @@ fn turning_jian_pin_off_needs_complete_syllables() {
     assert!(texts_of(&engine).contains(&"开发".to_owned()));
 }
 
-/// 特殊输入模式：`yun'duo` 先只出 `yun` 的单字，选完一个字后自动进入 `duo`。
+/// 逐字输入模式：`yun'duo` 先只出 `yun` 的单字，选完一个字后自动进入 `duo`。
 #[test]
-fn special_input_walks_one_syllable_at_a_time() {
+fn character_input_walks_one_syllable_at_a_time() {
     let mut engine = Engine::new(
         Dictionary::parse(
             "云\tyun\t1000\n运\tyun\t900\n多\tduo\t1000\n朵\tduo\t800\n云朵\tyun duo\t9000\n",
@@ -45,7 +45,7 @@ fn special_input_walks_one_syllable_at_a_time() {
         "普通模式整段读成一个词"
     );
 
-    engine.set_special_input(true);
+    engine.set_character_input(true);
     let first = engine.query().unwrap().candidates.items;
     assert!(
         first.iter().all(|candidate| {
@@ -53,13 +53,13 @@ fn special_input_walks_one_syllable_at_a_time() {
                 && candidate.text.chars().count() == 1
                 && candidate.syllables.len() == 1
         }),
-        "特殊模式只出单字：{first:?}"
+        "逐字输入模式只出单字：{first:?}"
     );
     assert!(first.iter().any(|candidate| candidate.text == "云"));
 
     let committed = engine.commit(&first[0]);
     assert_eq!(committed, None, "还有 duo 没选，先留在组句里");
-    assert!(engine.special_input(), "模式保持到用户再次切换");
+    assert!(engine.character_input(), "模式保持到用户再次切换");
 
     let second = engine.query().unwrap().candidates.items;
     let duo = second
@@ -69,10 +69,10 @@ fn special_input_walks_one_syllable_at_a_time() {
     assert_eq!(engine.commit(duo).as_deref(), Some("云多"));
 }
 
-/// 特殊输入模式里回车：把当前字母原样输出，剩下的接着匹配
+/// 逐字输入模式里回车：把当前字母原样输出，剩下的接着匹配
 /// （`dian'nao'cpu` 选完 电、脑 后剩 `cpu`，回车输出 `c`，再按输出 `p`，再按输出 `u`）。
 #[test]
-fn special_input_enter_outputs_the_current_letter() {
+fn character_input_enter_outputs_the_current_letter() {
     let mut engine = Engine::new(
         Dictionary::parse(
             "电\tdian\t9000\n脑\tnao\t9000\n谱\tpu\t8000\n普\tpu\t7000\n电脑\tdian nao\t9000\n",
@@ -91,7 +91,7 @@ fn special_input_enter_outputs_the_current_letter() {
     };
 
     engine.set_input("dian'nao'cpu");
-    engine.set_special_input(true);
+    engine.set_character_input(true);
     let dian = single(&mut engine, "电");
     assert_eq!(engine.commit(&dian), None);
     let nao = single(&mut engine, "脑");
@@ -141,9 +141,9 @@ fn uppercase_is_an_ordered_english_literal() {
     assert_eq!(engine.commit(&ni).as_deref(), Some("苏A你"));
 }
 
-/// 特殊输入模式里选过字：整段上屏前造词；含大写英文时 K 整体算一个读音单位。
+/// 逐字输入模式里选过字：整段上屏前造词；含大写英文时 K 整体算一个读音单位。
 #[test]
-fn special_input_creates_a_word_from_the_whole_commit() {
+fn character_input_creates_a_word_from_the_whole_commit() {
     let learner = WordLearner::default();
     let shared = learner.shared.clone();
     let weights = learner.learned_weights.clone();
@@ -155,8 +155,8 @@ fn special_input_creates_a_word_from_the_whole_commit() {
         .unwrap(),
     )
     .with_learner(Box::new(learner));
-    engine.set_special_input_word(true);
-    engine.set_special_input(true);
+    engine.set_character_input_word(true);
+    engine.set_character_input(true);
 
     engine.set_input("qu'chang'K'ba");
     assert_eq!(engine.composition().text(), "qu'changba");
@@ -188,7 +188,7 @@ fn special_input_creates_a_word_from_the_whole_commit() {
 
 /// 词库里已经有的整段不重复收进用户词库，只走原有学习。
 #[test]
-fn special_input_word_does_not_duplicate_a_known_word() {
+fn character_input_word_does_not_duplicate_a_known_word() {
     let learner = WordLearner::default();
     let shared = learner.shared.clone();
     let weights = learner.learned_weights.clone();
@@ -200,8 +200,8 @@ fn special_input_word_does_not_duplicate_a_known_word() {
         .unwrap(),
     )
     .with_learner(Box::new(learner));
-    engine.set_special_input_word(true);
-    engine.set_special_input(true);
+    engine.set_character_input_word(true);
+    engine.set_character_input(true);
     engine.set_input("yun'duo'shu'ru'fa");
     let mut text = None;
     while !engine.composition().text().is_empty() || !engine.composition().has_selected() {
@@ -216,22 +216,22 @@ fn special_input_word_does_not_duplicate_a_known_word() {
     assert!(weights.lock().unwrap().is_empty());
 }
 
-/// 没有在特殊模式下选过字（或中途 Esc / Insert / Enter）时不造词。
+/// 没有在逐字输入模式下选过字（或中途 Esc / Insert / Enter）时不造词。
 #[test]
-fn special_input_word_needs_a_special_selection() {
+fn character_input_word_needs_a_character_selection() {
     let learner = WordLearner::default();
     let shared = learner.shared.clone();
     let mut engine =
         Engine::new(Dictionary::parse("云\tyun\t1000\n").unwrap()).with_learner(Box::new(learner));
-    engine.set_special_input_word(true);
-    engine.set_special_input(true);
+    engine.set_character_input_word(true);
+    engine.set_character_input(true);
 
     // 打开又关掉，没选字。
-    engine.set_special_input(false);
+    engine.set_character_input(false);
     assert!(shared.lock().unwrap().0.is_empty());
 
     // 选了一个字后 Esc。
-    engine.set_special_input(true);
+    engine.set_character_input(true);
     engine.set_input("yun");
     let yun = engine.query().unwrap().candidates.items[0].clone();
     engine.commit(&yun);

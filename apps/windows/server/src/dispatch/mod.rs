@@ -202,8 +202,8 @@ pub struct Router {
     /// 聚焦会话最近报来的光标矩形；云联想异步到达时按它原地重摆候选窗口。
     last_rect: Option<ScreenRect>,
 
-    /// 上次真正显示的帧与位置：没变就不重画（组字期间的空转 Poll 很多）。
-    last_shown: Option<(Frame, Vec<Option<char>>, ScreenRect)>,
+    /// 上次真正显示的帧、位置与「整句模型等待中」标记：都没变就不重画（组字期间的空转 Poll 很多）。
+    last_shown: Option<(Frame, Vec<Option<char>>, ScreenRect, bool)>,
 
     /// 上一键之后 DLL 有没有补报过插入点（`PositionCandidates`）。每键都报的宿主，
     /// 候选窗等那一拍再画即可，不必先用上一键的矩形画一遍（多一次整窗重绘、窗口还会先错位再跳回来）。
@@ -323,6 +323,10 @@ pub struct Router {
 
     /// 在线翻译（`Ctrl+T`）：候选窗底部单独一行的译文 / 等待 / 失败。
     online: translate::online::Online,
+
+    /// 脚本写的候选窗「额外内容」区（云输入候选等）：每次重算候选先清，脚本在
+    /// `candidates` 事件或异步回调里重写；组句结束也清。
+    extra: Vec<script::ExtraLine>,
 
     /// 脚本在**候选窗开着时**要换的主题（`apply_theme` / 动作表 `theme`）：先挂起，等候选窗关掉
     /// 再补上（`script::flush_pending_theme`）—— 免得正在看候选的人被整屏重画打断。
@@ -490,6 +494,7 @@ impl Router {
                 Translate::new()
             },
             online: translate::online::Online::default(),
+            extra: Vec::new(),
             pending_theme: None,
             theme_at_startup,
             measure,
@@ -551,6 +556,7 @@ impl Router {
         );
         InputSettings {
             switch_mode: SwitchKeys::default(),
+            switch_shift_side: self.config.switch_shift_side,
             english_mode: true,
             shift_letter_compose: true,
             full_width_chars: self.config.full_width_chars,
@@ -567,6 +573,8 @@ impl Router {
             script_keys: config::script_key_bits(&self.script_wanted_keys()),
             // 有 `key` 触发脚本时让 DLL 每个按键前现读一份光标前文送上来（`cloudime.text.*`）。
             script_wants_text: self.script_wants_surrounding_text(),
+            // `cloud_input` 脚本声明的上屏快捷键（组句里精确匹配着送来 Server）。
+            cloud_hotkeys: config::script_hotkeys(&self.cloud_input_hotkeys()),
             // 键位映射参考那套组合键（只有「按下组合键时」那种方式要）：DLL 据此在组句里专程送这一个键，
             // 别的组合键（`Ctrl+Alt` 之类）在按键路径上与以前逐字节一致。
             key_map_modifiers: if self.config.key_map_reference == KeyMapReference::Hotkey {

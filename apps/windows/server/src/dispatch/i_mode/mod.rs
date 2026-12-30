@@ -96,9 +96,10 @@ impl Router {
             }
             RETURN => {
                 let raw = self.engine.take_raw();
+                let raw = (!raw.is_empty()).then(|| self.apply_chinese_western_space_to_text(raw));
                 self.set_i_mode(false);
                 self.online.clear();
-                return Some(Effect::Changed((!raw.is_empty()).then_some(raw)));
+                return Some(Effect::Changed(raw));
             }
             BACK | DELETE if mixture => {
                 if event.virtual_key == BACK {

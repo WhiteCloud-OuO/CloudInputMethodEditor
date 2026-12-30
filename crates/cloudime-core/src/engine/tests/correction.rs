@@ -30,6 +30,38 @@ fn missing_key_syllable_variant_reaches_meiguanxi() {
     assert!(items.iter().all(|c| c.text != "近藤"));
 }
 
+/// 模糊音把更长的写法当短音节的另一种写法（`jing` → `jin`）时要整个吃掉，
+/// 不能先按 `jin` 吃掉前三个字母把 `g` 留在缓冲区。
+#[test]
+fn fuzzy_longer_reading_consumes_the_whole_typed_syllable() {
+    for input in ["jin'jing", "jinjing"] {
+        let dictionary =
+            Dictionary::parse("仅仅\tjin jin\t9000\n仅\tjin\t5000\n精\tjing\t4000\n").unwrap();
+        let mut engine =
+            Engine::new(dictionary).with_learner(Box::new(CountingLearner(HashMap::new())));
+        engine.set_fuzzy(FuzzyRules {
+            in_ing: true,
+            ..FuzzyRules::default()
+        });
+        engine.set_input(input);
+        let jinjin = engine
+            .query()
+            .unwrap()
+            .candidates
+            .items
+            .into_iter()
+            .find(|c| c.text == "仅仅")
+            .unwrap_or_else(|| panic!("{input} 应能匹配 仅仅"));
+        assert_eq!(engine.commit(&jinjin).as_deref(), Some("仅仅"));
+        assert!(
+            engine.composition().is_empty(),
+            "{input} 选完 仅仅 应吃光全部字母，还剩 {:?}",
+            engine.composition().text()
+        );
+        assert_eq!(engine.learner().typo_count("jing", "jin"), 0);
+    }
+}
+
 /// 模糊音命中的词按敲的字母消耗拼音（`zi` 对 `zhi`），不算敲错。
 #[test]
 fn fuzzy_hits_consume_the_typed_syllables() {

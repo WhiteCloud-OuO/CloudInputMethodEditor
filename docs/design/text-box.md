@@ -4,7 +4,7 @@
 
 > 2026-12-08 更新：文本编辑已改为自绘宿主（`cloudime-ui` 的 `text_edit::SelfDrawnTextHost` +
 > `cloud-ui-text::Editor`），不再使用 windowless RichEdit。本文下面关于 RichEdit / `TxGet*` 的
-> 细节是当时的设计记录，当前实现见 `docs/notes/crate-notes.md` 的「文本编辑宿主」。
+> 细节是当时的设计记录，当前实现见 `docs/notes/crate-notes.md` 的“文本编辑宿主”。
 >
 > **2026-12-14**：`crates/cloudime-ui/src/script_window/` 已删除；脚本窗口文本编辑改由 CloudUI
 > AppLayout 宿主承载。下表提到 `script_window` 的实现落点为历史说明。

@@ -51,6 +51,10 @@ impl Router {
                 };
                 tracing::info!(mode = ?self.mode, "状态条：切换中英模式（用户点了中 / 英按钮）");
             }
+            StatusEvent::SetInputScheme(scheme) => {
+                tracing::info!(?scheme, "状态条：切换输入方案（右键菜单）");
+                self.switch_input_scheme(scheme);
+            }
             StatusEvent::TogglePunctuation => {
                 // 中英各记一份，切的是当前模式那份；还没报过模式时按中文算。
                 // 只改会话内状态，不写回配置文件（这两项不在配置里，重启 Server 回缺省）。
@@ -143,6 +147,8 @@ impl Router {
             Some(english) => {
                 self.status.show_status(StatusView {
                     english,
+                    input_scheme: self.config.input_scheme,
+                    switch_shift_side: self.config.switch_shift_side,
                     full_width_punctuation: self.full_width_punctuation_for(english),
                     full_width_chars: self.config.full_width_chars,
                     traditional: self.config.traditional,
@@ -204,6 +210,8 @@ impl Router {
         self.status.show_status_tip(
             StatusView {
                 english: state.english,
+                input_scheme: self.config.input_scheme,
+                switch_shift_side: self.config.switch_shift_side,
                 full_width_punctuation: state.full_width_punctuation,
                 full_width_chars: state.full_width_chars,
                 traditional: state.traditional,

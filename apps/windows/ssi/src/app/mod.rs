@@ -4,7 +4,7 @@
 //! 左键用 `SendInput` 把字符敲进去、右键复制；第 7 页要输入英文，切过去时临时允许激活。
 //! 界面结构全部在 `app.json`，这里只维护状态、数据和事件路由。
 
-use cloud_ui::{AppEvent, AppLayout, Application, Context, LayoutEvent, Theme, View};
+use cloud_ui::{AppEvent, AppLayout, Application, Context, LayoutEvent, MouseButton, Theme, View};
 use cloud_ui_render::{Document, FontSlot};
 
 use crate::data::{self, GridBox, Page};
@@ -26,6 +26,15 @@ const FANCY: usize = 6;
 const KANA_PAGE: usize = 4;
 /// 第 6 页（制表符 / 箭头）的页号。
 const BOX_PAGE: usize = 5;
+
+const KANA_POSITION_PAIRS: &[(&str, &str)] = &[
+    ("し", "う"),
+    ("え", "て"),
+    ("お", "る"),
+    ("シ", "ウ"),
+    ("エ", "テ"),
+    ("オ", "ル"),
+];
 
 /// 方格里的一个可点击项对应什么。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +71,8 @@ pub struct SsiApp {
     own: Option<isize>,
     /// 上一个目标窗口（`SendInput` 往哪儿送）。
     target: Option<isize>,
+    kana_reordered: bool,
+    middle_sequence: u8,
 }
 
 impl SsiApp {
@@ -89,6 +100,68 @@ impl SsiApp {
             focus_input: false,
             own: None,
             target,
+            kana_reordered: false,
+            middle_sequence: 0,
+        }
+    }
+
+    fn swap_kana_positions(&mut self) {
+        let Some(page) = self.pages.get_mut(KANA_PAGE) else {
+            return;
+        };
+        for (first, second) in KANA_POSITION_PAIRS {
+            let Some(first_index) = page.glyphs.iter().position(|glyph| glyph.text == *first)
+            else {
+                continue;
+            };
+            let Some(second_index) = page.glyphs.iter().position(|glyph| glyph.text == *second)
+            else {
+                continue;
+            };
+            let (x, y) = (page.glyphs[first_index].x, page.glyphs[first_index].y);
+            page.glyphs[first_index].x = page.glyphs[second_index].x;
+            page.glyphs[first_index].y = page.glyphs[second_index].y;
+            page.glyphs[second_index].x = x;
+            page.glyphs[second_index].y = y;
+        }
+    }
+
+    fn restore_kana_positions(&mut self) {
+        if self.kana_reordered {
+            self.swap_kana_positions();
+            self.kana_reordered = false;
+        }
+    }
+
+    fn is_middle_target(&self) -> bool {
+        if self.page != 0 {
+            return false;
+        }
+        let Some(index) = self.hovered else {
+            return false;
+        };
+        let Some(ItemAction::Glyph(glyph_index)) = self.item_actions.get(index).copied() else {
+            return false;
+        };
+        self.pages
+            .get(self.page)
+            .and_then(|page| page.glyphs.get(glyph_index))
+            .is_some_and(|glyph| glyph.text == "♥")
+    }
+
+    fn handle_middle_press(&mut self, ctrl: bool) {
+        if !ctrl || !self.is_middle_target() {
+            self.middle_sequence = 0;
+            return;
+        }
+        if self.kana_reordered {
+            return;
+        }
+        self.middle_sequence = self.middle_sequence.saturating_add(1);
+        if self.middle_sequence >= 3 {
+            self.middle_sequence = 0;
+            self.swap_kana_positions();
+            self.kana_reordered = true;
         }
     }
 
@@ -113,6 +186,7 @@ impl SsiApp {
         self.page = page;
         self.message = None;
         self.hovered = None;
+        self.middle_sequence = 0;
         self.item_actions.clear();
         if page == FANCY {
             ctx.set_no_activate(false);
@@ -170,6 +244,7 @@ impl SsiApp {
 
     /// 左键点击方格：符号上屏，日文页右侧控制格切换变体。
     fn activate_item(&mut self, index: usize) {
+        self.middle_sequence = 0;
         match self.item_actions.get(index).copied() {
             Some(ItemAction::Glyph(glyph_index)) => {
                 if let Some(text) = self.glyph_text(glyph_index) {
@@ -188,6 +263,7 @@ impl SsiApp {
 
     /// 右键方格：复制对应符号。
     fn secondary_item(&mut self, index: usize) {
+        self.middle_sequence = 0;
         if let Some(ItemAction::Glyph(glyph_index)) = self.item_actions.get(index).copied()
             && let Some(text) = self.glyph_text(glyph_index)
         {
@@ -397,6 +473,7 @@ impl Application for SsiApp {
                 _ => {}
             }
         }
+        let ctrl = ctx.ctrl_down();
         let layout_events = self.layout.update(ctx);
         for event in layout_events {
             match event {
@@ -427,6 +504,19 @@ impl Application for SsiApp {
                 _ => {}
             }
         }
+        for event in &events {
+            if let AppEvent::MouseButton {
+                button,
+                pressed: true,
+                ..
+            } = event
+            {
+                match button {
+                    MouseButton::Middle => self.handle_middle_press(ctrl),
+                    MouseButton::Left | MouseButton::Right => self.middle_sequence = 0,
+                }
+            }
+        }
         if self.focus_input && self.page == FANCY {
             if self.layout.focus(INPUT) {
                 self.focus_input = false;
@@ -450,6 +540,12 @@ impl Application for SsiApp {
         self.layout
             .build(&mut view, &theme, &data, ctx.is_maximized());
         view.build_with_shaper(ctx)
+    }
+}
+
+impl Drop for SsiApp {
+    fn drop(&mut self) {
+        self.restore_kana_positions();
     }
 }
 
@@ -645,6 +741,62 @@ mod tests {
                 .all(|region| !region.name.starts_with("glyphs.tile_grid.")),
             "花体页不应显示符号格子"
         );
+    }
+
+    fn glyph_position(app: &SsiApp, text: &str) -> (f32, f32) {
+        let glyph = app.pages[KANA_PAGE]
+            .glyphs
+            .iter()
+            .find(|glyph| glyph.text == text)
+            .expect("glyph");
+        (glyph.x, glyph.y)
+    }
+
+    #[test]
+    fn middle_presses_reorder_kana_positions_and_restore() {
+        let mut app = test_app();
+        let _ = test_data(&mut app);
+        let heart_index = app
+            .item_actions
+            .iter()
+            .position(|action| match action {
+                ItemAction::Glyph(glyph_index) => app.pages[0].glyphs[*glyph_index].text == "♥",
+                ItemAction::Kana(_) => false,
+            })
+            .expect("heart tile");
+        app.hovered = Some(heart_index);
+        let original = app.pages[KANA_PAGE].glyphs.clone();
+        app.handle_middle_press(false);
+        app.handle_middle_press(true);
+        app.handle_middle_press(true);
+        app.handle_middle_press(false);
+        app.handle_middle_press(true);
+        assert!(!app.kana_reordered);
+        app.handle_middle_press(true);
+        app.handle_middle_press(true);
+        assert!(app.kana_reordered);
+        for (first, second) in KANA_POSITION_PAIRS {
+            let (first_x, first_y) = glyph_position(&app, first);
+            let (second_x, second_y) = glyph_position(&app, second);
+            assert_eq!(
+                (first_x, first_y),
+                glyph_position_original(&original, second)
+            );
+            assert_eq!(
+                (second_x, second_y),
+                glyph_position_original(&original, first)
+            );
+        }
+        app.restore_kana_positions();
+        assert_eq!(app.pages[KANA_PAGE].glyphs, original);
+    }
+
+    fn glyph_position_original(glyphs: &[crate::data::Glyph], text: &str) -> (f32, f32) {
+        let glyph = glyphs
+            .iter()
+            .find(|glyph| glyph.text == text)
+            .expect("glyph");
+        (glyph.x, glyph.y)
     }
 
     #[test]

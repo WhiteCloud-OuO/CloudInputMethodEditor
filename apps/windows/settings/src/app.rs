@@ -327,6 +327,7 @@ impl SettingsApp {
             "candidate_preedit_inline": self.candidate.preedit == 1,
             "candidate_preedit_window": self.candidate.preedit == 2,
             "candidate_correction_display": self.candidate.correction_display,
+            "candidate_size_transition": self.candidate.size_transition,
             "candidate_auto_reverse": self.candidate.auto_reverse,
             "candidate_compact": self.candidate.compact,
             "candidate_count": self.candidate.count,
@@ -366,6 +367,11 @@ impl SettingsApp {
             ],
             "input_use_jian_pin": self.input.use_jian_pin,
             "input_show_raw_input": self.input.show_raw_input,
+            "input_shift_side_options": [
+                self.input.switch_shift_side == 0,
+                self.input.switch_shift_side == 1,
+                self.input.switch_shift_side == 2,
+            ],
             "input_fuzzy": self.input.fuzzy,
             "input_mixture": self.input.mixture_input,
             "input_smart_english_space": self.input.smart_space_between_english_words,
@@ -384,7 +390,10 @@ impl SettingsApp {
             "input_mapping": self.input.mapping,
             "input_pairwise": self.input.pairwise,
             "input_half_wide_after_digit": self.input.half_wide_after_digit,
-            "input_special_input_word": self.input.special_input_word,
+            "input_character_input_word": self.input.character_input_word,
+            "input_smart_chinese_western_space": self
+                .input
+                .smart_space_between_chinese_and_western,
             "input_status_tip": [
                 self.input.status_tip == 0,
                 self.input.status_tip == 1,
@@ -500,6 +509,9 @@ impl SettingsApp {
             LayoutEvent::SwitchChanged { name, value } if name == "candidate-show-more" => {
                 self.candidate.set_show_more(value);
             }
+            LayoutEvent::SwitchChanged { name, value } if name == "candidate-size-transition" => {
+                self.candidate.set_size_transition(value);
+            }
             LayoutEvent::SwitchChanged { name, value }
                 if name == "candidate-correction-display" =>
             {
@@ -560,6 +572,8 @@ impl SettingsApp {
                     self.input.set_simp_trad(index);
                 } else if name.starts_with("input-status-tip-") {
                     self.input.set_status_tip(index);
+                } else if name.starts_with("input-shift-side-") {
+                    self.input.set_switch_shift_side(index);
                 } else if name.starts_with("input-scheme-") {
                     self.input.set_input_scheme(index);
                 } else if name.starts_with("input-full-half-") {
@@ -866,7 +880,10 @@ impl SettingsApp {
             }
             "input-smart-symbols" => self.input.set_smart_symbols(value),
             "input-half-wide" => self.input.set_half_wide_after_digit(value),
-            "input-special-word" => self.input.set_special_input_word(value),
+            "input-character-word" => self.input.set_character_input_word(value),
+            "input-smart-chinese-western-space" => self
+                .input
+                .set_smart_space_between_chinese_and_western(value),
             "input-caps-lock" => self.input.set_caps_lock_backspace(value),
             "input-v-seconds" => self.input.set_v_mode_seconds(value),
             "input-v-name-word" => self.input.set_v_name_word(value),

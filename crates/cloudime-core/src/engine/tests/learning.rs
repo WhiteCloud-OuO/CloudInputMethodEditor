@@ -501,8 +501,10 @@ fn erasing_a_committed_sentence_retracts_its_transitions() {
 #[test]
 fn commits_feed_the_personal_bigram_and_form_words() {
     let shared = Arc::new(Mutex::new((Vec::new(), sentence::UserNgram::default())));
+    let reused = Arc::new(Mutex::new(Vec::new()));
     let learner = WordLearner {
         shared: Arc::clone(&shared),
+        reused: Arc::clone(&reused),
         ..WordLearner::default()
     };
     let mut engine = engine().with_learner(Box::new(learner));
@@ -573,6 +575,19 @@ fn commits_feed_the_personal_bigram_and_form_words() {
         engine.punctuate('。');
     }
     assert_eq!(shared.lock().unwrap().0, ["开发先", "咖啡开"]);
+    assert!(reused.lock().unwrap().is_empty(), "前两次是造词，不算复用");
+
+    // 第三次同段分选 / 跨段连选：已有自造词各记一次复用，不再重复造词
+    engine.set_input("kaifaxian");
+    select(&mut engine, "开发");
+    select(&mut engine, "先");
+    engine.note_passthrough('\n');
+    engine.set_input("kafei");
+    select(&mut engine, "咖啡");
+    engine.set_input("kai");
+    select(&mut engine, "开");
+    engine.punctuate('。');
+    assert_eq!(reused.lock().unwrap().as_slice(), ["开发先", "咖啡开"]);
 }
 
 #[test]
@@ -593,14 +608,17 @@ fn auto_word_weight_is_the_max_character_frequency() {
 #[test]
 fn remember_sentence_learns_a_short_sentence_after_two_times() {
     let shared = Arc::new(Mutex::new((Vec::new(), sentence::UserNgram::default())));
+    let reused = Arc::new(Mutex::new(Vec::new()));
     let learner = WordLearner {
         shared: Arc::clone(&shared),
+        reused: Arc::clone(&reused),
         ..WordLearner::default()
     };
     let mut engine = engine().with_learner(Box::new(learner));
+    let mut sentence = None;
     for round in 1..=2 {
         engine.set_input("xiangkaifa");
-        let sentence = engine
+        let candidate = engine
             .query()
             .unwrap()
             .candidates
@@ -608,13 +626,20 @@ fn remember_sentence_learns_a_short_sentence_after_two_times() {
             .into_iter()
             .find(|c| c.kind == CandidateKind::Sentence)
             .unwrap();
-        assert_eq!(sentence.text, "想开发");
-        engine.remember_sentence(&sentence);
+        assert_eq!(candidate.text, "想开发");
+        engine.remember_sentence(&candidate);
         // 记第一次不收录，第二次才收进用户词库
         assert_eq!(shared.lock().unwrap().0.len(), usize::from(round == 2));
-        engine.commit(&sentence);
+        engine.commit(&candidate);
+        sentence = Some(candidate);
     }
     assert_eq!(shared.lock().unwrap().0, ["想开发"]);
+    assert!(reused.lock().unwrap().is_empty());
+
+    // 第三次再选同一整句：已是用户词，只记一次复用，不重复收词
+    engine.set_input("xiangkaifa");
+    assert!(!engine.remember_sentence(sentence.as_ref().unwrap()));
+    assert_eq!(reused.lock().unwrap().as_slice(), ["想开发"]);
 }
 
 #[test]

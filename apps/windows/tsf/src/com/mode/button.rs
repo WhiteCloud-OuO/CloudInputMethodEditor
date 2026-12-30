@@ -54,19 +54,20 @@ impl ITfLangBarItem_Impl for ModeButton_Impl {
 
     fn GetTooltipString(&self) -> Result<BSTR> {
         let keys = self.state.switch_keys();
+        let side = self.state.switch_shift_side();
         let text = if !self.state.enabled() {
             "中 / 英（内置英文模式已关闭）".to_owned()
         } else if keys == SwitchKeys::NONE {
             "中 / 英（未设切换键，点这里切换）".to_owned()
         } else {
-            format!("中 / 英（{}切换）", keys.describe())
+            format!("中 / 英（{}切换）", keys.describe_with_shift_side(side))
         };
         Ok(BSTR::from(text))
     }
 }
 
 impl ITfLangBarItemButton_Impl for ModeButton_Impl {
-    /// 左键切中英，右键弹菜单（中 / 英、全角标点、悬浮状态条、设置）。
+    /// 左键切中英，右键弹菜单（设置、查看帮助手册、重启输入法服务）。
     fn OnClick(&self, click: TfLBIClick, pt: &POINT, _prcarea: *const RECT) -> Result<()> {
         if click == TF_LBI_CLK_RIGHT {
             crate::com::service::show_indicator_menu(*pt);

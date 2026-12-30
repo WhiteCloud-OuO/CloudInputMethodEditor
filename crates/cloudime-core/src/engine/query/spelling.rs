@@ -95,23 +95,21 @@ impl Engine {
             })
     }
 
-    /// 纠错读法里有没有能把整段**全部**转成字的：给「句末英文词」判断用（`shiide` 是敲错，不是英文）。
-    /// 末尾落单的字母不算转通：`keep_partial=false` 时它本来就被丢掉
-    /// （`nidediannaocpu` 的 `…cu'p` 是「你的电脑粗 + 一个 p」，不是敲错读法）。
-    pub(in crate::engine) fn has_correction(&self, scope: &str) -> bool {
-        self.best_correction_score(scope).is_some()
-    }
-
-    /// 能把整段转成字的纠错读法里最高的静态分；非邻键替换额外扣分，避免物理上很难误触的
-    /// 替换（`c → w`）把句末英文词劫持掉。
+    /// 能把整段转成字的纠错读法里最高的静态分（给「句末英文词」判断用：`shiide` 是敲错，不是英文；
+    /// 末尾落单的字母不算转通——`nidediannaocpu` 的 `…cu'p` 是「你的电脑粗 + 一个 p」，
+    /// 不是敲错读法）；非邻键替换额外扣分，避免物理上很难误触的替换（`c → w`）把句末英文词劫持掉。
+    /// 这里只是试探所有纠错读法比静态分，只读已有的按音节字分布缓存，不请求后台出字。
     pub(in crate::engine) fn best_correction_score(&self, scope: &str) -> Option<f64> {
         self.correction_readings(scope, full_variants_wanted(scope))
             .into_iter()
             .filter_map(|correction| {
-                if !self.converts_whole(&correction) {
+                let conversion =
+                    self.convert_sentence_cached(&correction.segmentation.patterns())?;
+                if conversion.has_placeholder()
+                    || conversion.syllables.len() != correction.segmentation.syllables.len()
+                {
                     return None;
                 }
-                let conversion = self.convert_sentence(&correction.segmentation.patterns())?;
                 let non_adjacent = match &correction.edit {
                     Edit::Substitute { index, from } => correction
                         .corrected
@@ -124,15 +122,6 @@ impl Engine {
                 Some(conversion.static_score - conversion.penalty - penalty)
             })
             .max_by(f64::total_cmp)
-    }
-
-    /// 这条纠错读法能不能整段转成字（不留尾巴）。
-    fn converts_whole(&self, correction: &Correction) -> bool {
-        self.convert_sentence(&correction.segmentation.patterns())
-            .is_some_and(|conversion| {
-                !conversion.has_placeholder()
-                    && conversion.syllables.len() == correction.segmentation.syllables.len()
-            })
     }
 
     /// 一处编辑的纠错读法：换位取 [`correction::loose_segmentation`]（末尾可没敲完）；

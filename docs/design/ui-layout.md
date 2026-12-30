@@ -50,7 +50,7 @@ Page（主页面，一窗口一棵）
 | `Subpage` | 引用另一份 Page 布局，可重复实例化 | 由子页面根决定 | 子页面内部有；父级只看到一个外框 |
 
 - `self_drawing_panel` **不是容器**，是带内部 draw list 的特殊控件；它的 `children` 是控件内部组合内容，不套用容器子节点矩阵。
-- `cloud-ui::view` 的 `scrollable_page`（中文「可滚动页面」）也是**控件容器**（对应 `Container`），
+- `cloud-ui::view` 的 `scrollable_page`（中文“可滚动页面”）也是**控件容器**（对应 `Container`），
   只是额外带固定视口、裁剪与垂直滚动条；它不改变容器两分类，仍属于控件容器而不是子页面容器。
 - 容器两分类里，**子页面容器**目前已有 `list_box`（列表盒，`NodeKind::ListBox`）；
   `SubpageContainer` 预留给通用子页面，尚未实现。

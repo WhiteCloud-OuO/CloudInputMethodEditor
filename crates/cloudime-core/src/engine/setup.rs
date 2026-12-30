@@ -646,18 +646,18 @@ impl Engine {
     }
 
     /// 表达式计算面板开着没有（V 模式里按 Tab 进来）：开着时候选只有结果那一条。
-    /// 特殊输入模式：逐音节只出单字候选，选中一个字后自动进入下一个音节。
-    pub fn set_special_input(&mut self, on: bool) {
-        self.special_input = on;
+    /// 逐字输入模式：逐音节只出单字候选，选中一个字后自动进入下一个音节。
+    pub fn set_character_input(&mut self, on: bool) {
+        self.character_input = on;
     }
 
-    pub fn special_input(&self) -> bool {
-        self.special_input
+    pub fn character_input(&self) -> bool {
+        self.character_input
     }
 
-    /// 特殊输入模式时造词（设置项，缺省关）。
-    pub fn set_special_input_word(&mut self, on: bool) {
-        self.special_input_word = on;
+    /// 逐字输入模式时造词（设置项，缺省关）。
+    pub fn set_character_input_word(&mut self, on: bool) {
+        self.character_input_word = on;
     }
 
     /// V 模式 `#` 人名输入时造词（设置项，缺省开）：完整人名上屏时写进用户自造词库。

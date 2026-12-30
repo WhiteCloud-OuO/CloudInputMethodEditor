@@ -40,6 +40,7 @@ pub(super) enum MainScriptEvent {
         composing: bool,
         highlight: String,
         script_window: Option<(WindowId, String)>,
+        cloud_commit: bool,
         only_file: Option<String>,
         exclude_file: Option<String>,
     },
@@ -589,6 +590,7 @@ fn run_event(runtime: &Runtime, event: MainScriptEvent) -> (ScriptActions, Vec<W
             composing,
             highlight,
             script_window,
+            cloud_commit,
             only_file,
             exclude_file,
         } => match key_payload(
@@ -599,6 +601,7 @@ fn run_event(runtime: &Runtime, event: MainScriptEvent) -> (ScriptActions, Vec<W
             &highlight,
             &event,
             script_window.as_ref(),
+            cloud_commit,
         ) {
             Ok(payload) => {
                 if let Some(exclude) = exclude_file.as_deref() {

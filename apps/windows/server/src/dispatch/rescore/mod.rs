@@ -419,6 +419,15 @@ impl Router {
         }
     }
 
+    /// 整句模型 / 异步重排是不是还在路上（停键延时、防抖或后台打分中）。
+    /// 横排候选窗内容尺寸变化时据此暂缓过渡动画，等整句结果上屏后再动。
+    pub(super) fn sentence_model_pending(&self) -> bool {
+        self.sentence_since.is_some()
+            || self.engine.sentence_delay_pending()
+            || self.engine.rescoring_pending()
+            || self.engine.rescoring_in_flight()
+    }
+
     /// 缓冲变化之后：整句延时没过就记下时间，工人循环到点补一次整句。
     pub(super) fn schedule_sentence(&mut self) {
         self.sentence_since = self.engine.sentence_delay_pending().then(Instant::now);
@@ -532,11 +541,11 @@ impl Router {
             return;
         };
         *layout = CandidateLayout::new(query.candidates.items.clone(), page_size);
-        let special_shape = self.engine.special_input() && self.engine.shape().is_some();
+        let character_shape = self.engine.character_input() && self.engine.shape().is_some();
         (*preedit, *cursor) = marked_parts(
             &query,
-            self.engine.special_input(),
-            special_shape,
+            self.engine.character_input(),
+            character_shape,
             self.engine.composition().last_selected_is_letters(),
             self.config.correction_display,
         );

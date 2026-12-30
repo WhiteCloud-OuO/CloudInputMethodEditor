@@ -1755,11 +1755,9 @@ fn online_lines(segments: &[TipSegment]) -> Vec<Vec<TipSegment>> {
                 lines.push(Vec::new());
             }
             if !part.is_empty() {
-                lines.last_mut().expect("至少有一行").push(TipSegment::new(
-                    part,
-                    segment.tone,
-                    segment.italic,
-                ));
+                let mut piece = TipSegment::new(part, segment.tone, segment.italic);
+                piece.badge = segment.badge;
+                lines.last_mut().expect("至少有一行").push(piece);
             }
         }
     }

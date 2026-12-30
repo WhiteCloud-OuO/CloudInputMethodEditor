@@ -36,6 +36,9 @@ struct Step {
 
     /// 到这里的段数，用来挑段数最少的切分。
     tokens: usize,
+
+    /// 这一段是按大写敲的英文词：同样段数时优先于可读成拼音的读法（`Run` 的 `run`）。
+    prefer: bool,
 }
 
 impl Engine {
@@ -50,16 +53,25 @@ impl Engine {
             return None;
         }
         // `'` 只是分隔符：切分按去掉它的字母串算（上屏消耗仍按原串对齐）。
-        // 同时记下每个字母在**原缓冲区**里的位置：要回去看这一段是不是 Shift 敲的大写。
-        let mut text = String::with_capacity(keys.len());
-        let mut raw_of: Vec<usize> = Vec::with_capacity(keys.len());
-        for (index, c) in keys.char_indices() {
-            if c == '\'' {
-                continue;
+        // 全键拼音按组句里的原样作用域切（带大写英文字面量）：`nidediannaoRun` 里的 `Run`
+        // 才是英文词 `run`，大写位置也用来允许 / 优先英文读法。双键拼音传进来的不是缓冲区，
+        // 仍按原按键串，并回缓冲区看 Shift 大写。
+        let typed_scope = keys == self.composition.scope();
+        let (text, raw_of, upper_flags) = if typed_scope {
+            let (letters, upper) = self.composition.typed_letters();
+            (letters, Vec::new(), upper)
+        } else {
+            let mut text = String::with_capacity(keys.len());
+            let mut raw_of: Vec<usize> = Vec::with_capacity(keys.len());
+            for (index, c) in keys.char_indices() {
+                if c == '\'' {
+                    continue;
+                }
+                text.push(c);
+                raw_of.push(index);
             }
-            text.push(c);
-            raw_of.push(index);
-        }
+            (text, raw_of, Vec::new())
+        };
         if text.len() < MIN_MIXED_ENGLISH_LETTERS + 1
             || !text.bytes().all(|b| b.is_ascii_lowercase())
         {
@@ -75,6 +87,7 @@ impl Engine {
             complete: true,
             entry: None,
             tokens: 0,
+            prefer: false,
         });
         for start in 0..n {
             let Some(tokens) = best[start].as_ref().map(|step| step.tokens) else {
@@ -95,6 +108,7 @@ impl Engine {
                             complete: true,
                             entry: None,
                             tokens: tokens + 1,
+                            prefer: false,
                         },
                     );
                 } else if start + len == n && parser::is_syllable_prefix(piece) {
@@ -108,15 +122,20 @@ impl Engine {
                             complete: false,
                             entry: None,
                             tokens: tokens + 1,
+                            prefer: false,
                         },
                     );
                 }
             }
             for len in MIN_MIXED_ENGLISH_LETTERS..=MAX_MIXED_ENGLISH_LETTERS.min(n - start) {
                 let code = &text[start..start + len];
-                // 大写敲的英文段（`CPU`）不当拼音处理：只要整段是大写，就按英文词认，
-                // 与「组词」那一侧把大写当英文字面量一致。
-                let upper = self.typed_upper(&raw_of, start, code);
+                // 大写敲的英文段（`CPU` / `Run`）不当拼音处理：只要这一段里有大写，
+                // 就按英文词认，与「组词」那一侧把大写当英文字面量一致。
+                let upper = if typed_scope {
+                    upper_flags[start..start + len].iter().any(|upper| *upper)
+                } else {
+                    self.typed_upper(&raw_of, start, code)
+                };
                 // 小写敲的：只在这一格压根读不出拼音时认（`cpu` 的 `c`、`github` 的 `g`）。
                 // 拼音能读的位置不认——否则 `xinghaode` 里的 `ode` 这类冷门英文词会把
                 // `hao de` 切成 `ha` + `ode`（2026-11-15 截图）。
@@ -125,6 +144,7 @@ impl Engine {
                 }
                 // 本身就是一个合法拼音音节的英文词（`men` / `an` / `bei`）不在这里认：
                 // 拼音读法更自然，认了会让正常拼音输入凭空多出一条混合整句（回放里掉 3 个点）。
+                // 按大写敲的例外：`Run` 整段明确是英文，与拼音读法同段数时也要优先。
                 if !upper && parser::is_syllable(code) {
                     continue;
                 }
@@ -144,6 +164,7 @@ impl Engine {
                         complete: true,
                         entry: Some((word, frequency)),
                         tokens: tokens + 1,
+                        prefer: upper,
                     },
                 );
             }
@@ -176,15 +197,30 @@ impl Engine {
         for (is_latin, code, complete, entry, from) in steps {
             if is_latin {
                 let (word, frequency) = entry?;
-                // 按敲的大写就保留大写（`CPU` 一直是 `CPU`），不跟反引号轮换；
+                // 按敲的大写就保留大写（`CPU` / `Run` / `GitHub`），不跟反引号轮换；
                 // 小写敲的才按 `english_case` 走。读法（`code`）始终小写匹配。
-                let word = if self.typed_upper(&raw_of, from, &code) {
+                let mut word = if !typed_scope && self.typed_upper(&raw_of, from, &code) {
                     code.to_ascii_uppercase()
                 } else {
                     self.english_case().apply(&word)
                 };
-                source.push_str(&format!("{word}\t{code}\t{frequency}\n"));
-                syllables.push(Syllable::complete(&code));
+                if typed_scope {
+                    let mut chars: Vec<char> = word.chars().collect();
+                    for (index, upper) in upper_flags[from..from + code.len()].iter().enumerate() {
+                        if *upper
+                            && let Some(character) = chars.get_mut(index)
+                            && character.is_ascii_lowercase()
+                        {
+                            *character = character.to_ascii_uppercase();
+                        }
+                    }
+                    word = chars.into_iter().collect();
+                }
+                // 英文词的读法键用大写：本次专用词库按这个大小写键查词，主词库的拼音键
+                // 都是小写，同音汉字（`run` 的 润）不会跟英文词争这个音节。
+                let key = code.to_ascii_uppercase();
+                source.push_str(&format!("{word}\t{key}\t{frequency}\n"));
+                syllables.push(Syllable::complete(&key));
             } else if complete {
                 syllables.push(Syllable::complete(&code));
             } else {
@@ -219,12 +255,19 @@ impl Engine {
         anchor: Option<(usize, Option<usize>)>,
     ) -> Option<(Candidate, f64, f64)> {
         let (segmentation, dictionary) = self.split_mixed(keys)?;
+        let typed_scope = keys == self.composition.scope();
+        let typed_upper = typed_scope.then(|| self.composition.typed_letters().1);
         if let Some((anchor, partial)) = anchor {
             // 中间没打完的音节只有一个字母时才算「这段压根不是拼音」（`c` + `pu` 的 `cpu`）；
             // 更长的残缺音节多半是敲错的拼音，交给纠错那一路，别让英文读法抢。
             if partial.is_some_and(|len| len != 1) {
                 return None;
             }
+            let anchor = if typed_scope {
+                self.composition.typed_letter_offset(anchor)
+            } else {
+                anchor
+            };
             let covered = segmentation
                 .syllables
                 .iter()
@@ -234,11 +277,18 @@ impl Engine {
                     Some((start, syllable.text.as_str()))
                 })
                 .any(|(start, text)| {
-                    start <= anchor
-                        && anchor < start + text.len()
-                        && text.len() >= 3
-                        && !parser::is_syllable(text)
-                        && !parser::is_fully_segmentable(text)
+                    if !(start <= anchor && anchor < start + text.len()) {
+                        return false;
+                    }
+                    let upper = typed_upper.as_ref().is_some_and(|flags| {
+                        flags
+                            .get(start..start + text.len())
+                            .is_some_and(|span| span.iter().any(|upper| *upper))
+                    });
+                    upper
+                        || (text.len() >= 3
+                            && !parser::is_syllable(text)
+                            && !parser::is_fully_segmentable(text))
                 });
             if !covered {
                 return None;
@@ -252,12 +302,17 @@ impl Engine {
         }
         let weight = conversion.weight();
         let score = conversion.score;
+        let syllables = conversion
+            .syllables
+            .into_iter()
+            .map(|syllable| syllable.to_ascii_lowercase())
+            .collect();
         Some((
             Candidate {
                 text: conversion.text,
                 display: None,
                 kind: CandidateKind::Sentence,
-                syllables: conversion.syllables,
+                syllables,
                 reading: None,
                 auxiliary: None,
                 auxiliary_typed: None,
@@ -269,13 +324,17 @@ impl Engine {
     }
 }
 
-/// 段数更少才收：少一段意味着多一个更长的词，切分更像话。
+/// 段数更少才收：少一段意味着多一个更长的词，切分更像话；
+/// 同样段数时按大写敲的英文词可以压过可读成拼音的读法（`Run` 的 `run`）。
 fn improve(best: &mut [Option<Step>], to: usize, step: Step) {
-    if best[to]
-        .as_ref()
-        .is_some_and(|existing| existing.tokens <= step.tokens)
-    {
-        return;
+    let better = match best[to].as_ref() {
+        None => true,
+        Some(existing) => {
+            step.tokens < existing.tokens
+                || (step.tokens == existing.tokens && step.prefer && !existing.prefer)
+        }
+    };
+    if better {
+        best[to] = Some(step);
     }
-    best[to] = Some(step);
 }

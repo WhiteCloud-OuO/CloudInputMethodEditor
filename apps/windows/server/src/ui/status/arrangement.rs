@@ -346,6 +346,8 @@ mod tests {
         };
         let view = StatusView {
             english: false,
+            input_scheme: cloudime_platform::InputScheme::FullPinyin,
+            switch_shift_side: cloudime_platform::SwitchShiftSide::Both,
             full_width_punctuation: true,
             full_width_chars: false,
             traditional: false,

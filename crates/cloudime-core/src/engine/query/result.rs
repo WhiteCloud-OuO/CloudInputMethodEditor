@@ -58,6 +58,10 @@ pub struct Query {
     /// 参与候选生成的所有切分，索引 0 为首选切分。
     pub segmentations: Vec<Segmentation>,
 
+    /// 只给输入字母串显示用的切分顺序（不含候选匹配顺序）：
+    /// 查询内部算完候选后在 [`super::Engine::query`] 末尾覆盖到 `segmentations`。
+    pub(crate) display_segmentations: Option<Vec<Segmentation>>,
+
     /// 排好序的候选，`translation` 均为 `None`。
     pub candidates: CandidateList,
 

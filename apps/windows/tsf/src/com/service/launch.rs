@@ -219,7 +219,7 @@ fn server_exe() -> Option<PathBuf> {
 }
 
 /// 安装目录；没装 / 读不到时为 `None`（开发时退回 DLL 同目录）。
-fn install_dir() -> Option<PathBuf> {
+pub(crate) fn install_dir() -> Option<PathBuf> {
     windows_registry::LOCAL_MACHINE
         .open(r"Software\CloudIME")
         .ok()

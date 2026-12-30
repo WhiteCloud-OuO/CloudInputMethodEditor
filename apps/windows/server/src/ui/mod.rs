@@ -81,7 +81,7 @@ use cloudime_platform::input_schemes::KeyMapReference;
 use cloudime_platform::protocol::{Frame, ScreenRect};
 
 use self::candidates::CandidateWindow;
-use self::command::UiCommand;
+use self::command::{ShowRequest, UiCommand};
 use self::status::StatusBar;
 use self::status_tip::StatusTip;
 use self::system_hotkey::SystemHotkeys;
@@ -172,13 +172,20 @@ impl UiHandle {
 }
 
 impl CandidateSink for UiHandle {
-    fn show(&self, frame: Frame, badges: Vec<Option<char>>, rect: ScreenRect) {
-        self.post(UiCommand::Show(Box::new((
+    fn show(
+        &self,
+        frame: Frame,
+        badges: Vec<Option<char>>,
+        rect: ScreenRect,
+        sentence_pending: bool,
+    ) {
+        self.post(UiCommand::Show(Box::new(ShowRequest {
             frame,
             badges,
             rect,
-            std::time::Instant::now(),
-        ))));
+            sentence_pending,
+            posted: std::time::Instant::now(),
+        })));
     }
 
     fn hide(&self) {
@@ -464,14 +471,20 @@ fn apply(
     command: UiCommand,
 ) {
     match command {
-        UiCommand::Show(payload) => {
-            let (frame, badges, rect, posted) = *payload;
+        UiCommand::Show(request) => {
+            let ShowRequest {
+                frame,
+                badges,
+                rect,
+                sentence_pending,
+                posted,
+            } = *request;
             let queue_us = posted.elapsed().as_micros();
             let started = Instant::now();
             let kind = fullscreen::kind();
             state.fullscreen = kind;
             let win_rect = to_win_rect(rect);
-            window.set_content(&frame, &badges);
+            window.set_content(&frame, &badges, sentence_pending);
             let content_us = started.elapsed().as_micros();
             if kind == FullscreenKind::D3dExclusive {
                 // 独占全屏下不显示：先把内容 / 锚点准备好，退出全屏由定时器恢复。

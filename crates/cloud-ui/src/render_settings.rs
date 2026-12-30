@@ -50,6 +50,10 @@ pub struct RenderSettings {
     /// 横排时压紧成两行：翻译 Tip 放到拼音行右侧、页码放到候选行右侧。
     pub compact_candidate_window: bool,
 
+    /// 候选项内容 / 数量变化导致候选窗口尺寸变化时播放过渡动画（缺省关）；
+    /// 模式切换的过渡不受该开关影响。
+    pub candidate_size_transition: bool,
+
     /// 当前主题（`Themes\` 里那份的三个窗口配色）；读不到就是缺省主题。
     pub theme: ThemeFile,
 }
@@ -71,6 +75,7 @@ impl Default for RenderSettings {
             candidate_auxiliary: false,
             auto_reverse_candidate_order: false,
             compact_candidate_window: false,
+            candidate_size_transition: false,
             theme: Default::default(),
         }
     }

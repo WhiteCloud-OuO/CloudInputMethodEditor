@@ -178,6 +178,95 @@ fn mixed_sentence_keeps_english_words_in_place() {
     assert!(engine.composition().has_literals());
 }
 
+/// 全拼里首字母或中间字母按 Shift 敲的大写英文字面量，整段正好是英文词时照常出候选：
+/// `Run` → Run、`Hello` → Hello、`GitHub` → GitHub；上屏不能把字面量重复拼一遍。
+#[test]
+fn uppercase_literals_match_whole_english_words() {
+    let words =
+        WordList::parse("run\trun\t5490\nhello\thello\t4720\nGitHub\tgithub\t3180\n").unwrap();
+    let mut engine =
+        Engine::new(Dictionary::parse("你的\tni de\t9000\n").unwrap()).with_english(words);
+    for (input, expected) in [("Run", "Run"), ("Hello", "Hello"), ("GitHub", "GitHub")] {
+        engine.set_input(input);
+        let query = engine.query().unwrap();
+        let first = &query.candidates.items[0];
+        assert_eq!(first.text, expected, "{input}");
+        assert_eq!(first.kind, CandidateKind::English, "{input}");
+        assert_eq!(query.marked_text(), input, "{input}");
+        let candidate = first.clone();
+        assert_eq!(
+            engine.commit(&candidate).as_deref(),
+            Some(expected),
+            "{input}"
+        );
+        assert!(engine.composition().is_empty(), "{input} 上屏后应清空组合");
+    }
+}
+
+/// 中英混合整句里的英文词也可以只把首字母按 Shift 敲大写（`nidediannaoRun` → 你的电脑Run）。
+#[test]
+fn mixed_sentence_keeps_uppercase_literal_english_words() {
+    let words = WordList::parse("run\trun\t5490\n").unwrap();
+    let mut engine = Engine::new(
+        Dictionary::parse(
+            "你的\tni de\t9000\n电脑\tdian nao\t8000\n开发\tkai fa\t9000\n润\trun\t7000\n",
+        )
+        .unwrap(),
+    )
+    .with_english(words);
+    for (input, expected) in [("nidediannaoRun", "你的电脑Run"), ("kaifaRun", "开发Run")] {
+        engine.set_input(input);
+        let query = engine.query().unwrap();
+        let first = query
+            .candidates
+            .items
+            .iter()
+            .find(|candidate| candidate.text == expected)
+            .unwrap_or_else(|| panic!("{input} 应含 {expected}: {:?}", query.candidates.items));
+        assert_eq!(first.kind, CandidateKind::Sentence, "{input}");
+        let candidate = first.clone();
+        assert_eq!(
+            engine.commit(&candidate).as_deref(),
+            Some(expected),
+            "{input}"
+        );
+        assert!(engine.composition().is_empty(), "{input} 上屏后应清空组合");
+    }
+}
+
+/// 先选一个词、后面紧跟着大写开头的英文词：边界的字面量要留给剩余拼音，
+/// 不能并进已选文本导致后半段丢了首字母（`quGitHubshangxiazai` 选 去 后仍能匹配 GitHub…）。
+#[test]
+fn selecting_a_prefix_keeps_an_adjacent_uppercase_literal_in_the_remainder() {
+    let words = WordList::parse("GitHub\tgithub\t3180\n").unwrap();
+    let mut engine = Engine::new(
+        Dictionary::parse("去\tqu\t9000\n上\tshang\t8000\n下\txia\t8000\n载\tzai\t8000\n").unwrap(),
+    )
+    .with_english(words);
+    engine.set_input("quGitHubshangxiazai");
+    let qu = engine
+        .query()
+        .unwrap()
+        .candidates
+        .items
+        .into_iter()
+        .find(|candidate| candidate.text == "去")
+        .expect("去 的候选");
+    assert_eq!(engine.commit(&qu), None);
+    assert_eq!(engine.composition().selected_text(), "去");
+    assert_eq!(engine.composition().typed_scope(), "GitHubshangxiazai");
+    let query = engine.query().unwrap();
+    let mixed = query
+        .candidates
+        .items
+        .iter()
+        .find(|candidate| candidate.text == "GitHub上下载")
+        .cloned()
+        .unwrap_or_else(|| panic!("{:?}", query.candidates.items));
+    assert_eq!(engine.commit(&mixed).as_deref(), Some("去GitHub上下载"));
+    assert!(engine.composition().is_empty());
+}
+
 /// 混合读法不会被「能纠成通顺拼音」顶掉：`nidediannaocpu` 的拼音读法还能纠成「你的电脑普」，
 /// 但 `cpu` 是常用英文词，混合整句（你的电脑cpu）该排第一 —— 真机上也正是靠它，
 /// 反引号才能把 cpu 切成 CPU。

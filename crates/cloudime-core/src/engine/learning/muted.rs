@@ -131,6 +131,12 @@ impl Learner for MutedLearner {
         self.inner.has_user_word(text)
     }
 
+    fn reuse_user_word(&mut self, text: &str) {
+        if !self.muted() {
+            self.inner.reuse_user_word(text);
+        }
+    }
+
     fn penalize_skipped(&mut self, input: &str, text: &str) -> super::SkippedDelta {
         if self.muted() {
             super::SkippedDelta::default()

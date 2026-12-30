@@ -37,7 +37,7 @@ impl ITfCompositionSink_Impl for CompositionSink_Impl {
                 .and_then(|composition| unsafe { composition.GetRange().ok() });
             match cleared {
                 Some(range) => {
-                    if let Err(error) = unsafe { range.SetText(ecwrite, 0, &[]) } {
+                    if let Err(error) = unsafe { range.SetText(ecwrite, 0, super::empty_utf16()) } {
                         log(&format!("取消组句时清残留拼音失败: {error}"));
                     }
                 }

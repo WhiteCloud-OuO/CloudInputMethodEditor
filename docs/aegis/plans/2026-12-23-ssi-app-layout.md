@@ -91,7 +91,7 @@
 ### 阶段 3：SSI 迁移
 
 10. **新增 `apps/windows/ssi/src/app.json`**
-    - `window`：标题「特殊字符输入器」，`size: [620, 700]`，`minimum_width: 540`，`minimum_height: 580`，`title_bar: true`，`show_close: true`，`show_maximize: false`，`show_minimize: false`，`allow_resize: true`，`corner_radius: 12`，背景随主题（不写死 `background`）。
+    - `window`：标题“特殊字符输入器”，`size: [620, 700]`，`minimum_width: 540`，`minimum_height: 580`，`title_bar: true`，`show_close: true`，`show_maximize: false`，`show_minimize: false`，`allow_resize: true`，`corner_radius: 12`，背景随主题（不写死 `background`）。
     - 根 `page`：`padding: 16`，纵向布局：
       - `button_slide_rail` 名 `tabs`，7 个标题，`width: "100%"`、`height: 30`、`text_size: "{{tab_text_size}}"`、`padding: 3`、`gap: 2`；
       - 内容面板（`grow: 1`，`background: "surface"`，`radius: 12`，`padding: 12`）内按 `visible` 切换：

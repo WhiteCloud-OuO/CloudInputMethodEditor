@@ -8,7 +8,7 @@
 
 ## 报告漏洞
 
-**不要在公开 issue 里写漏洞细节。** 请用 GitHub 的私密漏洞报告：仓库页面「Security」→「Report a vulnerability」。
+**不要在公开 issue 里写漏洞细节。** 请用 GitHub 的私密漏洞报告：仓库页面“Security”→“Report a vulnerability”。
 
 收到后 3 天内回复，确认后在下一个版本修复并在更新日志里致谢（除非你不愿意署名）；不算漏洞的会说明原因。
 

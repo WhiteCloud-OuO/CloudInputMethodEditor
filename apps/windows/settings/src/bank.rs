@@ -30,6 +30,8 @@ pub(crate) fn user_word_bank_path() -> PathBuf {
 
 /// 读用户自造词（按拼音 A–Z 排；没有拼音的英文词排最后、内部按词排）；文件不在 / 读不出来就当空表。
 pub(crate) fn user_word_rows() -> Vec<UserWordRow> {
+    // 自造词平时留在 Server 内存里、到点才落盘：读文件前先请它落盘，否则刚学的词看不到。
+    crate::server::flush_learning();
     let path = user_word_bank_path();
     let Ok(words) = user_word_bank::load(&path) else {
         return Vec::new();

@@ -9,12 +9,14 @@
 //! 两次空格必须在 [`SMART_SPACE_INTERVAL`] 内；超时后第二下按普通空格处理，不会误替换。
 //! 计时不另起后台线程 / 定时器：记下第一击的时刻，第二击进来时比一下即可。
 //!
-//! 「英文单词之间智能插入空格」也放在这里：同样依赖 `smart_text` 维护的光标前文，在选中纯英文候选时决定前面补不补空格。
+//! 「英文单词之间智能插入空格」与「在中文和英文 / 数字之间插入空格」也放在这里：同样依赖 `smart_text`
+//! 维护的光标前文，在上屏候选 / 原样上屏 / 直通数字时决定要不要补空格。
 
 mod rules;
 
 use std::time::{Duration, Instant};
 
+use cloudime_core::spacing::{needs_space, space_inner};
 use cloudime_core::{
     Candidate, CandidateKind, SmartSymbol, smart_space_double, smart_space_single,
 };
@@ -264,6 +266,73 @@ impl Router {
         spaced.push(' ');
         spaced.push_str(&commit);
         spaced
+    }
+
+    fn chinese_western_space_active(&self) -> bool {
+        self.config.smart_space_between_chinese_and_western && self.mode == InputMode::Chinese
+    }
+
+    fn smart_text_last(&self) -> Option<char> {
+        self.smart_text.chars().next_back()
+    }
+
+    /// 直通给应用的半角字母 / 数字前要不要补空格（只看中文输入状态与本地光标前文）。
+    pub(crate) fn auto_space_before_char(&self, c: char) -> bool {
+        self.chinese_western_space_active()
+            && c.is_ascii_alphanumeric()
+            && self
+                .smart_text_last()
+                .is_some_and(|prev| needs_space(prev, c))
+    }
+
+    /// 在中文和英文 / 数字之间插入空格（按上屏文本判断）：仅中文输入状态、开关开着时生效；
+    /// 文本内部的中西文交界补空格，并与 `smart_text` 末尾的前文交界补一个前导空格。
+    pub(crate) fn apply_chinese_western_space_to_text(&self, text: String) -> String {
+        if !self.chinese_western_space_active() || text.is_empty() {
+            return text;
+        }
+        let spaced = space_inner(&text);
+        let Some(first) = spaced.chars().next() else {
+            return spaced;
+        };
+        if self
+            .smart_text_last()
+            .is_some_and(|prev| needs_space(prev, first))
+        {
+            let mut out = String::with_capacity(spaced.len() + 1);
+            out.push(' ');
+            out.push_str(&spaced);
+            out
+        } else {
+            spaced
+        }
+    }
+
+    /// 候选上屏的中西文空格：自定义短语与快捷候选按原文上屏，不改。
+    pub(crate) fn apply_chinese_western_space(
+        &self,
+        candidate: &Candidate,
+        commit: String,
+    ) -> String {
+        if matches!(
+            candidate.kind,
+            CandidateKind::Custom | CandidateKind::Shortcut
+        ) {
+            return commit;
+        }
+        self.apply_chinese_western_space_to_text(commit)
+    }
+
+    /// 候选上屏时空格的总入口：先补中西文交界（含内部），再按原规则补英文单词之间。
+    pub(crate) fn apply_candidate_spacing(&self, candidate: &Candidate, commit: String) -> String {
+        let commit = self.apply_chinese_western_space(candidate, commit);
+        self.apply_english_word_space(candidate, commit)
+    }
+
+    /// 原样上屏 / 文本上屏时空格的总入口：中西文交界 + 英文单词之间两条都跑。
+    pub(crate) fn apply_text_spacing(&self, text: String) -> String {
+        let text = self.apply_chinese_western_space_to_text(text);
+        self.apply_english_word_space_to_text(text)
     }
 
     /// 上屏一个智能符号；`replaced` 是双击时要先删掉的第一击输出。

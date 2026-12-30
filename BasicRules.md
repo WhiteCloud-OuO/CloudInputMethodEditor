@@ -25,10 +25,10 @@ Windows 输入法（只做 Windows，上游的 macOS / Linux 壳已删除）。C
 - `crates/cloudime-neural`：字级 Transformer 本地推理 `CharScorer`（candle），给整句前几条路径重打分。
 - `crates/cloudime-format`：`.qj` 数据容器（mmap 读、零拷贝视图、写入器、哈希索引）。
 - `crates/cloudime-platform`：平台层共用：`Config`（TOML 配置）、`extra_dictionaries`、Windows Server ↔ DLL 的 `protocol` 类型。
-- `crates/cloudime-translate`：本地词典（安装目录与用户目录 `%LOCALAPPDATA%\CloudIME\LocalDictionary` 下的 `.qj` / `.db`，按清单加载）的释义查询与「学没学会」，翻译 Tip 用它。
+- `crates/cloudime-translate`：本地词典（安装目录与用户目录 `%LOCALAPPDATA%\CloudIME\LocalDictionary` 下的 `.qj` / `.db`，按清单加载）的释义查询与“学没学会”，翻译 Tip 用它。
 - `crates/cloudime-glossary-store`：可下载释义表的索引、下载、校验与安装；索引在 `assets/glossary/index.json`，数据文件来自青简 Release。
 - `crates/cloudime-script`：用户脚本的运行时（mlua + LuaJIT，LuaJIT 源码随包编）。改哪些输入法行为、脚本在哪几处跑，见 `docs/design/script.md`。
-- `crates/cloudime-script-store`：在线脚本仓库：读 `index.json` 索引、下载脚本文件并装进安装目录 `Scripts\<脚本文件夹>\`；设置页「在线脚本」辅助窗口用它。索引格式与冲突规则见 `docs/design/script.md`。
+- `crates/cloudime-script-store`：在线脚本仓库：读 `index.json` 索引、下载脚本文件并装进安装目录 `Scripts\<脚本文件夹>\`；设置页“在线脚本”辅助窗口用它。索引格式与冲突规则见 `docs/design/script.md`。
 - `crates/cloudime-mcp-client`：MCP Client 的 `mcp.toml`、命名管道帧与 sidecar IPC 消息；不含 rmcp，脚本运行时只依赖这层协议。
 - `crates/cloud-ui-core`：页面树、布局约束与尺寸核心，不依赖 Windows / 脚本运行时（从 CloudUI 同步）。
 - `crates/cloud-ui-types`：`cloud-ui` 与平台共用的轻量 UI 类型（排布、序号样式、主题），不依赖 Windows / 词库（从 CloudUI 同步）。
@@ -38,7 +38,7 @@ Windows 输入法（只做 Windows，上游的 macOS / Linux 壳已删除）。C
 - `crates/cloudime-update`：检查更新：读官网的 `releases.json`、验 ed25519 签名、按平台与渠道挑新版本，只提示不安装；发版侧的签名工具是 `tools/release-sign`。见 `docs/design/update.md`。
 - `apps/cli`：Core 的验证工具：查询、逐键计时、输入日志回放、整句评测、常数扫描。排序 / 整句 / 纠错的改动先跑它再合。
 - `crates/cloudime-backup`：配置备份 zip 的导出 / 导入实现（设置页与 MCP Server 共用，格式见 crate-notes）。
-- `crates/cloudime-webdav`：设置页「管理在线配置」用的同步 WebDAV 客户端（PROPFIND / GET / PUT / MKCOL，Basic / Bearer / Digest / NTLM）。
+- `crates/cloudime-webdav`：设置页“管理在线配置”用的同步 WebDAV 客户端（PROPFIND / GET / PUT / MKCOL，Basic / Bearer / Digest / NTLM）。
 - `apps/mcp`：stdio MCP Server `cloudime-mcp-server`，给外部 AI 客户端查询拼音 / 词库，并管理配置、词库、短语、翻译词典、形码 / 双键方案与配置备份；不依赖 TSF DLL，不接触当前输入会话。见 `docs/plan/mcp-server.md`。
 - `apps/mcp-client`：MCP Client sidecar `cloudime-mcp-client`，由 Server 在脚本显式 `cloudime.mcp.start` 时启动，经命名管道把 Lua 的 `cloudime.mcp.*` 转给外部 MCP Server。见 `docs/plan/mcp-client.md`。
 - `apps/cloud-ui-demo`：已迁到 `D:\Programming\RUST\CloudUI\apps\cloud-ui-demo`；本仓库不再保留该示例与安装包。
@@ -48,7 +48,7 @@ Windows 输入法（只做 Windows，上游的 macOS / Linux 壳已删除）。C
 
 `docs/` 分四类（索引在 `docs/README.md`）：`design/` 设计与决定、`plan/` 路线与待办、`notes/` 工程记录（性能、复盘、踩坑、crate 实现要点）、
 `user/` 用户文档（官网构建时拉取渲染，约定见 `docs/user/README.md`，措辞面向用户、不出现实现词）。
-根目录 `tutorial.md` 是**随安装包发布的单文件使用手册**（打包时装到 `{app}\tutorial.md`），用户可见的行为改了要同步它，见 `docs/contributing.md`「文档同步」。
+`assets/documents/tutorial.md` 是**随安装包发布的单文件使用手册**（打包时装到 `{app}\assets\documents\tutorial.md`），用户可见的行为改了要同步它，见 `docs/contributing.md`“文档同步”。
 根目录 `lua.md` 是**脚本作者的技术文档**（清单、事件与载荷、动作表、`cloudime` 表、闸门、示例）——
 单文件，随安装包装在安装目录根部（`{app}\lua.md`）；脚本接口改了要与它、`docs/design/script.md`、`Scripts\template.lua` 一起改。
 
@@ -81,7 +81,7 @@ cargo run -p cloudime-cli -- <拼音>...          # Core 的主要验证方式�
   `cloud-ui`、`cloud-ui-render`、`cloud-ui-text` 是从 CloudUI 同步的上游副本。
   旧 IME 专用栈 `crates/cloudime-ui` 已于 2026-12-14 全部迁完并删除；所有窗口统一走 `cloud-ui`。
   渲染器已统一为 `cloud-ui-render`；旧 `TextBox` / `TextEdit` 布局标记已删除，自绘文本由 `cloud-ui-text` / `TextEditField` 承载。
-  通用改动先回同步到 CloudUI；详见 `docs/contributing.md`「CloudUI 同步」。
+  通用改动先回同步到 CloudUI；详见 `docs/contributing.md`“CloudUI 同步”。
 
 @docs/contributing.md
 

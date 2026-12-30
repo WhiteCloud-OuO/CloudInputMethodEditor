@@ -41,7 +41,13 @@ struct Recorded {
 struct RecordingSink(Arc<Recorded>);
 
 impl CandidateSink for RecordingSink {
-    fn show(&self, frame: Frame, _badges: Vec<Option<char>>, rect: ScreenRect) {
+    fn show(
+        &self,
+        frame: Frame,
+        _badges: Vec<Option<char>>,
+        rect: ScreenRect,
+        _sentence_pending: bool,
+    ) {
         self.0.shows.lock().unwrap().push((frame, rect));
     }
 
@@ -130,7 +136,7 @@ fn name_router() -> Router {
     router
 }
 
-fn special_router() -> Router {
+fn yunduo_router() -> Router {
     let engine = Engine::new(
         Dictionary::parse(
             "云\tyun\t1000\n运\tyun\t900\n多\tduo\t1000\n朵\tduo\t800\n云朵\tyun duo\t9000\n",
@@ -152,7 +158,7 @@ fn special_router() -> Router {
     router
 }
 
-fn wubi_special_router() -> Router {
+fn wubi_character_router() -> Router {
     let (mut table, problems) = cloudime_core::shape::Table::parse(
         "fcu\t云\t100\nfcu\t芸\t80\nmsu\t朵\t100\nabcd\t天\t100\nf\t发\t100\nfcms\t云朵\t90\n",
         4,
@@ -166,7 +172,7 @@ fn wubi_special_router() -> Router {
         RouterConfig {
             page_size: 9,
             input_scheme: cloudime_platform::InputScheme::ShapeCode,
-            special_input: true,
+            character_input: true,
             shape_unique_commit: true,
             shape_fifth_key_commit: true,
             ..Default::default()
@@ -273,32 +279,32 @@ fn compose(router: &mut Router, text: &str, modifiers: KeyModifiers) {
     }
 }
 
-/// 主键盘 `/` 切特殊输入模式；`yun'duo` 先出 `yun` 的单字，选完再出 `duo`。
+/// 主键盘 `/` 切逐字输入模式；`yun'duo` 先出 `yun` 的单字，选完再出 `duo`。
 #[test]
-fn slash_toggles_special_input_and_commits_one_character_at_a_time() {
+fn slash_toggles_character_input_and_commits_one_character_at_a_time() {
     let normal = KeyModifiers::default();
-    let mut r = special_router();
+    let mut r = yunduo_router();
     // 没在组句时不切换（仍是普通标点）。
     key(&mut r, 0xBF, Some('/'), normal);
-    assert!(!r.engine.special_input());
+    assert!(!r.engine.character_input());
 
     compose(&mut r, "yun'duo", normal);
     let (outcome, commit, _) = key(&mut r, 0xBF, Some('/'), normal);
     assert_eq!(outcome, KeyOutcome::Consumed);
     assert_eq!(commit, None, "触发键不当作标点上屏");
-    assert!(r.engine.special_input(), "主键盘 / 打开特殊输入模式");
+    assert!(r.engine.character_input(), "主键盘 / 打开逐字输入模式");
     // 再按一次关掉，第三次再打开；开关本身不改已敲的拼音。
     key(&mut r, 0xBF, Some('/'), normal);
-    assert!(!r.engine.special_input());
+    assert!(!r.engine.character_input());
     key(&mut r, 0xBF, Some('/'), normal);
-    assert!(r.engine.special_input());
+    assert!(r.engine.character_input());
 
     let items = r.engine.query().unwrap().candidates.items;
     assert!(
         items
             .iter()
             .all(|candidate| candidate.text.chars().count() == 1),
-        "特殊模式只出单字：{items:?}"
+        "逐字输入模式只出单字：{items:?}"
     );
     let yun = items
         .iter()
@@ -325,16 +331,16 @@ fn slash_toggles_special_input_and_commits_one_character_at_a_time() {
     );
     assert_eq!(commit.as_deref(), Some("云多"));
     assert!(
-        !r.engine.special_input(),
-        "候选窗口销毁后自动关闭特殊输入模式"
+        !r.engine.character_input(),
+        "候选窗口销毁后自动关闭逐字输入模式"
     );
 
     // 小键盘除号与 Ctrl + / 都不是触发键。
-    let mut numpad = special_router();
+    let mut numpad = yunduo_router();
     compose(&mut numpad, "yun'duo", normal);
     key(&mut numpad, 0x6F, Some('/'), normal);
-    assert!(!numpad.engine.special_input());
-    let mut ctrl = special_router();
+    assert!(!numpad.engine.character_input());
+    let mut ctrl = yunduo_router();
     compose(&mut ctrl, "yun'duo", normal);
     key(
         &mut ctrl,
@@ -345,25 +351,25 @@ fn slash_toggles_special_input_and_commits_one_character_at_a_time() {
             ..normal
         },
     );
-    assert!(!ctrl.engine.special_input());
+    assert!(!ctrl.engine.character_input());
 
-    // 形码等不支持特殊输入模式的方案：`/` 仍是普通标点。
-    let mut r = special_router();
-    r.config.special_input = false;
+    // 形码等不支持逐字输入模式的方案：`/` 仍是普通标点。
+    let mut r = yunduo_router();
+    r.config.character_input = false;
     compose(&mut r, "yun'duo", normal);
     key(&mut r, 0xBF, Some('/'), normal);
-    assert!(!r.engine.special_input());
+    assert!(!r.engine.character_input());
 }
 
-/// 特殊输入模式里回车：当前字母原样输出，剩下的接着匹配——
+/// 逐字输入模式里回车：当前字母原样输出，剩下的接着匹配——
 /// `yun` 里按三次回车依次输出 `y` / `u` / `n`，最后一个字母时整段上屏。
 #[test]
-fn special_input_enter_outputs_the_current_letter() {
+fn character_input_enter_outputs_the_current_letter() {
     let normal = KeyModifiers::default();
-    let mut r = special_router();
+    let mut r = yunduo_router();
     compose(&mut r, "yun", normal);
     key(&mut r, 0xBF, Some('/'), normal);
-    assert!(r.engine.special_input());
+    assert!(r.engine.character_input());
 
     for (selected, scope) in [("y", "un"), ("yu", "n")] {
         let (outcome, commit, _) = key(&mut r, 0x0D, Some('\r'), normal);
@@ -382,7 +388,7 @@ fn special_input_enter_outputs_the_current_letter() {
 #[test]
 fn old_dll_session_gets_a_restart_notice_once() {
     let normal = KeyModifiers::default();
-    let mut r = special_router();
+    let mut r = yunduo_router();
     r.handle(ClientMessage::OpenSession {
         session: SessionId(1),
         app: Some("notepad.exe".to_owned()),
@@ -401,9 +407,9 @@ fn old_dll_session_gets_a_restart_notice_once() {
     assert!(frame.notice.is_none(), "同一会话只提示一次");
 }
 
-/// 特殊输入模式只对全拼 / 双拼开放：`RouterConfig::special_input` 跟着输入方案走。
+/// 逐字输入模式只对全拼 / 双拼开放：`RouterConfig::character_input` 跟着输入方案走。
 #[test]
-fn special_input_support_follows_the_input_scheme() {
+fn character_input_support_follows_the_input_scheme() {
     for (scheme, expected) in [
         (cloudime_platform::InputScheme::FullPinyin, true),
         (cloudime_platform::InputScheme::DualKeyPinyin, true),
@@ -412,7 +418,7 @@ fn special_input_support_follows_the_input_scheme() {
         let mut config = cloudime_platform::Config::default();
         config.input.input_schemes = scheme;
         assert_eq!(
-            RouterConfig::from(&config).special_input,
+            RouterConfig::from(&config).character_input,
             expected,
             "{scheme:?}"
         );
@@ -725,7 +731,7 @@ fn insert_and_shift_enter_commit_only_the_selected_text() {
         ("Shift+Enter", 0x0D, Some('\r'), shift),
     ];
     for (name, code, character, modifiers) in cases {
-        let mut r = special_router();
+        let mut r = yunduo_router();
         compose(&mut r, "yunduo", normal);
         let frame = r.self_drawn_frame();
         let index = frame
@@ -752,7 +758,7 @@ fn insert_and_shift_enter_commit_only_the_selected_text() {
     }
 
     // 没有已选文本时和 Insert 一样只丢拼音、不往文档里写东西，但仍然吃掉这一键。
-    let mut r = special_router();
+    let mut r = yunduo_router();
     compose(&mut r, "yunduo", normal);
     let (outcome, commit, frame) = key(
         &mut r,
@@ -1867,7 +1873,7 @@ fn script_can_cancel_the_candidate_window() {
         ..KeyModifiers::default()
     };
     for (vk, char) in [(0x5A, 'z'), (0x58, 'x')] {
-        let mut r = special_router();
+        let mut r = yunduo_router();
         r.set_scripts_for_tests(&dir, &[]);
         compose(&mut r, "yunduo", normal);
         let index = r
@@ -1916,7 +1922,7 @@ fn script_can_cancel_the_candidate_window_keeping_selected_input() {
         ctrl: true,
         ..KeyModifiers::default()
     };
-    let mut r = special_router();
+    let mut r = yunduo_router();
     r.set_scripts_for_tests(&dir, &[]);
     compose(&mut r, "yunduo", normal);
     let index = r
@@ -1939,7 +1945,7 @@ fn script_can_cancel_the_candidate_window_keeping_selected_input() {
     assert!(!r.composing());
 
     // 没有已选文本：和 Insert 一样丢弃全部拼音、不上屏，也关闭候选窗。
-    let mut r = special_router();
+    let mut r = yunduo_router();
     r.set_scripts_for_tests(&dir, &[]);
     compose(&mut r, "yunduo", normal);
     let (outcome, commit, frame) = key(&mut r, 0x5A, Some('z'), ctrl);
@@ -1960,7 +1966,7 @@ fn script_can_cancel_the_candidate_window_keeping_selected_input() {
     assert!(!r.composing());
     assert!(r.self_drawn_frame().is_empty());
 
-    let mut r = special_router();
+    let mut r = yunduo_router();
     compose(&mut r, "ni", normal);
     r.translate.begin_choices(
         0,
@@ -2018,7 +2024,7 @@ fn a_candidate_script_can_cancel_and_keep_selected_text_for_the_next_poll() {
     .unwrap();
 
     let normal = KeyModifiers::default();
-    let mut r = special_router();
+    let mut r = yunduo_router();
     r.set_scripts_for_tests(&dir, &[]);
     compose(&mut r, "yunduo", normal);
     let index = r
@@ -2047,6 +2053,200 @@ fn a_candidate_script_can_cancel_and_keep_selected_text_for_the_next_poll() {
         other => panic!("expected Update, got {other:?}"),
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 云输入脚本：同时收候选更新与云输入上屏键，候选显示在「额外内容」并带角标；
+/// `commit_with_selected` 把组句里已选文本接在前面一起上屏。缺省快捷键 Alt+Enter。
+#[test]
+fn cloud_input_shows_extra_with_badge_and_commits_with_selected() {
+    let dir = std::env::temp_dir().join("cloudime-key-tests-cloud-input");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_script(
+        &dir,
+        "cloud.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'cloud_input', \
+         combination_modifiers = 'alt', keys = { 'enter' }, \
+         budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+         local current = nil\n\
+         cloudime.on('candidates', function(list)\n\
+             current = list.pinyin\n\
+             return { extra = { text = '云候选：' .. list.pinyin, badge = '云' } }\n\
+         end)\n\
+         cloudime.on('key', function(event)\n\
+             if event.cloud_commit and current then return { commit_with_selected = '输入法' } end\n\
+         end)\n",
+    )
+    .unwrap();
+
+    let normal = KeyModifiers::default();
+    let alt = KeyModifiers {
+        alt: true,
+        ..normal
+    };
+    let mut r = yunduo_router();
+    r.set_scripts_for_tests(&dir, &[]);
+    // DLL 下发的云输入快捷键来自脚本清单：示例里的 Alt+Enter。
+    match r.handle(ClientMessage::SyncMode {
+        session: SessionId(1),
+        in_text_input: true,
+        caps: false,
+    }) {
+        Some(ServerMessage::ModeSync { input, .. }) => {
+            assert_eq!(input.cloud_hotkeys[0].modifiers, 0b0010);
+            assert_eq!(input.cloud_hotkeys[0].key, 0x0D);
+        }
+        other => panic!("expected ModeSync, got {other:?}"),
+    }
+
+    compose(&mut r, "yunduo", normal);
+    let frame = r.self_drawn_frame();
+    assert_eq!(
+        frame.hints,
+        vec!["云候选：yunduo".to_owned()],
+        "云候选显示在额外内容"
+    );
+    assert_eq!(frame.hint_badges, vec![Some("云".to_owned())]);
+    // 选「云」进入已选文本，组句还剩 duo；候选更新后额外内容重新给出。
+    let index = frame
+        .candidates
+        .items
+        .iter()
+        .position(|candidate| candidate.text == "云")
+        .expect("云候选");
+    key(
+        &mut r,
+        0x31 + index as u32,
+        Some(char::from(b'1' + index as u8)),
+        normal,
+    );
+    assert_eq!(r.engine.composition().selected_text(), "云");
+    assert_eq!(
+        r.self_drawn_frame().hints,
+        vec!["云候选：云duo".to_owned()],
+        "选词后重算也更新额外内容"
+    );
+
+    let (outcome, commit, frame) = key(&mut r, 0x0D, None, alt);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(commit.as_deref(), Some("云输入法"), "已选「云」+ 云候选");
+    assert!(frame.is_empty());
+    assert!(!r.composing(), "云候选上屏后组句结束");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 云输入快捷键完全由脚本清单定义（示例建议 Alt+Enter）；与其他脚本快捷键冲突时不响应云候选上屏。
+#[test]
+fn cloud_input_key_comes_from_the_manifest_and_conflicts_do_not_fire() {
+    let dir = std::env::temp_dir().join("cloudime-key-tests-cloud-key-manifest");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_script(
+        &dir,
+        "cloud.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'cloud_input', \
+         combination_modifiers = 'alt', keys = { 'k' }, \
+         budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+         cloudime.on('candidates', function()\n\
+             return { extra = { text = '云候选', badge = '☁️' } }\n\
+         end)\n\
+         cloudime.on('key', function(event)\n\
+             if event.cloud_commit then return { commit = '云上屏' } end\n\
+         end)\n",
+    )
+    .unwrap();
+
+    let normal = KeyModifiers::default();
+    let alt = KeyModifiers {
+        alt: true,
+        ..normal
+    };
+    let control = KeyModifiers {
+        ctrl: true,
+        ..normal
+    };
+
+    // 脚本自定义成 Alt+K：Alt+Enter 不上屏，Alt+K 上屏。
+    let mut r = yunduo_router();
+    r.set_scripts_for_tests(&dir, &[]);
+    match r.handle(ClientMessage::SyncMode {
+        session: SessionId(1),
+        in_text_input: true,
+        caps: false,
+    }) {
+        Some(ServerMessage::ModeSync { input, .. }) => {
+            assert_eq!(input.cloud_hotkeys[0].modifiers, 0b0010);
+            assert_eq!(input.cloud_hotkeys[0].key, 0x4B);
+        }
+        other => panic!("expected ModeSync, got {other:?}"),
+    }
+    compose(&mut r, "yun", normal);
+    assert_eq!(
+        r.self_drawn_frame().hint_badges,
+        vec![Some("☁️".to_owned())]
+    );
+    let (_, commit, _) = key(&mut r, 0x0D, None, alt);
+    assert_eq!(commit, None, "不是脚本声明的快捷键");
+    assert!(r.composing());
+    let (outcome, commit, _) = key(&mut r, 0x4B, Some('k'), alt);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(commit.as_deref(), Some("云上屏"));
+
+    // 与别的脚本快捷键冲突（同一个 Alt+Enter）：云候选不响应，由那个脚本接管。
+    let both = std::env::temp_dir().join("cloudime-key-tests-cloud-key-both");
+    let _ = std::fs::remove_dir_all(&both);
+    std::fs::create_dir_all(&both).unwrap();
+    write_script(
+        &both,
+        "cloud.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'cloud_input', \
+         combination_modifiers = 'alt', keys = { 'enter' }, \
+         budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+         cloudime.on('candidates', function() return { extra = '云候选' } end)\n\
+         cloudime.on('key', function() return { commit = '云上屏' } end)\n",
+    )
+    .unwrap();
+    write_script(
+        &both,
+        "other.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'alt', keys = { 'enter' }, \
+         budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+         cloudime.on('key', function() return { commit = '别的脚本' } end)\n",
+    )
+    .unwrap();
+    let mut r = yunduo_router();
+    r.set_scripts_for_tests(&both, &[]);
+    compose(&mut r, "yun", normal);
+    let (_, commit, _) = key(&mut r, 0x0D, None, alt);
+    assert_eq!(commit.as_deref(), Some("别的脚本"));
+
+    // 与输入法保留键冲突（Ctrl+Enter）：脚本判无效（加载期按既有规则拒绝），Ctrl+Enter 仍原样上屏拼音。
+    let reserved = std::env::temp_dir().join("cloudime-key-tests-cloud-key-reserved");
+    let _ = std::fs::remove_dir_all(&reserved);
+    std::fs::create_dir_all(&reserved).unwrap();
+    write_script(
+        &reserved,
+        "cloud.lua",
+        "cloudime.script{ api = 2, trigger_condition = 'cloud_input', \
+         combination_modifiers = 'ctrl', keys = { 'enter' }, \
+         budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+         cloudime.on('candidates', function() return { extra = '云候选' } end)\n\
+         cloudime.on('key', function() return { commit = '云上屏' } end)\n",
+    )
+    .unwrap();
+    let mut r = yunduo_router();
+    r.set_scripts_for_tests(&reserved, &[]);
+    compose(&mut r, "yun", normal);
+    assert!(r.self_drawn_frame().hints.is_empty(), "保留键脚本不加载");
+    let (_, commit, _) = key(&mut r, 0x0D, None, control);
+    assert_eq!(
+        commit.as_deref(),
+        Some("yun"),
+        "Ctrl+Enter 仍原样上屏，不走云输入"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&both);
+    let _ = std::fs::remove_dir_all(&reserved);
 }
 
 /// `cloudime.get_curr_config()` 那张表：整份配置（键名与 `config.toml` 一致）+ `theme.available`。
@@ -3151,6 +3351,123 @@ fn caret_changed_updates_digit_context_for_periods() {
     );
 }
 
+/// 在中文和英文 / 数字之间插入空格：缺省关；打开后仅中文输入状态生效，候选内部与边界都补，
+/// 自定义短语 / 快捷候选按原文上屏，英文模式不生效。
+#[test]
+fn chinese_western_space_respects_switch_mode_and_candidate_kind() {
+    let mut r = router(9);
+    let normal = KeyModifiers::default();
+    // 第一键让会话聚焦，随后 DLL 送来组句前的光标前文 `hello|`。
+    let _ = key(&mut r, 0x48, Some('h'), normal);
+    // 缺省关：中文与英文 / 数字交界不补空格。
+    surrounding(&mut r, "hello");
+    assert_eq!(
+        r.apply_chinese_western_space_to_text("感谢Panic大佬".into()),
+        "感谢Panic大佬"
+    );
+
+    r.config.smart_space_between_chinese_and_western = true;
+    // 候选内部与光标前文边界都补；没有前文时只在内部补。
+    assert_eq!(
+        r.apply_chinese_western_space_to_text("感谢Panic大佬".into()),
+        " 感谢 Panic 大佬"
+    );
+    r.clear_smart_text();
+    assert_eq!(
+        r.apply_chinese_western_space_to_text("感谢Panic大佬".into()),
+        "感谢 Panic 大佬"
+    );
+
+    let sentence = test_english_candidate("感谢Panic大佬", CandidateKind::Sentence);
+    assert_eq!(
+        r.apply_candidate_spacing(&sentence, "感谢Panic大佬".into()),
+        "感谢 Panic 大佬"
+    );
+    let custom = test_english_candidate("感谢Panic大佬", CandidateKind::Custom);
+    assert_eq!(
+        r.apply_candidate_spacing(&custom, "感谢Panic大佬".into()),
+        "感谢Panic大佬"
+    );
+    let shortcut = test_english_candidate("C盘", CandidateKind::Shortcut);
+    assert_eq!(r.apply_candidate_spacing(&shortcut, "C盘".into()), "C盘");
+
+    // 仅中文输入状态有效：英文模式与禁用状态不补。
+    r.clear_smart_text();
+    r.smart_text = "中文".to_owned();
+    r.mode = cloudime_platform::protocol::InputMode::English;
+    assert_eq!(
+        r.apply_chinese_western_space_to_text("感谢Panic大佬".into()),
+        "感谢Panic大佬"
+    );
+    r.mode = cloudime_platform::protocol::InputMode::Disabled;
+    assert_eq!(
+        r.apply_chinese_western_space_to_text("感谢Panic大佬".into()),
+        "感谢Panic大佬"
+    );
+    r.mode = cloudime_platform::protocol::InputMode::Chinese;
+    r.config.smart_space_between_chinese_and_western = false;
+    assert_eq!(
+        r.apply_chinese_western_space_to_text("感谢Panic大佬".into()),
+        "感谢Panic大佬"
+    );
+}
+
+/// 中文上屏后直接敲半角数字：中文模式补前导空格并由输入法插入，数字后的数字仍直通；
+/// 英文模式保持直通不补空格。
+#[test]
+fn chinese_western_space_is_inserted_before_digit_only_in_chinese_mode() {
+    let normal = KeyModifiers::default();
+    let mut r = router(9);
+    r.config.smart_space_between_chinese_and_western = true;
+    compose(&mut r, "ni", normal);
+    let (_, commit, _) = key(&mut r, 0x31, Some('1'), normal);
+    assert_eq!(commit.as_deref(), Some("你"));
+
+    let (outcome, commit, _) = key(&mut r, 0x33, Some('3'), normal);
+    assert_eq!(
+        (outcome, commit.as_deref()),
+        (KeyOutcome::Consumed, Some(" 3"))
+    );
+    assert_eq!(r.smart_text, "你 3");
+    // 数字后面的数字不补空格，仍直通给应用。
+    let (outcome, commit, _) = key(&mut r, 0x34, Some('4'), normal);
+    assert_eq!(
+        (outcome, commit.as_deref()),
+        (KeyOutcome::Passthrough, None)
+    );
+    assert_eq!(r.smart_text, "你 34");
+
+    let mut r = router(9);
+    r.config.smart_space_between_chinese_and_western = true;
+    r.mode = cloudime_platform::protocol::InputMode::English;
+    surrounding(&mut r, "中文");
+    let english = KeyModifiers {
+        english_mode: true,
+        ..normal
+    };
+    let (outcome, commit, _) = key(&mut r, 0x33, Some('3'), english);
+    assert_eq!(
+        (outcome, commit.as_deref()),
+        (KeyOutcome::Passthrough, None)
+    );
+}
+
+/// 回车原样上屏也走同一套：中文后原样上屏英文补前导空格，混合文本内部补空格。
+#[test]
+fn chinese_western_space_applies_to_raw_enter_commits() {
+    let normal = KeyModifiers::default();
+    let mut r = router(9);
+    r.config.smart_space_between_chinese_and_western = true;
+    compose(&mut r, "ni", normal);
+    let (_, commit, _) = key(&mut r, 0x31, Some('1'), normal);
+    assert_eq!(commit.as_deref(), Some("你"));
+
+    compose(&mut r, "hello", normal);
+    let (outcome, commit, _) = key(&mut r, 0x0D, None, normal);
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(commit.as_deref(), Some(" hello"));
+}
+
 /// 开关关闭、对应方案的中英文混合输入关闭、英文模式、非纯英文候选（如中英混合整句）都不补空格。
 #[test]
 fn smart_space_respects_its_switch_mixture_input_and_candidate_kind() {
@@ -3656,7 +3973,7 @@ fn full_pinyin_u_starts_in_letter_mode_and_space_toggles_symbols() {
     assert!(!frame.hide_page, "多出字母后恢复页码");
 }
 
-/// u 模式裸 `u` 时按 Tab 打开特殊字符输入器；多出字母后 Tab 回到普通行为。
+/// u 模式裸 `u` 时按 Tab 打开特殊字符输入器并收掉候选窗；多出字母后 Tab 回到普通行为。
 #[test]
 fn tab_in_bare_u_opens_the_special_symbols_inserter() {
     let normal = KeyModifiers::default();
@@ -3665,16 +3982,22 @@ fn tab_in_bare_u_opens_the_special_symbols_inserter() {
     r.set_candidate_sink(Box::new(RecordingSink(recorded.clone())));
 
     key(&mut r, 0x55, Some('u'), normal);
-    let (outcome, commit, _) = key(&mut r, 0x09, None, normal);
+    let (outcome, commit, frame) = key(&mut r, 0x09, None, normal);
     assert_eq!(outcome, KeyOutcome::Consumed);
     assert_eq!(commit, None);
     assert_eq!(*recorded.special_symbols_opened.lock().unwrap(), 1);
-    assert!(r.u_mode.is_some(), "u 模式还在");
+    assert!(r.u_mode.is_none(), "打开特殊字符输入器后退出 u 模式");
+    assert!(r.composed.is_none(), "候选窗要收掉");
+    assert!(frame.is_empty(), "返回空帧让 DLL 销毁候选窗");
 
     // 已经打出别的字母：Tab 不再拉起输入器。
+    let mut r = router(9);
+    let recorded = Arc::new(Recorded::default());
+    r.set_candidate_sink(Box::new(RecordingSink(recorded.clone())));
+    key(&mut r, 0x55, Some('u'), normal);
     key(&mut r, 0x4E, Some('n'), normal);
     key(&mut r, 0x09, None, normal);
-    assert_eq!(*recorded.special_symbols_opened.lock().unwrap(), 1);
+    assert_eq!(*recorded.special_symbols_opened.lock().unwrap(), 0);
 }
 
 /// u 模式反向竖排：候选从下往上排，上下键要跟着翻过来。
@@ -5806,7 +6129,7 @@ fn script_can_query_whether_the_candidate_window_is_showing() {
 
 #[test]
 fn ui_element_select_and_finalize_drive_the_composition() {
-    let mut router = special_router();
+    let mut router = yunduo_router();
     compose(&mut router, "yun", KeyModifiers::default());
     let frame = router.self_drawn_frame();
     assert!(frame.candidates.items.len() >= 2, "至少要有两个候选");
@@ -6177,9 +6500,9 @@ fn shengbi_symbols_and_digits_are_code_keys() {
 }
 
 #[test]
-fn slash_toggles_wubi_special_input_without_level_one_or_phrases() {
+fn slash_toggles_wubi_character_input_without_level_one_or_phrases() {
     let normal = KeyModifiers::default();
-    let mut r = wubi_special_router();
+    let mut r = wubi_character_router();
     compose(&mut r, "f", normal);
     let first = r.engine.query().unwrap().candidates.items[0].clone();
     assert_eq!(first.text, "发");
@@ -6191,36 +6514,36 @@ fn slash_toggles_wubi_special_input_without_level_one_or_phrases() {
     let (outcome, commit, _) = key(&mut r, 0xBF, Some('/'), normal);
     assert_eq!(outcome, KeyOutcome::Consumed);
     assert_eq!(commit, None);
-    assert!(r.engine.special_input(), "五笔按 / 打开特殊输入模式");
+    assert!(r.engine.character_input(), "五笔按 / 打开逐字输入模式");
     let items = r.engine.query().unwrap().candidates.items;
     assert!(
         items.iter().all(|candidate| {
             candidate.text.chars().count() == 1 && candidate.auxiliary.as_deref() != Some("①")
         }),
-        "特殊输入模式禁用一级简码和多字词：{items:?}"
+        "逐字输入模式禁用一级简码和多字词：{items:?}"
     );
 
     // 再按一次退出，恢复普通五笔（一级简码回来）。
     key(&mut r, 0xBF, Some('/'), normal);
-    assert!(!r.engine.special_input());
+    assert!(!r.engine.character_input());
     let first = r.engine.query().unwrap().candidates.items[0].clone();
     assert_eq!(first.auxiliary.as_deref(), Some("①"));
 
-    // 声笔虽然同属形码，不走五笔的特殊输入模式。
+    // 声笔虽然同属形码，不走五笔的逐字输入模式。
     let mut shengbi = shengbi_router();
-    shengbi.config.special_input = true;
+    shengbi.config.character_input = true;
     compose(&mut shengbi, "be", normal);
     key(&mut shengbi, 0xBF, Some('/'), normal);
-    assert!(!shengbi.engine.special_input(), "声笔不支持逐字特殊输入");
+    assert!(!shengbi.engine.character_input(), "声笔不支持逐字输入");
 }
 
 #[test]
-fn wubi_special_input_selects_one_character_per_space() {
+fn wubi_character_input_selects_one_character_per_space() {
     let normal = KeyModifiers::default();
-    let mut r = wubi_special_router();
+    let mut r = wubi_character_router();
     compose(&mut r, "f", normal);
     key(&mut r, 0xBF, Some('/'), normal);
-    assert!(r.engine.special_input());
+    assert!(r.engine.character_input());
     compose(&mut r, "cu;msu;", normal);
     assert_eq!(r.engine.composition().scope(), "fcu;msu;");
 
@@ -6235,10 +6558,10 @@ fn wubi_special_input_selects_one_character_per_space() {
     );
     let (_, commit, _) = key_down(&mut r, 0x20, Some(' '), normal);
     assert_eq!(commit.as_deref(), Some("云朵"));
-    assert!(!r.engine.special_input(), "整段选完自动关闭特殊输入模式");
+    assert!(!r.engine.character_input(), "整段选完自动关闭逐字输入模式");
 
     // 满 4 码自动分段：abcdfcu; → 天 + 云。
-    let mut r = wubi_special_router();
+    let mut r = wubi_character_router();
     compose(&mut r, "a", normal);
     key(&mut r, 0xBF, Some('/'), normal);
     compose(&mut r, "bcdfcu;", normal);
@@ -6253,7 +6576,7 @@ fn wubi_special_input_selects_one_character_per_space() {
     assert_eq!(commit.as_deref(), Some("天云"));
 
     // 单引号手动分段：fcu'abcd → 云 + 天。
-    let mut r = wubi_special_router();
+    let mut r = wubi_character_router();
     compose(&mut r, "f", normal);
     key(&mut r, 0xBF, Some('/'), normal);
     compose(&mut r, "cu'abcd", normal);

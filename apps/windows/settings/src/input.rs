@@ -11,7 +11,7 @@ use cloudime_platform::input_schemes::{
 };
 use cloudime_platform::{
     InputScheme, MO_HU_YIN_BITS, PAIRWISE_COMPLETION_BITS, PUNCTUATION_MAPPING_BITS,
-    PunctuationMode, SimpTrad, StatusTipMode,
+    PunctuationMode, SimpTrad, StatusTipMode, SwitchShiftSide,
 };
 
 use crate::config;
@@ -309,6 +309,7 @@ pub(crate) struct InputPage {
     pub(crate) input_scheme: usize,
     pub(crate) use_jian_pin: bool,
     pub(crate) show_raw_input: bool,
+    pub(crate) switch_shift_side: usize,
     pub(crate) fuzzy: Vec<bool>,
     pub(crate) mixture_input: bool,
     pub(crate) smart_space_between_english_words: bool,
@@ -319,7 +320,8 @@ pub(crate) struct InputPage {
     pub(crate) mapping: Vec<bool>,
     pub(crate) pairwise: Vec<bool>,
     pub(crate) half_wide_after_digit: bool,
-    pub(crate) special_input_word: bool,
+    pub(crate) character_input_word: bool,
+    pub(crate) smart_space_between_chinese_and_western: bool,
     pub(crate) status_tip: usize,
     pub(crate) caps_lock_backspace: bool,
     pub(crate) v_mode_seconds: bool,
@@ -340,6 +342,10 @@ impl InputPage {
                 .unwrap_or(0),
             use_jian_pin: input.use_jian_pin,
             show_raw_input: input.show_raw_input,
+            switch_shift_side: SwitchShiftSide::ALL
+                .iter()
+                .position(|side| *side == input.switch_shift_side)
+                .unwrap_or(SwitchShiftSide::ALL.len() - 1),
             fuzzy: bit_flags(input.mo_hu_yin_list, FUZZY_COUNT, |index| {
                 MO_HU_YIN_BITS[index].0
             }),
@@ -367,7 +373,8 @@ impl InputPage {
                 |index| PAIRWISE_COMPLETION_BITS[index].0,
             ),
             half_wide_after_digit: input.use_half_wide_punctuation_marks_after_digital,
-            special_input_word: input.special_input_word,
+            character_input_word: input.character_input_word,
+            smart_space_between_chinese_and_western: input.smart_space_between_chinese_and_western,
             status_tip: StatusTipMode::ALL
                 .iter()
                 .position(|mode| *mode == input.show_status_change_tip)
@@ -427,6 +434,15 @@ impl InputPage {
         }
     }
 
+    pub(crate) fn set_switch_shift_side(&mut self, index: usize) {
+        let Some(side) = SwitchShiftSide::ALL.get(index).copied() else {
+            return;
+        };
+        if self.save_key("switch_shift_side", side.key()) {
+            self.switch_shift_side = index;
+        }
+    }
+
     pub(crate) fn set_simp_trad(&mut self, index: usize) {
         let Some(mode) = SimpTrad::ALL.get(index).copied() else {
             return;
@@ -457,8 +473,16 @@ impl InputPage {
         );
     }
 
-    pub(crate) fn set_special_input_word(&mut self, value: bool) {
-        self.special_input_word = save_bool("special_input_word", value, &mut self.notice);
+    pub(crate) fn set_character_input_word(&mut self, value: bool) {
+        self.character_input_word = save_bool("character_input_word", value, &mut self.notice);
+    }
+
+    pub(crate) fn set_smart_space_between_chinese_and_western(&mut self, value: bool) {
+        self.smart_space_between_chinese_and_western = save_bool(
+            "smart_space_between_chinese_and_western",
+            value,
+            &mut self.notice,
+        );
     }
 
     pub(crate) fn set_status_tip(&mut self, index: usize) {

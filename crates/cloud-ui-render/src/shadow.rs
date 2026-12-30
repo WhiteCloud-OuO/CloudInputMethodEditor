@@ -57,6 +57,9 @@ impl Shadow {
         radius: f32,
         scale: f32,
     ) -> Option<Pixmap> {
+        if self.color.a == 0 {
+            return None;
+        }
         let (w, h) = (width, height);
         let mut mask_canvas = Canvas::new(w, h).ok()?;
         let dx = self.offset_x * scale;

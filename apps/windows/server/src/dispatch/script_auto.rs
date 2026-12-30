@@ -43,6 +43,8 @@ pub(super) struct AutoKeyInput<'a> {
     pub composing: bool,
     pub highlight: &'a str,
     pub script_window: Option<(WindowId, String)>,
+    /// 这一键是不是云输入上屏快捷键（`cloud_input` 脚本只在这一拍收 `key`）。
+    pub cloud_commit: bool,
 }
 
 /// 一次自动触发脚本同步派发（按键 / 候选）合并后的结果。
@@ -217,6 +219,10 @@ impl AutoScriptManager {
         &self.metadata.v_mode
     }
 
+    pub(super) fn script_infos(&self) -> &[ScriptInfo] {
+        &self.metadata.infos
+    }
+
     pub(super) fn wanted_keys(&self) -> Vec<u32> {
         self.metadata.wanted_keys()
     }
@@ -245,7 +251,8 @@ impl AutoScriptManager {
         self.metadata.has_handlers(event)
     }
 
-    /// 同步把一次按键派给匹配的自动触发脚本（只派给 `combination_modifiers = 0` 且声明了该键的实例）。
+    /// 同步把一次按键派给匹配的自动触发脚本：普通组合键按清单匹配修饰键 + 键；
+    /// `cloud_input` 脚本只在云输入上屏键这一拍（`cloud_commit`）收 `key`。
     pub(super) fn request_key(
         &mut self,
         input: AutoKeyInput<'_>,
@@ -254,19 +261,22 @@ impl AutoScriptManager {
         let mask = input.event.modifiers.mask();
         let mut pending: Vec<(usize, Receiver<WorkerReply>)> = Vec::new();
         for (index, instance) in self.instances.iter_mut().enumerate() {
-            if !instance.alive {
+            if !instance.alive || !instance.events.contains("key") {
                 continue;
             }
-            if instance.info.trigger != TriggerCondition::CombinationKey {
-                continue;
-            }
-            if u16::from(instance.info.combination_modifiers) != mask {
-                continue;
-            }
-            if !instance.info.wanted_keys.contains(&input.event.virtual_key) {
-                continue;
-            }
-            if !instance.events.contains("key") {
+            let listening = match instance.info.trigger {
+                TriggerCondition::CombinationKey => {
+                    u16::from(instance.info.combination_modifiers) == mask
+                        && instance.info.wanted_keys.contains(&input.event.virtual_key)
+                }
+                TriggerCondition::CloudInput => {
+                    input.cloud_commit
+                        && u16::from(instance.info.combination_modifiers) == mask
+                        && instance.info.wanted_keys.contains(&input.event.virtual_key)
+                }
+                _ => false,
+            };
+            if !listening {
                 continue;
             }
             let (reply, response) = mpsc::channel();
@@ -277,6 +287,7 @@ impl AutoScriptManager {
                 composing: input.composing,
                 highlight: input.highlight.to_owned(),
                 script_window: input.script_window.clone(),
+                cloud_commit: input.cloud_commit,
                 reply,
             };
             if instance.command.send(command).is_err() {
@@ -305,7 +316,10 @@ impl AutoScriptManager {
         let mut pending: Vec<(usize, Receiver<WorkerReply>)> = Vec::new();
         for (index, instance) in self.instances.iter_mut().enumerate() {
             if !instance.alive
-                || instance.info.trigger != TriggerCondition::CandidateContext
+                || !matches!(
+                    instance.info.trigger,
+                    TriggerCondition::CandidateContext | TriggerCondition::CloudInput
+                )
                 || !instance.events.contains("candidates")
             {
                 continue;
@@ -481,7 +495,7 @@ fn fallback_metadata(info: &ScriptInfo) -> RuntimeMetadata {
     let event = match info.trigger {
         TriggerCondition::CombinationKey => "key",
         TriggerCondition::TimeRange => "time",
-        TriggerCondition::CandidateContext => "candidates",
+        TriggerCondition::CandidateContext | TriggerCondition::CloudInput => "candidates",
         TriggerCondition::FocusApp => "focus",
         TriggerCondition::Manual => "manual",
     };
@@ -499,5 +513,8 @@ fn fallback_metadata(info: &ScriptInfo) -> RuntimeMetadata {
         ..Default::default()
     };
     metadata.handler_events.insert(event.to_owned());
+    if info.trigger == TriggerCondition::CloudInput {
+        metadata.handler_events.insert("key".to_owned());
+    }
     metadata
 }

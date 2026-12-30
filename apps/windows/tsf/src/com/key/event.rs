@@ -2,9 +2,10 @@
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_INSERT,
-    VK_LWIN, VK_MENU, VK_RETURN, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB,
+    VK_LSHIFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB,
 };
 
+use cloudime_platform::SwitchShiftSide;
 use cloudime_platform::protocol::{KeyEvent, KeyModifiers};
 
 /// 采当前修饰键并解析字符（标点 / 数字使用当前键盘布局）。`english_mode` 是 DLL 记的持久中英模式，随事件带给 Server。
@@ -51,7 +52,7 @@ fn current_modifiers(english_mode: bool) -> KeyModifiers {
 }
 
 /// 主动清掉 Caps Lock：补一次 Caps Lock 键，系统会翻转锁定状态。
-/// Caps Lock 亮着时单击 Shift 用它（微软拼音：解锁并切英文）。
+/// Caps Lock 亮着时单击选中侧 Shift 用它（微软拼音：解锁并切英文）。
 pub(crate) fn clear_caps_lock() {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
@@ -118,6 +119,15 @@ pub(crate) fn send_key(vk: u32) {
 /// Shift 按下没有。
 pub(crate) fn shift_down() -> bool {
     key_down(VK_SHIFT)
+}
+
+/// 配置选中的那一侧 Shift 此刻是否物理按着（`both` 时两侧任一按着都算）。
+pub(crate) fn switch_shift_down(side: SwitchShiftSide) -> bool {
+    match side {
+        SwitchShiftSide::Left => key_down(VK_LSHIFT),
+        SwitchShiftSide::Right => key_down(VK_RSHIFT),
+        SwitchShiftSide::Both => key_down(VK_SHIFT),
+    }
 }
 
 /// Ctrl 按下没有。

@@ -6,11 +6,21 @@ use std::time::Instant;
 
 use crate::dispatch::{RenderSettings, StatusItems, StatusView, UModeHelp, VModeScheme};
 
+/// 一次候选窗重绘请求：帧、角标、组句矩形、整句模型等待标记与投递时间。
+pub(super) struct ShowRequest {
+    pub(super) frame: Frame,
+    pub(super) badges: Vec<Option<char>>,
+    pub(super) rect: ScreenRect,
+    /// 整句模型 / 异步重排还在等待：横排尺寸过渡暂缓。
+    pub(super) sentence_pending: bool,
+    /// 工人线程投递的时间，只用于 `CLOUDIME_TIMING` 打点。
+    pub(super) posted: Instant,
+}
+
 /// 交给 UI 线程执行的命令。`Frame` 较大，装箱免得枚举过胖。
 pub(super) enum UiCommand {
-    /// 把候选窗口摆到组句矩形下方并按帧重绘；`badges` 是每个候选的来源角标。
-    /// `Instant` 是工人线程投递的时间，只用于 `CLOUDIME_TIMING` 打点。
-    Show(Box<(Frame, Vec<Option<char>>, ScreenRect, Instant)>),
+    /// 把候选窗口摆到组句矩形下方并按帧重绘。
+    Show(Box<ShowRequest>),
 
     /// 收起候选窗口。
     Hide,

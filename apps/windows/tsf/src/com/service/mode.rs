@@ -3,14 +3,14 @@
 //! 向 Server 取当前状态跟上（[`TextService_Impl::sync_mode_from_server`]）。切状态先把组着的内容落定；
 //! 指示器走语言栏按钮 + 转换模式 / 输入法开关两条 compartment；用户点任务栏走按钮点击、系统 Ctrl + Space
 //! 走「输入法开 / 关」回调，转换模式只写不跟（它属于线程管理器、每个线程一份），轮询时写回。
-//! 切换键（固定单击 Shift）与内置英文模式开关由 Server 经协议下发
-//! （[`TextService_Impl::apply_input_settings`]），设置里已不再提供这两项、Server 恒发固定值，DLL 不读配置文件。
+//! 中英切换键（固定单击 Shift，左右侧别由 `[input] switch_shift_side` 决定）与内置英文模式开关由 Server 经协议下发
+//! （[`TextService_Impl::apply_input_settings`]），内置英文模式恒开，DLL 不读配置文件。
 
 use windows::Win32::UI::TextServices::{ITfKeystrokeMgr, ITfLangBarItemMgr};
 use windows::core::Interface;
 
-use cloudime_platform::SwitchKeys;
 use cloudime_platform::protocol::{InputMode, InputSettings, ScriptHotkey};
+use cloudime_platform::{SwitchKeys, SwitchShiftSide};
 
 use super::{ScriptPreservedKey, TextService_Impl};
 use crate::com::context;
@@ -19,14 +19,20 @@ use crate::com::log::log;
 use crate::com::mode::{self, ModeButton, sink};
 
 impl TextService_Impl {
-    /// 应用中英模式的两项设置：激活时与收到下发值时都走这里。两项由 Server 经协议下发，
-    /// 设置里已不再提供（切换键恒为单击 Shift、内置英文模式恒开），DLL 只管照做。
+    /// 应用中英模式设置：激活时与收到下发值时都走这里。切换键（固定单击 Shift，左右侧别来自配置）与
+    /// 内置英文模式开关由 Server 经协议下发（英文模式恒开），DLL 只管照做。
     ///
     /// 内置英文模式开关在运行中翻转时，语言栏的中 / 英按钮与转换模式回调跟着登记 / 撤掉（激活时由 `Activate`
     /// 自己按开关登记，这里只管激活之后的变化），协议值变了不用切走再切回输入法。
-    pub(super) fn apply_mode_settings(&self, english_mode: bool, switch_keys: SwitchKeys) {
+    pub(super) fn apply_mode_settings(
+        &self,
+        english_mode: bool,
+        switch_keys: SwitchKeys,
+        switch_shift_side: SwitchShiftSide,
+    ) {
         let was_enabled = self.mode_state.enabled();
-        self.mode_state.set_settings(english_mode, switch_keys);
+        self.mode_state
+            .set_settings(english_mode, switch_keys, switch_shift_side);
         // 关掉内置英文模式时立刻回中文，别停在一个再也切不回去的英文状态（Server 那份也跟着回中文）。
         if !english_mode && self.mode_state.english() {
             self.mode_state.set_english(false);
@@ -150,11 +156,19 @@ impl TextService_Impl {
         if changed {
             log(&format!(
                 "按键行为设置：中英切换键 {}，内置英文模式 {}，Shift 字母进组句 {}",
-                input.switch_mode.describe(),
+                input
+                    .switch_mode
+                    .describe_with_shift_side(input.switch_shift_side),
                 input.english_mode,
                 input.shift_letter_compose
             ));
-            self.apply_mode_settings(input.english_mode, input.switch_mode);
+            // 切换键 / 侧别改了，之前按了一半的键不再按旧设置结算。
+            self.key_tap.cancel();
+            self.apply_mode_settings(
+                input.english_mode,
+                input.switch_mode,
+                input.switch_shift_side,
+            );
             self.shared.apply_candidate_settings(
                 input.in_process_candidates,
                 input.in_process_for_app,

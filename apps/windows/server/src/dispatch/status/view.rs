@@ -1,8 +1,16 @@
+use cloudime_platform::{InputScheme, SwitchShiftSide};
+
 /// 状态条一次要显示的内容。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StatusView {
     /// 英文模式（`false` 中文）。
     pub english: bool,
+
+    /// 当前输入方案：中 / 英按钮右键菜单据此打勾。
+    pub input_scheme: InputScheme,
+
+    /// 中 / 英切换用的 Shift 侧别（`[input] switch_shift_side`）：中 / 英按钮悬停提示写快捷键用。
+    pub switch_shift_side: SwitchShiftSide,
 
     /// 当前模式的标点转全角开着（中英各记一份状态）。
     pub full_width_punctuation: bool,

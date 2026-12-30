@@ -10,9 +10,31 @@ use cloudime_translate::Sense;
 
 use super::row;
 
+/// 候选窗口当前的展示模式：这些模式切换时窗口结构 / 尺寸会明显变化，走同一套过渡动画。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct RenderMode {
+    /// 展开「更多候选项」（`columns > 0`）。
+    pub(super) expanded: bool,
+
+    /// 多释义选择（`Ctrl + 反引号` 进入的翻译选择屏）。
+    pub(super) choices: bool,
+
+    /// 顶部/底部带模式标签（以词定字模式的 `tip_label`）。
+    pub(super) mode_label: bool,
+
+    /// 隐藏候选项序号（高级数学计算面板）。
+    pub(super) hide_index: bool,
+
+    /// 隐藏页码（额外内容区整块使用）。
+    pub(super) hide_page: bool,
+}
+
 /// 一次绘制要用的全部内容。
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct RenderData {
+    /// 当前展示模式；用于判断这次画面变化要不要起过渡动画。
+    pub(super) mode: RenderMode,
+
     /// 顶部拼音行的各段。
     pub(super) preedit: Vec<(String, PreeditKind)>,
 
@@ -53,6 +75,7 @@ pub(crate) struct RenderData {
 impl RenderData {
     pub(super) fn empty() -> Self {
         Self {
+            mode: RenderMode::default(),
             preedit: Vec::new(),
             cursor: 0,
             rows: Vec::new(),
@@ -77,6 +100,16 @@ impl RenderData {
     ) {
         self.layout = frame.layout;
         self.columns = frame.columns;
+        self.mode = RenderMode {
+            expanded: self.columns > 0,
+            choices: frame.tip_choices.is_some(),
+            mode_label: frame
+                .tip_label
+                .as_deref()
+                .is_some_and(|label| !label.is_empty()),
+            hide_index: frame.hide_index,
+            hide_page: frame.hide_page,
+        };
         self.index_style = index_style;
         self.tip = tip_segments(frame);
         self.online = online_segments(frame);
@@ -243,13 +276,28 @@ fn online_segments(frame: &Frame) -> Vec<TipSegment> {
     ]
 }
 
-/// 「额外内容」区的通用按键提示：多个句子拼成一段、用换行分行，逐行左对齐。
+/// 「额外内容」区的通用提示：逐行左对齐，每行后面可跟一个来源角标（云输入候选的「云」等）。
 fn hint_segments(frame: &Frame) -> Vec<TipSegment> {
     if frame.hints.is_empty() {
         return Vec::new();
     }
     // 和在线翻译那一行同一个颜色（候选窗主题的 `extra`），不用 Tip 的浅色。
-    vec![TipSegment::new(frame.hints.join("\n"), Tone::Online, false)]
+    let mut segments = Vec::new();
+    for (index, hint) in frame.hints.iter().enumerate() {
+        if index > 0 {
+            segments.push(TipSegment::new("\n", Tone::Online, false));
+        }
+        segments.push(TipSegment::new(hint.clone(), Tone::Online, false));
+        if let Some(badge) = frame
+            .hint_badges
+            .get(index)
+            .and_then(Option::as_deref)
+            .filter(|badge| !badge.is_empty())
+        {
+            segments.push(TipSegment::badge(badge));
+        }
+    }
+    segments
 }
 
 /// 窗口顶部要画的拼音行：`[general] preedit` 配成「只在行内」时为空（拼音已经在应用里）；
@@ -313,16 +361,49 @@ mod tests {
         assert!(data.footer.is_none(), "提示期间不画页码");
         let view = data.candidate_view(None, 0.0);
         let extra = view.extra.expect("额外内容");
-        assert_eq!(extra.len(), 1);
-        assert_eq!(
-            extra[0].text,
-            "按空格进入快速符号输入\n按Tab打开特殊字符输入器"
-        );
-        assert_eq!(
-            extra[0].tone,
-            cloud_ui_render::Tone::Online,
+        let text: String = extra.iter().map(|segment| segment.text.as_str()).collect();
+        assert_eq!(text, "按空格进入快速符号输入\n按Tab打开特殊字符输入器");
+        assert!(
+            extra
+                .iter()
+                .all(|segment| segment.tone == cloud_ui_render::Tone::Online),
             "提示用额外内容的颜色"
         );
+        assert!(
+            extra.iter().all(|segment| !segment.badge),
+            "没有角标时不画角标样式"
+        );
+    }
+
+    /// 额外内容每行可带角标：正文后面紧跟一个角标段（云输入候选的「云」/「☁️」）。
+    #[test]
+    fn hint_badges_follow_their_extra_line() {
+        let frame = Frame {
+            hints: vec!["云候选一".to_owned(), "云候选二".to_owned()],
+            hint_badges: vec![Some("云".to_owned()), Some("☁️".to_owned())],
+            ..Frame::default()
+        };
+        let mut data = RenderData::empty();
+        data.set(
+            &frame,
+            &[],
+            cloudime_platform::ItemNumberStyle::default(),
+            false,
+        );
+        let view = data.candidate_view(None, 0.0);
+        let extra = view.extra.expect("额外内容");
+        let text: String = extra
+            .iter()
+            .filter(|segment| !segment.badge)
+            .map(|segment| segment.text.as_str())
+            .collect();
+        assert_eq!(text, "云候选一\n云候选二");
+        let badges: Vec<&str> = extra
+            .iter()
+            .filter(|segment| segment.badge)
+            .map(|segment| segment.text.as_str())
+            .collect();
+        assert_eq!(badges, ["云", "☁️"]);
     }
 
     /// 以词定字模式：`tip_label` 顶替翻译 Tip，用候选项文本色；两行提示进额外内容。
@@ -349,7 +430,12 @@ mod tests {
         assert_eq!(tip[0].text, "以词定字模式");
         assert_eq!(tip[0].tone, cloud_ui_render::Tone::CandidateText);
         let extra = view.extra.expect("额外内容");
-        assert_eq!(extra[0].text, "按Ctrl+主键盘/关闭\n按Escape退出输入");
-        assert_eq!(extra[0].tone, cloud_ui_render::Tone::Online);
+        let text: String = extra.iter().map(|segment| segment.text.as_str()).collect();
+        assert_eq!(text, "按Ctrl+主键盘/关闭\n按Escape退出输入");
+        assert!(
+            extra
+                .iter()
+                .all(|segment| segment.tone == cloud_ui_render::Tone::Online)
+        );
     }
 }

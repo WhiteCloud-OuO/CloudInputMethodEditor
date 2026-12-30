@@ -20,6 +20,46 @@ fn dictionary_word_reorders_pinyin_segmentation() {
 }
 
 #[test]
+fn complete_syllable_stays_first_over_partial_word_hit() {
+    // `jin` 的残缺切分 `ji n…` 能命中词库里的 机能，但完整音节 `jin` 必须仍是首选切分。
+    let dictionary =
+        Dictionary::parse("进\tjin\t100\n机能\tji neng\t100000\n技能\tji neng\t90000\n").unwrap();
+    let mut engine = Engine::new(dictionary);
+    engine.set_input("jin");
+    let query = engine.query().unwrap();
+    assert_eq!(query.segmentations[0].joined("'"), "jin");
+    assert_eq!(query.marked_text(), "jin");
+}
+
+#[test]
+fn display_prefers_no_split_even_when_split_word_is_heavier() {
+    let dictionary = Dictionary::parse("先\txian\t1\n西安\txi an\t99999999\n").unwrap();
+    let mut engine = Engine::new(dictionary);
+    engine.set_input("xian");
+    let query = engine.query().unwrap();
+    // 显示不自动拆成 xi'an，但 西安 候选照样匹配得到。
+    assert_eq!(query.marked_text(), "xian");
+    assert!(query.candidates.items.iter().any(|c| c.text == "西安"));
+}
+
+#[test]
+fn ambiguous_display_segmentation_uses_highest_strict_raw_weight() {
+    for (shan, shang, expected) in [(1000, 2000, "shang'ou"), (2000, 1000, "shan'gou")] {
+        let dictionary = Dictionary::parse(&format!(
+            "山沟\tshan gou\t{shan}\n上欧\tshang ou\t{shang}\n"
+        ))
+        .unwrap();
+        let mut engine = Engine::new(dictionary);
+        engine.set_input("shangou");
+        let query = engine.query().unwrap();
+        assert_eq!(query.marked_text(), expected);
+        // 两种切分对应的候选都还在，显示切分不影响实际匹配。
+        assert!(query.candidates.items.iter().any(|c| c.text == "山沟"));
+        assert!(query.candidates.items.iter().any(|c| c.text == "上欧"));
+    }
+}
+
+#[test]
 fn partial_last_syllable_expands() {
     // 末音节是没打完的 `f`，所有命中 full_last 都为假，按 `exact` 与权重排：开放(20000) > 开发(9000)
     // > 开饭(800)，更长的 开发者 覆盖同一段但 `exact` 为假，跟在其后；前缀词 开 最后

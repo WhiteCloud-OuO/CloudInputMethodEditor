@@ -8,17 +8,17 @@
 - [ ] ★ 代码签名（**只剩证书与真机验收，等外部条件**）：签名链路 2026-11-11 已就绪——
   `build.ps1 -Sign` 支持正式证书指纹（`-CertThumbprint` / `CLOUDIME_CERT_THUMBPRINT`）与 RFC 3161 时间戳、
   签完逐个校验 `Valid`、安装包 exe 也签；`release.yml` 配好 `CLOUDIME_CERT_PFX` / `CLOUDIME_CERT_PFX_PASSWORD`
-  两个 secret 就自动走签名 + `-SystemDeploy`（向导出现「推荐 / 完整安装」），没配就打内测包（不签名、只推荐安装）。
+  两个 secret 就自动走签名 + `-SystemDeploy`（向导出现“推荐 / 完整安装”），没配就打内测包（不签名、只推荐安装）。
   待外部条件：① **Certum 开源代码签名证书**到手，把 PFX 的 base64 与密码填进那两个 secret（顺带第一次真跑 workflow）；
   ② 首个签名版发出前把安装包提交 **Microsoft Defender / 主流杀软白名单**（新发布者 + 新文件名容易被误报）。
-  另见「二、Windows」的游戏验收项与 `docs/notes/release.md`。
+  另见“二、Windows”的游戏验收项与 `docs/notes/release.md`。
 - [ ] 发版链路首次真跑 + 官网收尾（外部准备）：第一次真跑 release workflow 验证；官网侧确认下载页读的是
   `releases.json`（sha256 / 提交 / 构建时间等字段）、并配好 `CLOUDIME_WEB_TOKEN`（对官网仓库有 Contents: read and write），
   发版与文档改动才会自动触发官网构建。本仓库侧的 `publish-releases-json.sh` / `bump-website.sh` 已接在 `release.yml` 里。
 - [ ] ★ 特殊应用逐个验证：私密输入（已有检测，验证密码框不组句）、VS Code / Electron、浏览器地址栏、沙盒应用
   （UWP 应用、任务栏搜索）、全屏游戏；每个记录 preedit 模式建议（`[apps]` 分节已支持按应用关英文候选，
   preedit 模式按应用定可以接在同一分节）。2026-09-07 已验 Zed 与终端正常；JetBrains 系待装待验。
-- [x] 卸载与重置：安装包自带卸载（开始菜单「卸载云朵输入法」，见 `cloudime.iss`）；设置程序「调试」页已有「重置学习数据」按钮（Server 内存与磁盘一起清），配置文件有 `config_version` 逐版迁移。
+- [x] 卸载与重置：安装包自带卸载（开始菜单“卸载云朵输入法”，见 `cloudime.iss`）；设置程序“调试”页已有“重置学习数据”按钮（Server 内存与磁盘一起清），配置文件有 `config_version` 逐版迁移。
 - [ ] 词库质量：万象拼音 14 本词库与 `Dict.db` format 4 已随包，仍需抽查多音字读音与继续补齐低频领域词；
   网络用语按当前万象词库与 `assets/lexicon/mixed_words.tsv` 维护。
 - [ ] 正式版前的发布可信性：产品数据已用不可变 tag + `data.lock` + `data-fetch.sh`（2026-09-16 已做）；
@@ -28,7 +28,7 @@
 ## 一、日常输入体验
 
 - [ ] 整句转换收尾：语料再补（目前是维基 + LCCC 微博对话，新闻 / 小说体还缺；bigram 只留次数 ≥ 6 的前 300 万对）；
-  个人 n-gram 已做（二元 + 三元），「按应用分别记」看使用效果再定。
+  个人 n-gram 已做（二元 + 三元），“按应用分别记”看使用效果再定。
 - [ ] 全角 / 半角切换的整字部分（标点全 / 半角与数字后标点已做）；`。` 与 `．` 的 `-` `=` 非组句行为按
   `candidate-ui.md` 的标点一节执行。
 - [ ] 敲错边收尾：敲错四类代价与整段纠错代价已在冻结日志上扫过并定值（`docs/notes/constant-sweep.md`）；
@@ -60,4 +60,10 @@
     ① **CS2**：签名版 + 完整安装（DLL 在 `System32\IME\CloudIME`、`InprocServer32` 指系统副本）下 Trusted Mode
     不拒绝、游戏内聊天能出候选；② **Valorant**：Vanguard 内核反作弊可能直接禁第三方 IME，先验能不能加载，
     结论写进 CHANGELOG；③ 真实 UE 游戏（黑神话 / 逸剑风云决）没有文本输入，测不了，不做。
+- [ ] 弹出菜单迁到 Cloud UI JSON + rs 前后端分离（暂缓，等后续有需要再设计；当前保持现状）：
+  悬浮工具栏「工具」弹出菜单目前由 Server 手写 `Document` + `SelfDrawingPanel` 渲染，托盘“中 / 英”右键菜单由 TSF DLL 用 GDI 自绘。
+  若后续统一：先在 CloudUI 主仓库补可复用的弹出菜单控件（`items` 动态绑定、竖排候选样式、150ms ease-out 悬停高亮滑动、
+  键盘选择、`LayoutEvent`）并同步本仓库，再把 Server 工具菜单改为 JSON + Rust 后端；托盘菜单不能把 `cloud-ui` 链进
+  每个进程的 TSF DLL，要么保留 DLL 内 GDI 例外，要么改为 TSF 发协议请求由 Server 用同一 JSON 菜单弹出（需提升
+  `PROTOCOL_VERSION`、重装 DLL，Server 不在线时菜单不可用，并验证任务栏 z-band / uiAccess）。
 - [ ] 配置同步（跨设备 / 云同步，属于 Phase 5 延伸项）。

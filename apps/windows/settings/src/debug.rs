@@ -384,9 +384,12 @@ pub(crate) fn log_dir() -> Option<PathBuf> {
     Some(dir)
 }
 
-/// 随包根下的文档；老版本安装包可能没有。
+/// 随包 `assets\documents\` 下的文档；老版本安装包可能没有。
 fn document_path(name: &str) -> Option<PathBuf> {
-    let path = cloudime_platform::resources::bundled_root()?.join(name);
+    let path = cloudime_platform::resources::bundled_root()?
+        .join("assets")
+        .join("documents")
+        .join(name);
     path.is_file().then_some(path)
 }
 

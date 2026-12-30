@@ -18,7 +18,13 @@ impl TextService_Impl {
             log("右键菜单：找不到本线程的窗口，不弹");
             return;
         };
-        if let Some(command) = menu::track(owner, point) {
+        let style = self
+            .input_settings
+            .borrow()
+            .as_ref()
+            .map(|input| input.candidate_style.clone())
+            .unwrap_or_default();
+        if let Some(command) = menu::track(owner, point, &style) {
             self.send_indicator(command);
         }
     }

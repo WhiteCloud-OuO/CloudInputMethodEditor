@@ -381,7 +381,7 @@ fn main() {
         shape_options.z_auto_learn_weight,
     );
     engine.set_mixture_input(config.input.mixture_input);
-    engine.set_special_input_word(config.input.special_input_word);
+    engine.set_character_input_word(config.input.character_input_word);
     engine.set_v_mode_name_word(config.input.v_mode_name_word);
     engine.set_punctuation_mapping(config.input.punctuation_mapping());
     engine.set_half_wide_after_digit(config.input.use_half_wide_punctuation_marks_after_digital);

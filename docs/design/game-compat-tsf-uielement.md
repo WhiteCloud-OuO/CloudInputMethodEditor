@@ -2,7 +2,7 @@
 
 > 状态：P0（全屏独占收窗 + 强制行内编码）已落地（`3b5e0d6` / `39b0570` / `02758b1`）；
 > P1（TSF UI-less：`ITfUIElement`、`UiElementState` / `UiElementAction`、`host_drawn_candidates`、本地测试宿主）已实现；
-> P2 安装器的「推荐 / 完整安装」与 Certum 签名流程已接入，未配置签名证书时仍只提供推荐安装。
+> P2 安装器的“推荐 / 完整安装”与 Certum 签名流程已接入，未配置签名证书时仍只提供推荐安装。
 > 设计时协议为 v24，当前 `PROTOCOL_VERSION` 已升到 30；真实 CS2 / Valorant 验收仍待签名证书。
 >
 > 相关：`docs/design/architecture.md`、`docs/notes/crate-notes.md`、
@@ -111,7 +111,7 @@ ui_suppressed_by_host() =
 行为接口（宿主调用）：
 
 - `SetSelection(n)` → `UiElementAction::Select(页内下标 + 页起点)`，同步等 `Update`；
-- `Finalize()` → `UiElementAction::Finalize`，应答的 `commit` 走现有「鼠标点候选」上屏路径；
+- `Finalize()` → `UiElementAction::Finalize`，应答的 `commit` 走现有“鼠标点候选”上屏路径；
 - `Abort()` → `UiElementAction::Abort`，清组句、收窗。
 
 所有调用都在 TSF 线程（STA）上；getter 只读本地快照，绝不做 IPC。
@@ -128,7 +128,7 @@ ui_suppressed_by_host() =
 
 配置：`[candidate] host_drawn_candidates = ["MapleStory.exe"]`（exe 文件名列表，大小写不敏感；
 缺省由 `DEFAULT_HOST_DRAWN_CANDIDATES` 带新枫之谷台服，避免它 IMM32 宿主自绘候选时多出 Server 候选窗；
-显式写 `[]` 可清空覆盖）。先只做配置文件键，不加设置页；配置模板里写清「IMM32 桥接读取候选串的宿主才需要」。
+显式写 `[]` 可清空覆盖）。先只做配置文件键，不加设置页；配置模板里写清“IMM32 桥接读取候选串的宿主才需要”。
 
 ### 2.6 协议 v24（历史版本号；当前协议 30）
 
@@ -187,7 +187,7 @@ enum CandidateAction {
   光标后一个字（`EM_GETSEL` / `EM_GETTEXTRANGE` / `GetWindowTextW`，含 WinForms 超类类名）；
   空对退格核对改走它，成对补全光标落点优先走现有 `SendInput` 方向键路径。
 - **宿主默认位置指纹**：选区、组合起点、组合整体三次 `GetTextExt` 返回同一个高 0 退化矩形时，判为
-  「宿主没有插入点可报」（`edit/imm32.rs::is_host_default_position`）。
+  “宿主没有插入点可报”（`edit/imm32.rs::is_host_default_position`）。
 - **`CANDIDATEFORM` 三级降级**：只在指纹命中或 TSF 完全量不到插入点时探测 IMM32
   `ImmGetCandidateWindow`，只采信 `CFS_POINT` / `CFS_CANDIDATEPOS` / `CFS_EXCLUDE` 且落在
   `GetScreenExt` 内的点；`CFS_DEFAULT`、无显示区、越界一律失败关闭。采信前按宿主窗口
@@ -285,7 +285,7 @@ DLL 从系统目录加载后 `GetModuleFileName` 指向 System32，不能再按�
   - `完整安装` 任务、系统目录的 `[Files]` / `[Run]` / `[Registry]` / `[UninstallRun]` /
     `[UninstallDelete]` 条目只在 `SystemDeploy` 定义（签名构建）时编译进来；
   - `{app}` 的 `regsvr32` 用 `Tasks: not full`，系统副本的 `regsvr32` 用 `Tasks: full`；
-  - 任务页文字用 `[Messages]` 改成「选择安装方式」并说明两种方式的区别；
+  - 任务页文字用 `[Messages]` 改成“选择安装方式”并说明两种方式的区别；
   - 未签名构建不定义 `SystemDeploy`，安装包不出现任务页，只有推荐安装。
 - **安装模式记账**：完整安装写 `HKLM\Software\CloudIME\SystemDeploy=1`，推荐安装写 `0`；
   升级时先读旧值：
@@ -307,7 +307,7 @@ DLL 从系统目录加载后 `GetModuleFileName` 指向 System32，不能再按�
 ### 3.4 签名
 
 - **证书是 P2 系统目录部署的前置条件**：没有 Certum 证书就不启用 `-SystemDeploy`，
-  发布包继续只装 `{app}`，安装向导也不出现「完整安装」选项；
+  发布包继续只装 `{app}`，安装向导也不出现“完整安装”选项；
 - 签名版的所有二进制（系统 DLL、`{app}` 兜底 DLL、Server、设置、安装包）一起签名、带时间戳；
 - 开发用 `apps/windows/installer/sign-local.ps1` 的自签证书只能验证 uiAccess / 本机流程，
   **不能替代发版证书**（别的机器不信任，杀软也不认）；
@@ -352,7 +352,7 @@ P1：
 P2：
 
 1. **签名门槛**：未签名构建只装 `{app}`，不写系统目录、不注册系统副本，安装向导不出现安装方式选择；
-2. **安装方式**（签名版）：向导出现「推荐安装 / 完整安装」两个互斥选项，缺省推荐；
+2. **安装方式**（签名版）：向导出现“推荐安装 / 完整安装”两个互斥选项，缺省推荐；
    - 推荐：只写 `{app}`，系统目录无文件、`InprocServer32` 指向 `{app}`；
    - 完整：DLL 同时落在 `{app}` 与 System32 / SysWOW64，`InprocServer32` 指向系统副本，
      Server 从 Program Files 启动；两处文件签名一致；

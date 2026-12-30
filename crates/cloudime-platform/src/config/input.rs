@@ -40,6 +40,53 @@ impl StatusTipMode {
     }
 }
 
+/// 中 / 英切换用哪一侧 Shift（`[input] switch_shift_side`）：左 / 右 / 两侧（缺省）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SwitchShiftSide {
+    /// 只认左 Shift。
+    Left,
+
+    /// 只认右 Shift。
+    Right,
+
+    /// 左右两侧 Shift 都认（缺省，与改动前的行为一致）。
+    #[default]
+    Both,
+}
+
+impl SwitchShiftSide {
+    /// 界面上按这个顺序排（左 / 右 / 两侧）。
+    pub const ALL: [Self; 3] = [Self::Left, Self::Right, Self::Both];
+
+    /// 配置文件里的写法。
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Both => "both",
+        }
+    }
+
+    /// 设置页单选项上的名字。
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Left => "左 Shift",
+            Self::Right => "右 Shift",
+            Self::Both => "两侧 Shift",
+        }
+    }
+
+    /// 提示 / 日志里写快捷键的名字；两侧缺省仍写「Shift」，与原来的提示一致。
+    pub fn shift_label(self) -> &'static str {
+        match self {
+            Self::Left => "左 Shift",
+            Self::Right => "右 Shift",
+            Self::Both => "Shift",
+        }
+    }
+}
+
 /// 老配置里这一项是 `true` / `false`（`true` = 全部状态），配置文件手写字符串也认。
 impl<'de> Deserialize<'de> for StatusTipMode {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
@@ -311,6 +358,9 @@ pub struct InputConfig {
     /// 使用简拼：`yd` 也能出「云朵」，不必打全 `yunduo`。关掉只认完整音节。
     pub use_jian_pin: bool,
 
+    /// 中 / 英切换用哪一侧 Shift：left 左 / right 右 / both 两侧（缺省）。
+    pub switch_shift_side: SwitchShiftSide,
+
     /// 模糊音列表：见 [`MO_HU_YIN_BITS`]，勾选项数值累加。
     pub mo_hu_yin_list: u32,
 
@@ -355,9 +405,13 @@ pub struct InputConfig {
     /// 数字后标点符号使用半角：`23:06`、`2.36`、`25+9` 里的标点保持半角。
     pub use_half_wide_punctuation_marks_after_digital: bool,
 
-    /// 特殊输入模式时造词：只要这段组句里有字是在特殊模式下选的，上屏前把整段收进用户词库。
+    /// 逐字输入模式时造词：只要这段组句里有字是在逐字输入模式下选的，上屏前把整段收进用户词库。
     /// 缺省关。
-    pub special_input_word: bool,
+    pub character_input_word: bool,
+
+    /// 在中文和英文 / 数字之间插入空格：仅中文输入时有效，如「感谢Panic大佬」上屏成「感谢 Panic 大佬」。
+    /// 缺省关。
+    pub smart_space_between_chinese_and_western: bool,
 
     /// 状态切换提示（中 / 英、Caps Lock、全 / 半角字符、中文 / 西文标点、简 / 繁变化时，在输入光标附近
     /// 弹一个停留 1 秒的提示条）：关闭 / 只显示被切换的那一项 / 四项全部显示。
@@ -380,6 +434,7 @@ impl Default for InputConfig {
             input_schemes: InputScheme::FullPinyin,
             show_raw_input: true,
             use_jian_pin: true,
+            switch_shift_side: SwitchShiftSide::Both,
             mo_hu_yin_list: 0,
             simp_trad_chinese_chars_toggle: SimpTrad::Simplified,
             mixture_input: true,
@@ -391,7 +446,8 @@ impl Default for InputConfig {
             punctuation_marks_mapping: DEFAULT_PUNCTUATION_MAPPING,
             punctuation_marks_pairwise_completion: 0,
             use_half_wide_punctuation_marks_after_digital: true,
-            special_input_word: false,
+            character_input_word: false,
+            smart_space_between_chinese_and_western: false,
             show_status_change_tip: StatusTipMode::Off,
             caps_lock_as_backspace: false,
             v_mode_time_seconds: false,
@@ -495,12 +551,50 @@ mod tests {
     }
 
     #[test]
+    fn switch_shift_side_defaults_to_both_and_parses_sides() {
+        assert_eq!(
+            InputConfig::default().switch_shift_side,
+            SwitchShiftSide::Both
+        );
+        for (key, expected) in [
+            ("left", SwitchShiftSide::Left),
+            ("right", SwitchShiftSide::Right),
+            ("both", SwitchShiftSide::Both),
+        ] {
+            let config: InputConfig =
+                toml::from_str(&format!("switch_shift_side = \"{key}\"\n")).unwrap();
+            assert_eq!(config.switch_shift_side, expected);
+        }
+        let config: InputConfig = toml::from_str("").unwrap();
+        assert_eq!(config.switch_shift_side, SwitchShiftSide::Both);
+        assert_eq!(
+            SwitchShiftSide::ALL.map(SwitchShiftSide::key),
+            ["left", "right", "both"]
+        );
+        assert_eq!(
+            SwitchShiftSide::ALL.map(SwitchShiftSide::label),
+            ["左 Shift", "右 Shift", "两侧 Shift"]
+        );
+        assert!(toml::from_str::<InputConfig>("switch_shift_side = \"side\"").is_err());
+    }
+
+    #[test]
     fn show_raw_input_defaults_to_on() {
         assert!(InputConfig::default().show_raw_input, "缺省开");
         let config: InputConfig = toml::from_str("show_raw_input = false\n").unwrap();
         assert!(!config.show_raw_input);
         let config: InputConfig = toml::from_str("").unwrap();
         assert!(config.show_raw_input, "配置里没这一项也按缺省");
+    }
+
+    #[test]
+    fn smart_space_between_chinese_and_western_defaults_to_off() {
+        assert!(!InputConfig::default().smart_space_between_chinese_and_western);
+        let config: InputConfig =
+            toml::from_str("smart_space_between_chinese_and_western = true\n").unwrap();
+        assert!(config.smart_space_between_chinese_and_western);
+        let config: InputConfig = toml::from_str("").unwrap();
+        assert!(!config.smart_space_between_chinese_and_western);
     }
 
     #[test]

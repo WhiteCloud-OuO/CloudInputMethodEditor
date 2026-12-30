@@ -90,8 +90,8 @@ cargo run -p cloudime-windows-server --example key_map_spike
 - 测试与真机回归：
   - `cargo test -p cloudime-windows-ids -p cloudime-windows-symbols` 通过（33 + 20 项）；
   - `CLOUDIME_UIACCESS=0 cargo test -p cloudime-windows-server --test key_map_spike` 通过；
-  - 真机启动 debug IDS：点输入框聚焦，粘贴 / 输入「木」「水」写入画布与表达式，查询显示结果列表；
-    打开部件抽屉，搜索框输入「木」正常过滤，画布与结果列表随抽屉缩窄布局正常；
+  - 真机启动 debug IDS：点输入框聚焦，粘贴 / 输入“木”“水”写入画布与表达式，查询显示结果列表；
+    打开部件抽屉，搜索框输入“木”正常过滤，画布与结果列表随抽屉缩窄布局正常；
   - 真机启动 debug SSI：符号页网格渲染正常；切到第 7 页后 `WS_EX_NOACTIVATE` 去掉，点击输入框
     激活窗口并输入 `abc` 生成 `(a)(b)(c)` 结果；切回符号页后 `WS_EX_NOACTIVATE` 恢复且输入框失焦；
   - 全 workspace `fmt` / `clippy` / `test` 见提交前检查（CI 同款）。

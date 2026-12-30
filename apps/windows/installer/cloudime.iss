@@ -166,10 +166,12 @@ Source: "{#Repo}\Models\laya-zhen-long-l12-int8g\*"; DestDir: "{app}\Models\laya
 ; —— 含章基本模型：只装实际加载的 zhiwei；tongbian 只留作开发备选，不进安装包 ——
 Source: "{#Repo}\data\local_models\hanzhang-zhiwei-small.qjm"; DestDir: "{app}\Models"; Flags: ignoreversion skipifsourcedoesntexist
 ; —— 随 git 的资源 ——
-Source: "{#Repo}\tutorial.md"; DestDir: "{app}"; Flags: ignoreversion
+; 文档统一放在安装目录 assets\documents\ 下，随版本覆盖。
+Source: "{#Repo}\assets\documents\tutorial.md"; DestDir: "{app}\assets\documents"; Flags: ignoreversion
+Source: "{#Repo}\assets\documents\thanks.md"; DestDir: "{app}\assets\documents"; Flags: ignoreversion
+; 键位引导（guidance.md 及配图 SVG）一起装进 assets\documents\Guidance\。
+Source: "{#Repo}\Guidance\*"; DestDir: "{app}\assets\documents\Guidance"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Repo}\lua.md"; DestDir: "{app}"; Flags: ignoreversion
-; 鸣谢清单：装在安装目录根下，随版本覆盖；第三方数据 / 模型 / 字体与个人贡献的署名以它为准，发版前与仓库根目录的 thanks.md 同步。
-Source: "{#Repo}\thanks.md"; DestDir: "{app}"; Flags: ignoreversion
 ; 中文词库许可：万象拼音 CC BY 4.0。说明与全文跟 WordBank\Dict.db 一起装，随版本覆盖。
 Source: "{#Repo}\assets\lexicon\WANXIANG.md"; DestDir: "{app}\WordBank"; Flags: ignoreversion
 Source: "{#Repo}\assets\lexicon\LICENSE-CC-BY-4.0.txt"; DestDir: "{app}\WordBank"; Flags: ignoreversion
@@ -307,9 +309,11 @@ Filename: "{syswow64}\regsvr32.exe"; Parameters: "/s ""{syswow64}\IME\CloudIME\{
 ;    完成页点 Finish 再试一次（已经起过就不重复）。uiAccess=true 的 exe 不能用
 ;    CreateProcess / runasoriginaluser 拉起（报 740），必须走 ShellExecute（等同双击），
 ;    所以不能用 [Run] 条目，只能在 [Code] 里 ShellExecAsOriginalUser。
-; ⑤ 完成页的两个可选项：帮助手册默认勾选、打开设置默认不勾选。
+; ⑤ 完成页的三个可选项：阅读键位引导与帮助手册默认勾选、打开设置默认不勾选。
 ;    都以原（非提升）用户身份打开，别让文档编辑器或设置程序以管理员身份运行。
-Filename: "{app}\tutorial.md"; Description: "查看帮助手册"; \
+Filename: "{app}\assets\documents\Guidance\guidance.md"; Description: "阅读键位引导"; \
+  Flags: postinstall shellexec nowait skipifsilent runasoriginaluser
+Filename: "{app}\assets\documents\tutorial.md"; Description: "查看帮助手册"; \
   Flags: postinstall shellexec nowait skipifsilent runasoriginaluser
 Filename: "{app}\cloudime-settings.exe"; Description: "打开设置"; WorkingDir: "{app}"; \
   Flags: postinstall nowait skipifsilent runasoriginaluser unchecked
@@ -372,6 +376,9 @@ Type: files; Name: "{app}\data\generated\dict.qj"
 Type: filesandordirs; Name: "{app}\data\generated\dicts"
 ; 词库启用清单 List.dat 已取消：升级时清掉旧版留下的那份
 Type: files; Name: "{app}\WordBank\List.dat"
+; 文档搬到 assets\documents\ 后，清掉旧版放在安装目录根部的这两份
+Type: files; Name: "{app}\tutorial.md"
+Type: files; Name: "{app}\thanks.md"
 
 [UninstallDelete]
 ; 历次升级留下的旧版本 DLL（正常在升级时就删了；仍被占用的会留到这里）。

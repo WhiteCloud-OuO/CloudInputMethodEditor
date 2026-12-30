@@ -30,8 +30,10 @@ pub use config::{
     MIN_CANDIDATE_COUNT, MIN_NEED_TIMES, MIN_ZHIYI_THREADS, MO_HU_YIN_BITS, MouseWordSelection,
     PAIRWISE_COMPLETION_BITS, PUNCTUATION_MAPPING_BITS, PhraseConfig, PreeditMode, PunctuationMode,
     SENTENCE_DELAY_STEP_MS, SENTENCE_DELAY_STEPS, SimpTrad, StatusTipMode, SwitchKey, SwitchKeys,
-    ThemeConfig, TranslateConfig, UpdateChannel, UpdateConfig, WordBankConfig, ZhiyiTier,
-    fuzzy_bits, pair_bit, pair_open, pairwise_completion,
+    SwitchShiftSide, ThemeConfig, TranslateConfig, UpdateChannel, UpdateConfig, WordBankConfig,
+    ZhiyiTier, combination_modifiers_help, combination_name, fuzzy_bits, is_reserved_combination,
+    key_display_name, pair_bit, pair_open, pairwise_completion, parse_combination_modifiers,
+    parse_key_combination, parse_key_name,
 };
 pub use error::ConfigError;
 pub use migrate::Migration;

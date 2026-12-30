@@ -85,6 +85,10 @@ pub trait Learner: Send {
         false
     }
 
+    /// 用户又通过分次选词 / 整句上屏等方式完整打出了一个已有的用户词（不是直接选整词候选）：
+    /// 给用户自造词库里的这条加一次复用权重；不在自造词库里就什么都不做。
+    fn reuse_user_word(&mut self, _text: &str) {}
+
     /// 轻量隐式负反馈：同一输入串下用户跳过了首位的用户词改选别的候选。
     fn penalize_skipped(&mut self, _input: &str, _text: &str) -> SkippedDelta {
         SkippedDelta::default()

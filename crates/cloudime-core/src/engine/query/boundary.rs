@@ -61,7 +61,7 @@ impl Engine {
                 let mut corrected = patterns.to_vec();
                 corrected[index] = cloudime_dictionary::SyllablePattern::complete(repaired);
                 corrected[index + 1] = cloudime_dictionary::SyllablePattern::complete(right_rest);
-                let Some(path) = self.convert_sentence(&corrected) else {
+                let Some(path) = self.convert_sentence_cached(&corrected) else {
                     continue;
                 };
                 let accepted = self.learner.typo_count(&typed, repaired);

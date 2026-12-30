@@ -14,6 +14,9 @@ pub struct TipSegment {
 
     /// 斜体（词性用）。
     pub italic: bool,
+
+    /// 画成角标（序号字体 + 角标色，如云输入候选的「云」/「☁️」）；`tone` / `italic` 不参与。
+    pub badge: bool,
 }
 
 impl TipSegment {
@@ -22,6 +25,17 @@ impl TipSegment {
             text: text.into(),
             tone,
             italic,
+            badge: false,
+        }
+    }
+
+    /// 额外内容后面紧跟的一个角标（与候选右侧来源角标同一套字体 / 颜色）。
+    pub fn badge(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            tone: Tone::Faint,
+            italic: false,
+            badge: true,
         }
     }
 }

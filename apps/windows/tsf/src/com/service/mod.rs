@@ -12,6 +12,8 @@ mod mode;
 mod next;
 mod processor;
 
+pub(crate) use launch::install_dir;
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -93,7 +95,7 @@ pub struct TextService {
     /// `Pending` = 还没到 1000ms；`Fired` = 已经由轮询定时器补了普通空格，等真正的 key up 来收尾。
     space_hold: Cell<Option<SpaceHold>>,
 
-    /// 中 / 英模式（单击切换键翻转，见 `[shortcut] switch_mode`），与语言栏按钮共用。
+    /// 中 / 英模式（单击选中的切换键翻转，见 `InputSettings`），与语言栏按钮共用。
     mode_state: Rc<ModeState>,
 
     /// 登记在系统语言栏上的中 / 英按钮；停用时反注册。
@@ -111,7 +113,7 @@ pub struct TextService {
     /// 语言 profile 通知挂上后的 cookie；挂一次就够（见 [`super::profile`]）。
     profile_cookie: Cell<Option<u32>>,
 
-    /// Ctrl + Alt + Space 切换键当前是否已登记为保留键（`[shortcut] switch_mode` 勾了它时才有）。
+    /// Ctrl + Alt + Space 切换键当前是否已登记为保留键（`InputSettings::switch_mode` 勾了它时才有）。
     switch_preserved: Cell<bool>,
 
     /// 两个固定内置热键（Ctrl + Alt + . 简繁、Ctrl + Alt + , 标点）是否已登记为保留键。

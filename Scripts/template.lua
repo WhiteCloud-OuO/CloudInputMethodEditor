@@ -35,17 +35,19 @@ cloudime.script{
     description = "一句话介绍",         -- 设置页列表里显示；不写就显示名称
     api         = 2,                    -- 面向的脚本 API 版本（现在只有 2）
 
-    -- ① 由什么触发（必写，五选一）。下面默认是「组合键」：
+    -- ① 由什么触发（必写，六选一）。下面默认是「组合键」：
     --    combination_key   按下组合键（不论候选窗口开没开）→ 还要写 combination_modifiers + keys，收 key 事件
     --    time_range        某个时间段里触发一次            → 还要写 time_range，收 time 事件（跨夜也行，每段一次）
     --    candidate_context 候选窗口出现、拼音串等于指定内容 → 还要写 candidate_pinyin，收 candidates 事件
+    --    cloud_input       云输入：同时收候选更新与脚本声明的上屏快捷键 → 还要写 combination_modifiers + keys，
+    --                      快捷键建议用 alt+enter（完全由脚本定义，没有设置页配置项）
     --    focus_app         编辑光标位于指定程序            → 还要写 apps，收 focus 事件
     --    manual            手动触发：i 模式选中脚本时收 manual 事件
-    -- 自动触发脚本（时间段 / 候选拼音 / 焦点程序 / "none" 单键）不会进 i 模式；
+    -- 自动触发脚本（时间段 / 候选拼音 / 云输入 / 焦点程序 / "none" 单键）不会进 i 模式；
     -- 手动触发脚本（manual / 带修饰键的组合键）里，manual 恒在 i 模式，组合键看 show_in_i_mode。
     trigger_condition     = "combination_key",
 
-    -- ② 组合键（trigger_condition = "combination_key" 时必写）：
+    -- ② 组合键（trigger_condition = "combination_key" 或 "cloud_input" 时必写）：
     --    修饰键：none（不按修饰键，单键），或 ctrl / alt / shift / win 的任意组合（顺序随意）：
     --            ctrl / alt / ctrl+alt / ctrl+shift / alt+shift / win+ctrl / win+alt /
     --            win+ctrl+alt / win+ctrl+shift / win+ctrl+alt+shift 等（单独的 shift / win 也认）
@@ -80,12 +82,14 @@ cloudime.script{
 --    combination_key   → cloudime.on("key", …)
 --    time_range        → cloudime.on("time", …)
 --    candidate_context → cloudime.on("candidates", …)
+--    cloud_input       → cloudime.on("candidates", …) 和 cloudime.on("key", …) 都可以登记
 --    focus_app         → cloudime.on("focus", …)
 --    manual            → cloudime.on("manual", …)
 --    （startup / window / caret / HTTP / MCP 回调不受触发条件限制，随时可以登记）
 --
--- 返回一张表就是「要改的东西」：commit / passthrough / notice / order / display / adjust /
--- online / theme，详见 lua.md 第 5 节。
+-- 返回一张表就是「要改的东西」：commit / commit_with_selected / passthrough / notice /
+-- extra / order / display / adjust / online / theme，详见 lua.md 第 5 节。
+-- 云输入候选显示在额外内容时用：extra = { text = "…", badge = "云" }（角标由脚本定义，建议「云」/「☁️」）。
 cloudime.on("key", function(event)
     -- 默认：Ctrl+Alt+J 上屏一句话（不需要就改成你要做的事，或者删掉这个处理函数）
     return { commit = "云朵输入法", notice = "脚本上屏" }

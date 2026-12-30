@@ -3,6 +3,38 @@
 use super::*;
 use cloudime_core::SkippedDelta;
 
+impl FrequencyLearner {
+    /// 用户词库里 `text` 又用了一次：重选次数 +1、重建小词库；未转正的自动词复用满阈值就转正，
+    /// 旧库里只存过截断权重（`base <= AUTO_WORD_MAX_WEIGHT`）的补到正常自造词起点。
+    fn bump_bank_word(&mut self, text: &str) -> bool {
+        let promoted = {
+            let Some(word) = self.bank.get_mut(text) else {
+                return false;
+            };
+            word.grow();
+            if word.auto && word.repeats >= user_word_bank::AUTO_WORD_PROMOTION_REPEATS {
+                word.auto = false;
+                if word.base <= user_word_bank::AUTO_WORD_MAX_WEIGHT {
+                    word.base = user_word_bank::PROMOTED_AUTO_WORD_WEIGHT;
+                }
+                true
+            } else {
+                false
+            }
+        };
+        self.bank_dirty = true;
+        self.rebuild_bank();
+        if promoted {
+            tracing::debug!(
+                text,
+                "自动造词复用满 {} 次，转正为手动自造词",
+                user_word_bank::AUTO_WORD_PROMOTION_REPEATS
+            );
+        }
+        true
+    }
+}
+
 impl Learner for FrequencyLearner {
     fn record(&mut self, candidate: &Candidate) {
         *self
@@ -11,21 +43,7 @@ impl Learner for FrequencyLearner {
             .or_default() += 1;
         self.dirty = true;
         // 自造词每次重选涨一档；权重就写在用户词库的词频里，涨完要重建小词库。
-        // 低意图自动造词被显式复用满 3 次后转正为手动自造词。
-        let grew = if let Some(word) = self.bank.get_mut(&candidate.text) {
-            word.grow();
-            if word.auto && word.repeats >= 3 {
-                word.auto = false;
-                tracing::debug!(text = %candidate.text, "自动造词复用满 3 次，转正为手动自造词");
-            }
-            true
-        } else {
-            false
-        };
-        if grew {
-            self.bank_dirty = true;
-            self.rebuild_bank();
-        }
+        self.bump_bank_word(&candidate.text);
         tracing::debug!(text = %candidate.text, "记录用户选择");
     }
 
@@ -130,10 +148,18 @@ impl Learner for FrequencyLearner {
         }
         let pinyin = syllables.join(" ");
         match self.bank.get_mut(text) {
-            // 已经在库里：只更新拼音，别把权重打回初始值；手动造词会把自动词转正
+            // 已经在库里：只更新拼音，别把权重打回初始值；手动造词会把自动词转正并补齐旧库的低权重
             Some(existing) => {
                 existing.pinyin = pinyin;
-                existing.auto = false;
+                if existing.auto {
+                    existing.auto = false;
+                    if existing.base <= user_word_bank::AUTO_WORD_MAX_WEIGHT {
+                        existing.base = existing
+                            .base
+                            .max(weight)
+                            .max(user_word_bank::PROMOTED_AUTO_WORD_WEIGHT);
+                    }
+                }
             }
             None => {
                 self.bank.insert(
@@ -156,19 +182,29 @@ impl Learner for FrequencyLearner {
             return;
         }
         let pinyin = syllables.join(" ");
-        let low_weight = weight.clamp(1.0, 20.0);
+        let base = weight.clamp(1.0, user_word_bank::MAX_USER_WEIGHT);
         match self.bank.get_mut(text) {
-            Some(existing) => existing.pinyin = pinyin,
+            Some(existing) => {
+                existing.pinyin = pinyin;
+                // 旧库自动词只保存过压到 20 的权重；重新学到时补回真实初始权重，转正后才能恢复。
+                existing.base = existing.base.max(base);
+            }
             None => {
                 self.bank.insert(
                     text.to_owned(),
-                    BankWord::new_auto(WordLanguage::Chinese, pinyin, low_weight),
+                    BankWord::new_auto(WordLanguage::Chinese, pinyin, base),
                 );
             }
         }
         self.bank_dirty = true;
         self.rebuild_bank();
-        tracing::debug!(text, low_weight, "记录低意图自动造词");
+        tracing::debug!(text, base, "记录低意图自动造词");
+    }
+
+    fn reuse_user_word(&mut self, text: &str) {
+        if self.bump_bank_word(text) {
+            tracing::debug!(text, "用户词复用，权重提升");
+        }
     }
 
     fn is_auto_user_word(&self, text: &str) -> bool {

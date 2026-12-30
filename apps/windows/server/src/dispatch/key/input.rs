@@ -134,7 +134,7 @@ impl Router {
         if self.translate.choices().is_some() {
             return self.apply_choice_key(event);
         }
-        if let Some(effect) = self.special_input_key(event) {
+        if let Some(effect) = self.character_input_key(event) {
             return effect;
         }
         // 成对补全：上一键补上的右半边，紧接着又敲了一次就跳过去（不再插一个）。别的键也会把它作废。
@@ -200,18 +200,18 @@ impl Router {
         }
     }
 
-    /// 当前方案是否支持特殊输入模式：拼音都支持；形码只支持五笔这类固定 4 码的静态表。
-    pub(crate) fn special_input_supported(&self) -> bool {
-        self.config.special_input
+    /// 当前方案是否支持逐字输入模式：拼音都支持；形码只支持五笔这类固定 4 码的静态表。
+    pub(crate) fn character_input_supported(&self) -> bool {
+        self.config.character_input
             && self
                 .engine
                 .shape()
-                .is_none_or(|table| table.supports_special_input())
+                .is_none_or(|table| table.supports_character_input())
     }
 
-    /// 主键盘 `/`：组句里切换特殊输入模式。模式本身由 Engine 记着，下次查询就只出单字。
+    /// 主键盘 `/`：组句里切换逐字输入模式。模式本身由 Engine 记着，下次查询就只出单字。
     /// 只认主键盘的 VK_OEM_2 + 裸键；小键盘除号与带修饰键的组合不算。
-    fn special_input_key(&mut self, event: &KeyEvent) -> Option<Effect> {
+    fn character_input_key(&mut self, event: &KeyEvent) -> Option<Effect> {
         let slash = event.virtual_key == codes::SLASH
             && event.character == Some('/')
             && !event.modifiers.has_command_key()
@@ -219,13 +219,13 @@ impl Router {
         if !slash
             || event.modifiers.english_mode
             || !self.composing()
-            || !self.special_input_supported()
+            || !self.character_input_supported()
         {
             return None;
         }
-        let on = !self.engine.special_input();
-        self.engine.set_special_input(on);
-        tracing::info!(on, "切换特殊输入模式");
+        let on = !self.engine.character_input();
+        self.engine.set_character_input(on);
+        tracing::info!(on, "切换逐字输入模式");
         // 正在组句时立刻按新模式重查一遍（`Changed` 会触发 `recompose`）；没组句就是空操作。
         Some(Effect::Changed(None))
     }
@@ -263,7 +263,10 @@ impl Router {
             // 整句：先记一次（记够两次收进用户自造词库），再照常上屏
             let learned = self.engine.remember_sentence(&candidate);
             tracing::debug!(text = %candidate.text, learned, "Ctrl+数字 上屏整句候选");
-            return Some(Effect::Changed(self.engine.commit(&candidate)));
+            let commit = self.engine.commit(&candidate);
+            return Some(Effect::Changed(
+                commit.map(|text| self.apply_candidate_spacing(&candidate, text)),
+            ));
         }
         if !matches!(
             candidate.kind,
@@ -294,9 +297,7 @@ impl Router {
             return None;
         }
         let text = self.engine.take_raw_english();
-        Some(Effect::Changed(Some(
-            self.apply_english_word_space_to_text(text),
-        )))
+        Some(Effect::Changed(Some(self.apply_text_spacing(text))))
     }
 
     /// `Ctrl + 反引号`：上屏高亮候选的译文（本地词典的翻译 Tip）。有多条释义就先让用户挑一条
@@ -446,7 +447,7 @@ impl Router {
             codes::INSERT => Effect::Changed(self.engine.take_selected()),
             // 回车：表达式计算面板里算得出来就上屏「算式=结果」（`5*6` → `5*6=30`，算式里的 `v` 不算）；
             // 算不出来（或不在面板里）照旧把所敲内容原样上屏。
-            // 特殊输入模式下先走「原样输出当前字母」：`dian'nao'cpu` 选完 电脑 后剩 `cpu`，
+            // 逐字输入模式下先走「原样输出当前字母」：`dian'nao'cpu` 选完 电脑 后剩 `cpu`，
             // 回车输出 `c`、接着出 `pu` 的候选，再按输出 `p`；整段选完才交给应用。
             // 什么都没吃（只剩分隔符之类）才落回下面按原样上屏整串。
             codes::RETURN => {
@@ -454,10 +455,10 @@ impl Router {
                 if event.modifiers.shift {
                     return Effect::Changed(self.engine.take_selected());
                 }
-                if self.engine.special_input() {
+                if self.engine.character_input() {
                     let before = self.engine.composition().scope().to_owned();
                     if let Some(text) = self.engine.commit_literal_letter() {
-                        return Effect::Changed(Some(self.apply_english_word_space_to_text(text)));
+                        return Effect::Changed(Some(self.apply_text_spacing(text)));
                     }
                     if self.engine.composition().scope() != before {
                         return Effect::Changed(None);
@@ -466,7 +467,7 @@ impl Router {
                 let expression = self.calculator_expression();
                 let raw = self.engine.take_raw();
                 let text = expression.unwrap_or(raw);
-                Effect::Changed(Some(self.apply_english_word_space_to_text(text)))
+                Effect::Changed(Some(self.apply_text_spacing(text)))
             }
             // Tab：表达式模式里是「进 / 出表达式计算面板」；否则展开 / 收起「更多候选项」
             // （原来是翻页，Shift + Tab 上一页）。设置里关掉时这一键照样吃掉但什么也不做——
@@ -476,7 +477,7 @@ impl Router {
                 // 切不出来才走「更多候选项」。
                 if !self.engine.calculator()
                     && self.engine.shape().is_some()
-                    && !self.engine.special_input()
+                    && !self.engine.character_input()
                 {
                     let separator = if event.modifiers.shift {
                         ShapeCombine::ShiftTab
@@ -596,9 +597,9 @@ impl Router {
     /// Caps Lock 亮着的字母仍然直通给应用（应用自己按大小写位插入；全角字符开着时由我们转全角）。
     /// 没在组句时的其他字符走全角标点与全角字符（组句中的标点仍进英文直输段）。
     fn apply_chinese(&mut self, c: char, event: &KeyEvent) -> Effect {
-        // 五笔特殊输入模式：每个字按单字码逐字拼（最多 4 码位，满 4 码自动进入下一字）。
+        // 五笔逐字输入模式：每个字按单字码逐字拼（最多 4 码位，满 4 码自动进入下一字）。
         // 字母直接进缓冲区、不走四码唯一 / 第五码顶字；`;` 是空码占位，`'` 手动结束当前字。
-        if self.engine.special_input()
+        if self.engine.character_input()
             && self.engine.shape().is_some()
             && !self.engine.expression_mode()
             && !self.engine.calculator()
@@ -631,7 +632,7 @@ impl Router {
         // 切不出来就照常当编码键（声笔的字符集里有这两个键）。
         if self.composing()
             && self.engine.shape().is_some()
-            && !self.engine.special_input()
+            && !self.engine.character_input()
             && let Some(separator) = match c {
                 ';' => Some(ShapeCombine::Semicolon),
                 '\'' => Some(ShapeCombine::Apostrophe),
@@ -639,7 +640,7 @@ impl Router {
             }
             && let Some(text) = self.engine.shape_combine(separator)
         {
-            return Effect::Changed(Some(text));
+            return Effect::Changed(Some(self.apply_chinese_western_space_to_text(text)));
         }
         // 形码方案字符集里的非字母字符（声笔的 `'` / `;` / `,` / 数字）也是编码键：
         // 组句前能起一段编码，组句中也继续进编码，不走数字选词 / 标点提交。
@@ -674,8 +675,14 @@ impl Router {
             }
             // Caps 亮着：组句里的拼音先原样上屏，字母按「全角字符」设置交给应用或由我们插全角形
             let raw = self.composing().then(|| self.engine.take_raw());
+            let raw = raw.map(|text| self.apply_chinese_western_space_to_text(text));
+            let lead = raw.is_none() && self.auto_space_before_char(c);
             self.engine.note_passthrough(c);
-            return with_prefix(raw, self.passthrough(c), c);
+            let effect = self.passthrough(c);
+            if lead && matches!(effect, Effect::Passthrough) {
+                return Effect::Changed(Some(format!(" {c}")));
+            }
+            return with_prefix(raw, effect, c);
         }
         if !self.composing() {
             // 智能符号：空格按下先吞掉，松开时再按按下时长决定出符号还是空格本身。
@@ -704,6 +711,7 @@ impl Router {
         {
             return self.complete_pair(c, text);
         }
+        let auto_space_lead = self.auto_space_before_char(c);
         self.engine.note_passthrough(c);
         // 没转换的左半边也要补全：半角标点模式下 `(` 不走全角表，`{` 这类干脆不在表里，
         // 它们的成对补全（`()`、`{}`）只能在这条路上做。中英一致：只要开了成对补全、且这个键
@@ -711,7 +719,11 @@ impl Router {
         if !keypad && let Some(close) = pairwise_completion(self.config.pairwise_completion, c) {
             return self.insert_pair(c, c, close);
         }
-        self.passthrough(c)
+        let effect = self.passthrough(c);
+        if auto_space_lead && matches!(effect, Effect::Passthrough) {
+            return Effect::Changed(Some(format!(" {c}")));
+        }
+        effect
     }
 
     /// 成对补全（`[input] punctuation_marks_pairwise_completion`）：`text` 是开了补全的左半边时，
@@ -800,8 +812,9 @@ impl Router {
         }
         // 英文直输段（缓冲区里已有 `-` 这类字符）：可见字符一律追加，数字与翻页键也不再选词 / 翻页；
         // 空格整段原样上屏，空格本身也要在（`hello, world`）。
-        // 五笔特殊输入模式里的 `;` / `'` 只是码段分隔，不算英文直输段，空格仍按选候选处理。
-        if self.engine.raw_mode() && !(self.engine.special_input() && self.engine.shape().is_some())
+        // 五笔逐字输入模式里的 `;` / `'` 只是码段分隔，不算英文直输段，空格仍按选候选处理。
+        if self.engine.raw_mode()
+            && !(self.engine.character_input() && self.engine.shape().is_some())
         {
             if c == ' ' {
                 let committed = self.finish_composition();
@@ -860,7 +873,7 @@ impl Router {
         if c == ' '
             && event.modifiers.shift
             && self.engine.shape().is_some()
-            && !self.engine.special_input()
+            && !self.engine.character_input()
             && let Some(text) = self.engine.shape_combine(ShapeCombine::ShiftSpace)
         {
             return Effect::Changed(Some(text));
@@ -870,7 +883,9 @@ impl Router {
         if c == ' ' {
             if self.candidate_count() == 0 {
                 let raw = self.engine.take_raw();
-                return Effect::Changed((!raw.is_empty()).then_some(raw));
+                return Effect::Changed(
+                    (!raw.is_empty()).then(|| self.apply_chinese_western_space_to_text(raw)),
+                );
             }
             return Effect::Changed(self.commit_index(self.highlight));
         }
@@ -980,6 +995,7 @@ impl Router {
             self.engine.set_input(&scope);
             return None;
         };
+        let commit = self.apply_candidate_spacing(&candidate, commit);
         self.engine.set_input(&format!("{rest}{c}"));
         Some(Some(commit))
     }
@@ -1033,6 +1049,7 @@ impl Router {
             return None;
         }
         let commit = self.engine.commit(&candidate)?;
+        let commit = self.apply_candidate_spacing(&candidate, commit);
         self.engine.push(c);
         Some(Some(commit))
     }
@@ -1050,12 +1067,15 @@ impl Router {
         if self.engine.shape_code_len()? != max {
             return None;
         }
-        let commit = self
+        let candidate = self
             .engine
             .query()
             .ok()
-            .and_then(|query| query.candidates.items.first().cloned())
-            .and_then(|candidate| self.engine.commit(&candidate));
+            .and_then(|query| query.candidates.items.first().cloned());
+        let commit = candidate.and_then(|candidate| {
+            let commit = self.engine.commit(&candidate)?;
+            Some(self.apply_candidate_spacing(&candidate, commit))
+        });
         if commit.is_none() {
             // 四码没有候选（也切不出东西）：这四个键作废，第五键重新起一段
             self.engine.clear();
@@ -1082,7 +1102,8 @@ impl Router {
         if candidate.kind != CandidateKind::Chinese {
             return None;
         }
-        self.engine.commit(candidate)
+        let commit = self.engine.commit(candidate)?;
+        Some(self.apply_candidate_spacing(candidate, commit))
     }
 
     /// 把当前组句整段交给应用：先选上高亮候选（可能并进组句），再把剩下的未选拼音原样补完一起上屏。
@@ -1092,7 +1113,7 @@ impl Router {
             Some(text) => Some(text),
             None => {
                 let raw = self.engine.take_raw();
-                (!raw.is_empty()).then_some(raw)
+                (!raw.is_empty()).then(|| self.apply_chinese_western_space_to_text(raw))
             }
         }
     }

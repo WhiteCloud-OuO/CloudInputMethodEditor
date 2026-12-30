@@ -30,7 +30,7 @@
 ## 2. 迁移前现状与所有者（历史基线）
 
 > 下表是 2026-12-14 迁移前的模块职责，其中 `page_layout.rs` 与 `crates/cloudime-ui/src/script_window/` 均已删除；
-> 中间各节的「剩余」条目已由末尾「兼容残留清理」完成。
+> 中间各节的“剩余”条目已由末尾“兼容残留清理”完成。
 
 | 位置 | 当时职责 |
 |---|---|
@@ -271,7 +271,7 @@ AppLayout 的窗口字段（`title` / `size` / `title_bar` / `show_*` / `allow_r
   `closed`；脚本按钮名 `close` 仍可直接关窗。
 - `AppLayout` 的 `events` 表在子页面 / 列表行模板里同样按完整控件名记录。
 - 真机忽略测试：`SetText` 后发 `WM_CHAR`，收到 `text_changed`（control = `title`）；
-  两次 Tab + Space 激活「保存」按钮，收到 `clicked` 且 `handler = "on_save"`。
+  两次 Tab + Space 激活“保存”按钮，收到 `clicked` 且 `handler = "on_save"`。
 
 剩余：`calendar_box` / `color_box` / `font_box` / `ActivePanel` 的事件暂未映射；原始鼠标
 点击 / 悬停仍由 AppLayout 内部消费，不额外回 Lua。

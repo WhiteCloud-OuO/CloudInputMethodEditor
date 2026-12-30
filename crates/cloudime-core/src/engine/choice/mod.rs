@@ -473,10 +473,12 @@ impl Engine {
     }
 
     /// 这段音节的字分布（选词模型按音节出的），整句词图给路径上的字打分用。
-    /// 算好了就给；没算过就记下来，等壳停顿后送去后台，这次先不用。
+    /// 算好了就给；`request_missing` 为真时把没算过的记下来，等壳停顿后送去后台，这次先不用。
+    /// 比分 / 学习复盘等试探性转换传 `false`：只读缓存，免得为一批纠错变体把后台出字队列塞满。
     pub(in crate::engine) fn char_table(
         &self,
         patterns: &[cloudime_dictionary::SyllablePattern<'_>],
+        request_missing: bool,
     ) -> Option<Arc<CharTable>> {
         let choice = self.choice.as_ref()?;
         let limit = self.choice_tier.context_chars(false);
@@ -487,6 +489,9 @@ impl Engine {
         let key = compose_key(&context, patterns);
         if let Some(table) = choice.table(&key) {
             return table;
+        }
+        if !request_missing {
+            return None;
         }
         let mut wanted = choice.compose_wanted.borrow_mut();
         if !wanted.iter().any(|request| request.key == key) {

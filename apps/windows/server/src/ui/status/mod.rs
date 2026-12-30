@@ -8,7 +8,9 @@
 
 mod arrangement;
 mod fullscreen;
+mod menu;
 mod placement;
+mod scheme;
 mod tools;
 mod tooltip;
 
@@ -18,20 +20,24 @@ use std::rc::Rc;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    DragDetect, GetKeyState, ReleaseCapture, VK_CAPITAL,
+    DragDetect, GetKeyState, ReleaseCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    VK_CAPITAL,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, GetCursorPos, GetWindowRect, HTCAPTION, HTCLIENT, IDC_ARROW, IsWindowVisible,
     KillTimer, LoadCursorW, MA_NOACTIVATE, PostThreadMessageW, SendMessageW, SetTimer,
-    WM_EXITSIZEMOVE, WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_TIMER,
+    WM_EXITSIZEMOVE, WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCHITTEST,
+    WM_NCLBUTTONDOWN, WM_RBUTTONUP, WM_TIMER,
 };
 use windows::core::{PCWSTR, Result, w};
 
 use cloud_ui_render::{HitRect, HitShape, Region, StatusCell};
 
 use self::arrangement::{Arrangement, ButtonState};
+use self::menu::PopupMenu;
 use self::placement::{Placement, StatusAction};
 use self::tooltip::Tooltip;
 use super::StatusEvents;
@@ -42,6 +48,7 @@ use cloud_ui::layered;
 use cloud_ui::monitor;
 use cloud_ui::painter::SharedPainter;
 use cloud_ui::window_class::WindowClass;
+use cloudime_platform::SwitchShiftSide;
 
 const CLASS_NAME: PCWSTR = w!("CloudIMEStatusBar");
 static CLASS: WindowClass = WindowClass::new();
@@ -99,9 +106,6 @@ pub(super) struct StatusBar {
     /// 图标按钮的排布（exe 旁 `data\icons-arrangement.cfg`，改动后重绘时重读）。
     arrangement: RefCell<Arrangement>,
 
-    /// 图标按钮的悬停提示；建不出来就没有提示。
-    tooltip: Option<Tooltip>,
-
     /// 独立窗口模板：注册窗口类、建分层窗，Drop 时销毁（放最后：提示窗先拆，再销毁宿主窗）。
     _template: IndependentWindowTemplate,
 }
@@ -120,7 +124,21 @@ impl StatusBar {
         template.set_top_most(true);
         let hwnd = template.hwnd();
         let dpi = unsafe { GetDpiForSystem() }.max(96);
-        let placement = Rc::new(Placement::new(hwnd, layered::shadow_margin(dpi), events));
+        let menu = match PopupMenu::new(painter.clone()) {
+            Ok(menu) => Some(Rc::new(menu)),
+            Err(error) => {
+                tracing::warn!(%error, "建工具菜单窗口失败，工具按钮将不弹菜单");
+                None
+            }
+        };
+        let tooltip = Some(Rc::new(Tooltip::new(hwnd, painter.clone())));
+        let placement = Rc::new(Placement::new(
+            hwnd,
+            layered::shadow_margin(dpi),
+            events,
+            menu,
+            tooltip,
+        ));
         PLACEMENTS.with(|map| map.borrow_mut().insert(hwnd.0 as isize, placement.clone()));
         Ok(Self {
             hwnd,
@@ -129,7 +147,6 @@ impl StatusBar {
             placement,
             painter,
             arrangement: RefCell::new(Arrangement::load()),
-            tooltip: Tooltip::new(hwnd),
             _template: template,
         })
     }
@@ -145,6 +162,8 @@ impl StatusBar {
     }
 
     pub(super) fn hide(&self) {
+        self.placement.tooltip_close();
+        self.placement.hide_menu();
         let _ = unsafe { KillTimer(Some(self.hwnd), CAPS_TIMER_ID) };
         fullscreen::hide(self.hwnd, &self.placement.fullscreen_hidden);
     }
@@ -219,6 +238,7 @@ impl StatusBar {
             self.hide();
             return;
         };
+        self.placement.set_input_scheme(view.input_scheme);
         let mut arrangement = self.arrangement.borrow_mut();
         if arrangement.refresh() {
             tracing::info!(buttons = arrangement.buttons.len(), "状态条图标排布已重读");
@@ -276,14 +296,24 @@ impl StatusBar {
             .collect();
         *self.placement.regions.borrow_mut() = regions;
         // 悬停提示：跟点击命中用同一套格子，文字按动作给。
-        if let Some(tooltip) = &self.tooltip {
-            let tips: Vec<(i32, &str)> = rendered
+        if let Some(tooltip) = &self.placement.tooltip {
+            let mut left = 0.0_f32;
+            let tips: Vec<(i32, i32, String)> = rendered
                 .cell_edges
                 .iter()
                 .zip(arrangement.buttons.iter().map(|button| button.action))
-                .map(|(edge, action)| (edge.round() as i32, tip_text(action)))
+                .map(|(edge, action)| {
+                    let right = edge.round().max(left + 1.0);
+                    let tip = (
+                        left as i32,
+                        right as i32,
+                        tip_text(action, view.switch_shift_side).to_owned(),
+                    );
+                    left = right;
+                    tip
+                })
                 .collect();
-            tooltip.sync(&tips, margin, content.1);
+            tooltip.sync(tips, content.1);
         }
         let anchor = self.anchor(content, margin);
         let updated = layered::present(
@@ -365,9 +395,13 @@ fn action_item(action: StatusAction) -> Option<StatusItems> {
 }
 
 /// 状态条按钮的悬停提示：功能名，第二行是快捷键（没有就只一行）。
-fn tip_text(action: StatusAction) -> &'static str {
+fn tip_text(action: StatusAction, shift_side: SwitchShiftSide) -> &'static str {
     match action {
-        StatusAction::ToggleLang => "中 / 英切换\nShift",
+        StatusAction::ToggleLang => match shift_side {
+            SwitchShiftSide::Left => "中 / 英切换\n左 Shift",
+            SwitchShiftSide::Right => "中 / 英切换\n右 Shift",
+            SwitchShiftSide::Both => "中 / 英切换\nShift",
+        },
         StatusAction::TogglePunctuation => "中文 / 西文标点\nCtrl + Alt + 逗号",
         StatusAction::ToggleCharWidthType => "全角 / 半角字符\nShift + 空格",
         StatusAction::ToggleSimpTrad => "简体 / 繁体\nCtrl + Alt + 句号",
@@ -444,12 +478,41 @@ fn placement_of(hwnd: HWND) -> Option<Rc<Placement>> {
     PLACEMENTS.with(|map| map.borrow().get(&(hwnd.0 as isize)).cloned())
 }
 
+/// 鼠标移出状态条时收到 `WM_MOUSELEAVE`（系统只报一次，每次 `WM_MOUSEMOVE` 都要重新登记）。
+fn track_mouse_leave(hwnd: HWND) {
+    let mut track = TRACKMOUSEEVENT {
+        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    let _ = unsafe { TrackMouseEvent(&mut track) };
+}
+
 /// 按下：拖动交给系统移动循环，没拖就是点击；点击不激活；拖动结束报位置。
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_NCHITTEST => LRESULT(HTCLIENT as isize),
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEMOVE => {
+            if let Some(placement) = placement_of(hwnd) {
+                track_mouse_leave(hwnd);
+                let x = (lparam.0 & 0xFFFF) as i16 as i32;
+                let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+                placement.tooltip_on_mouse_move(x, y);
+            }
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            if let Some(placement) = placement_of(hwnd) {
+                placement.tooltip_on_mouse_leave();
+            }
+            LRESULT(0)
+        }
         WM_LBUTTONDOWN => {
+            if let Some(placement) = placement_of(hwnd) {
+                placement.tooltip_close();
+            }
             let mut point = POINT::default();
             let _ = unsafe { GetCursorPos(&mut point) };
             if unsafe { DragDetect(hwnd, point) }.as_bool() {
@@ -470,6 +533,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             LRESULT(0)
         }
+        WM_RBUTTONUP => {
+            if let Some(placement) = placement_of(hwnd) {
+                let x = (lparam.0 & 0xFFFF) as i16 as i32;
+                let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+                placement.on_right_click(x, y);
+            }
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == fullscreen::TIMER_ID => {
             if let Some(placement) = placement_of(hwnd) {
                 fullscreen::on_timer(
@@ -477,6 +548,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     &placement.fullscreen_hidden,
                     placement.auto_hide_fullscreen.get(),
                 );
+                if placement.fullscreen_hidden.get() {
+                    placement.tooltip_close();
+                    placement.hide_menu();
+                }
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == tooltip::TIMER_ID => {
+            if let Some(placement) = placement_of(hwnd)
+                && let Some(tooltip) = &placement.tooltip
+            {
+                tooltip.advance();
             }
             LRESULT(0)
         }

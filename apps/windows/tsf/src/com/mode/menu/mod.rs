@@ -1,5 +1,12 @@
-//! 任务栏「中 / 英」图标的右键菜单。做法同小狼毫：`TrackPopupMenuEx` 挂在输入框所在窗口上，同步取回点的项。
-//! 固定几项：灰显的标题、分隔线、「设置」「查看帮助手册」「重启输入法服务」；中 / 英切换不在这里。
+//! 任务栏「中 / 英」图标的右键菜单：自绘分层弹出窗，样式与悬浮工具栏的工具弹出菜单一致。
+//!
+//! 固定几项：灰显标题「云朵输入法」、「设置」「查看帮助手册」「重启输入法服务」；中 / 英切换不在这里。
+//! 菜单在宿主进程里用 GDI 画到分层窗口上（DLL 不链渲染库）：圆角白面板 + 柔和阴影，候选项字号
+//! 跟着 Server 下发的 [`CandidateStyle`]；鼠标悬停时高亮条按 150ms cubic ease-out 滑动，
+//! 方向键 / 回车 / Esc 与点击外部靠菜单期间临时安装的全局钩子处理。
+
+mod paint;
+mod window;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -8,75 +15,64 @@ use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::Shell::{
     ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW, ShellExecuteW,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, MF_GRAYED, MF_SEPARATOR, MF_STRING, SW_SHOWNORMAL,
-    TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
-};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, PCWSTR, w};
 
-use cloudime_platform::protocol::IndicatorCommand;
+use cloudime_platform::protocol::{CandidateStyle, IndicatorCommand};
 
 use crate::com::log::log;
 use crate::com::module_path;
+use crate::com::service::install_dir;
 
-/// 灰显标题的命令 id：给 0，点不到也取不回。
-const ID_TITLE: u32 = 0;
-const ID_SETTINGS: u32 = 1;
-const ID_RESTART: u32 = 2;
-const ID_TUTORIAL: u32 = 3;
+/// 菜单里点中后要执行的动作。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Action {
+    Settings,
+    Tutorial,
+    Restart,
+}
 
-/// 在 `point`（屏幕坐标）弹出菜单，阻塞到用户点了某项或点别处关掉。返回选中项要交给 Server 的命令。
-pub(crate) fn track(owner: HWND, point: POINT) -> Option<IndicatorCommand> {
-    let menu = unsafe { CreatePopupMenu() }.ok()?;
-    let _ = unsafe {
-        AppendMenuW(
-            menu,
-            MF_STRING | MF_GRAYED,
-            ID_TITLE as usize,
-            &HSTRING::from("云朵输入法"),
-        )
-    };
-    let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
-    let _ = unsafe {
-        AppendMenuW(
-            menu,
-            MF_STRING,
-            ID_SETTINGS as usize,
-            &HSTRING::from("设置"),
-        )
-    };
-    let _ = unsafe {
-        AppendMenuW(
-            menu,
-            MF_STRING,
-            ID_TUTORIAL as usize,
-            &HSTRING::from("查看帮助手册"),
-        )
-    };
-    let _ = unsafe {
-        AppendMenuW(
-            menu,
-            MF_STRING,
-            ID_RESTART as usize,
-            &HSTRING::from("重启输入法服务"),
-        )
-    };
-    // 图标在任务栏上，菜单往上弹
-    let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN;
-    let id = unsafe { TrackPopupMenuEx(menu, flags.0, point.x, point.y, owner, None) };
-    let _ = unsafe { DestroyMenu(menu) };
-    match id.0 as u32 {
-        ID_SETTINGS => Some(IndicatorCommand::OpenSettings),
-        ID_RESTART => Some(IndicatorCommand::RestartServer),
-        ID_TUTORIAL => {
+/// 一行菜单项：`action = None` 是灰显、不可选的标题。
+pub(super) struct Item {
+    pub(super) label: &'static str,
+    pub(super) action: Option<Action>,
+}
+
+/// 托盘菜单的固定内容（顺序即绘制 / 键盘导航顺序）。
+pub(super) const ITEMS: &[Item] = &[
+    Item {
+        label: "云朵输入法",
+        action: None,
+    },
+    Item {
+        label: "设置",
+        action: Some(Action::Settings),
+    },
+    Item {
+        label: "查看帮助手册",
+        action: Some(Action::Tutorial),
+    },
+    Item {
+        label: "重启输入法服务",
+        action: Some(Action::Restart),
+    },
+];
+
+/// 在 `point`（屏幕坐标）弹出菜单，阻塞到用户点了某项或点别处 / Esc 关掉。
+/// 返回选中项要交给 Server 的命令；选「查看帮助手册」就地打开手册并返回 `None`。
+pub(crate) fn track(owner: HWND, point: POINT, style: &CandidateStyle) -> Option<IndicatorCommand> {
+    let action = window::run(owner, point, style)?;
+    match action {
+        Action::Settings => Some(IndicatorCommand::OpenSettings),
+        Action::Restart => Some(IndicatorCommand::RestartServer),
+        Action::Tutorial => {
             open_tutorial();
             None
         }
-        _ => None,
     }
 }
 
-/// 用系统默认程序打开随包的使用手册（与 DLL 同目录的 `tutorial.md`）。
+/// 用系统默认程序打开随包的使用手册（安装目录 `assets\documents\tutorial.md`）。
 ///
 /// 就地打开、不走 Server：那得给协议加一个 `IndicatorCommand` 变体，还要升协议版本、重装 DLL
 /// （见 `docs/notes/crate-notes.md` 的协议一节）。打不开只记日志，绝不影响输入法。
@@ -140,22 +136,33 @@ fn has_open_association(path: &Path) -> bool {
     queried.is_ok() && size > 1
 }
 
-/// 与 DLL 同目录的 `tutorial.md`（安装器把手册装在这里）。
+/// 随包文档路径：`<安装目录>\assets\documents\tutorial.md`。
+/// 完整安装时 DLL 在系统目录，先按安装器写的 `InstallDir` 找；开发时退回 DLL 同目录。
 fn tutorial_path(module: &Path) -> PathBuf {
-    module.with_file_name("tutorial.md")
+    let root = install_dir().unwrap_or_else(|| {
+        module
+            .parent()
+            .unwrap_or_else(|| Path::new(""))
+            .to_path_buf()
+    });
+    tutorial_path_under(&root)
+}
+
+fn tutorial_path_under(root: &Path) -> PathBuf {
+    root.join("assets").join("documents").join("tutorial.md")
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
-    use super::{has_open_association, tutorial_path};
+    use super::{has_open_association, tutorial_path_under};
 
     #[test]
-    fn tutorial_sits_next_to_the_dll() {
+    fn tutorial_lives_under_assets_documents() {
         assert_eq!(
-            tutorial_path(Path::new(r"D:\Program Files\CloudIME\cloudime_tsf_x64.dll")),
-            Path::new(r"D:\Program Files\CloudIME\tutorial.md")
+            tutorial_path_under(Path::new(r"C:\Program Files\CloudIME")),
+            Path::new(r"C:\Program Files\CloudIME\assets\documents\tutorial.md")
         );
     }
 

@@ -202,6 +202,7 @@ struct WordLearner {
     choices: HashMap<String, u32>,
     learned_weights: Arc<Mutex<HashMap<String, f64>>>,
     shape_words: crate::shape::ShapeWordList,
+    reused: Arc<Mutex<Vec<String>>>,
 }
 
 impl Learner for WordLearner {
@@ -254,6 +255,10 @@ impl Learner for WordLearner {
 
     fn user_words(&self) -> Option<&Dictionary> {
         self.dictionary.as_ref()
+    }
+
+    fn reuse_user_word(&mut self, text: &str) {
+        self.reused.lock().unwrap().push(text.to_owned());
     }
 
     fn learn_shape_word(&mut self, code: &str, text: &str, weight: f64) {

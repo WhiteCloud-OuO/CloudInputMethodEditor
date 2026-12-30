@@ -91,6 +91,11 @@ pub struct Frame {
     #[serde(default)]
     pub hints: Vec<String>,
 
+    /// 每行额外内容右侧的角标（如云输入候选的「云」/「☁️」），与 [`hints`](Self::hints) 下标对齐；
+    /// 空列表 / `None` = 没有角标。与 [`hints`](Self::hints) 同理，不单独升协议版本。
+    #[serde(default)]
+    pub hint_badges: Vec<Option<String>>,
+
     /// 不画页码：需要把额外内容区当成一段整块时用。同样只给自绘窗口用；内置 u 模式提示不再因此隐藏页码。
     #[serde(default)]
     pub hide_page: bool,

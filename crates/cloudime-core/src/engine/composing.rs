@@ -230,7 +230,7 @@ impl Engine {
             self.page_turns = 0;
             self.retype_snapshot = None;
             self.english_case = EnglishCase::Lower;
-            self.special_selected = false;
+            self.character_selected = false;
         }
         // 全拼里大写字母只当英文：记成拼音串里的英文字面量，不参与拼音匹配；
         // 双键拼音的大写仍是辅助码（按小写进缓冲区，原样上屏时还原）；形码的大写只是 Caps Lock / Shift
@@ -303,7 +303,7 @@ impl Engine {
         self.forced_expression = false;
         self.z_session.set(false);
         self.shape_keys.borrow_mut().take();
-        self.special_selected = false;
+        self.character_selected = false;
         self.traditional_map.borrow_mut().clear();
     }
 
@@ -435,12 +435,12 @@ impl Engine {
         }
     }
 
-    /// 特殊输入模式里按回车：把最前面那个**字母**原样并进组句，剩下的字母 / 拼音接着匹配
+    /// 逐字输入模式里按回车：把最前面那个**字母**原样并进组句，剩下的字母 / 拼音接着匹配
     /// （`dian'nao'cpu` 选完 电脑 后剩 `cpu`，回车输出 `c`，接着出 `pu` 的候选；再按输出 `p`）。
     /// 一次只吃一个字母：`pu` 按回车是 `p`，不是整个音节。
     /// 返回同上：`None` 还在组句里（或没什么可交的），`Some(text)` 是整段交给应用。
     pub fn commit_literal_letter(&mut self) -> Option<String> {
-        if !self.special_input {
+        if !self.character_input {
             return None;
         }
         let scope = self.composition.scope().to_owned();

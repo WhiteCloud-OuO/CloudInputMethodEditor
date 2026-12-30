@@ -114,7 +114,8 @@ impl Router {
     /// 焦点离开：把缓冲区原样交出并清组句。组句不属于 `session` 时只清不交，别把 A 应用的拼音落进 B。
     pub(super) fn commit_raw_for(&mut self, session: SessionId) -> Option<String> {
         let text = (self.focused == Some(session) && !self.engine.composition().is_empty())
-            .then(|| self.engine.take_raw());
+            .then(|| self.engine.take_raw())
+            .map(|text| self.apply_chinese_western_space_to_text(text));
         self.reset_composition();
         text
     }
@@ -123,7 +124,7 @@ impl Router {
     pub(super) fn reset_composition(&mut self) {
         self.engine.break_chain();
         self.engine.clear();
-        self.engine.set_special_input(false);
+        self.engine.set_character_input(false);
         self.word_locate = None;
         self.stop_rescoring();
         if self.u_mode.take().is_some() {
@@ -142,8 +143,9 @@ impl Router {
         // 光标位置 / 焦点变了：智能符号的本地前文与双击空格状态都不能再用
         self.clear_smart_text();
         self.translate.end_choices();
-        // 在线翻译那一行只活在一次组句里（收起时连在跑的请求一起丢）
+        // 在线翻译那一行与脚本额外内容只活在一次组句里（收起时连在跑的请求一起丢）
         self.online.clear();
+        self.extra.clear();
         // 脚本设的候选窗尺寸也一样（回配置值并重新下发设置）
         self.clear_script_size();
         // 表达式计算面板只活在一次组句里

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use cloudime_platform::{
     Config, ItemNumberStyle, LayoutMode, MouseWordSelection, PreeditMode, PunctuationMode,
-    SimpTrad, StatusTipMode,
+    SimpTrad, StatusTipMode, SwitchShiftSide,
     protocol::{MAX_SCRIPT_HOTKEYS, ScriptHotkey},
 };
 
@@ -70,6 +70,10 @@ pub struct RouterConfig {
     /// `false`（缺省）`[` / `]` 移输入光标、`-` / `=` 翻页；`true` 反过来。
     pub candidate_brackets_page: bool,
 
+    /// 候选窗口尺寸变化过渡动画（`[candidate] candidate_size_transition`，缺省关）：
+    /// 只影响候选项内容 / 数量变化导致的尺寸变化；模式切换的过渡不受影响。
+    pub candidate_size_transition: bool,
+
     /// 在候选项显示辅助码（`use_input_scheme.cfg` 的 `candidate_auxiliary`，缺省关）：
     /// 候选词右边隔一个空格显示**光标前那个音节**对应的那个字的辅助码。只在双键拼音下有效。
     pub candidate_auxiliary: bool,
@@ -107,6 +111,9 @@ pub struct RouterConfig {
     /// 名单里被设置页开关关掉的程序（`[candidate] in_process_disabled`）。
     pub in_process_disabled: Vec<String>,
 
+    /// 中 / 英切换用哪一侧 Shift（`[input] switch_shift_side`）：缺省两侧，随 `InputSettings` 下发 DLL。
+    pub switch_shift_side: SwitchShiftSide,
+
     /// `[input] chinese_western_punctuation_marks_toggle`：设置页的中文 / 西文标点选项。
     /// 热加载时对比它判断用户是否改了这项设置，改了就把下面两份会话内状态按新选项重置。
     pub punctuation_mode: PunctuationMode,
@@ -128,6 +135,10 @@ pub struct RouterConfig {
     /// 英文单词之间智能插入空格（`[input] smart_space_between_english_words`，缺省开）：
     /// 中文输入状态、中英文混合输入开启时，上屏纯英文单词若光标前是英文字母，先补一个半角空格。
     pub smart_space_between_english_words: bool,
+
+    /// 在中文和英文 / 数字之间插入空格（`[input] smart_space_between_chinese_and_western`，缺省关）：
+    /// 仅中文输入时有效，候选内部与上屏边界的中西文交界补半角空格。
+    pub smart_space_between_chinese_and_western: bool,
 
     /// 繁体输出（`[input] simp_trad_chinese_chars_toggle`）；状态条「简 / 繁」按钮与设置页共用这一份。
     pub traditional: bool,
@@ -194,8 +205,8 @@ pub struct RouterConfig {
     /// 当前输入方案（全键拼音 / 双键拼音 / 形码输入）：键位映射参考的版面按它选。
     pub input_scheme: cloudime_platform::InputScheme,
 
-    /// 当前输入方案支持特殊输入模式（全拼 / 双拼逐音节，五笔逐字；声笔不支持）：候选窗口显示时用 `/` 切换。
-    pub special_input: bool,
+    /// 当前输入方案支持逐字输入模式（全拼 / 双拼逐音节，五笔逐字；声笔不支持）：候选窗口显示时用 `/` 切换。
+    pub character_input: bool,
 
     /// 形码「四码唯一时自动上屏」（方案目录 `use_input_scheme.cfg` 的 `unique_commit`，缺省开）。
     pub shape_unique_commit: bool,
@@ -276,6 +287,7 @@ impl RouterConfig {
             candidate_auxiliary: self.candidate_auxiliary,
             auto_reverse_candidate_order: self.auto_reverse_candidate_order,
             compact_candidate_window: self.compact_candidate_window,
+            candidate_size_transition: self.candidate_size_transition,
             theme: load_theme(self.script_theme.as_deref().unwrap_or(&self.curr_theme)),
         }
     }
@@ -483,6 +495,7 @@ impl From<&Config> for RouterConfig {
             show_more_candidate_items: candidate.show_more_candidate_items,
             mouse_word_selection: candidate.mouse_word_selection,
             candidate_brackets_page: candidate.candidate_brackets_page,
+            candidate_size_transition: candidate.candidate_size_transition,
             // 值在方案目录的 `.cfg` 里（与辅助码方案同一处），不走 `config.toml`；只有双键拼音才认它。
             // 形码恒开：z 模式的五笔反查与一级简码的 [①] 都靠候选右侧的辅助码那一段画。
             candidate_auxiliary: match input.input_schemes {
@@ -503,6 +516,8 @@ impl From<&Config> for RouterConfig {
             in_process_candidates: candidate.in_process_candidates,
             in_process_programs: candidate.in_process_programs.clone(),
             in_process_disabled: candidate.in_process_disabled.clone(),
+            // 中 / 英单击切换用哪一侧 Shift：缺省两侧；改了由下一拍 SyncMode 下发 DLL。
+            switch_shift_side: input.switch_shift_side,
             // 中文 / 西文标点的初值：follow 中文标点、英文西文标点，chinese / western 一律；之后还能用状态条那一格会话内切
             punctuation_mode: punctuation,
             full_width_punctuation: punctuation.full_width(false),
@@ -510,6 +525,7 @@ impl From<&Config> for RouterConfig {
             full_width_chars: false,
             smart_symbols: input.smart_symbols,
             smart_space_between_english_words: input.smart_space_between_english_words,
+            smart_space_between_chinese_and_western: input.smart_space_between_chinese_and_western,
             traditional: input.simp_trad_chinese_chars_toggle == SimpTrad::Traditional,
             punctuation_mapping: input.punctuation_mapping(),
             pairwise_completion: input.punctuation_marks_pairwise_completion,
@@ -528,7 +544,7 @@ impl From<&Config> for RouterConfig {
             script_worker_threads: config.script.worker_count(),
             full_pinyin: input.input_schemes == cloudime_platform::InputScheme::FullPinyin,
             input_scheme: input.input_schemes,
-            special_input: matches!(
+            character_input: matches!(
                 input.input_schemes,
                 cloudime_platform::InputScheme::FullPinyin
                     | cloudime_platform::InputScheme::DualKeyPinyin
@@ -554,7 +570,34 @@ impl Default for RouterConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::RouterConfig;
+    use super::{RouterConfig, SwitchShiftSide};
+
+    #[test]
+    fn smart_space_between_chinese_and_western_follows_the_config() {
+        let mut config = cloudime_platform::Config::default();
+        assert!(!RouterConfig::from(&config).smart_space_between_chinese_and_western);
+        config.input.smart_space_between_chinese_and_western = true;
+        assert!(RouterConfig::from(&config).smart_space_between_chinese_and_western);
+    }
+
+    #[test]
+    fn switch_shift_side_follows_the_config() {
+        let mut config = cloudime_platform::Config::default();
+        assert_eq!(
+            RouterConfig::from(&config).switch_shift_side,
+            SwitchShiftSide::Both
+        );
+        config.input.switch_shift_side = SwitchShiftSide::Left;
+        assert_eq!(
+            RouterConfig::from(&config).switch_shift_side,
+            SwitchShiftSide::Left
+        );
+        config.input.switch_shift_side = SwitchShiftSide::Right;
+        assert_eq!(
+            RouterConfig::from(&config).switch_shift_side,
+            SwitchShiftSide::Right
+        );
+    }
 
     #[test]
     fn script_worker_threads_follow_the_config() {

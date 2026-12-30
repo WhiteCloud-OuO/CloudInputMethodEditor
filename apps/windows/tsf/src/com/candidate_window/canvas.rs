@@ -68,6 +68,14 @@ impl Canvas {
         self.memdc
     }
 
+    /// 整张位图的像素（内存布局按 DIB：前三个通道是 RGB、第四字节是 alpha）；给需要自己算阴影 /
+    /// 圆角覆盖度的窗口用（任务栏托盘菜单）。
+    pub(crate) fn pixels_mut(&mut self) -> &mut [u8] {
+        debug_assert!(!self.bits.is_null());
+        let len = (self.width * self.height * 4) as usize;
+        unsafe { std::slice::from_raw_parts_mut(self.bits, len) }
+    }
+
     /// 铺底：一圈描边套着背景色，圆角与窗口一致。
     pub(crate) fn fill_background(&mut self, background: COLORREF, border: COLORREF, radius: i32) {
         // 先整张铺成描边色：GDI 的圆角区域与 finish() 的圆弧覆盖度在弧线上会差半个像素，
@@ -177,7 +185,7 @@ fn coverage(x: f32, y: f32, width: f32, height: f32, radius: f32) -> f32 {
 
 /// 填一块圆角矩形，不含 `right` 列与 `bottom` 行。`CreateRoundRectRgn` 比给的坐标少最右一列和最下一行，
 /// 所以各加一；它画方角会缺一个角上的像素，方角直接填矩形。
-fn fill_round_rect(
+pub(crate) fn fill_round_rect(
     hdc: HDC,
     (left, top, right, bottom): (i32, i32, i32, i32),
     color: COLORREF,

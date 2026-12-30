@@ -18,7 +18,7 @@ cargo run --release -p cloudime-cli -- kaifa  # 验证 Core 的主要方式；�
 ```
 
 - 提交前顺序就是 `.githooks/pre-commit` 跑的：装饰性分隔注释检查 → fmt --check → clippy（钩子不跑测试）；全 workspace 测试在 `.githooks/pre-push`（带 `--locked`）。钩子首次要 `git config core.hooksPath .githooks` 启用一次。
-- 排序 / 整句 / 纠错的改动合之前先跑 `apps/cli`：`--replay <input-log.jsonl>` 与 `--eval-text`（尺子与冻结句集见 crate-notes「apps/cli」）。
+- 排序 / 整句 / 纠错的改动合之前先跑 `apps/cli`：`--replay <input-log.jsonl>` 与 `--eval-text`（尺子与冻结句集见 crate-notes“apps/cli”）。
 - CLI 的数据与配置文件都按 cwd 解析，**必须在仓库根目录跑**；数据按 `data/generated/*.qj` → 那里的 TSV → `assets/lexicon/` → `assets/sample/` 找，全新 clone 只有样例数据。CLI 缺省配置是根目录 `./config.toml`，与产品读的 `%APPDATA%\CloudIME\config.toml` 不是同一份。
 
 ## 编译范围（照抄 CI，别自己发挥）
@@ -31,14 +31,14 @@ cargo run --release -p cloudime-cli -- kaifa  # 验证 Core 的主要方式；�
 
 - 三个 Windows 壳的版本号唯一来源是根 `version.txt`，`.\cargo-build.ps1` 把它写进三个 `Cargo.toml` 再编 release，`-OnlyVersion` 只同步不编译。
 - 真机联调用 `pwsh -File apps\windows\scripts\test-local.ps1`，别在仓库里直接跑（`bundled_root()` 按 exe 位置找数据，会退回样例词库，看起来像没装好）。
-- `.ps1` 要存成**带 BOM 的 UTF-8**：PowerShell 5.1 对无 BOM 的脚本按系统 ANSI 解析，中文乱码并报「字符串缺少终止符」。编辑时别丢 BOM。
-- Server 与 TSF DLL 必须同一份源码编出：`cloudime_core::Candidate` 是线上格式，Core 加一个 `CandidateKind` 变体，老 DLL 就解不出整条帧、把按键原样放行（表现为「突然只出英文」）。加枚举变体要同时把 `protocol::PROTOCOL_VERSION` +1 并重装 DLL，详见 `crates/cloudime-platform/src/protocol/mod.rs` 模块注释。
+- `.ps1` 要存成**带 BOM 的 UTF-8**：PowerShell 5.1 对无 BOM 的脚本按系统 ANSI 解析，中文乱码并报“字符串缺少终止符”。编辑时别丢 BOM。
+- Server 与 TSF DLL 必须同一份源码编出：`cloudime_core::Candidate` 是线上格式，Core 加一个 `CandidateKind` 变体，老 DLL 就解不出整条帧、把按键原样放行（表现为“突然只出英文”）。加枚举变体要同时把 `protocol::PROTOCOL_VERSION` +1 并重装 DLL，详见 `crates/cloudime-platform/src/protocol/mod.rs` 模块注释。
 
 ## 会拦你的东西
 
 - `.githooks/commit-msg`：第一行必须 `类型(范围): 中文说明`（Conventional Commits，范围英文小写，如 `fix(core): 修自绘输入框吞数字`）。
 - `.githooks/pre-commit`：装饰性分隔注释（`// ====`、`// ────`）直接拒绝，用空行分组。
-- 代码组织硬规矩见 contributing.md「代码组织」，最容易踩的三条：子模块用 `foo/mod.rs` 而不是 `foo.rs` + `foo/`；同词干的兄弟文件收进目录、不用文件名前缀分组；不用 `use super::*` / `use foo::*`（测试模块里的 `use super::*` 除外）。
+- 代码组织硬规矩见 contributing.md“代码组织”，最容易踩的三条：子模块用 `foo/mod.rs` 而不是 `foo.rs` + `foo/`；同词干的兄弟文件收进目录、不用文件名前缀分组；不用 `use super::*` / `use foo::*`（测试模块里的 `use super::*` 除外）。
 - 版本号：`crates/*` 与 `apps/cli` 用 `version.workspace = true`，**`apps/windows` 三个壳写死自己的版本**（来自 `version.txt`，改完跑 `.\cargo-build.ps1 -OnlyVersion` 同步）；发版之间带 `-dev`。
 - 依赖版本只在根 `[workspace.dependencies]` 定，子 crate 写 `xxx.workspace = true`；错误用 `thiserror`（不用 anyhow），日志用 `tracing`。
 

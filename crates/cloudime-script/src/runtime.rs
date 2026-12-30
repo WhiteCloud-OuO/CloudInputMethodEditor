@@ -42,6 +42,9 @@ use mlua::{Function, Lua, Table};
 
 use cloudime_mcp_client::{McpRequest, RequestAction, ResponseBody, ServerSummary};
 
+use cloudime_platform::{combination_modifiers_help, parse_key_name};
+pub use cloudime_platform::{combination_name, is_reserved_combination};
+
 use crate::http;
 use crate::install;
 use crate::mcp;
@@ -141,6 +144,10 @@ pub enum TriggerCondition {
     /// `candidate_pinyin`（比较时忽略分隔符与大小写）。
     CandidateContext,
 
+    /// **云输入**：同时收每次候选更新的 `candidates` 事件与云输入上屏快捷键的 `key` 事件
+    /// （后者带 `cloud_commit = true`，只在候选窗额外内容有内容、且快捷键没有冲突时派发）。
+    CloudInput,
+
     /// **编辑光标所在的程序**（`focus` 事件）：焦点切进清单 `apps` 里的某个程序时派一次。
     FocusApp,
 
@@ -181,221 +188,17 @@ impl TimeRange {
     }
 }
 
-/// 清单 `keys` 认的键名 → 虚拟键码。**不产生字符的键**（Enter / Tab / 方向键 / F1–F12）列在
-/// [`KEY_NAMES`] 里；单个字母 / 数字 / 标点由 [`parse_key_name`] 现算。
-const KEY_NAMES: [(u32, &str); 26] = [
-    (0x0D, "enter"),
-    (0x09, "tab"),
-    (0x20, "space"),
-    (0x08, "backspace"),
-    (0x2E, "delete"),
-    (0x1B, "esc"),
-    (0x25, "left"),
-    (0x26, "up"),
-    (0x27, "right"),
-    (0x28, "down"),
-    (0x24, "home"),
-    (0x23, "end"),
-    (0x21, "pageup"),
-    (0x22, "pagedown"),
-    (0x70, "f1"),
-    (0x71, "f2"),
-    (0x72, "f3"),
-    (0x73, "f4"),
-    (0x74, "f5"),
-    (0x75, "f6"),
-    (0x76, "f7"),
-    (0x77, "f8"),
-    (0x78, "f9"),
-    (0x79, "f10"),
-    (0x7A, "f11"),
-    (0x7B, "f12"),
-];
-
-/// 键名 → 虚拟键码：先查 [`KEY_NAMES`]，再认单个字母 / 数字 / 标点。
-fn parse_key_name(name: &str) -> Option<u32> {
-    let name = name.trim();
-    if let Some((vk, _)) = KEY_NAMES
-        .iter()
-        .find(|(_, known)| known.eq_ignore_ascii_case(name))
-    {
-        return Some(*vk);
-    }
-    let mut chars = name.chars();
-    let (Some(c), None) = (chars.next(), chars.next()) else {
-        return None;
-    };
-    match c {
-        'a'..='z' => Some(c.to_ascii_uppercase() as u32),
-        'A'..='Z' => Some(c as u32),
-        '0'..='9' => Some(c as u32),
-        '`' => Some(0xC0),
-        '-' => Some(0xBD),
-        '=' => Some(0xBB),
-        '[' => Some(0xDB),
-        ']' => Some(0xDD),
-        '\\' => Some(0xDC),
-        ';' => Some(0xBA),
-        '\'' => Some(0xDE),
-        ',' => Some(0xBC),
-        '.' => Some(0xBE),
-        '/' => Some(0xBF),
-        _ => None,
-    }
-}
-
 /// 键名的说明（报错时用）。
 const KEY_NAME_HELP: &str = "enter / tab / space / backspace / delete / esc / left / up / right / down / home / end / pageup / pagedown / f1..f12，或单个字母、数字、标点（a–z、0–9、` - = [ ] \\ ; ' , . /）";
 
-/// 清单里 `combination_modifiers` 认的那些修饰键组合（位图：bit0 ctrl / bit1 alt / bit2 shift / bit3 win）。
-/// `"none"` = 不按修饰键（单键，走 DLL 的 `script_keys` 那条路）；
-/// 其余是 `ctrl` / `alt` / `shift` / `win` 的全部非空组合（`+` 连接的顺序随意、大小写不敏感）。
-const COMBINATION_MODIFIERS: [(u8, &str); 16] = [
-    (0b0000, "none"),
-    (0b0001, "ctrl"),
-    (0b0010, "alt"),
-    (0b0011, "ctrl+alt"),
-    (0b0100, "shift"),
-    (0b0101, "ctrl+shift"),
-    (0b0110, "alt+shift"),
-    (0b0111, "ctrl+alt+shift"),
-    (0b1000, "win"),
-    (0b1001, "win+ctrl"),
-    (0b1010, "win+alt"),
-    (0b1011, "win+ctrl+alt"),
-    (0b1100, "win+shift"),
-    (0b1101, "win+ctrl+shift"),
-    (0b1110, "win+alt+shift"),
-    (0b1111, "win+ctrl+alt+shift"),
-];
-
-/// 报错里列出的 `combination_modifiers` 可选值。
-fn combination_modifiers_help() -> String {
-    COMBINATION_MODIFIERS
-        .iter()
-        .map(|(_, name)| *name)
-        .collect::<Vec<_>>()
-        .join(" / ")
-}
-
-/// 解析清单里的 `combination_modifiers`（`"ctrl"` / `"ctrl+alt"` / `"win+ctrl+alt"` / …；
-/// `+` 连接的顺序随意，大小写不敏感）。`ctrl` / `alt` / `shift` / `win` 的任意非空组合都认。
+/// 解析清单里的 `combination_modifiers`（与平台配置共用解析，只在报错文案上包一层）。
 fn parse_combination_modifiers(text: &str) -> mlua::Result<u8> {
-    let invalid = || {
+    cloudime_platform::parse_combination_modifiers(text).ok_or_else(|| {
         mlua::Error::RuntimeError(format!(
             "清单的 combination_modifiers = \"{text}\" 不认识（只有这几种：{}）",
             combination_modifiers_help()
         ))
-    };
-    // `"none"`（不按修饰键）单独一种写法：不能与别的修饰键混着写
-    if text.trim().eq_ignore_ascii_case("none") {
-        return Ok(0);
-    }
-    let mut mask = 0u8;
-    for part in text.split('+') {
-        let bit = match part.trim().to_ascii_lowercase().as_str() {
-            "ctrl" => 0b0001,
-            "alt" => 0b0010,
-            "shift" => 0b0100,
-            "win" => 0b1000,
-            _ => return Err(invalid()),
-        };
-        if mask & bit != 0 {
-            return Err(invalid());
-        }
-        mask |= bit;
-    }
-    if !COMBINATION_MODIFIERS
-        .iter()
-        .any(|(allowed, _)| *allowed == mask)
-    {
-        return Err(invalid());
-    }
-    Ok(mask)
-}
-
-/// 输入法自己占用的组合键（2026-10-17）：**清单里声明这些组合的脚本判无效，Server 也不派发给脚本**。
-///
-/// 分三类：
-/// - 现有的输入法操作：`Ctrl+Enter`（原样上屏）、`Ctrl+反引号`（翻译 Tip）/ `Shift+反引号`（发音）、
-///   `Ctrl+数字`（主键盘 / 小键盘，杀词 / 选词）、`Ctrl+主键盘 /`（以词定字模式）、
-///   `Ctrl+Alt+Space`（中英切换的可选组合）、`Ctrl+Alt+,` / `Ctrl+Alt+.`（简繁与标点，TSF 保留键）；
-/// - **预留给非全拼模式**：`Ctrl+Alt+V` / `Ctrl+Alt+U` / `Ctrl+Alt+I`（v/u/i 模式，2026-10-17 起）；
-/// - 按「精确匹配」：`Ctrl+Alt+V/U/I` 只要 Ctrl+Alt 按着（带不带 Shift 都算），别的组合键按清单那一套。
-///
-/// `modifiers` 是物理修饰键位图（bit0 ctrl / bit1 alt / bit2 shift / bit3 win），与清单同一位数。
-pub fn is_reserved_combination(modifiers: u8, virtual_key: u32) -> bool {
-    const CTRL: u8 = 0b0001;
-    const ALT: u8 = 0b0010;
-    const SHIFT: u8 = 0b0100;
-    const WIN: u8 = 0b1000;
-
-    // 现有的输入法操作 ------------------------------------------------------
-    if modifiers & CTRL != 0 && modifiers & (ALT | WIN) == 0 {
-        // Ctrl + Enter / 反引号 / 主键盘 `/`；Ctrl + 主键盘 / 小键盘数字
-        if matches!(virtual_key, 0x0D | 0xC0 | 0xBF) {
-            return true;
-        }
-        if (0x30..=0x39).contains(&virtual_key) || (0x60..=0x69).contains(&virtual_key) {
-            return true;
-        }
-    }
-    // Shift + 反引号：发音（不带 Ctrl / Alt / Win）
-    if modifiers == SHIFT && virtual_key == 0xC0 {
-        return true;
-    }
-    // 输入法自己的开关 / TSF 保留键
-    // 中英切换（可选组合）、简繁（Ctrl+Alt+,）、中英标点（Ctrl+Alt+.）
-    if modifiers == CTRL | ALT && matches!(virtual_key, 0x20 | 0xBC | 0xBE) {
-        return true;
-    }
-    // 预留给非全拼模式：v / u / i 模式 --------------------------------
-    // Ctrl+Alt 按着就保留（再带 Shift 也不给脚本）—— 免得以后模式改了才发现撞键。
-    if modifiers & (CTRL | ALT) == CTRL | ALT
-        && modifiers & WIN == 0
-        && matches!(virtual_key, 0x56 | 0x55 | 0x49)
-    {
-        return true;
-    }
-    false
-}
-
-/// 组合键在报错 / 文档里的写法（`ctrl+alt+v`）。
-pub fn combination_name(modifiers: u8, virtual_key: u32) -> String {
-    let mask_name = COMBINATION_MODIFIERS
-        .iter()
-        .find(|(mask, _)| *mask == modifiers)
-        .map(|(_, name)| (*name).to_owned())
-        .unwrap_or_else(|| format!("mask={modifiers:#06b}"));
-    let key = key_display_name(virtual_key);
-    if modifiers == 0 {
-        key
-    } else {
-        format!("{mask_name}+{key}")
-    }
-}
-
-/// 虚拟键码在报错里怎么说（字母 / 数字 / 标点 / 功能键）。
-fn key_display_name(virtual_key: u32) -> String {
-    if let Some((_, name)) = KEY_NAMES.iter().find(|(code, _)| *code == virtual_key) {
-        return (*name).to_owned();
-    }
-    match virtual_key {
-        0x41..=0x5A => ((virtual_key as u8 as char).to_ascii_lowercase()).to_string(),
-        0x30..=0x39 => (virtual_key as u8 as char).to_string(),
-        0xBA => ";".to_owned(),
-        0xBB => "=".to_owned(),
-        0xBC => ",".to_owned(),
-        0xBD => "-".to_owned(),
-        0xBE => ".".to_owned(),
-        0xBF => "/".to_owned(),
-        0xC0 => "`".to_owned(),
-        0xDB => "[".to_owned(),
-        0xDC => "\\".to_owned(),
-        0xDD => "]".to_owned(),
-        0xDE => "'".to_owned(),
-        other => format!("vk={other}"),
-    }
+    })
 }
 
 /// 解析清单的 `keys`（键名数组）→ 虚拟键码（去重；至少一个）。
@@ -525,12 +328,13 @@ pub struct ScriptInfo {
 }
 
 impl ScriptInfo {
-    /// **自动触发脚本**：时间段 / 候选拼音 / 焦点程序，或不带修饰键的单键组合。
+    /// **自动触发脚本**：时间段 / 候选拼音 / 云输入 / 焦点程序，或不带修饰键的单键组合。
     /// 这类脚本不会出现在 i 模式，Server 会把它们放进后台脚本池。
     pub fn is_auto_trigger(&self) -> bool {
         match self.trigger {
             TriggerCondition::TimeRange
             | TriggerCondition::CandidateContext
+            | TriggerCondition::CloudInput
             | TriggerCondition::FocusApp => true,
             TriggerCondition::CombinationKey => self.combination_modifiers == 0,
             TriggerCondition::Manual => false,
@@ -629,6 +433,7 @@ impl Manifest {
         match self.trigger {
             TriggerCondition::TimeRange
             | TriggerCondition::CandidateContext
+            | TriggerCondition::CloudInput
             | TriggerCondition::FocusApp => true,
             TriggerCondition::CombinationKey => self.combination_modifiers == 0,
             TriggerCondition::Manual => false,
@@ -648,20 +453,37 @@ impl Manifest {
 
     /// 这个事件该不该派给这个脚本。
     ///
-    /// `key` 是 `(虚拟键码, 修饰键位图)`、`pinyin` 是这一次组句的拼音串（已规范化）——
-    /// 只有当前触发条件对得上的脚本才收。`startup` / `window` 谁都收（窗口是脚本自己建的）。
-    fn accepts(&self, event: &str, key: Option<(u32, u8)>, pinyin: Option<&str>) -> bool {
+    /// `key` 是 `(虚拟键码, 修饰键位图)`、`pinyin` 是这一次组句的拼音串（已规范化）、
+    /// `cloud_commit` 是这一键是不是云输入上屏快捷键 —— 只有当前触发条件对得上的脚本才收。
+    /// `startup` / `window` 谁都收（窗口是脚本自己建的）。
+    fn accepts(
+        &self,
+        event: &str,
+        key: Option<(u32, u8)>,
+        pinyin: Option<&str>,
+        cloud_commit: bool,
+    ) -> bool {
         match event {
             "startup" | "window" => true,
-            "key" => key.is_some_and(|(vk, mask)| {
-                self.trigger == TriggerCondition::CombinationKey
-                    && mask == self.combination_modifiers
-                    && self.wanted_keys.contains(&vk)
-            }),
-            "candidates" => {
-                self.trigger == TriggerCondition::CandidateContext
-                    && pinyin.is_some_and(|pinyin| self.candidate_pinyin.as_deref() == Some(pinyin))
-            }
+            "key" => match self.trigger {
+                TriggerCondition::CombinationKey => key.is_some_and(|(vk, mask)| {
+                    mask == self.combination_modifiers && self.wanted_keys.contains(&vk)
+                }),
+                TriggerCondition::CloudInput => {
+                    cloud_commit
+                        && key.is_some_and(|(vk, mask)| {
+                            mask == self.combination_modifiers && self.wanted_keys.contains(&vk)
+                        })
+                }
+                _ => false,
+            },
+            "candidates" => match self.trigger {
+                TriggerCondition::CloudInput => true,
+                TriggerCondition::CandidateContext => {
+                    pinyin.is_some_and(|pinyin| self.candidate_pinyin.as_deref() == Some(pinyin))
+                }
+                _ => false,
+            },
             "time" => {
                 self.trigger == TriggerCondition::TimeRange
                     && current_minute().is_some_and(|minute| {
@@ -1457,6 +1279,7 @@ impl Runtime {
             .then(|| payload.get::<String>("pinyin").ok())
             .flatten()
             .map(|pinyin| normalize_pinyin(&pinyin));
+        let cloud_commit = event == "key" && payload.get::<bool>("cloud_commit").unwrap_or(false);
         // 先把要调的东西 clone 出来再放开借用：处理函数里再 `cloudime.on` 会重入 `handlers`。
         let handlers: Vec<(Rc<Manifest>, Function)> = self
             .handlers
@@ -1475,7 +1298,11 @@ impl Runtime {
                             .is_none_or(|instance| handler.manifest.instance_id == instance)
                     })
                     .filter(|handler| app.is_none_or(|app| handler.manifest.runs_in(app)))
-                    .filter(|handler| handler.manifest.accepts(event, key, pinyin.as_deref()))
+                    .filter(|handler| {
+                        handler
+                            .manifest
+                            .accepts(event, key, pinyin.as_deref(), cloud_commit)
+                    })
                     .map(|handler| (handler.manifest.clone(), handler.function.clone()))
                     .collect()
             })
@@ -1732,7 +1559,11 @@ impl Runtime {
     pub fn wanted_keys(&self) -> Vec<u32> {
         let mut keys = Vec::new();
         for manifest in self.manifests.borrow().iter() {
-            if manifest.trigger == TriggerCondition::CombinationKey && !manifest.system_hotkey {
+            let wants_keys = (manifest.trigger == TriggerCondition::CombinationKey
+                && !manifest.system_hotkey)
+                || (manifest.trigger == TriggerCondition::CloudInput
+                    && manifest.combination_modifiers == 0);
+            if wants_keys {
                 keys.extend(manifest.wanted_keys.iter().copied());
             }
         }
@@ -1749,6 +1580,24 @@ impl Runtime {
             if manifest.trigger != TriggerCondition::CombinationKey
                 || manifest.combination_modifiers == 0
                 || manifest.system_hotkey
+            {
+                continue;
+            }
+            for key in &manifest.wanted_keys {
+                hotkeys.push((manifest.combination_modifiers, *key));
+            }
+        }
+        hotkeys.sort_unstable();
+        hotkeys.dedup();
+        hotkeys
+    }
+
+    /// `cloud_input` 脚本清单声明的上屏组合键（只含带修饰键的组合）：DLL 在组句里精确匹配着送来。
+    pub fn cloud_hotkeys(&self) -> Vec<(u8, u32)> {
+        let mut hotkeys = Vec::new();
+        for manifest in self.manifests.borrow().iter() {
+            if manifest.trigger != TriggerCondition::CloudInput
+                || manifest.combination_modifiers == 0
             {
                 continue;
             }
@@ -3680,16 +3529,17 @@ fn parse_manifest(
         Some("combination_key") => TriggerCondition::CombinationKey,
         Some("time_range") => TriggerCondition::TimeRange,
         Some("candidate_context") => TriggerCondition::CandidateContext,
+        Some("cloud_input") => TriggerCondition::CloudInput,
         Some("focus_app") => TriggerCondition::FocusApp,
         Some("manual") => TriggerCondition::Manual,
         Some(other) => {
             return Err(mlua::Error::RuntimeError(format!(
-                "清单的 trigger_condition = \"{other}\" 不认识（只有 \"combination_key\" / \"time_range\" / \"candidate_context\" / \"focus_app\" / \"manual\"）"
+                "清单的 trigger_condition = \"{other}\" 不认识（只有 \"combination_key\" / \"time_range\" / \"candidate_context\" / \"cloud_input\" / \"focus_app\" / \"manual\"）"
             )));
         }
         None => {
             return Err(mlua::Error::RuntimeError(
-                "清单必须写 trigger_condition（combination_key 组合键 / time_range 时间段 / candidate_context 候选窗拼音 / focus_app 光标所在程序 / manual 手动触发）".to_owned(),
+                "清单必须写 trigger_condition（combination_key 组合键 / time_range 时间段 / candidate_context 候选窗拼音 / cloud_input 云输入 / focus_app 光标所在程序 / manual 手动触发）".to_owned(),
             ));
         }
     };
@@ -3711,13 +3561,22 @@ fn parse_manifest(
                 .to_owned(),
         ));
     }
-    // `combination_key`：修饰键（可 "none"）+ 具体键（`keys`）。
-    let (combination_modifiers, wanted_keys) = if trigger == TriggerCondition::CombinationKey {
+    // `combination_key` / `cloud_input`：修饰键（可 "none"）+ 具体键（`keys`）。
+    // 云输入的上屏快捷键完全由脚本自己声明（文档 / 示例建议 Alt+Enter，但不是配置项）。
+    let (combination_modifiers, wanted_keys) = if matches!(
+        trigger,
+        TriggerCondition::CombinationKey | TriggerCondition::CloudInput
+    ) {
+        let field = if trigger == TriggerCondition::CloudInput {
+            "cloud_input"
+        } else {
+            "combination_key"
+        };
         let text = options
             .get::<Option<String>>("combination_modifiers")?
             .ok_or_else(|| {
                 mlua::Error::RuntimeError(format!(
-                    "trigger_condition = \"combination_key\" 时清单必须写 combination_modifiers（{}）",
+                    "trigger_condition = \"{field}\" 时清单必须写 combination_modifiers（{}）",
                     combination_modifiers_help()
                 ))
             })?;
@@ -7344,6 +7203,56 @@ error('boom')\n"
         assert_eq!(runtime.dispatch("candidates", empty, None).len(), 0);
     }
 
+    /// `cloud_input`：同一份清单同时收候选更新与云输入上屏键（后者必须带 `cloud_commit`）。
+    #[test]
+    fn cloud_input_listens_both_candidates_and_the_commit_key() {
+        let dir = script_dir("cloud-input");
+        write_raw_script(
+            &dir,
+            "cloud.lua",
+            "cloudime.script{ api = 2, trigger_condition = 'cloud_input', \
+             combination_modifiers = 'alt', keys = { 'enter' }, \
+             budget = 1000000, timeout = 10000, sync = true, handover = 'return', on_error = false }\n\
+             cloudime.on('candidates', function(list) return { extra = list.pinyin } end)\n\
+             cloudime.on('key', function(event)\n\
+                 if event.cloud_commit then return { commit_with_selected = '云' } end\n\
+                 return { commit = '不应收到' }\n\
+             end)\n",
+        );
+        let runtime = Runtime::load(&dir, &[]);
+        assert_eq!(runtime.scripts().len(), 1);
+        assert!(runtime.script_infos()[0].is_auto_trigger());
+        assert_eq!(runtime.cloud_hotkeys(), vec![(0b0010, 0x0D)]);
+        let candidates = runtime.lua().create_table().unwrap();
+        candidates.set("pinyin", "yun'duo").unwrap();
+        let responses = runtime.dispatch("candidates", candidates, None);
+        assert_eq!(responses.len(), 1);
+        assert_eq!(
+            responses[0].get::<String>("extra").unwrap(),
+            "yun'duo",
+            "任意拼音的候选更新都派给 cloud_input"
+        );
+
+        let key = |cloud_commit: bool| {
+            let payload = runtime.lua().create_table().unwrap();
+            payload.set("vk", 0x0D).unwrap();
+            payload.set("alt", true).unwrap();
+            payload.set("cloud_commit", cloud_commit).unwrap();
+            payload
+        };
+        assert_eq!(
+            runtime.dispatch("key", key(false), None).len(),
+            0,
+            "普通按键不派给 cloud_input"
+        );
+        let responses = runtime.dispatch("key", key(true), None);
+        assert_eq!(responses.len(), 1);
+        assert_eq!(
+            responses[0].get::<String>("commit_with_selected").unwrap(),
+            "云"
+        );
+    }
+
     /// `focus_app`：光标切进清单里的程序才派 `focus`；别的程序不派。
     #[test]
     fn focus_app_matches_the_declared_programs() {
@@ -7590,6 +7499,7 @@ error('boom')\n"
         for source in [
             "cloudime.script{ api = 2, trigger_condition = 'time_range', timeout = 100, sync = true, handover = 'return', on_error = false }\n",
             "cloudime.script{ api = 2, trigger_condition = 'candidate_context', timeout = 100, sync = true, handover = 'return', on_error = false }\n",
+            "cloudime.script{ api = 2, trigger_condition = 'cloud_input', timeout = 100, sync = true, handover = 'return', on_error = false }\n",
             "cloudime.script{ api = 2, trigger_condition = 'focus_app', timeout = 100, sync = true, handover = 'return', on_error = false }\n",
             "cloudime.script{ api = 2, trigger_condition = 'combination_key', combination_modifiers = 'none', timeout = 100, sync = true, handover = 'return', on_error = false }\n",
             "cloudime.script{ api = 2, trigger_condition = 'sys_time', trigger_time = '08:00', timeout = 100, sync = true, handover = 'return', on_error = false }\n",

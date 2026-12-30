@@ -6,7 +6,7 @@
 
 ## 起因
 
-Windows 10 22H2 上点开始菜单的「云朵输入法 设置」，弹的是系统错误框：
+Windows 10 22H2 上点开始菜单的“云朵输入法 设置”，弹的是系统错误框：
 
 > cloudime-settings.exe - 无法找到入口
 > 无法定位程序输入点 TryCreatePackageDependency 于动态链接库 C:\Program Files\CloudIME\cloudime-settings.exe 上。
@@ -68,7 +68,7 @@ CI 侧：`windows` job 编三个 Windows 产物；`release.yml` 打 Inno 包时�
 
 ## 经验
 
-- 「无法定位程序输入点 X 于**动态链接库 <自己的 exe>** 上」是 API-set 早期绑定缺失时的典型措辞：报出来的模块名
+- “无法定位程序输入点 X 于**动态链接库 <自己的 exe>** 上”是 API-set 早期绑定缺失时的典型措辞：报出来的模块名
   可能是宿主 exe，而不是真正缺函数的那份 DLL；顺着 PE 导入表找，比按报错文案猜快得多。
 - 依赖里的 `#[link]` / `windows_core::link!` 会成为**你的** exe 的导入表条目，哪怕那条代码路径在运行时根本走不到。
-  「上游 crate 支持多老的系统」与「你的 exe 能在多老的系统上**启动**」是两件事。
+  “上游 crate 支持多老的系统”与“你的 exe 能在多老的系统上**启动**”是两件事。

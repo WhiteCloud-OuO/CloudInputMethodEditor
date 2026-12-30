@@ -3,9 +3,9 @@
 用 [Inno Setup](https://jrsoftware.org/isinfo.php) 打的安装包，把 TSF DLL（64 位与 32 位各一份）、Server、设置程序与随包数据一起装进
 `C:\Program Files\CloudIME`，注册文本服务，并设登录自启。
 
-签名版（`build.ps1 -Sign -SystemDeploy` 打的包）在安装向导里多一步「安装方式」：缺省的**推荐安装**就是上面这套；
+签名版（`build.ps1 -Sign -SystemDeploy` 打的包）在安装向导里多一步“安装方式”：缺省的**推荐安装**就是上面这套；
 **完整安装**另外把两份 DLL 写进 `C:\Windows\System32\IME\CloudIME` 与 `SysWOW64\IME\CloudIME` 并注册那两份
-（CS2 这类要求输入法模块待在系统目录的游戏才认）。未签名的包只有推荐安装，见下文「安装方式」。
+（CS2 这类要求输入法模块待在系统目录的游戏才认）。未签名的包只有推荐安装，见下文“安装方式”。
 
 > 独立应用（例如 CloudUI 仓库的 `apps/cloud-ui-demo`）有自己的示例安装包，见该仓库的 `apps/cloud-ui-demo/installer/README.md`；
 > 它不混进本安装包，也不注册 TSF / 不写输入法数据。
@@ -18,21 +18,19 @@ C:\Program Files\CloudIME\
     cloudime_tsf_x86.dll          同上的 32 位版（企业微信 / WPS / 32 位 QQ 这类 32 位应用只能加载它）
     cloudime-server.exe       输入内核 Server（跑在应用进程外）
     cloudime-settings.exe     设置界面（Cloud UI 自绘窗口，不依赖 Windows App Runtime）
-    cloudime-dict-convert.exe 词库转换（设置页「导入词库」把 .qj / .tsv / .txt / Rime .yaml / 搜狗 .scel / 百度 .bcd 转成云朵 .db）
-    cloudime-ids.exe          组字查字工具（状态条「工具 → 组字查字」起的独立窗口，数据在 data\generated\ids.qj）
-    SpecialSymbolsInserter.exe 特殊字符输入器（随包带的独立小工具，悬浮状态条「特殊字符」按钮起它）
+    cloudime-dict-convert.exe 词库转换（设置页“导入词库”把 .qj / .tsv / .txt / Rime .yaml / 搜狗 .scel / 百度 .bcd 转成云朵 .db）
+    cloudime-ids.exe          组字查字工具（状态条“工具 → 组字查字”起的独立窗口，数据在 data\generated\ids.qj）
+    SpecialSymbolsInserter.exe 特殊字符输入器（随包带的独立小工具，悬浮状态条“特殊字符”按钮起它）
     cloudime-mcp-server.exe   stdio MCP Server（查询词库与拼音，管理配置 / 词库 / 短语 / 词典 / 输入方案与配置备份；供外部 AI 客户端按需拉起，不开机启动）
     cloudime-mcp-client.exe   MCP Client sidecar（脚本显式 cloudime.mcp.start 时由 Server 启动）
     cloudime.ico              开始菜单 / 启动项快捷方式的图标（exe 里也嵌了一份）
     LICENSE                   项目许可证
-    tutorial.md               使用手册（键盘、鼠标、候选窗的全部用法；随仓库根目录的 tutorial.md，发版前同步）
     lua.md                    脚本作者的技术文档（清单、事件与载荷、动作、cloudime 表、示例；随仓库根目录的 lua.md）
-    thanks.md                 致谢清单（第三方数据、模型、字体与个人 / 组织；随仓库根目录的 thanks.md，发版前同步）
     Images\                   随包图片资源（SVG 图标等，脚本窗口 / 设置页从 exe 同级目录读）
     Themes\                   随包默认主题（用户主题与编辑结果在 %APPDATA%\CloudIME\Themes\）
-    LocalDictionary\          本地词典（翻译 Tip 用）：dictionaries.list（一行「显示名=文件名」）+ glossary-*.qj / *.db；
-                              「设置 → 翻译 → 本地词典」的选项就是清单里的显示名，Server 与设置程序都从这儿读（约 50 MB，按需要留哪几份）
-    tools\                    工具目录：cwt-gui.exe（词库转换工具，GUI）+ cwt.exe（同上的命令行版）+ tools.list（悬浮状态条「工具」按钮的菜单清单）
+    LocalDictionary\          本地词典（翻译 Tip 用）：dictionaries.list（一行“显示名=文件名”）+ glossary-*.qj / *.db；
+                              “设置 → 翻译 → 本地词典”的选项就是清单里的显示名，Server 与设置程序都从这儿读（约 50 MB，按需要留哪几份）
+    tools\                    工具目录：cwt-gui.exe（词库转换工具，GUI）+ cwt.exe（同上的命令行版）+ tools.list（悬浮状态条“工具”按钮的菜单清单）
     data\generated\           lm.qj（语言模型；英文词表已在 Dict.db 里，不再单独装）、ids.qj（组字索引）、
                               english-typos.tsv（英文误拼表）；英文词表已在 Dict.db 里
     data\plates.qj            车牌对照表
@@ -49,11 +47,11 @@ C:\Program Files\CloudIME\
                               ShapeCode\<方案>\user-words.tsv 是各形码方案自己学的用户词（运行时生成，按方案分家）；
                               WANXIANG.md / LICENSE-CC-BY-4.0.txt 是中文词库（万象拼音 CC BY 4.0）的说明与许可证，
                               LANGUAGE-MODEL.md / UNIHAN.md / ENGLISH.md / english\ 是语言模型、读音与英文词表来源说明
-    Phrases\Phrase.db         自定义短语库（user 与 cloudime_default 两张表；本目录对普通用户可写，「设置 → 短语」页走它；
+    Phrases\Phrase.db         自定义短语库（user 与 cloudime_default 两张表；本目录对普通用户可写，“设置 → 短语”页走它；
                               随仓库带一份成品，升级不覆盖用户短语）
     data\phrase-default.db    内置短语的同步源（与上面同一份文件换个名字，每次升级都覆盖；Server 启动时把它的
                               cloudime_default 同步进 Phrases\Phrase.db，用户短语不受影响）
-    Scripts\                  用户 Lua 脚本（一个脚本一个文件夹，本目录对普通用户可写，「设置 → 脚本」页走它）+
+    Scripts\                  用户 Lua 脚本（一个脚本一个文件夹，本目录对普通用户可写，“设置 → 脚本”页走它）+
                               template.lua（清单骨架参考，加载器按文件名跳过、不执行；升级会覆盖它，用户脚本不动）。
                               每个脚本文件夹：入口 .lua 在根部（只能有一个），shared\ 放共享 Lua，layouts\ 放 JSON 布局，
                               dlls\ 放动态链接库，saved\ 放脚本数据。安装包只装模板；示例、共享模块和实际脚本都不随包，
@@ -77,10 +75,12 @@ C:\Program Files\CloudIME\
                               zigen.ttf 是字根字体，漏了它别的机器上字根会退回普通汉字；
                               use_input_scheme.cfg / wubi\config.toml / shengbi\config.toml 只在没有时铺一份，保住用户选项）
     assets\                   sample\（兜底样例词库）、auxiliary\（README.md、墨奇码.tsv、万象自然码.tsv 与 licenses\ 许可原文；
-                              首次运行把 *.tsv 播种到 InputSchemes\DoubleKeysPinyin\AuxiliaryCodes\）
+                              首次运行把 *.tsv 播种到 InputSchemes\DoubleKeysPinyin\AuxiliaryCodes\）、
+                              documents\（tutorial.md 使用手册、thanks.md 致谢清单，随仓库 assets\documents\；
+                              documents\Guidance\ 键位引导 guidance.md 与配图 SVG，随仓库根 Guidance\）
 ```
 
-完整安装（仅签名版可选用，见下文「安装方式」）另外在这两处各放一份同样的 DLL，`InprocServer32` 指向它们；
+完整安装（仅签名版可选用，见下文“安装方式”）另外在这两处各放一份同样的 DLL，`InprocServer32` 指向它们；
 推荐安装不碰系统目录：
 
 ```
@@ -94,7 +94,7 @@ Server 与设置程序按 **exe 相对**定位随包资源（`cloudime_platform:
 `data\icons-arrangement.cfg` 与 `data\icons\` 例外：状态条按 exe 同目录找（`server/src/ui/status/arrangement.rs`），
 `cargo build` 由 `server/build.rs` 从 `apps\windows\server\src\ui\status\` 拷一份到 `target\{debug,release}\data\`。
 
-`tools\` 是悬浮状态条「工具」按钮的菜单目录：`tools.list` 一行一个 `短路径=名称`（相对 `tools\`，文件不存在的项不显示），
+`tools\` 是悬浮状态条“工具”按钮的菜单目录：`tools.list` 一行一个 `短路径=名称`（相对 `tools\`，文件不存在的项不显示），
 装包只铺一份、升级不覆盖（用户自己加的工具与改过的清单留着）；控制台工具（如 `cwt.exe`）从菜单启动会留在控制台里，
 方便看输出、接着敲命令。卸载时 `{app}` 整棵删掉，所以用户自己塞进 `tools\` 的东西也会一起删。
 
@@ -106,7 +106,7 @@ Server 与设置程序按 **exe 相对**定位随包资源（`cloudime_platform:
 ## 安装位置与开始菜单
 
 默认装到 `{sd}\Program Files\CloudIME`（系统盘的 Program Files，64 位安装下与 `{autopf}` 等价）；开始菜单里建的是
-**`CloudIME` 目录**（`DefaultGroupName=CloudIME`，不跟显示名「云朵输入法」走），里面是「云朵输入法 设置」与「云朵输入法 卸载」。
+**`CloudIME` 目录**（`DefaultGroupName=CloudIME`，不跟显示名“云朵输入法”走），里面是“云朵输入法 设置”与“云朵输入法 卸载”。
 
 安装向导**总是显示选择目录那一页**（`DisableDirPage=no`）让用户能改：Inno 的缺省 `auto` 会在重装 / 升级同一个 AppId 时
 自动跳过它，用户想换目录就没机会。
@@ -116,18 +116,18 @@ Server 与设置程序按 **exe 相对**定位随包资源（`cloudime_platform:
 静默安装（`/SILENT` / `/VERYSILENT`）自动跳过。改欢迎文案只动这个 TXT 与三条消息，不用改 `build.ps1`。
 
 代价：Windows 的 uiAccess 只对装在 `%ProgramFiles%` 下的程序生效，改到别的目录或别的盘后，候选窗口在开始菜单、
-任务栏搜索、「设置」这类系统界面里会被盖住（输入与上屏不受影响）。目录页上写了这条提示（`[Messages]` 的 `SelectDirLabel3`）。
+任务栏搜索、“设置”这类系统界面里会被盖住（输入与上屏不受影响）。目录页上写了这条提示（`[Messages]` 的 `SelectDirLabel3`）。
 
 **升级不沿用旧值**（`UsePreviousAppDir=no` / `UsePreviousGroup=no`）：改名前后用过的目录/组名不再沿用，一律回到默认目录与新组名。
 云朵的 **AppId 是自己的、与青简不同**，两个产品可独立安装、互不覆盖；`[InstallDelete]` 顺带清掉早期云朵版本留在开始菜单与
-「启动」文件夹里的项（含改名前的「云朵输入法」组名）。
+“启动”文件夹里的项（含改名前的“云朵输入法”组名）。
 
 > 本仓库从青简 fork，但 `AppId`、TSF `CLSID`、语言 profile GUID、组句显示属性 GUID、保留键 GUID 都已换成云朵自己的值：
 > 云朵与青简**不是同一个产品**——装云朵不会顶掉青简，反之亦然，两个都装时各占一份输入法（状态条与 Server 各自独立）。
 
 ## 安装方式：推荐安装 / 完整安装
 
-只有签名构建（`build.ps1 -Sign -SystemDeploy`，见「打包」）会出现安装方式页（`[Tasks]`），两项互斥：
+只有签名构建（`build.ps1 -Sign -SystemDeploy`，见“打包”）会出现安装方式页（`[Tasks]`），两项互斥：
 
 | | 推荐安装（缺省） | 完整安装 |
 | --- | --- | --- |
@@ -156,8 +156,8 @@ Server 与设置程序按 **exe 相对**定位随包资源（`cloudime_platform:
    SysWOW64，看不到真实的 System32——`[Code]` 里一律用 `SysDir64`（`{sysnative}`）。漏了这一条，改名腾位的步骤会静默跳过，
    接着 `[Files]` 撞上被 explorer.exe 占用的系统 DLL，整个安装回滚。
 4. **清旧 DLL**：装完删历次版本留下的 `cloudime_tsf*.dll`，仍被应用占用的登记成重启后删（`RestartReplace`）。
-5. **登录自启**：「启动」文件夹放 Server 快捷方式（Explorer 走 ShellExecute 拉起才拿到 uiAccess；计划任务拿不到）。
-6. **立即启动**：完成页以当前非提升用户 ShellExecute 起一次 Server，装完就能用，不必先注销。
+5. **登录自启**：“启动”文件夹放 Server 快捷方式（Explorer 走 ShellExecute 拉起才拿到 uiAccess；计划任务拿不到）。
+6. **立即启动**：完成页以当前非提升用户 ShellExecute 起一次 Server，装完就能用，不必先注销；完成页另有“阅读键位引导”“查看帮助手册”（缺省勾选）与“打开设置”（缺省不勾选），均以原用户身份打开。
 
 卸载反向：杀 Server / 设置程序 → 反注册当前版本 DLL（DLL 自己删掉 `%ProgramData%\CloudIME\cloudime.ico`）→ 删文件。
 输入法 DLL 被加载在**每个用过输入法的进程**里（连 explorer.exe 都在内），文件锁着删不掉：卸载器对删不掉的
@@ -167,11 +167,11 @@ Server 与设置程序按 **exe 相对**定位随包资源（`cloudime_platform:
 ## 升级：DLL 被占用怎么办
 
 `cloudime_tsf_x64.dll`（32 位那份 `cloudime_tsf_x86.dll`）被加载进每一个有文本框的应用进程，文件锁着覆盖不了；
-Inno 缺省的 `CloseApplications` 用 Restart Manager 找出所有占用者要求关闭——对输入法 DLL 就是「关掉一切」，
+Inno 缺省的 `CloseApplications` 用 Restart Manager 找出所有占用者要求关闭——对输入法 DLL 就是“关掉一切”，
 所以关掉它（`CloseApplications=no`），改成：
 
 - DLL **文件名固定不按版本走**（`cloudime_tsf_x64.dll` / `cloudime_tsf_x86.dll`），同版本重装会撞名，所以装之前先把在用的那份改名让开（`RetireLoadedDll`，改成 `<原名>.old-<随机>.dll`），装完删掉 / 登记重启后删；
-- 同名覆盖才需要上面这一步；升级跨版本时文件名不变，同样靠「改名让开」落地，不再有「新旧并排」；
+- 同名覆盖才需要上面这一步；升级跨版本时文件名不变，同样靠“改名让开”落地，不再有“新旧并排”；
 - 只 `regsvr32` 新文件（InprocServer32 指向它）。**不要**对旧 DLL `regsvr32 /u`：那会把整个 CLSID / profile 注销掉；
 - 已开着的应用继续用进程里的旧 DLL 直到重启，Server 两个版本都服务（`OpenSession` 带协议版本，对不上只记警告）；
 - 装完删旧 DLL（`cloudime_tsf*.dll` 里不是刚装那两个的），删不掉的登记成重启后删。
@@ -203,7 +203,7 @@ powershell -ExecutionPolicy Bypass -File apps\windows\installer\build.ps1
 （只有编译机信任，仅供本机真机测）；带指纹（或环境变量 `CLOUDIME_CERT_THUMBPRINT`）就用已装好的正式证书并加时间戳，
 签完连安装包 exe 一起复核。
 
-`-SystemDeploy` 打出带「推荐 / 完整安装」选择的包，**必须与 `-Sign` 同用**（未签名构建只能推荐安装）：
+`-SystemDeploy` 打出带“推荐 / 完整安装”选择的包，**必须与 `-Sign` 同用**（未签名构建只能推荐安装）：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File apps\windows\installer\build.ps1 -Sign -SystemDeploy              # 本机自签测完整安装
@@ -216,7 +216,7 @@ $env:CLOUDIME_CERT_THUMBPRINT = '证书指纹'; powershell -File apps\windows\in
 
 ### 只打包（产物已经编好）
 
-仓库根的 `build-installer.ps1` 面向「不想再跑 cargo build」的场景：从 `target\release` 与仓库数据里挑出
+仓库根的 `build-installer.ps1` 面向“不想再跑 cargo build”的场景：从 `target\release` 与仓库数据里挑出
 安装用得到的文件，按同样的相对路径铺进 `target\installer\stage`，再用 `/DRepo` 指过去编同一个 `cloudime.iss`；
 成品同样落在 `target\installer\`。不编译、不联网，缺产物 / 缺数据 / 缺 ISCC 时列出缺哪一项。
 

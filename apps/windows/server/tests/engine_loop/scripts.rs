@@ -307,6 +307,65 @@ fn a_script_can_ask_for_a_repaint_from_a_callback() {
     );
 }
 
+/// 云输入候选异步到达（HTTP 回调）后写进额外内容与角标，脚本声明的快捷键把它上屏。
+#[test]
+fn cloud_input_async_result_shows_extra_and_commits_with_manifest_key() {
+    let dir = script_dir("cloud-async");
+    let address = one_shot_server("云端候选");
+    write_script_with(
+        &dir,
+        "cloud.lua",
+        "trigger_condition = 'cloud_input', combination_modifiers = 'alt', keys = { 'enter' }",
+        format!(
+            "local cloud_text = nil\n\
+             cloudime.on('candidates', function(list)\n\
+                 cloud_text = nil\n\
+                 cloudime.http_get([[{address}]], 5000, function(result, current)\n\
+                     if result.status ~= 200 then return {{ extra = false }} end\n\
+                     cloud_text = result.body\n\
+                     return {{ extra = {{ text = result.body, badge = '云' }} }}\n\
+                 end)\n\
+                 return {{ extra = false }}\n\
+             end)\n\
+             cloudime.on('key', function(event)\n\
+                 if event.cloud_commit and cloud_text then\n\
+                     return {{ commit_with_selected = cloud_text }}\n\
+                 end\n\
+             end)\n"
+        ),
+    )
+    .unwrap();
+
+    let mut router = router_with(config_with_scripts(dir));
+    press(&mut router, letter('n'));
+    press(&mut router, letter('i'));
+    let started = std::time::Instant::now();
+    let mut shown = None;
+    while started.elapsed() < std::time::Duration::from_secs(5) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        router.tick();
+        let frame = match router.handle(ClientMessage::Poll { session: SESSION }) {
+            Some(ServerMessage::Update { frame, .. }) => frame,
+            other => panic!("expected Update, got {other:?}"),
+        };
+        if frame.hints == ["云端候选"] {
+            shown = Some(frame);
+            break;
+        }
+    }
+    let frame = shown.expect("异步云候选应写进额外内容");
+    assert_eq!(frame.hint_badges, vec![Some("云".to_owned())]);
+
+    let alt = KeyModifiers {
+        alt: true,
+        ..KeyModifiers::default()
+    };
+    let (outcome, commit, frame) = press(&mut router, KeyEvent::new(0x0D, None, alt));
+    assert_eq!(outcome, KeyOutcome::Consumed);
+    assert_eq!(commit.as_deref(), Some("云端候选"));
+    assert!(frame.is_empty());
+}
+
 /// 多个脚本都改同一项时，后面的盖前面的。
 #[test]
 fn a_later_script_wins_in_the_merge() {

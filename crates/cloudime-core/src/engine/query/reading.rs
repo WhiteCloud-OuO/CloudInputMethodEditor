@@ -365,6 +365,7 @@ impl Engine {
                 per_reading,
                 None,
                 false,
+                true,
             );
             let Some(first) = conversions.first() else {
                 continue;

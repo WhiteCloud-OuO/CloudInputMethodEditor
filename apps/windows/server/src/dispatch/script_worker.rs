@@ -208,6 +208,7 @@ pub(super) enum ScriptWorkerCommand {
         composing: bool,
         highlight: String,
         script_window: Option<(WindowId, String)>,
+        cloud_commit: bool,
         reply: Sender<WorkerReply>,
     },
 
@@ -612,7 +613,16 @@ fn run_worker(
         }
         let responses = match &trigger {
             WorkerTrigger::Key(event) => {
-                match key_payload(runtime.lua(), app.as_deref(), mode, false, "", event, None) {
+                match key_payload(
+                    runtime.lua(),
+                    app.as_deref(),
+                    mode,
+                    false,
+                    "",
+                    event,
+                    None,
+                    false,
+                ) {
                     Ok(payload) => {
                         runtime.dispatch_to_script(&folder, "key", payload, app.as_deref())
                     }
@@ -783,6 +793,7 @@ fn run_worker(
                 composing,
                 highlight,
                 script_window,
+                cloud_commit,
                 reply,
             }) => {
                 runtime.set_context(&shared.surrounding());
@@ -795,6 +806,7 @@ fn run_worker(
                     &highlight,
                     &event,
                     script_window.as_ref(),
+                    cloud_commit,
                 ) {
                     Ok(payload) => {
                         runtime.dispatch_to_instance(instance, "key", payload, app.as_deref())
@@ -1401,6 +1413,7 @@ mod tests {
                 composing: false,
                 highlight: String::new(),
                 script_window: None,
+                cloud_commit: false,
                 reply,
             })
             .unwrap();

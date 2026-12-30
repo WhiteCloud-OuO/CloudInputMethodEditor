@@ -184,6 +184,45 @@ impl Painter {
         layout: LayoutMode,
         dpi: u32,
     ) -> Option<Rendered> {
+        self.render_candidate_with_shadow(view, layout, dpi, Some(self.candidate_shadow))
+    }
+
+    /// 只画候选窗口的**内容**（不画阴影，位图就是内容区本身）：收起过渡缓存收起态内容用。
+    pub fn render_candidate_content(
+        &mut self,
+        view: &CandidateView,
+        layout: LayoutMode,
+        dpi: u32,
+    ) -> Option<Rendered> {
+        self.render_candidate_with_shadow(view, layout, dpi, None)
+    }
+
+    /// 画一块候选窗口尺寸的**空面板**（背景 + 圆角 + 正常阴影）：收起过渡按动画尺寸生成背景用。
+    pub fn render_candidate_panel(
+        &mut self,
+        width: f32,
+        height: f32,
+        dpi: u32,
+    ) -> Option<Rendered> {
+        self.renderer
+            .render_panel(
+                width,
+                height,
+                &self.theme,
+                scale(dpi),
+                Some(&self.candidate_shadow),
+            )
+            .inspect_err(|error| tracing::warn!(%error, "候选窗过渡面板渲染失败"))
+            .ok()
+    }
+
+    fn render_candidate_with_shadow(
+        &mut self,
+        view: &CandidateView,
+        layout: LayoutMode,
+        dpi: u32,
+        shadow: Option<Shadow>,
+    ) -> Option<Rendered> {
         let layout = match layout {
             LayoutMode::Vertical => Layout::Vertical,
             LayoutMode::Horizontal => Layout::Horizontal,
@@ -191,13 +230,7 @@ impl Painter {
         let started = std::time::Instant::now();
         let rendered = self
             .renderer
-            .render_candidate_view(
-                view,
-                layout,
-                &self.theme,
-                scale(dpi),
-                Some(&self.candidate_shadow),
-            )
+            .render_candidate_view(view, layout, &self.theme, scale(dpi), shadow.as_ref())
             .inspect_err(|error| tracing::warn!(%error, "候选窗页面树渲染失败"))
             .ok()?;
         tracing::debug!(
@@ -607,6 +640,7 @@ mod tests {
             candidate_auxiliary: false,
             auto_reverse_candidate_order: false,
             compact_candidate_window: false,
+            candidate_size_transition: false,
             theme: Default::default(),
         }
     }

@@ -13,6 +13,7 @@ workspace = true
 base64.workspace = true
 cloud-ui-core.workspace = true
 cloudime-mcp-client.workspace = true
+cloudime-platform.workspace = true
 cloud-ui-render.workspace = true
 digest_auth.workspace = true
 getrandom.workspace = true

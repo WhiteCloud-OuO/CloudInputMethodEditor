@@ -227,6 +227,35 @@ impl Router {
         tracing::info!(dir = %dir.display(), "脚本已热加载");
     }
 
+    /// 状态条右键菜单切换输入方案：写回配置并立即重读应用，不等 1 秒轮询。
+    pub(super) fn switch_input_scheme(&mut self, scheme: cloudime_platform::InputScheme) {
+        if self.config.input_scheme == scheme {
+            return;
+        }
+        self.persist("input", "input_schemes", scheme.key());
+        let Some(path) = self.config_path().map(Path::to_path_buf) else {
+            // 没有配置文件（测试）：至少更新内存里的方案字段，让状态条 / 菜单状态立即跟着变。
+            self.config.input_scheme = scheme;
+            self.config.full_pinyin = scheme == cloudime_platform::InputScheme::FullPinyin;
+            self.config.character_input = matches!(
+                scheme,
+                cloudime_platform::InputScheme::FullPinyin
+                    | cloudime_platform::InputScheme::DualKeyPinyin
+                    | cloudime_platform::InputScheme::ShapeCode
+            );
+            return;
+        };
+        if let Some(reload) = &mut self.reload {
+            reload.last_mtime = mtime(&path);
+        }
+        match Config::load(&path) {
+            Ok(config) => self.apply_config(&config),
+            Err(error) => {
+                tracing::error!(%error, path = %path.display(), "切换输入方案后重新读取配置失败")
+            }
+        }
+    }
+
     /// 应用新配置。
     fn apply_config(&mut self, config: &Config) {
         let script_disabled_changed = self.config.script_disabled != config.script.disabled;
@@ -299,7 +328,7 @@ impl Router {
             ));
         self.engine.set_mixture_input(config.input.mixture_input);
         self.engine
-            .set_special_input_word(config.input.special_input_word);
+            .set_character_input_word(config.input.character_input_word);
         self.engine
             .set_v_mode_name_word(config.input.v_mode_name_word);
         self.engine
@@ -356,9 +385,9 @@ impl Router {
         // 候选窗 Caps Lock 退格开关跟着配置热加载走
         self.candidates
             .set_caps_lock_backspace(self.config.caps_lock_as_backspace);
-        // 换成不支持特殊输入模式的方案（声笔等）时，把已经开着的模式关掉。
-        if !self.special_input_supported() {
-            self.engine.set_special_input(false);
+        // 换成不支持逐字输入模式的方案（声笔等）时，把已经开着的模式关掉。
+        if !self.character_input_supported() {
+            self.engine.set_character_input(false);
         }
         // 本地词典 / 学习状态跟着配置走：换词典、重置学习内容都在这里落地
         self.translate.configure(

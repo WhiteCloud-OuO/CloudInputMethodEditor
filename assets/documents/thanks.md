@@ -13,7 +13,7 @@
 
 - **极点五笔社区词库**（[KyleBing/rime-wubi86-jidian](https://github.com/KyleBing/rime-wubi86-jidian)，MIT，Copyright (c) Kyle Bing）：
   五笔 86 主码表 `table.tsv`；许可全文见 `InputSchemes/ShapeCode/wubi/LICENSE-wubi86-jidian.txt`。
-- **Rime / 小狼毫**（<https://rime.im/ >）：输入法「Core + 薄壳」架构与方案数据的先行者。
+- **Rime / 小狼毫**（<https://rime.im/ >）：输入法“Core + 薄壳”架构与方案数据的先行者。
 - **《通用规范汉字表》**（教育部、国家语委）：汉字字表；iDvel 转录，shengdoushi 分级核对。
 - **《现代汉语常用词表（草案）》**（教育部 2008）：常用词与读音；liuxilu 校对版。
 - **THUOCL**（清华大学自然语言处理实验室，MIT）：领域词。
@@ -35,7 +35,7 @@
 - **仓颉之友·馬來西亞**（chinesecj.com）：《五仓世纪》仓颉码表来源。
 - **周志农**、**何海峰**：自然码双拼、小鹤双拼作者。
 - **墨奇码**（[gaboolic/moqima-tables](https://github.com/gaboolic/moqima-tables)，MIT，Copyright (c) 2024 gaboolic）：双键拼音内置辅助码 `墨奇码.tsv`，取自 `moqima_gb18030.txt`，由云朵去掉拆分列、统一大写并排序；说明与许可全文见安装目录 `assets\auxiliary\README.md`、`assets\auxiliary\licenses\LICENSE-MIT-moqima.txt`。
-- **万象自然码辅助码**（AMZXYZ / 万象拼音，[amzxyz/rime-wanxiang](https://github.com/amzxyz/rime-wanxiang)，CC BY 4.0，协议主页 <https://creativecommons.org/licenses/by/4.0/>）：双键拼音内置辅助码 `万象自然码.tsv`，经 `HowcanoeWang/rime-lua-aux-code` 的 `aux_code/ZRM-wanxiang.txt` 整理为「字→码」，云朵改为制表符分隔、统一大写并去重排序；修改说明与署名见 `assets\auxiliary\README.md`，许可全文见 `assets\auxiliary\licenses\LICENSE-CC-BY-4.0.txt`。
+- **万象自然码辅助码**（AMZXYZ / 万象拼音，[amzxyz/rime-wanxiang](https://github.com/amzxyz/rime-wanxiang)，CC BY 4.0，协议主页 <https://creativecommons.org/licenses/by/4.0/>）：双键拼音内置辅助码 `万象自然码.tsv`，经 `HowcanoeWang/rime-lua-aux-code` 的 `aux_code/ZRM-wanxiang.txt` 整理为“字→码”，云朵改为制表符分隔、统一大写并去重排序；修改说明与署名见 `assets\auxiliary\README.md`，许可全文见 `assets\auxiliary\licenses\LICENSE-CC-BY-4.0.txt`。
 - **首道双拼** https://github.com/shoudaoshuangpin ：首道双拼作者。
 - **戴石麟（顶功）** https://github.com/sbxlmdsl ：声笔输入方案作者，授权了声笔输入。
 

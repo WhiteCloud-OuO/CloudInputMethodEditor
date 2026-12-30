@@ -272,6 +272,10 @@ pub struct CandidateConfig {
     /// `-` / `=` 翻页；`true` 反过来（`[` / `]` 翻页、`-` / `=` 移输入光标）。
     pub candidate_brackets_page: bool,
 
+    /// 候选窗口尺寸变化过渡动画（缺省关）：候选项内容 / 数量变化导致窗口尺寸变化时平滑过渡；
+    /// 候选窗口发生模式变化（展开 / 收起、翻译释义选择、以词定字、高级计算面板等）的过渡不受它影响。
+    pub candidate_size_transition: bool,
+
     /// 展开（「展示更多候选项」）后每个候选项的最大宽度（物理像素，`0` 表示不限）：
     /// 展开成网格时每格不超过它，太长的候选项截断并显示 `…`。
     pub candidate_item_maximum_width: u32,
@@ -372,6 +376,7 @@ impl Default for CandidateConfig {
             show_more_candidate_items: false,
             mouse_word_selection: MouseWordSelection::default(),
             candidate_brackets_page: false,
+            candidate_size_transition: false,
             candidate_item_maximum_width: DEFAULT_CANDIDATE_ITEM_MAXIMUM_WIDTH,
             program_list_of_hiding_candidate: Vec::new(),
             program_list_of_hiding_candidate_disabled: Vec::new(),
@@ -495,6 +500,10 @@ mod tests {
         assert!(
             !config.candidate_brackets_page,
             "缺省方括号移光标、减号等号翻页"
+        );
+        assert!(
+            !config.candidate_size_transition,
+            "尺寸变化过渡动画缺省关闭"
         );
     }
 

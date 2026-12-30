@@ -48,6 +48,9 @@ impl Router {
 
     /// 缓冲变化后：按 Engine 状态重建 [`Composed`]，归零高亮。
     pub(super) fn recompose(&mut self) {
+        // 额外内容是「这一屏候选」的：重算先清掉，脚本在 `candidates` 事件或异步回调里重新写，
+        // 避免旧拼音的云候选继续挂在候选窗上。
+        self.extra.clear();
         if self.i_mode && self.recompose_i_mode() {
             return;
         }
@@ -70,8 +73,8 @@ impl Router {
         }
         self.navigated = false;
         if self.engine.composition().is_empty() {
-            // 候选窗口要收起来了：特殊输入模式只在窗口显示期间有效，跟着一起关。
-            self.engine.set_special_input(false);
+            // 候选窗口要收起来了：逐字输入模式只在窗口显示期间有效，跟着一起关。
+            self.engine.set_character_input(false);
             self.composed = None;
             self.candidate_weights.clear();
             self.mark_script_candidates_dirty();
@@ -155,11 +158,11 @@ impl Router {
             }
         }
         let built = query.map(|query| {
-            let special_shape = self.engine.special_input() && self.engine.shape().is_some();
+            let character_shape = self.engine.character_input() && self.engine.shape().is_some();
             let (preedit, cursor) = marked_parts(
                 &query,
-                self.engine.special_input(),
-                special_shape,
+                self.engine.character_input(),
+                character_shape,
                 self.engine.composition().last_selected_is_letters(),
                 self.config.correction_display,
             );
@@ -441,7 +444,7 @@ impl Router {
         } else {
             self.engine.commit(&candidate)?
         };
-        Some(self.apply_english_word_space(&candidate, commit))
+        Some(self.apply_candidate_spacing(&candidate, commit))
     }
 
     /// 宿主 UIElement 的 `SetSelection`：页内下标落到当前页的绝对高亮。
@@ -564,6 +567,10 @@ impl Router {
                 "按Ctrl+主键盘/关闭".to_owned(),
                 "按Escape退出输入".to_owned(),
             ];
+            frame.hint_badges = vec![None, None];
+        } else if !self.extra.is_empty() {
+            frame.hints = self.extra.iter().map(|line| line.text.clone()).collect();
+            frame.hint_badges = self.extra.iter().map(|line| line.badge.clone()).collect();
         }
         // 表达式计算面板：只有一条「结果」候选，不画序号
         frame.hide_index = self.engine.calculator();
@@ -659,6 +666,7 @@ impl Router {
                 tip_choices: None,
                 notice: self.notice.clone(),
                 hints: Vec::new(),
+                hint_badges: Vec::new(),
                 hide_page: false,
                 symbol_aux: None,
                 v_help: None,
@@ -706,6 +714,7 @@ impl Router {
                     tip_choices: None,
                     notice: self.notice.clone(),
                     hints: Vec::new(),
+                    hint_badges: Vec::new(),
                     hide_page: false,
                     symbol_aux: None,
                     v_help: None,
@@ -740,12 +749,12 @@ fn preedit_mode_for(configured: PreeditMode, exclusive_fullscreen: bool) -> Pree
 /// 一次查询的拼音行分段与光标。
 /// 光标用 Core 的映射：自动补的 `'` 会让显示串比敲的长。
 ///
-/// `rest_from_start`：上一次提交的是原样字母（特殊输入模式里回车输出的 `c`），
+/// `rest_from_start`：上一次提交的是原样字母（逐字输入模式里回车输出的 `c`），
 /// 剩下的拼音整段画角标色 —— 那一段不再是「当前音节」，用户接着按回车输出的还是字母。
 pub(super) fn marked_parts(
     query: &Query,
-    special: bool,
-    special_shape: bool,
+    character: bool,
+    character_shape: bool,
     rest_from_start: bool,
     show_correction: bool,
 ) -> (Vec<PreeditSegment>, usize) {
@@ -754,14 +763,14 @@ pub(super) fn marked_parts(
         .iter()
         .map(Into::into)
         .collect();
-    if special_shape {
+    if character_shape {
         if let Some(index) = preedit
             .iter()
             .rposition(|segment| segment.kind == PreeditKind::Typed)
         {
-            split_shape_special_rest(&mut preedit, index, rest_from_start);
+            split_shape_character_rest(&mut preedit, index, rest_from_start);
         }
-    } else if special
+    } else if character
         && query.typed_display.is_none()
         && query.displayed_correction(show_correction).is_none()
         && let Some(first) = query
@@ -774,13 +783,13 @@ pub(super) fn marked_parts(
         } else {
             first.text.chars().count()
         };
-        split_special_rest(&mut preedit, first_chars);
+        split_character_rest(&mut preedit, first_chars);
     }
     (preedit, query.segments_cursor_with(show_correction))
 }
 
-/// 五笔特殊输入模式：当前单字码段（最多 4 个码位或到 `'`）保持普通色，后面的字码段画 `Rest`。
-fn split_shape_special_rest(
+/// 五笔逐字输入模式：当前单字码段（最多 4 个码位或到 `'`）保持普通色，后面的字码段画 `Rest`。
+fn split_shape_character_rest(
     segments: &mut Vec<PreeditSegment>,
     index: usize,
     rest_from_start: bool,
@@ -819,10 +828,10 @@ fn split_shape_special_rest(
     );
 }
 
-/// 特殊输入模式：把拼音行最后一段（未选拼音）按第一个音节切开，
+/// 逐字输入模式：把拼音行最后一段（未选拼音）按第一个音节切开，
 /// 第一个音节保持普通拼音色，其余音节标成 `Rest`（角标色）。
 /// `first_chars == 0` 时整段都是 `Rest`（刚提交过原样字母）。
-fn split_special_rest(segments: &mut Vec<PreeditSegment>, first_chars: usize) {
+fn split_character_rest(segments: &mut Vec<PreeditSegment>, first_chars: usize) {
     let Some(index) = segments
         .iter()
         .rposition(|segment| segment.kind == PreeditKind::Typed)
@@ -862,12 +871,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shape_special_preedit_marks_the_rest_characters() {
+    fn shape_character_preedit_marks_the_rest_characters() {
         let mut segments = vec![PreeditSegment {
             text: "fcu;msu;".to_owned(),
             kind: PreeditKind::Typed,
         }];
-        split_shape_special_rest(&mut segments, 0, false);
+        split_shape_character_rest(&mut segments, 0, false);
         assert_eq!(segments.len(), 2);
         assert_eq!(segments[0].text, "fcu;");
         assert_eq!(segments[0].kind, PreeditKind::Typed);
@@ -878,7 +887,7 @@ mod tests {
             text: "fcu'abcd".to_owned(),
             kind: PreeditKind::Typed,
         }];
-        split_shape_special_rest(&mut segments, 0, false);
+        split_shape_character_rest(&mut segments, 0, false);
         assert_eq!(segments[0].text, "fcu'");
         assert_eq!(segments[1].text, "abcd");
         assert_eq!(segments[1].kind, PreeditKind::Rest);
@@ -888,7 +897,7 @@ mod tests {
             text: "abcdfcu;".to_owned(),
             kind: PreeditKind::Typed,
         }];
-        split_shape_special_rest(&mut segments, 0, false);
+        split_shape_character_rest(&mut segments, 0, false);
         assert_eq!(segments[0].text, "abcd");
         assert_eq!(segments[1].text, "fcu;");
         assert_eq!(segments[1].kind, PreeditKind::Rest);
@@ -897,18 +906,18 @@ mod tests {
             text: "fcu;".to_owned(),
             kind: PreeditKind::Typed,
         }];
-        split_shape_special_rest(&mut segments, 0, false);
+        split_shape_character_rest(&mut segments, 0, false);
         assert_eq!(segments.len(), 1);
         assert_eq!(segments[0].kind, PreeditKind::Typed);
     }
 
     #[test]
-    fn special_preedit_marks_the_rest_syllables() {
+    fn character_preedit_marks_the_rest_syllables() {
         let mut segments = vec![PreeditSegment {
             text: "yun'duo".to_owned(),
             kind: PreeditKind::Typed,
         }];
-        split_special_rest(&mut segments, 3);
+        split_character_rest(&mut segments, 3);
         assert_eq!(segments.len(), 2);
         assert_eq!(segments[0].text, "yun'");
         assert_eq!(segments[0].kind, PreeditKind::Typed);
@@ -920,7 +929,7 @@ mod tests {
             text: "duo".to_owned(),
             kind: PreeditKind::Typed,
         }];
-        split_special_rest(&mut segments, 3);
+        split_character_rest(&mut segments, 3);
         assert_eq!(segments.len(), 1);
         assert_eq!(segments[0].text, "duo");
 
@@ -935,7 +944,7 @@ mod tests {
                 kind: PreeditKind::Typed,
             },
         ];
-        split_special_rest(&mut segments, 0);
+        split_character_rest(&mut segments, 0);
         assert_eq!(segments.len(), 2);
         assert_eq!(segments[0].kind, PreeditKind::Typed);
         assert_eq!(segments[1].text, "pu");

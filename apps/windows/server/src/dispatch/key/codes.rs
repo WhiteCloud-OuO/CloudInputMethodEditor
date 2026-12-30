@@ -2,7 +2,7 @@
 
 use cloudime_platform::protocol::KeyEvent;
 
-/// 主键盘正斜杠（VK_OEM_2）：组句里裸键切换特殊输入模式，`Ctrl + /` 切换以词定字模式。
+/// 主键盘正斜杠（VK_OEM_2）：组句里裸键切换逐字输入模式，`Ctrl + /` 切换以词定字模式。
 /// 小键盘的除号是 `VK_DIVIDE`（0x6F），不在这里，避免误触。
 pub(crate) const SLASH: u32 = 0xBF;
 

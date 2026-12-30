@@ -127,6 +127,69 @@ fn settle(engine: &mut Engine) {
     }
 }
 
+/// `zimuchaun` 这类既有一处编辑纠错读法、句末又撞上英文缩写（`un`）的输入：
+/// 纠错比分 / 句末英文试探会跑十几种切分，不能因此把后台按音节出字队列塞满
+/// （缓存只留 8 张表，塞满后会来回淘汰、反复重算，候选来回闪）。
+#[test]
+fn speculative_corrections_do_not_flood_char_tables() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingComposer(Arc<AtomicUsize>);
+
+    impl ChoiceModel for CountingComposer {
+        fn align(&self, _keys: &str, _syllables: &[String]) -> Option<Vec<u32>> {
+            None
+        }
+
+        fn letter_units(&self, _keys: &str) -> Vec<u32> {
+            Vec::new()
+        }
+
+        fn score(&self, _context: &str, _typed: &[u32], texts: &[&str]) -> Vec<f32> {
+            vec![0.0; texts.len()]
+        }
+
+        fn compose(&self, _context: &str, _syllables: &[(&str, bool)]) -> Option<CharTable> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            None
+        }
+    }
+
+    let dictionary = Dictionary::parse(
+        "字母\tzi mu\t9000\n查\tcha\t5000\n察\tcha\t4000\n茶\tcha\t3000\n\
+         串\tchuan\t9000\n床\tchuang\t5000\n\
+         擦\tca\t100\n昏\thun\t100\n努\tnu\t100\n春\tchun\t100\n产\tchan\t100\n\
+         村\tcun\t100\n顿\tdun\t100\n棍\tgun\t100\n军\tjun\t100\n困\tkun\t100\n\
+         论\tlun\t100\n润\trun\t100\n孙\tsun\t100\n吞\ttun\t100\n勋\txun\t100\n\
+         云\tyun\t100\n尊\tzun\t100\n",
+    )
+    .unwrap();
+    let mut engine = Engine::new(dictionary)
+        .with_english(cloudime_dictionary::WordList::parse("UN\tun\t4620\n").unwrap());
+    engine.set_choice_model(Some(Arc::new(CountingComposer(Arc::new(
+        AtomicUsize::new(0),
+    )))));
+    engine.set_sentence_delay(Duration::ZERO);
+    for c in "zimuchaun".chars() {
+        engine.push(c);
+    }
+    let _ = engine.query().unwrap();
+    for _ in 0..8 {
+        if !engine.rescoring_pending() {
+            break;
+        }
+        assert!(engine.request_rescoring());
+        while !engine.poll_rescoring() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = engine.query().unwrap();
+    }
+    assert!(
+        !engine.rescoring_pending(),
+        "试探性纠错转换不应把按音节出字队列反复塞满"
+    );
+}
+
 #[test]
 fn choice_waits_for_the_shell_then_moves_the_pick_up() {
     let mut engine =

@@ -13,14 +13,15 @@ use windows::core::{BOOL, GUID, Interface, Ref, Result};
 
 use std::time::Instant;
 
-use cloudime_platform::protocol::{IndicatorCommand, KeyEvent, KeyOutcome};
+use cloudime_platform::protocol::{IndicatorCommand, KeyEvent, KeyOutcome, ScriptHotkey};
 
 use super::SpaceHold;
 use super::TextService_Impl;
 use super::next::{Next, QueryOutcome};
 use crate::com::composition::{Update, flush_pending_caret_shift, preedit_string};
 use crate::com::key::event::{
-    caps_lock_on, clear_caps_lock, ctrl_down, is_edit, is_letter, is_nav, shift_down, to_key_event,
+    caps_lock_on, clear_caps_lock, ctrl_down, is_edit, is_letter, is_nav, shift_down,
+    switch_shift_down, to_key_event,
 };
 use crate::com::key::preserved;
 use crate::com::log::log;
@@ -157,10 +158,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         Ok(handled.into())
     }
 
-    fn OnTestKeyUp(&self, _pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
+    fn OnTestKeyUp(&self, _pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         let vk = wparam.0 as u32;
         self.last_passthrough_key.set(None);
-        self.note_key_up(vk);
+        self.note_key_up(vk, lparam);
         // 成对补全的方向键如果被修饰键挡住，等键抬起再发（`Shift + 9` 打 `(` 的常见路径）。
         flush_pending_caret_shift(&self.shared);
         // TSF 只在 `OnTestKeyUp` 答「吃」时才继续调 `OnKeyUp`：智能符号空格必须在这里认领，
@@ -175,10 +176,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         Ok(FALSE)
     }
 
-    fn OnKeyUp(&self, pic: Ref<ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
+    fn OnKeyUp(&self, pic: Ref<ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         let vk = wparam.0 as u32;
         self.last_passthrough_key.set(None);
-        self.note_key_up(vk);
+        self.note_key_up(vk, lparam);
         flush_pending_caret_shift(&self.shared);
         if vk == u32::from(VK_SPACE.0)
             && !self.raw_input()
@@ -202,6 +203,8 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
     fn OnPreservedKey(&self, pic: Ref<ITfContext>, rguid: *const GUID) -> Result<BOOL> {
         let guid = unsafe { *rguid };
         log(&format!("保留键命中 guid={guid:?}"));
+        // 保留键可能吞掉第二个键（如 Ctrl + Alt + Space 里的 Space），按着的切换键抬起时不能算单击。
+        self.key_tap.cancel();
         if self.keyboard_disabled(&pic) || self.mode_state.disabled() {
             return Ok(FALSE);
         }
@@ -298,25 +301,28 @@ impl TextService_Impl {
 
     fn note_key_down(&self, vk: u32, lparam: LPARAM) {
         let keys = self.mode_state.switch_keys();
-        // 勾着的切换键这一刻**物理按着**没有：`Shift + "` 里的 Shift 就是被当修饰键用的，
+        let side = self.mode_state.switch_shift_side();
+        // 认着的切换键这一刻**物理按着**没有：`Shift + "` 里的 Shift 就是被当修饰键用的，
         // 抬起时不算单击（TSF 对修饰键的投递顺序不保证，光靠 tap 里「别的键一动就作废」会漏）。
-        let switch_held = (keys.shift && shift_down()) || (keys.control && ctrl_down());
-        self.key_tap.key_down(vk, lparam, keys, switch_held);
+        // Shift 只查配置选中的那一侧（`both` 时两侧任一）；未选中侧不参与单击判定。
+        let switch_held = (keys.shift && switch_shift_down(side)) || (keys.control && ctrl_down());
+        self.key_tap.key_down(vk, lparam, keys, side, switch_held);
     }
 
-    fn note_key_up(&self, vk: u32) {
+    fn note_key_up(&self, vk: u32, lparam: LPARAM) {
         if vk == u32::from(VK_CAPITAL.0) {
             self.mode_state.notify();
         }
         let keys = self.mode_state.switch_keys();
+        let side = self.mode_state.switch_shift_side();
         // 切换键还物理按着的那次抬起是 TSF 的重复通知，不作数也不清标记（见 `KeyTap::key_up`）
-        let switch_held = (keys.shift && shift_down()) || (keys.control && ctrl_down());
-        let tapped = self.key_tap.key_up(vk, keys, switch_held);
+        let switch_held = (keys.shift && switch_shift_down(side)) || (keys.control && ctrl_down());
+        let tapped = self.key_tap.key_up(vk, lparam, keys, side, switch_held);
         if !tapped || self.mode_state.disabled() {
             return;
         }
         log(&format!("单击切换键（vk={vk}）切模式"));
-        // Caps Lock 亮着时单击切换键（缺省单击 Shift）：先取消大写锁定，再切英文（与微软拼音一致）。
+        // Caps Lock 亮着时单击选中的切换键（缺省两侧 Shift）：先取消大写锁定，再切英文（与微软拼音一致）。
         if caps_lock_on() {
             self.switch_source.set("单击切换键（Caps 亮着）");
             clear_caps_lock();
@@ -384,6 +390,13 @@ impl TextService_Impl {
         let wanted = input.map_or(0, |input| input.script_key_modifiers);
         if script_key_allowed && wants_script_key(event, wanted) {
             return true;
+        }
+        // 云输入候选上屏快捷键：只在组句里、精确匹配时送上来问一趟（Server 决定额外内容上有没有云候选）。
+        if self.shared.composing() {
+            let cloud: &[ScriptHotkey] = input.map_or(&[], |input| input.cloud_hotkeys.as_slice());
+            if wants_cloud_commit_key(event, cloud) {
+                return true;
+            }
         }
         // 「键位映射参考」那套组合键（`InputSettings::key_map_modifiers` / `key_map_key`）：
         // `Ctrl+Alt` / `Alt+Shift` 那几套不在 `eats_key` 的 `ctrl_combo` 里，靠这一条在组句里送到 Server。
@@ -839,6 +852,14 @@ fn wants_script_key(event: &KeyEvent, wanted: u16) -> bool {
     wanted & (1u16 << modifier_mask(event)) != 0
 }
 
+/// 这个键是不是某个 `cloud_input` 脚本声明的上屏快捷键（修饰键 + 键精确匹配）。
+fn wants_cloud_commit_key(event: &KeyEvent, hotkeys: &[ScriptHotkey]) -> bool {
+    let modifiers = u16::from(modifier_mask(event));
+    hotkeys.iter().any(|hotkey| {
+        hotkey.key != 0 && hotkey.key == event.virtual_key && hotkey.modifiers == modifiers
+    })
+}
+
 /// 这个键是不是「输入法刚 `SendInput` 重放回应用的那个」：是就别再吃（顺带清掉标记）。
 /// 别的键先到也清掉 —— 那次重放没回来（前台换了窗口之类），别误伤后面同键的按键。
 fn is_replay(replaying: &std::cell::Cell<Option<u32>>, vk: u32) -> bool {
@@ -946,12 +967,12 @@ fn eats_key(
 /// 组句里 Ctrl 组合能不能被吃进 Server：见 [`eats_key`] 里那条规则（带 Ctrl、不带 Alt / Win 就吃）。
 #[cfg(test)]
 mod tests {
-    use cloudime_platform::protocol::{KeyEvent, KeyModifiers};
+    use cloudime_platform::protocol::{KeyEvent, KeyModifiers, ScriptHotkey};
 
     use super::{
         caret_invalidates_local_before, eats_without_server, is_direct_key, is_modifier_key,
-        is_replay, passthrough_native, smart_space_key, smart_space_key_for, wants_declared_key,
-        wants_script_key,
+        is_replay, passthrough_native, smart_space_key, smart_space_key_for,
+        wants_cloud_commit_key, wants_declared_key, wants_script_key,
     };
     use crate::com::key::event::to_key_event;
     use crate::com::service::next::Next;
@@ -1269,6 +1290,40 @@ mod tests {
         assert!(!wants_script_key(&with_modifiers(0x41, 'a', ctrl), 0));
     }
 
+    /// 云输入上屏快捷键（`cloud_input` 清单声明的 `combination_modifiers` + `keys`）：
+    /// 修饰键位图和虚拟键码都要精确匹配；没配 / 空槽不认。
+    #[test]
+    fn cloud_commit_hotkey_matches_exact_modifiers_and_key() {
+        let alt = KeyModifiers {
+            alt: true,
+            ..KeyModifiers::default()
+        };
+        let alt_shift = KeyModifiers { shift: true, ..alt };
+        let hotkeys = [
+            ScriptHotkey {
+                modifiers: 0b0010,
+                key: 0x0D,
+            },
+            ScriptHotkey::default(),
+        ];
+        assert!(wants_cloud_commit_key(
+            &with_modifiers(0x0D, '\r', alt),
+            &hotkeys
+        ));
+        assert!(!wants_cloud_commit_key(
+            &with_modifiers(0x0D, '\r', alt_shift),
+            &hotkeys
+        ));
+        assert!(!wants_cloud_commit_key(
+            &with_modifiers(0x4B, 'k', alt),
+            &hotkeys
+        ));
+        assert!(!wants_cloud_commit_key(
+            &KeyEvent::new(0x0D, None, alt),
+            &[ScriptHotkey::default()]
+        ));
+    }
+
     /// 任意 Ctrl 组合（不带 Alt / Win）**在组句里**都先问一趟 Server：脚本想绑什么绑什么；
     /// `Ctrl+C` 这类也会走一趟，没有人接管就 Passthrough 交回应用。
     /// （没组句时要不要问见上面那个用例。）
@@ -1313,7 +1368,7 @@ mod tests {
             false
         ));
 
-        // 右 Alt 除外（特殊输入开关）；其余 Alt / Win / Ctrl+Alt（AltGr）一律不碰：它们在系统 / 外壳那一层，输入法不该拦
+        // 右 Alt 除外（逐字输入模式开关）；其余 Alt / Win / Ctrl+Alt（AltGr）一律不碰：它们在系统 / 外壳那一层，输入法不该拦
         let alt = KeyModifiers { alt: true, ..ctrl };
         assert!(!eats(
             &with_modifiers(0x31, '\u{1}', alt),

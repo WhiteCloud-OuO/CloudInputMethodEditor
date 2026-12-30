@@ -11,6 +11,7 @@
 //! - `[general] traditional` → `[input] simp_trad_chinese_chars_toggle`
 //! - `[input] full_half_punctuation_marks_toggle` → `[input] chinese_western_punctuation_marks_toggle`
 //!   （`full` → `chinese`，`half` → `western`）
+//! - `[input] special_input_word` → `[input] character_input_word`（逐字输入模式改名）
 //! - `[fuzzy]` 各开关 → `[input] mo_hu_yin_list`（位图，一位一条规则）
 //! - `[model] enabled` → `[candidate] local_model`（开 = basic，关 = off）
 //! - `[status_bar] enabled` → 删（状态条常开）
@@ -88,6 +89,9 @@ pub(crate) fn migrate_inner(config_path: &Path, bundled_root: Option<&Path>) -> 
                     if migrate_punctuation_key(config_path) {
                         migration.config = true;
                     }
+                    if migrate_character_input_key(config_path) {
+                        migration.config = true;
+                    }
                     if has_legacy_keys(&document) {
                         let backup = config_path.with_extension("toml.bak");
                         if let Err(error) = std::fs::copy(config_path, &backup) {
@@ -114,8 +118,9 @@ pub(crate) fn migrate_inner(config_path: &Path, bundled_root: Option<&Path>) -> 
                                 tracing::error!(%error, "重写配置失败，旧配置保持原样")
                             }
                         }
-                    } else if version.unwrap_or(0) < CONFIG_VERSION
-                        && ensure_config_version(config_path)
+                    } else if repair_corrupted_comments(config_path)
+                        || (version.unwrap_or(0) < CONFIG_VERSION
+                            && ensure_config_version(config_path))
                     {
                         migration.config = true;
                     }
@@ -143,6 +148,33 @@ fn config_version(document: &DocumentMut) -> Option<u32> {
         .get("config_version")
         .and_then(Item::as_integer)
         .and_then(|value| u32::try_from(value).ok())
+}
+
+/// 注释里残留 `U+FFFD` 时按模板重写配置：值保留，损坏的注释不再传播。
+fn repair_corrupted_comments(config_path: &Path) -> bool {
+    let Ok(source) = std::fs::read_to_string(config_path) else {
+        return false;
+    };
+    if !source.contains('\u{FFFD}') {
+        return false;
+    }
+    let Ok(config) = Config::load(config_path) else {
+        return false;
+    };
+    let backup = config_path.with_extension("toml.bak");
+    if let Err(error) = std::fs::copy(config_path, &backup) {
+        tracing::warn!(%error, path = %backup.display(), "备份损坏配置失败，继续修复");
+    }
+    match write_with_template(config_path, &config) {
+        Ok(()) => {
+            tracing::info!(path = %config_path.display(), "配置注释中的损坏字符已修复");
+            true
+        }
+        Err(error) => {
+            tracing::error!(%error, path = %config_path.display(), "修复配置注释失败");
+            false
+        }
+    }
 }
 
 /// 只补上当前配置版本，保留原有注释与键顺序。
@@ -224,6 +256,52 @@ fn migrate_punctuation_key(config_path: &Path) -> bool {
         }
         Err(error) => {
             tracing::warn!(%error, path = %config_path.display(), "迁移旧标点配置键失败");
+            false
+        }
+    }
+}
+
+/// 把旧的 `special_input_word` 键迁成 `character_input_word`（逐字输入模式改名，值不变）。
+fn migrate_character_input_key(config_path: &Path) -> bool {
+    const OLD_KEY: &str = "special_input_word";
+    const NEW_KEY: &str = "character_input_word";
+    const COMMENT: &str =
+        "# 逐字输入模式时造词：组句里只要有字是在逐字输入模式下选的，上屏前把整段收进用户词库\n";
+    let Ok(source) = std::fs::read_to_string(config_path) else {
+        return false;
+    };
+    let Ok(mut document) = source.parse::<DocumentMut>() else {
+        return false;
+    };
+    let Some(input) = document.get_mut("input").and_then(Item::as_table_mut) else {
+        return false;
+    };
+    if !input.contains_key(OLD_KEY) {
+        return false;
+    }
+    if input.contains_key(NEW_KEY) {
+        input.remove(OLD_KEY);
+    } else {
+        let Some((old_key, item)) = input.remove_entry(OLD_KEY) else {
+            return false;
+        };
+        if item.as_value().is_none() {
+            input.insert(OLD_KEY, item);
+            return false;
+        }
+        let mut key = toml_edit::Key::new(NEW_KEY);
+        let mut decor = old_key.leaf_decor().clone();
+        decor.set_prefix(COMMENT);
+        *key.leaf_decor_mut() = decor;
+        input.insert_formatted(&key, item);
+    }
+    match cloudime_core::storage::write_atomic_str(config_path, &document.to_string()) {
+        Ok(()) => {
+            tracing::info!(path = %config_path.display(), "旧逐字输入模式配置键已迁移");
+            true
+        }
+        Err(error) => {
+            tracing::warn!(%error, path = %config_path.display(), "迁移旧逐字输入模式配置键失败");
             false
         }
     }
@@ -641,6 +719,29 @@ enabled = false
     }
 
     #[test]
+    fn renames_the_old_character_input_key() {
+        let dir = scratch("character-input-key");
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            "config_version = 1\n# 头注释\n[input]\nuse_jian_pin = false\n# 旧注释\nspecial_input_word = true\n",
+        )
+        .unwrap();
+        let migration = migrate_inner(&path, None);
+        assert!(migration.config);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("special_input_word"), "{text}");
+        assert!(text.contains("character_input_word = true"), "{text}");
+        assert!(text.contains("use_jian_pin = false"), "{text}");
+        assert!(text.contains("# 头注释\n"), "{text}");
+        assert!(text.contains("# 逐字输入模式时造词"), "{text}");
+        let config = Config::load(&path).unwrap();
+        assert!(config.input.character_input_word);
+        assert!(migrate_inner(&path, None).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn stamps_config_version_and_keeps_comments() {
         let dir = scratch("config-version");
         let path = dir.join("config.toml");
@@ -660,6 +761,28 @@ enabled = false
         let before = std::fs::read_to_string(&path).unwrap();
         assert!(migrate_inner(&path, None).is_empty());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn repairs_corrupted_comments_and_keeps_values() {
+        let dir = scratch("corrupted-comments");
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            "config_version = 1\n# 顶部注释\u{FFFD}?\n[input]\nuse_jian_pin = false\n# 说明已损坏\u{FFFD}?\n[candidate]\ncandidate_count = 7\n",
+        )
+        .unwrap();
+        let migration = migrate_inner(&path, None);
+        assert!(migration.config);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains('\u{FFFD}'), "{text}");
+        assert!(text.contains("# 云朵输入法配置"), "{text}");
+        let config = Config::load(&path).unwrap();
+        assert!(!config.input.use_jian_pin);
+        assert_eq!(config.candidate.candidate_count, 7);
+        assert!(dir.join("config.toml.bak").is_file());
+        assert!(migrate_inner(&path, None).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

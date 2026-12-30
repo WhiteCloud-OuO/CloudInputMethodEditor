@@ -26,7 +26,7 @@ Engine 只此一份，跑在独立的 Server 进程；每个应用进程里的 T
 两个产物的依赖集合刻意不同：DLL 只依赖 `cloudime-core`、`cloudime-platform` 与官方 `windows` crate（COM
 `implement` 宏），Server 才依赖词库 / 学习 / 语言模型 / 本地整句模型整棵树。合成一个 package 后，DLL 的
 编译单元会拉进 Server 的依赖；用 feature 区分也不行，workspace 一起构建时 feature 会统一。crate 边界就是
-「DLL 不含 Engine」这条约束的强制手段。判断标准：换掉平台适配层，不应该需要改 Core 的任何一行。
+“DLL 不含 Engine”这条约束的强制手段。判断标准：换掉平台适配层，不应该需要改 Core 的任何一行。
 
 ## 三个部分
 
@@ -35,12 +35,12 @@ Engine 只此一份，跑在独立的 Server 进程；每个应用进程里的 T
   对应会话。
 - **IPC 协议**（`cloudime-platform::protocol`，两端共用）：`ClientMessage`（DLL → Server：开 / 关会话（带宿主 exe 名，记进输入日志）、按键、上屏、回上下文）与 `ServerMessage`（Server → DLL：按键结果、上屏结果、异步重绘、请求上下文），一次要绘制的状态是
   `Frame`（preedit 分段 + 候选页）。长度前缀 JSON 帧的编解码与缺省管道名也在这里，DLL 不必依赖整个 Server 库。
-- **TSF DLL**（`tsf/`）：分「引擎层」`client`（平台无关的管道客户端 `EngineClient`，泛型在任意 `Read + Write`
-  上，本机就能接真 Server 端到端测）与「COM 层」`com`（`cfg(windows)`：`DllGetClassObject` → `IClassFactory`
+- **TSF DLL**（`tsf/`）：分“引擎层”`client`（平台无关的管道客户端 `EngineClient`，泛型在任意 `Read + Write`
+  上，本机就能接真 Server 端到端测）与“COM 层”`com`（`cfg(windows)`：`DllGetClassObject` → `IClassFactory`
   → `#[implement(ITfTextInputProcessor, ITfKeyEventSink)]`，编辑会话上屏，把组句位置报给 Server 摆候选窗口，
   `DllRegisterServer` 注册文本服务）。
 
-设计细节见 `docs/design/architecture.md`「Windows：TSF」。
+设计细节见 `docs/design/architecture.md`“Windows：TSF”。
 
 ## 构建
 
@@ -67,7 +67,7 @@ pwsh -File apps\windows\scripts\test-local.ps1 -SkipBuild -SkipRegister
 起 Server 并打印剩下要手动做的事（注册 DLL、设方案、敲哪几组键）。
 
 > **脚本存成带 BOM 的 UTF-8**（`sign-local.ps1`、`reconfigure.ps1` 也是）。Windows PowerShell 5.1 对没有 BOM 的 `.ps1`
-> 按系统 ANSI 码页解析，中文会变成乱码、引号配对跟着崩，报出来的却是「字符串缺少终止符」这种语法错。
+> 按系统 ANSI 码页解析，中文会变成乱码、引号配对跟着崩，报出来的却是“字符串缺少终止符”这种语法错。
 > 编辑时别把 BOM 去掉。PS7 两种都读得对，所以只用 `pwsh` 验会漏掉这个问题。
 
 **为什么不在仓库里直接跑**：`bundled_root()` 按 exe 位置找数据，`target\debug\` 下会落到仓库根，
@@ -75,7 +75,7 @@ pwsh -File apps\windows\scripts\test-local.ps1 -SkipBuild -SkipRegister
 与装好后的候选差得很远。
 
 **为什么两边要一起换**：`cloudime_core::Candidate` 是线上格式的一部分（见 `protocol/mod.rs`）。
-Core 加一个 `CandidateKind` 变体，老 DLL 就解不出整条帧、把按键原样放行——表现是「输入法突然只出英文」，
+Core 加一个 `CandidateKind` 变体，老 DLL 就解不出整条帧、把按键原样放行——表现是“输入法突然只出英文”，
 日志里只有一句 `unknown variant`。所以 Server 与 DLL 必须同一份源码编出来的；协议版本号对不上时
 Server 会记警告，但**它只警告、不拒绝**，别指望它兜住。
 
@@ -91,7 +91,7 @@ regsvr32 target\debug\cloudime_tsf.dll
 :: 3) 起 Server（引擎在这里；没起时 DLL 吃掉字母键但没有候选，起来后下一键 / 下次聚焦自动重连）
 cargo run -p cloudime-windows-server
 
-:: 4) 在系统「语言 / 输入法」里应能看到「云朵输入法」，切到它，在任意输入框敲字
+:: 4) 在系统“语言 / 输入法”里应能看到“云朵输入法”，切到它，在任意输入框敲字
 ::    日志都在 %LOCALAPPDATA%\CloudIME\logs\：server.<日期>.log / tsf.<日期>.log / settings.<日期>.log（按天，留 7 天）
 
 :: 反注册
@@ -133,7 +133,7 @@ Win+Space 里要是还看不到云朵，注销重登一次。
 ### 编译 + 覆盖一条命令：`scripts/push-local.ps1`
 
 `reconfigure.ps1` 用的是 `target\release` 里现成的产物；`push-local.ps1` 负责先把它编出来（带 `CLOUDIME_UIACCESS=0`）
-再调它，所以「改代码 → 本机生效」是一条命令：
+再调它，所以“改代码 → 本机生效”是一条命令：
 
 ```powershell
 pwsh -File apps\windows\scripts\push-local.ps1                    # 编译 release + 覆盖 + 刷新（覆盖那步弹一次 UAC）

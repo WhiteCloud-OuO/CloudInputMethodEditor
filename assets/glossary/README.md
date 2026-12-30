@@ -1,6 +1,6 @@
 # 可下载释义表索引
 
-`index.json` 是「设置 → 翻译 → 下载其他词典」用的极小索引。云朵不镜像释义表文件，
+`index.json` 是“设置 → 翻译 → 下载其他词典”用的极小索引。云朵不镜像释义表文件，
 只钉青简 `qingjian-dicts` Release 的地址、大小、SHA-256、许可与作者。
 
 ## 更新
@@ -24,7 +24,7 @@ python tools/release/glossary-index.py --languages de es
 
 - `id`：`glossary-<语言>`，同时决定安装后的文件名；
 - `name` / `description`：设置页显示；
-- `version`：显示「可更新」用；
+- `version`：显示“可更新”用；
 - `bytes` / `sha256`：`.qjz` 的大小与哈希；
 - `urls`：按顺序回退，目前 Gitee 在前、GitHub 在后；
 - `license` / `author` / `source`：必须保留，设置页会显示。

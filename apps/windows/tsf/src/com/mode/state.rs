@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use windows::Win32::UI::TextServices::{ITfLangBarItemSink, TF_LBI_ICON, TF_LBI_STATUS};
 
-use cloudime_platform::SwitchKeys;
 use cloudime_platform::protocol::InputMode;
+use cloudime_platform::{SwitchKeys, SwitchShiftSide};
 
 /// 当前输入法状态（中文 / 英文 / 禁用）+ 语言栏更新回调，文本服务与语言栏按钮共享（STA 单线程）。
 pub(crate) struct ModeState {
@@ -22,8 +22,11 @@ pub(crate) struct ModeState {
     /// 内置英文模式开关（`[general] english_mode`）：关掉后谁都不许切到英文。
     enabled: Cell<bool>,
 
-    /// 勾着的中英切换键（`[shortcut] switch_mode`），单击判定与语言栏提示用。
+    /// 勾着的中英切换键（协议下发，现固定单击 Shift），单击判定与语言栏提示用。
     switch_keys: Cell<SwitchKeys>,
+
+    /// 单击 Shift 切中英认哪一侧（`[input] switch_shift_side`，Server 经协议下发）。
+    switch_shift_side: Cell<SwitchShiftSide>,
 
     /// 系统登记进来的语言栏更新回调；由 [`super::ModeButton`] 的 `ITfSource` 登记 / 撤销。
     pub(super) sink: RefCell<Option<ITfLangBarItemSink>>,
@@ -37,6 +40,7 @@ impl ModeState {
             resume: Cell::new(InputMode::Chinese),
             enabled: Cell::new(true),
             switch_keys: Cell::new(SwitchKeys::default()),
+            switch_shift_side: Cell::new(SwitchShiftSide::Both),
             sink: RefCell::new(None),
         })
     }
@@ -88,10 +92,20 @@ impl ModeState {
         self.switch_keys.get()
     }
 
-    /// 激活时按配置设一次。
-    pub(crate) fn set_settings(&self, enabled: bool, switch_keys: SwitchKeys) {
+    pub(crate) fn switch_shift_side(&self) -> SwitchShiftSide {
+        self.switch_shift_side.get()
+    }
+
+    /// 激活时 / 收到 Server 下发的设置时设。
+    pub(crate) fn set_settings(
+        &self,
+        enabled: bool,
+        switch_keys: SwitchKeys,
+        switch_shift_side: SwitchShiftSide,
+    ) {
         self.enabled.set(enabled);
         self.switch_keys.set(switch_keys);
+        self.switch_shift_side.set(switch_shift_side);
     }
 
     /// 通知系统重取图标 / 文字。

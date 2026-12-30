@@ -59,7 +59,7 @@ AI 客户端可以通过它查询：
 
 带操作参数的工具通过 `action` 选择动作（例如 `cloudime_phrase` 的 `action` 可取 `list` / `save` /
 `remove` / `import` / `export`）；各动作的具体字段由 AI 客户端从工具说明与参数定义里读取。
-配置备份 zip 与设置页「导出配置 / 导入配置」使用同一份格式，包含用户自造词、短语、脚本及数据、
+配置备份 zip 与设置页“导出配置 / 导入配置”使用同一份格式，包含用户自造词、短语、脚本及数据、
 第三方词库、设置、主题与本地词典；导入会覆盖本机对应数据，请先确认已备份。
 
 ## 词库范围
@@ -127,4 +127,4 @@ cloudime.mcp.stop("search", 5000, function(result) … end)
 - 第一版只支持工具调用，不支持 resources / prompts / sampling，也不支持 HTTP 传输；
 - 修改 `mcp.toml` 后重启 Server 生效。
 
-完整 API 见安装目录 `lua.md` 的「MCP」一节。
+完整 API 见安装目录 `lua.md` 的“MCP”一节。

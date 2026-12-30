@@ -26,7 +26,9 @@
 //! |---|---|---|
 //! | `passthrough` | `true` | 这一键不吃、原样交给应用（游戏里抢键就靠它） |
 //! | `commit` | 字符串 | 吃掉这一键、直接上屏这段文本（当前组句作废） |
+//! | `commit_with_selected` | 字符串 | 吃掉这一键、把组句里已选文本接在前面一起上屏 |
 //! | `notice` | 字符串 | 候选窗里显示一行提示（随这一帧下发，下一次按键清） |
+//! | `extra` | 字符串 / 表 / `false` | 候选窗「额外内容」区：写 / 清（每行可带角标） |
 //! | `order` | `{2, 1}` | 候选排序：1 起的下标按这个顺序排到前面，没列到的按原顺序接在后面 |
 //! | `display` | `{[1] = "译①"}` | 候选显示：原下标（1 起）→ 显示的文本（上屏的仍是 `text`） |
 //! | `adjust` | `{["云朵"] = 2.0}` | 加权 / 降权：词文本 → 系数 |
@@ -119,11 +121,14 @@ pub(super) struct ScriptActions {
     /// 这一键不吃，原样交给应用。
     pub passthrough: bool,
 
-    /// 吃掉这一键、直接上屏这个文本。
-    pub commit: Option<String>,
+    /// 吃掉这一键、上屏文本（是否带上已选文本由 [`CommitCommand`] 决定）。
+    pub commit: Option<CommitCommand>,
 
     /// 候选窗里显示的一行提示。
     pub notice: Option<String>,
+
+    /// 候选窗「额外内容」区：脚本直接写 / 清（`extra = …`）。
+    pub extra: Option<ExtraCommand>,
 
     /// 候选重排：1 起的下标，按这个顺序排到前面。
     pub order: Vec<u32>,
@@ -156,6 +161,43 @@ pub(super) struct ScriptActions {
     /// 脚本调过 `cloudime.candidate.cancel(keep_input)`：
     /// `None` = 没提，`Some(false)` = 取消并关闭候选窗，`Some(true)` = 上屏已选文本并关闭。
     pub cancel: Option<bool>,
+}
+
+/// 脚本要上屏的文本：直接替换整个组句，或带上组句里已经选中的文本。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum CommitCommand {
+    /// `commit = "文本"`：当前组句作废，只上屏给的那段文本。
+    Replace(String),
+
+    /// `commit_with_selected = "文本"`：组句里已选文本 + 给的文本一起上屏。
+    WithSelected(String),
+}
+
+impl CommitCommand {
+    /// 把这条命令落成真正交给应用的文本（`selected` 是组句里已选文本）。
+    pub(super) fn into_text(self, selected: &str) -> String {
+        match self {
+            Self::Replace(text) => text,
+            Self::WithSelected(text) => format!("{selected}{text}"),
+        }
+    }
+}
+
+/// 「额外内容」区的一行：正文 + 可选角标（脚本的 `badge`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ExtraLine {
+    pub text: String,
+    pub badge: Option<String>,
+}
+
+/// 脚本对「额外内容」区的要求：写几行 / 清掉。
+#[derive(Debug, Clone)]
+pub(super) enum ExtraCommand {
+    /// 清掉（`extra = false`）。
+    Clear,
+
+    /// 写这几行（空数组等同清掉）。
+    Set(Vec<ExtraLine>),
 }
 
 /// 脚本要换的主题。
@@ -200,6 +242,9 @@ impl ScriptActions {
         if other.notice.is_some() {
             self.notice = other.notice;
         }
+        if other.extra.is_some() {
+            self.extra = other.extra;
+        }
         if !other.order.is_empty() {
             self.order = other.order;
         }
@@ -239,6 +284,7 @@ impl ScriptActions {
         !self.passthrough
             && self.commit.is_none()
             && self.notice.is_none()
+            && self.extra.is_none()
             && self.order.is_empty()
             && self.display.is_empty()
             && self.adjust.is_none()
@@ -257,10 +303,16 @@ impl ScriptActions {
             self.passthrough = value;
         }
         if let Some(value) = read_string(table, "commit") {
-            self.commit = Some(value);
+            self.commit = Some(CommitCommand::Replace(value));
+        }
+        if let Some(value) = read_string(table, "commit_with_selected") {
+            self.commit = Some(CommitCommand::WithSelected(value));
         }
         if let Some(value) = read_string(table, "notice") {
             self.notice = Some(value);
+        }
+        if let Some(value) = field(table, "extra") {
+            self.extra = read_extra(&value);
         }
         if let Some(value) = field(table, "order") {
             match value {
@@ -348,6 +400,82 @@ fn read_online(value: &mlua::Value) -> Option<OnlineCommand> {
             None
         }
     }
+}
+
+/// `extra = "文本"` / `{ text = "…", badge = "云" }` / `{ "第一行", { text = "…" } }` / `false`：
+/// 候选窗「额外内容」区由脚本直接写 / 清。
+fn read_extra(value: &mlua::Value) -> Option<ExtraCommand> {
+    match value {
+        mlua::Value::Boolean(false) | mlua::Value::Nil => Some(ExtraCommand::Clear),
+        mlua::Value::String(text) => match text.to_str() {
+            Ok(text) => Some(ExtraCommand::Set(vec![ExtraLine {
+                text: text.to_owned(),
+                badge: None,
+            }])),
+            Err(_) => {
+                wrong_type("extra", value);
+                None
+            }
+        },
+        mlua::Value::Table(table) => {
+            if field(table, "text").is_some() {
+                return read_extra_line(table).map(|line| ExtraCommand::Set(vec![line]));
+            }
+            let mut lines = Vec::new();
+            for item in table.sequence_values::<mlua::Value>() {
+                match item {
+                    Ok(mlua::Value::String(text)) => match text.to_str() {
+                        Ok(text) => lines.push(ExtraLine {
+                            text: text.to_owned(),
+                            badge: None,
+                        }),
+                        Err(error) => {
+                            tracing::warn!(%error, "脚本给的 extra 不是合法 UTF-8，跳过")
+                        }
+                    },
+                    Ok(mlua::Value::Table(line)) => {
+                        if let Some(line) = read_extra_line(&line) {
+                            lines.push(line);
+                        }
+                    }
+                    Ok(other) => wrong_type("extra 里的一项", &other),
+                    Err(error) => {
+                        tracing::warn!(%error, "脚本返回的 extra 读不动，后面的丢掉");
+                        break;
+                    }
+                }
+            }
+            Some(ExtraCommand::Set(lines))
+        }
+        value => {
+            wrong_type("extra", value);
+            None
+        }
+    }
+}
+
+/// 额外内容的一行 `{ text = "…", badge = "…" }`；`badge` 可省。
+fn read_extra_line(table: &mlua::Table) -> Option<ExtraLine> {
+    let text = match field(table, "text")? {
+        mlua::Value::String(text) => text.to_str().ok()?.to_owned(),
+        value => {
+            wrong_type("extra.text", &value);
+            return None;
+        }
+    };
+    let badge = match field(table, "badge") {
+        None | Some(mlua::Value::Boolean(false)) | Some(mlua::Value::Nil) => None,
+        Some(mlua::Value::String(badge)) => badge
+            .to_str()
+            .ok()
+            .map(|badge| badge.to_owned())
+            .filter(|badge| !badge.is_empty()),
+        Some(value) => {
+            wrong_type("extra.badge", &value);
+            None
+        }
+    };
+    Some(ExtraLine { text, badge })
 }
 
 /// `theme = "Panic"`（换到它）/ `theme = false`（回配置里的主题）：脚本换主题。
@@ -642,6 +770,7 @@ impl Router {
             composing: self.composed.is_some(),
             highlight: self.highlighted_text(),
             script_window: self.focused_script_window.clone(),
+            cloud_commit: false,
             reply,
         };
         self.script_pool
@@ -699,6 +828,9 @@ impl Router {
         });
         let mode = self.mode;
         let script_window = self.focused_script_window.clone();
+        // 云输入上屏键：只在组句里、额外内容上有云候选、按键对上某个 `cloud_input` 脚本声明的快捷键、
+        // 而且没有和输入法 / 别的脚本的快捷键冲突时才派给云输入脚本；冲突时这一键照常走别的快捷键。
+        let cloud_commit = self.cloud_commit_event(event, composing);
         let main_event =
             |exclude_file: Option<String>, only_file: Option<String>| MainScriptEvent::Key {
                 event: *event,
@@ -707,6 +839,7 @@ impl Router {
                 composing,
                 highlight: highlight.clone(),
                 script_window: script_window.clone(),
+                cloud_commit,
                 only_file,
                 exclude_file,
             };
@@ -730,6 +863,7 @@ impl Router {
                 composing,
                 highlight: &highlight,
                 script_window: script_window.clone(),
+                cloud_commit,
             },
             timeout,
         );
@@ -807,6 +941,62 @@ impl Router {
         self.scripts.wants_surrounding_text() || self.auto_scripts.wants_surrounding_text()
     }
 
+    /// 当前所有脚本（主运行时 + 自动触发池）的清单信息。
+    fn all_script_infos(&self) -> impl Iterator<Item = &cloudime_script::ScriptInfo> {
+        self.scripts
+            .script_infos()
+            .iter()
+            .chain(self.auto_scripts.script_infos())
+    }
+
+    /// 所有 `cloud_input` 脚本声明的上屏组合键（只含带修饰键的组合，排序去重）；DLL 在组句里送来。
+    pub(super) fn cloud_input_hotkeys(&self) -> Vec<(u8, u32)> {
+        let mut hotkeys = Vec::new();
+        for info in self.all_script_infos() {
+            if info.trigger != TriggerCondition::CloudInput || info.combination_modifiers == 0 {
+                continue;
+            }
+            for key in &info.wanted_keys {
+                hotkeys.push((info.combination_modifiers, *key));
+            }
+        }
+        hotkeys.sort_unstable();
+        hotkeys.dedup();
+        hotkeys
+    }
+
+    /// 这一键现在是不是可以派给 `cloud_input` 脚本的上屏键：
+    /// 正在组句、额外内容上有云候选、对上某个云输入脚本声明的快捷键，且不和输入法 / 别的脚本冲突。
+    fn cloud_commit_event(&self, event: &KeyEvent, composing: bool) -> bool {
+        if !composing || self.extra.is_empty() {
+            return false;
+        }
+        let mask = event.modifiers.mask() as u8;
+        let virtual_key = event.virtual_key;
+        let cloud_matches = self
+            .all_script_infos()
+            .filter(|info| {
+                info.trigger == TriggerCondition::CloudInput
+                    && info.combination_modifiers == mask
+                    && info.wanted_keys.contains(&virtual_key)
+            })
+            .count();
+        if cloud_matches != 1
+            || cloudime_script::is_reserved_combination(mask, virtual_key)
+            || (self.config.key_map_reference
+                == cloudime_platform::input_schemes::KeyMapReference::Hotkey
+                && self.config.key_map_hotkey.modifiers.mask() == u16::from(mask)
+                && self.config.key_map_hotkey.key.virtual_key() == virtual_key)
+        {
+            return false;
+        }
+        !self.all_script_infos().any(|info| {
+            info.trigger == TriggerCondition::CombinationKey
+                && info.combination_modifiers == mask
+                && info.wanted_keys.contains(&virtual_key)
+        })
+    }
+
     /// 取走脚本（主运行时或后台 worker）要的光标位置请求：下一次按键顺路请 DLL 量。
     pub(super) fn take_script_caret_request(&mut self) -> bool {
         let main = std::mem::take(&mut self.main_caret_wanted);
@@ -853,6 +1043,7 @@ impl Router {
                     composing: false,
                     highlight: String::new(),
                     script_window: self.focused_script_window.clone(),
+                    cloud_commit: false,
                     only_file: Some(id.to_owned()),
                     exclude_file: None,
                 }
@@ -880,7 +1071,10 @@ impl Router {
         }
         self.apply_size_request(reply.actions.size);
         self.forward_script_windows(reply.windows);
-        reply.actions.commit
+        reply.actions.commit.map(|command| {
+            let selected = self.engine.composition().selected_text();
+            command.into_text(&selected)
+        })
     }
 
     /// Shift+数字：每个脚本最多只有一个运行实例；已有实例（主运行时里的那份）就直接复用它，
@@ -980,6 +1174,7 @@ impl Router {
         if actions.notice.is_some() {
             self.notice = actions.notice.clone();
         }
+        self.apply_extra_actions(actions);
         self.apply_online_actions(actions);
         if let Some(command) = &actions.theme {
             self.apply_script_theme(Some(command.clone()));
@@ -1065,7 +1260,9 @@ impl Router {
     /// `passthrough` / `commit` 要有按键才谈得上，给了就记一条日志忽略。
     fn apply_common_actions(&mut self, actions: &ScriptActions) {
         if actions.passthrough || actions.commit.is_some() {
-            tracing::warn!("脚本在没有按键的那一拍给了 passthrough / commit：忽略");
+            tracing::warn!(
+                "脚本在没有按键的那一拍给了 passthrough / commit / commit_with_selected：忽略"
+            );
         }
         if let Some(adjustments) = &actions.adjust {
             self.engine
@@ -1077,7 +1274,31 @@ impl Router {
         if let Some(command) = &actions.theme {
             self.apply_script_theme(Some(command.clone()));
         }
+        self.apply_extra_actions(actions);
         self.apply_online_actions(actions);
+    }
+
+    /// 脚本给的「额外内容」区：`extra = "…"` / `{ text = …, badge = … }` / 数组 / `false`。
+    pub(super) fn apply_extra_actions(&mut self, actions: &ScriptActions) {
+        let Some(command) = &actions.extra else {
+            return;
+        };
+        if !self.composing() {
+            self.extra.clear();
+            return;
+        }
+        match command {
+            ExtraCommand::Clear => self.extra.clear(),
+            ExtraCommand::Set(lines) => {
+                self.extra = lines
+                    .iter()
+                    .map(|line| ExtraLine {
+                        text: line.text.clone(),
+                        badge: line.badge.clone(),
+                    })
+                    .collect();
+            }
+        }
     }
 
     /// 脚本给的「在线翻译那一行」：`online = "文本"` / `{ text = …, state = … }` / `false`（清掉）。
@@ -1736,6 +1957,7 @@ pub(super) fn modifiers_from_mask(mask: u8) -> KeyModifiers {
 /// 一次按键在脚本那边的样子（`app` 是宿主应用名 —— 脚本据此按应用分支，比如游戏里放行按键；
 /// `highlight` 是这一刻**高亮候选的文本**，脚本想自己翻它时用，没有候选时是空串；
 /// `script_window` 是这会儿拿着键盘焦点的脚本窗口 —— 有它时载荷里多带 `window` / `window_id`）。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn key_payload(
     lua: &mlua::Lua,
     app: Option<&str>,
@@ -1744,6 +1966,7 @@ pub(super) fn key_payload(
     highlight: &str,
     event: &KeyEvent,
     script_window: Option<&(cloudime_script::WindowId, String)>,
+    cloud_commit: bool,
 ) -> mlua::Result<mlua::Table> {
     let modifiers = event.modifiers;
     let payload = lua.create_table()?;
@@ -1759,6 +1982,7 @@ pub(super) fn key_payload(
     payload.set("composing", composing)?;
     payload.set("mode", mode_key(mode))?;
     payload.set("highlight", highlight)?;
+    payload.set("cloud_commit", cloud_commit)?;
     if let Some((id, name)) = script_window {
         payload.set("window", name.clone())?;
         payload.set("window_id", *id)?;
@@ -1952,12 +2176,25 @@ mod tests {
             "",
             &event,
             Some(&(7, "面板".to_owned())),
+            false,
         )
         .unwrap();
         assert_eq!(payload.get::<String>("window").unwrap(), "面板");
         assert_eq!(payload.get::<u32>("window_id").unwrap(), 7);
+        assert!(!payload.get::<bool>("cloud_commit").unwrap());
 
-        let payload = key_payload(&lua, None, InputMode::Chinese, false, "", &event, None).unwrap();
+        let payload = key_payload(
+            &lua,
+            None,
+            InputMode::Chinese,
+            false,
+            "",
+            &event,
+            None,
+            true,
+        )
+        .unwrap();
+        assert!(payload.get::<bool>("cloud_commit").unwrap());
         assert!(
             payload.get::<Option<String>>("window").unwrap().is_none(),
             "没有焦点窗口时是 nil"

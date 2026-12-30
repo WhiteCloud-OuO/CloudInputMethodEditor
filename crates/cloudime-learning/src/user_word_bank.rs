@@ -21,6 +21,15 @@ pub const USER_WORD_GROWTH: f64 = 1.2;
 /// 自造词权重上限，防止无限增长。
 pub const MAX_USER_WEIGHT: f64 = 1.0e9;
 
+/// 未转正的自动造词生效权重上限：初始权重仍记在 `base` 里，转正后恢复成正常自造词权重。
+pub const AUTO_WORD_MAX_WEIGHT: f64 = 20.0;
+
+/// 自动造词复用满这么多次后转正为手动自造词。
+pub const AUTO_WORD_PROMOTION_REPEATS: u32 = 3;
+
+/// 旧库里的自动造词只存过截断后的低权重；转正时最低抬到这个名字权重起点（与逐字输入造词一致）。
+pub const PROMOTED_AUTO_WORD_WEIGHT: f64 = 2000.0;
+
 /// 存档结构。
 const SCHEMA: &str = "CREATE TABLE words (text TEXT PRIMARY KEY, language TEXT NOT NULL, pinyin TEXT NOT NULL, base REAL NOT NULL, repeats INTEGER NOT NULL, auto INTEGER NOT NULL DEFAULT 0);";
 
@@ -61,13 +70,14 @@ pub struct BankWord {
     /// 全拼（空格分隔）；英文词为空。
     pub pinyin: String,
 
-    /// 初始权重（录入时各字词库词频的最大值 / 英文固定 1000）。
+    /// 初始权重（录入时各字词库词频的最大值 / 英文固定 1000）；自动造词也记真实初始权重，
+    /// 未转正时 [`Self::weight`] 才把它压到 [`AUTO_WORD_MAX_WEIGHT`]。
     pub base: f64,
 
     /// 录入后又被选过几次；每次权重 ×[`USER_WORD_GROWTH`]，撤销退回一次。
     pub repeats: u32,
 
-    /// 是否是系统自动合成的低意图自造词（未转正时权重低、复用满阈值后转正）。
+    /// 是否是系统自动合成的低意图自造词（未转正时权重低、复用满阈值后转正并恢复 `base` 的正常权重）。
     pub auto: bool,
 }
 
@@ -90,10 +100,16 @@ impl BankWord {
         word
     }
 
-    /// 当前权重：初始权重 × 增长比例^重选次数，封顶。
+    /// 当前权重：初始权重 × 增长比例^重选次数，封顶；尚未转正的自动造词按 [`AUTO_WORD_MAX_WEIGHT`] 压低，
+    /// 转正后回到 `base` 算出的正常权重。
     pub fn weight(&self) -> f64 {
         let exponent = i32::try_from(self.repeats).unwrap_or(i32::MAX);
-        (self.base * USER_WORD_GROWTH.powi(exponent)).min(MAX_USER_WEIGHT)
+        let weight = (self.base * USER_WORD_GROWTH.powi(exponent)).min(MAX_USER_WEIGHT);
+        if self.auto {
+            weight.min(AUTO_WORD_MAX_WEIGHT)
+        } else {
+            weight
+        }
     }
 
     /// 又多选了一次。
@@ -101,10 +117,11 @@ impl BankWord {
         self.repeats = self.repeats.saturating_add(1);
     }
 
-    /// 设置页直接指定当前权重：写进 `base`、重选次数清 0（之后的自动增长从新权重起算）。
+    /// 设置页直接指定当前权重：写进 `base`、重选次数清 0（之后的自动增长从新权重起算）；显式改权重视同转正。
     pub fn set_weight(&mut self, weight: f64) {
         self.base = weight.clamp(1.0, MAX_USER_WEIGHT);
         self.repeats = 0;
+        self.auto = false;
     }
 
     /// 撤销一次重选，权重退回一档。

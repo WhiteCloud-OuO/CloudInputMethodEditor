@@ -2,6 +2,7 @@ mod candidate;
 mod debugging;
 mod general;
 mod input;
+mod key_combo;
 mod layout_mode;
 mod log_level;
 mod phrase;
@@ -34,7 +35,11 @@ pub use general::{GeneralConfig, MAX_PAGE_SIZE};
 pub use input::{
     DEFAULT_PUNCTUATION_MAPPING, InputConfig, InputScheme, MO_HU_YIN_BITS,
     PAIRWISE_COMPLETION_BITS, PUNCTUATION_MAPPING_BITS, PunctuationMode, SimpTrad, StatusTipMode,
-    fuzzy_bits, pair_bit, pair_open, pairwise_completion,
+    SwitchShiftSide, fuzzy_bits, pair_bit, pair_open, pairwise_completion,
+};
+pub use key_combo::{
+    combination_modifiers_help, combination_name, is_reserved_combination, key_display_name,
+    parse_combination_modifiers, parse_key_combination, parse_key_name,
 };
 pub use layout_mode::LayoutMode;
 pub use log_level::LogLevel;
@@ -133,6 +138,8 @@ input_schemes = "full_pinyin"
 show_raw_input = true
 # 使用简拼：中文模式下打出 YD 就能得到「云朵」，不必打全 YUNDUO；双键拼音也认单键简拼与完整双拼混用。关掉只认完整音节（末尾没打完的照样算）
 use_jian_pin = true
+# 中 / 英切换用哪一侧 Shift：left 左 Shift / right 右 Shift / both 两侧 Shift（缺省）
+switch_shift_side = "both"
 # 模糊音列表：勾选项的数值相加 —— zh/z·ch/c·sh/s 1、r/l·n/l 2、ng/n 4、ü/u 8、f/h 16；0 为全关
 mo_hu_yin_list = 0
 # 简 / 繁输出：simplified 简体 / traditional 繁體
@@ -147,8 +154,10 @@ english_correction = "off"
 chinese_western_punctuation_marks_toggle = "follow"
 # 数字后标点使用半角：23:06、2.36、25+9 里的标点保持半角
 use_half_wide_punctuation_marks_after_digital = true
-# 特殊输入模式时造词：组句里只要有字是在特殊模式下选的，上屏前把整段收进用户词库
-special_input_word = false
+# 逐字输入模式时造词：组句里只要有字是在逐字输入模式下选的，上屏前把整段收进用户词库
+character_input_word = false
+# 在中文和英文 / 数字之间插入空格：仅中文输入时有效；如「感谢Panic大佬」上屏成「感谢 Panic 大佬」
+smart_space_between_chinese_and_western = false
 # V 模式 # 人名输入：完整人名上屏时收进用户自造词库（缺省开）
 v_mode_name_word = true
 # 状态切换提示：off 关闭（缺省）/ switched 只显示被切换的那一项 / all 四项全部显示。
@@ -197,6 +206,9 @@ mouse_word_selection = "off"
 # 候选窗口显示时主键区翻页 / 输入光标键的分工：false = [ ] 移输入光标、- = 翻页（缺省）；
 # true = [ ] 翻页、- = 移输入光标
 candidate_brackets_page = false
+# 候选窗口尺寸变化过渡动画：候选项内容 / 数量变化导致窗口尺寸变化时平滑过渡（缺省关）；
+# 候选窗口模式切换的过渡不受这个开关影响
+candidate_size_transition = false
 # 展开后每个候选项的最大宽度（物理像素，0 表示不限）：展开成网格时每格不超过它，太长的截断并显示 …
 candidate_item_maximum_width = 420
 # 在下列程序中不显示候选框：这些程序里输入法完全不接管、按键原样交给应用（写 exe 文件名，不区分大小写）
@@ -393,6 +405,11 @@ impl Config {
             // 写新键时顺手删掉旧键，免得两份同时存在。
             table.remove("full_half_punctuation_marks_toggle");
         }
+        if section.eq_ignore_ascii_case("input") && key.eq_ignore_ascii_case("character_input_word")
+        {
+            // 逐字输入模式旧键，同上。
+            table.remove("special_input_word");
+        }
         // 写临时文件再改名：输入法进程随时可能被杀，不能留半个配置文件
         write_file(path, &document.to_string())
     }
@@ -543,6 +560,8 @@ mod tests {
         }
         // 输入方案缺省是全拼
         assert_eq!(config.input.input_schemes, InputScheme::FullPinyin);
+        // 中 / 英切换缺省两侧 Shift 都认
+        assert_eq!(config.input.switch_shift_side, SwitchShiftSide::Both);
         // 字体：候选 13pt、序号 11pt
         assert_eq!(config.candidate.candidate_font.size, 13.0);
         assert_eq!(config.candidate.item_number_font.size, 11.0);

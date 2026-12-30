@@ -6,7 +6,7 @@
 
 <h2 align="center"> 特别鸣谢： <a href = "https://github.com/yenharvey">Panic~大佬</a> 的全力支持</h2>
 
-<p align="center">完整的鸣谢清单见 <a href="thanks.md">thanks.md</a></p>
+<p align="center">完整的鸣谢清单见 <a href="assets/documents/thanks.md">thanks.md</a></p>
 
 <div>
   <p>本输入法基于 <a href="https://qingjian.app">青简输入法</a> 修改。</p>

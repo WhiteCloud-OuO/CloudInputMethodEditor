@@ -790,6 +790,7 @@ dependencies = [
  "cloud-ui-core",
  "cloud-ui-render",
  "cloudime-mcp-client",
+ "cloudime-platform",
  "digest_auth",
  "getrandom 0.3.4",
  "jiff 0.2.46",

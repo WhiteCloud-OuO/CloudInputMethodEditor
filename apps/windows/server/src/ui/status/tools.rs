@@ -1,28 +1,22 @@
 //! 状态条「工具」按钮的弹出菜单：列 exe 旁 `tools\tools.list` 里登记的工具，点了就起它。
 //!
 //! 清单每行 `工具短路径=菜单项名称`（如 `cwt.exe=词库转换工具`），短路径相对 `tools\` 目录；
-//! 空行与 `#` 开头忽略；文件不在的项跳过（记一条日志）。清单读不到 / 一个可用项都没有就什么都不弹。
+//! 空行与 `#` 开头忽略；文件不在的项跳过（记一条日志）。菜单本身是自绘弹窗（[`PopupMenu`]）。
+//! 工具清单为空时仍保留「组字工具」与「查看帮助手册」两项固定菜单项。
 
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::UI::Shell::{
     ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW, ShellExecuteW,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, MF_SEPARATOR, MF_STRING, PostMessageW,
-    SW_SHOWNORMAL, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_NULL,
-};
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, SW_SHOWNORMAL};
 use windows::core::{HSTRING, PCWSTR, w};
+
+use super::menu::{MenuEntry, PopupMenu};
 
 /// 清单文件名（在 `tools\` 下）。
 const LIST_FILE: &str = "tools.list";
-
-/// 「查看帮助手册」的菜单命令 id；工具项用 1 起，避开一段距离。
-const HELP_COMMAND: usize = 0x7000;
-
-/// 「组字工具」的菜单命令 id。
-const COMPOSER_COMMAND: usize = 0x7001;
 
 /// 一个菜单里能起的工具。
 struct Tool {
@@ -142,75 +136,24 @@ fn parse(text: &str, dir: &Path) -> Vec<(PathBuf, String)> {
     items
 }
 
-/// 在 `owner`（状态条窗口）上弹「工具」菜单；选了工具就起它，选「查看帮助手册」就开手册。
+/// 在鼠标位置弹出「工具」菜单：选了工具就起它，选「查看帮助手册」就开手册。
 ///
-/// 工具清单为空时菜单里仍保留「查看帮助手册」。
-pub(super) fn show_menu(owner: HWND) {
+/// 菜单是状态条名下的一块自绘弹窗（[`PopupMenu`]）；工具清单为空时仍保留「组字工具」与
+/// 「查看帮助手册」两项固定菜单项。
+pub(super) fn show_menu(menu: &PopupMenu, toolbar: Option<RECT>) {
     let tools = Tool::load();
-    let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
-        tracing::warn!("建弹出菜单失败");
-        return;
-    };
-    for (index, tool) in tools.iter().enumerate() {
-        let name = wide_z(&tool.name);
-        // 命令 id 从 1 起（`TrackPopupMenu` 返回 0 表示没选）。
-        if let Err(error) =
-            unsafe { AppendMenuW(menu, MF_STRING, index + 1, PCWSTR(name.as_ptr())) }
-        {
-            tracing::warn!(%error, "往菜单里加项失败");
-            let _ = unsafe { DestroyMenu(menu) };
-            return;
-        }
-    }
-    if !tools.is_empty() {
-        let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
-    }
-    let composer = wide_z("组字工具");
-    if let Err(error) =
-        unsafe { AppendMenuW(menu, MF_STRING, COMPOSER_COMMAND, PCWSTR(composer.as_ptr())) }
-    {
-        tracing::warn!(%error, "往菜单里加组字工具失败");
-        let _ = unsafe { DestroyMenu(menu) };
-        return;
-    }
-    let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
-    let help = wide_z("查看帮助手册");
-    if let Err(error) = unsafe { AppendMenuW(menu, MF_STRING, HELP_COMMAND, PCWSTR(help.as_ptr())) }
-    {
-        tracing::warn!(%error, "往菜单里加帮助项失败");
-        let _ = unsafe { DestroyMenu(menu) };
-        return;
-    }
+    let mut entries: Vec<MenuEntry> = tools
+        .into_iter()
+        .map(|tool| {
+            let label = tool.name.clone();
+            MenuEntry::new(label, move || tool.launch())
+        })
+        .collect();
+    entries.push(MenuEntry::new("组字工具", open_composer));
+    entries.push(MenuEntry::new("查看帮助手册", open_tutorial));
     let mut point = POINT::default();
     let _ = unsafe { GetCursorPos(&mut point) };
-    // 弹出前先把前台权抢过来，菜单才会在点别处时消失（状态条本身是 NOACTIVATE 的置顶窗）。
-    let _ = unsafe { SetForegroundWindow(owner) };
-    let command = unsafe {
-        TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            point.x,
-            point.y,
-            Some(0),
-            owner,
-            None,
-        )
-    };
-    // 老规矩：菜单收场后给窗口补一条空消息。
-    let _ = unsafe { PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0)) };
-    let _ = unsafe { DestroyMenu(menu) };
-    let command = command.0;
-    if command <= 0 {
-        return;
-    }
-    let command = command as usize;
-    if command == HELP_COMMAND {
-        open_tutorial();
-    } else if command == COMPOSER_COMMAND {
-        open_composer();
-    } else if let Some(tool) = tools.get(command - 1) {
-        tool.launch();
-    }
+    menu.show(entries, point, toolbar);
 }
 
 /// 起安装目录里的 `cloudime-ids.exe`（组字工具）。
@@ -231,7 +174,7 @@ fn open_composer() {
     }
 }
 
-/// 用系统默认程序打开随包的使用手册（安装目录根部的 `tutorial.md`）。
+/// 用系统默认程序打开随包的使用手册（安装目录 `assets\documents\tutorial.md`）。
 ///
 /// `.md` 在很多机器上没有默认打开方式：没有就直接用记事本，别先弹「你要如何打开」。
 fn open_tutorial() {
@@ -239,7 +182,7 @@ fn open_tutorial() {
         tracing::warn!("找不到随包资源根目录，打不开帮助手册");
         return;
     };
-    let path = root.join("tutorial.md");
+    let path = root.join("assets").join("documents").join("tutorial.md");
     if !path.is_file() {
         tracing::warn!(path = %path.display(), "帮助手册不在，跳过");
         return;
@@ -292,11 +235,6 @@ fn has_open_association(path: &Path) -> bool {
     queried.is_ok() && size > 1
 }
 
-/// 以 0 结尾的宽字符串。
-fn wide_z(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,11 +248,6 @@ mod tests {
         assert!(parsed[0].0.ends_with("cwt.exe"));
         // 名字里再带等号：只按第一个等号切
         assert_eq!(parsed[1].1, "另一个工具=带等号");
-    }
-
-    #[test]
-    fn wide_z_terminates() {
-        assert_eq!(wide_z("ab"), [0x61, 0x62, 0]);
     }
 
     #[test]

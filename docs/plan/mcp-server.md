@@ -48,7 +48,7 @@
   `%LOCALAPPDATA%\CloudIME\LocalDictionary`）、`--word-bank` 覆盖第三方词库目录、`--dict` 覆盖主词库；
 - 与运行中的 `cloudime-server` 交互（改 / 删用户自造词、flush 学习数据、重启）走
   `cloudime_platform::protocol` 的命名管道，默认 `\\.\pipe\cloudime`，`--pipe-name` 可覆盖（测试 / 调试）；
-  管道不存在时按「服务没在跑」处理，只改文件；
+  管道不存在时按“服务没在跑”处理，只改文件；
 - 查询使用 `Engine::new` + `with_english` + `set_extra_dictionaries`，不注入 Learner、LM 或神经模型；
   词库导入 / 移除与导入配置备份后重载查询引擎；MCP 查询和 `cloudime-server` 完全分离，进程退出不影响输入法。
 

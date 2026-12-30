@@ -415,8 +415,15 @@ impl Router {
                 frame: self.current_frame(),
             };
         }
-        // 脚本把这一键接管了：上屏它的文本，当前组句作废。
-        if let Some(text) = actions.commit {
+        // 脚本把这一键接管了：上屏它的文本，当前组句作废（`commit_with_selected` 把已选文本接在前面）。
+        if let Some(command) = actions.commit {
+            let selected = match &command {
+                super::script::CommitCommand::WithSelected(_) => {
+                    self.engine.composition().selected_text()
+                }
+                super::script::CommitCommand::Replace(_) => String::new(),
+            };
+            let text = command.into_text(&selected);
             self.reset_composition();
             self.note_key_result(&event, Some(&text));
             return ServerMessage::KeyResult {
@@ -470,7 +477,9 @@ impl Router {
         self.note_key_result(&event, commit.as_deref());
         // 脚本在这一键里（例如 i 模式运行的 manual 脚本）才调 `cloudime.caret()`：也要带上。
         want_caret |= self.take_script_caret_request() || actions.caret;
-        // 脚本要的在线翻译那一行（`online`）：放在按键派发**之后**，脚本看到的是这一拍之后的状态
+        // 脚本要的额外内容 / 在线翻译那一行（`extra` / `online`）：放在按键派发**之后**，
+        // 脚本看到的是这一拍之后的状态（重算时额外内容先被清掉，`candidates` 里给的已先落地）。
+        self.apply_extra_actions(&actions);
         self.apply_online_actions(&actions);
         // 脚本换主题：动作表里的 `theme` 已是这一拍的最终决定（脚本线程已合并 `apply_theme` 请求）
         self.apply_script_theme(actions.theme.clone());
@@ -478,6 +487,7 @@ impl Router {
         // 它们只活在一次组句里（脚本自己写的那一份也归这条规则）
         if !self.composing() {
             self.online.clear();
+            self.extra.clear();
             self.clear_script_size();
             self.engine.set_calculator(false);
             // 候选窗关掉了：脚本在组句里要换的主题这时才补上（不打断刚才在看候选的人）

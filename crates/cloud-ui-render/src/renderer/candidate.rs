@@ -416,13 +416,23 @@ impl Renderer {
     }
 
     fn tip_segments_width(&self, segments: &[TipSegment], m: &Metrics) -> f32 {
-        segments
-            .iter()
-            .map(|segment| {
-                let style = m.translate_style(m.tone_color(segment.tone), segment.italic);
-                self.measure(&segment.text, &style).width
-            })
-            .sum()
+        let mut width = 0.0;
+        let mut has_content = false;
+        for segment in segments {
+            if segment.badge && has_content {
+                width += m.px(super::BADGE_GAP);
+            }
+            let style = if segment.badge {
+                m.badge_style()
+            } else {
+                m.translate_style(m.tone_color(segment.tone), segment.italic)
+            };
+            width += self.measure(&segment.text, &style).width;
+            if !segment.text.is_empty() {
+                has_content = true;
+            }
+        }
+        width
     }
 
     /// 「额外内容」区（含在线翻译）每一行里最宽的一行。
@@ -534,7 +544,7 @@ impl Renderer {
             for segment in &preedit.segments {
                 let style = match segment.style {
                     PreeditStyle::Typed => m.pinyin_style(m.theme.colors.pinyin),
-                    // 特殊输入模式剩下的音节用角标色。
+                    // 逐字输入模式剩下的音节用角标色。
                     PreeditStyle::Rest => m.pinyin_style(m.theme.colors.badge),
                     // 被纠错改掉的字母：加删除线，用候选窗口额外内容色。
                     PreeditStyle::Struck => m.pinyin_style(m.theme.colors.extra).struck(),
@@ -800,22 +810,44 @@ impl Renderer {
         y: f32,
         budget: f32,
     ) {
+        let line_height = m.px(m.theme.translate_font.line_height);
         let mut x = x;
         let mut budget = budget;
+        let mut has_content = false;
         for segment in segments {
             if budget <= 0.0 {
                 break;
             }
-            let style = m.translate_style(m.tone_color(segment.tone), segment.italic);
+            if segment.badge && has_content {
+                let gap = m.px(super::BADGE_GAP);
+                x += gap;
+                budget -= gap;
+                if budget <= 0.0 {
+                    break;
+                }
+            }
+            let style = if segment.badge {
+                m.badge_style()
+            } else {
+                m.translate_style(m.tone_color(segment.tone), segment.italic)
+            };
+            let top = if segment.badge {
+                y + m.index_offset(line_height)
+            } else {
+                y
+            };
             let (shown, _) = truncate_with(
                 |text, style| render.measure(text, style),
                 &segment.text,
                 &style,
                 budget,
             );
-            let used = render.text(&shown, &style, x, y);
+            let used = render.text(&shown, &style, x, top);
             x += used;
             budget -= used;
+            if !segment.text.is_empty() {
+                has_content = true;
+            }
         }
     }
 }
@@ -926,6 +958,15 @@ impl Renderer {
             }
             let info_top = top + laid.row_height + laid.annotation_height + m.row_padding();
             self.draw_candidate_online(&mut recorder, view, &m, margin, info_top, laid.content.0);
+            // 额外内容（以词定字等模式的提示）在紧凑横排里同样要画出来：
+            // `horizontal_info_height` 已经为它预留高度，漏画会只剩一块空白。
+            let online = self.candidate_online_height(view, &m);
+            let extra_y = if online > 0.0 {
+                info_top + online + m.row_padding()
+            } else {
+                info_top
+            };
+            self.draw_candidate_extra(&mut recorder, view, &m, margin, extra_y, laid.content.0);
         } else {
             let info_top = if laid.annotation_height > 0.0 {
                 top + laid.row_height + laid.annotation_height
@@ -1474,6 +1515,61 @@ mod tests {
         assert!(
             wide.content.0 >= renderer.info_width(&view, &metrics),
             "提示实际需要的宽度不能超过窗口宽度"
+        );
+    }
+
+    /// 横排紧凑 + 额外内容提示（以词定字）：提示要真的画在预留区域里，不能只留一块空白。
+    #[test]
+    fn compact_horizontal_draws_extra_hints() {
+        let Some(renderer) = FontLibrary::system("zh-CN").ok().map(Renderer::new) else {
+            return;
+        };
+        let theme = Theme::new();
+        let mut view = CandidateView::from(&frame());
+        view.preedit = None;
+        view.rows = vec![Row::plain(0, "云"), Row::plain(1, "朵")];
+        view.highlighted = Some(0);
+        view.footer = Some("1/1".to_owned());
+        view.tip = Some(vec![TipSegment::new(
+            "以词定字模式",
+            Tone::CandidateText,
+            false,
+        )]);
+        view.compact_horizontal = true;
+        let plain = renderer
+            .render_candidate_view(&view, Layout::Horizontal, &theme, 1.0, None)
+            .unwrap();
+        view.extra = Some(vec![TipSegment::new(
+            "按Ctrl+主键盘/关闭\n按Escape退出输入",
+            Tone::Online,
+            false,
+        )]);
+        let with_extra = renderer
+            .render_candidate_view(&view, Layout::Horizontal, &theme, 1.0, None)
+            .unwrap();
+        assert!(
+            with_extra.content_height > plain.content_height,
+            "额外内容应增加窗口高度"
+        );
+        let background = theme.colors.background;
+        let mut painted = 0usize;
+        for y in plain.content_height..with_extra.content_height.saturating_sub(1) {
+            for x in 0..with_extra.content_width {
+                let pixel = with_extra
+                    .pixmap
+                    .pixel(with_extra.content_x + x, with_extra.content_y + y)
+                    .unwrap();
+                if pixel.alpha() == 255
+                    && (pixel.red(), pixel.green(), pixel.blue())
+                        != (background.r, background.g, background.b)
+                {
+                    painted += 1;
+                }
+            }
+        }
+        assert!(
+            painted > 20,
+            "额外内容提示的预留区域应有文字像素，实际只有 {painted} 个非背景像素"
         );
     }
 }

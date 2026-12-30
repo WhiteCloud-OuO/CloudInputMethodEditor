@@ -52,6 +52,8 @@ pub(crate) struct CandidatePage {
     pub(crate) show_more: bool,
     /// 候选窗显示时 `[` / `]` 是否用于翻页（否则移输入光标）；`false` 是缺省。
     pub(crate) brackets_page: bool,
+    /// 候选项内容 / 数量变化导致候选窗尺寸变化时是否播放过渡动画（缺省关）。
+    pub(crate) size_transition: bool,
     pub(crate) fonts: Vec<FontState>,
     pub(crate) symbol_font: String,
     pub(crate) japanese_font: String,
@@ -111,6 +113,7 @@ impl CandidatePage {
             item_max_width: candidate.candidate_item_maximum_width.to_string(),
             show_more: candidate.show_more_candidate_items,
             brackets_page: candidate.candidate_brackets_page,
+            size_transition: candidate.candidate_size_transition,
             fonts: vec![
                 font(&candidate.pinyin_font),
                 font(&candidate.candidate_font),
@@ -224,6 +227,10 @@ impl CandidatePage {
 
     pub(crate) fn set_brackets_page(&mut self, value: bool) {
         self.brackets_page = save_bool("candidate_brackets_page", value, &mut self.notice);
+    }
+
+    pub(crate) fn set_size_transition(&mut self, value: bool) {
+        self.size_transition = save_bool("candidate_size_transition", value, &mut self.notice);
     }
 
     pub(crate) fn set_local_model(&mut self, index: usize) {

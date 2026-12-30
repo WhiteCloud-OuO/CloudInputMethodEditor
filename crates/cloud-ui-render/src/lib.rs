@@ -106,6 +106,22 @@ pub fn clip_pixmap(pixmap: &Pixmap, width: u32, height: u32) -> Option<Pixmap> {
     Some(clipped)
 }
 
+/// 把 `source` 按原尺寸（不缩放）以 SourceOver 叠到 `target` 的 `(x, y)` 上；超出目标的部分自然裁掉。
+///
+/// 候选窗**收起**（Tab）的过渡用：把收起后的内容位图叠到当前动画尺寸的空面板背景上。
+pub fn overlay_pixmap(target: &mut Pixmap, x: i32, y: i32, source: &Pixmap) {
+    use tiny_skia::{PixmapPaint, Transform};
+
+    target.as_mut().draw_pixmap(
+        x,
+        y,
+        source.as_ref(),
+        &PixmapPaint::default(),
+        Transform::identity(),
+        None,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Pixmap, clip_pixmap};
@@ -142,5 +158,16 @@ mod tests {
         // 放大出来的部分全透明：输出第 (3, 0) 与 (3, 1) 个像素
         assert_eq!(clipped.pixels()[3].alpha(), 0);
         assert_eq!(clipped.pixels()[7].alpha(), 0);
+    }
+
+    #[test]
+    fn overlay_keeps_the_source_size_at_the_offset() {
+        let mut target = Pixmap::new(5, 4).unwrap();
+        let source = sample(2, 2);
+        super::overlay_pixmap(&mut target, 1, 2, &source);
+        assert_eq!(target.pixel(1, 2).unwrap().red(), 0);
+        assert_eq!(target.pixel(2, 3).unwrap().red(), 1);
+        assert_eq!(target.pixel(0, 0).unwrap().alpha(), 0);
+        assert_eq!(target.pixel(4, 3).unwrap().alpha(), 0);
     }
 }

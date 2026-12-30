@@ -221,8 +221,8 @@ pub struct Engine {
     /// 后台模型交结果时叫醒壳（[`Engine::set_rescoring_wake`]），整句与选词线程共用。
     wake: rescoring::WakeSlot,
 
-    /// 特殊输入模式：逐音节只出单字候选，选完一个字再进入下一个音节。
-    special_input: bool,
+    /// 逐字输入模式：逐音节只出单字候选，选完一个字再进入下一个音节。
+    character_input: bool,
 
     /// u / i 模式（`Ctrl+Alt+U` / `Ctrl+Alt+I` / 全拼裸 `u`）：形码 / 双拼里 `u`、`i` 也是正常按键，
     /// 但这两模式下这一串得按拼音 / 英文查，不能走形码表。
@@ -236,14 +236,14 @@ pub struct Engine {
     /// 只有形码多字词才记成用户词。`query()` 是 `&self`，所以用 `RefCell`。
     shape_keys: std::cell::RefCell<Option<String>>,
 
-    /// 特殊输入模式时造词（设置项，缺省关）。
-    special_input_word: bool,
+    /// 逐字输入模式时造词（设置项，缺省关）。
+    character_input_word: bool,
 
     /// V 模式 `#` 人名输入时造词（设置项，缺省开）：完整人名上屏时收进用户自造词库。
     v_mode_name_word: bool,
 
-    /// 当前这段组句里有没有在特殊输入模式下选过字；决定上屏前要不要造词。
-    special_selected: bool,
+    /// 当前这段组句里有没有在逐字输入模式下选过字；决定上屏前要不要造词。
+    character_selected: bool,
 
     /// 选词模型（知意）：候选页重排与按音节出字。
     choice: Option<choice::ChoiceRanker>,
@@ -500,13 +500,13 @@ impl Engine {
             sentence_done: std::cell::Cell::new(0),
             neural_cache: std::cell::RefCell::new(rescoring::NeuralCache::default()),
             wake: rescoring::WakeSlot::default(),
-            special_input: false,
+            character_input: false,
             panel_mode: false,
             z_session: std::cell::Cell::new(false),
             shape_keys: std::cell::RefCell::new(None),
-            special_input_word: false,
+            character_input_word: false,
             v_mode_name_word: false,
-            special_selected: false,
+            character_selected: false,
             choice: None,
             choice_tier: ChoiceTier::default(),
             choice_done: std::cell::Cell::new(0),
@@ -650,19 +650,19 @@ fn reading_choice_key(syllables: &[String]) -> Option<String> {
     (!key.is_empty()).then_some(key)
 }
 
-/// 五笔特殊输入模式里一个待选单字的码段：`code` 是实际编码（去掉 `;` 空码），
+/// 五笔逐字输入模式里一个待选单字的码段：`code` 是实际编码（去掉 `;` 空码），
 /// `consumed` 是它占作用域开头的字节数（含 `;` 空码，不含后面紧跟的 `'`）。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ShapeSpecialSegment {
+pub(crate) struct ShapeCharacterSegment {
     pub(crate) code: String,
     pub(crate) consumed: usize,
 }
 
-/// 五笔特殊输入模式：从作用域开头切出第一个单字码段。
+/// 五笔逐字输入模式：从作用域开头切出第一个单字码段。
 ///
 /// 每个字最多 4 个码位（字母或 `;` 空码）：满 4 个码位自动进入下一字；`'` 手动结束当前字。
 /// 例：`fcu;msu;` → 第一段 `code = "fcu"`、`consumed = 4`；`fcu'abcd` → `code = "fcu"`、`consumed = 3`。
-pub(crate) fn shape_special_segment(scope: &str) -> Option<ShapeSpecialSegment> {
+pub(crate) fn shape_character_segment(scope: &str) -> Option<ShapeCharacterSegment> {
     let mut code = String::new();
     let mut consumed = 0usize;
     let mut positions = 0usize;
@@ -681,7 +681,7 @@ pub(crate) fn shape_special_segment(scope: &str) -> Option<ShapeSpecialSegment> 
             break;
         }
     }
-    started.then_some(ShapeSpecialSegment { code, consumed })
+    started.then_some(ShapeCharacterSegment { code, consumed })
 }
 
 #[cfg(test)]

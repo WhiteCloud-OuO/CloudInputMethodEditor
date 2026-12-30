@@ -68,7 +68,7 @@ impl Renderer {
         for segment in &preedit.segments {
             let style = match segment.style {
                 PreeditStyle::Typed => m.pinyin_style(m.theme.colors.pinyin),
-                // 特殊输入模式剩下的音节用角标色（Rest 也用于光标后的拼音，淡一点正合适）。
+                // 逐字输入模式剩下的音节用角标色（Rest 也用于光标后的拼音，淡一点正合适）。
                 PreeditStyle::Rest => m.pinyin_style(m.theme.colors.badge),
                 // 被纠错改掉的字母：加删除线，用候选窗口额外内容色。
                 PreeditStyle::Struck => m.pinyin_style(m.theme.colors.extra).struck(),

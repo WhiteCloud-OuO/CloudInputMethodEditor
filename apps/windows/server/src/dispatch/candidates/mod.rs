@@ -180,17 +180,20 @@ impl Router {
             self.candidates
                 .set_calculator_help(self.engine.calculator());
             self.candidates.set_u_mode_help(self.u_help_mode());
+            let sentence_pending = self.sentence_model_pending();
             let unchanged = matches!(
                 &self.last_shown,
-                Some((f, b, r)) if f == frame && *b == badges && *r == rect
+                Some((f, b, r, pending))
+                    if f == frame && *b == badges && *r == rect && *pending == sentence_pending
             );
             if !unchanged {
                 // 词汇记录的「看到轮次」按真正显示的页算；以词定字模式拆出来的单字不算候选展示。
                 if self.word_locate.is_none() {
                     self.engine.note_displayed(frame.candidates.items.iter());
                 }
-                self.candidates.show(frame.clone(), badges.clone(), rect);
-                self.last_shown = Some((frame.clone(), badges, rect));
+                self.candidates
+                    .show(frame.clone(), badges.clone(), rect, sentence_pending);
+                self.last_shown = Some((frame.clone(), badges, rect, sentence_pending));
             }
         }
     }

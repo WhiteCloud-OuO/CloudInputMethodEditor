@@ -956,14 +956,14 @@ fn long_phrase_codes_use_first_three_plus_last_in_shape_mode() {
     assert!(engine.query().is_err());
 }
 
-/// 五笔特殊输入模式：逐字按单字码选，禁用一级简码 / 多字词；`;` 空码和 `'` 手动分段，
-/// 满 4 码自动进入下一字；开启「特殊输入模式时造词」时把整段收进形码用户词库。
+/// 五笔逐字输入模式：逐字按单字码选，禁用一级简码 / 多字词；`;` 空码和 `'` 手动分段，
+/// 满 4 码自动进入下一字；开启「逐字输入模式时造词」时把整段收进形码用户词库。
 #[test]
-fn shape_special_input_walks_one_character_code_segments() {
+fn shape_character_input_walks_one_character_code_segments() {
     let learner = WordLearner::default();
     let mut engine =
         Engine::new(Dictionary::parse("云\tyun\t100\n").unwrap()).with_learner(Box::new(learner));
-    // 五笔特殊输入模式造词权重沿用“Z 模式自动造词权重”，与 z_auto_learn 开关本身无关。
+    // 五笔逐字输入模式造词权重沿用“Z 模式自动造词权重”，与 z_auto_learn 开关本身无关。
     engine.set_shape_z_auto_learn(false, 3456);
     let (mut table, problems) = crate::shape::Table::parse(
         "fcu\t云\t100\nfcu\t芸\t80\nmsu\t朵\t100\nabcd\t天\t100\nf\t发\t100\nfcms\t云彩\t90\n",
@@ -973,20 +973,20 @@ fn shape_special_input_walks_one_character_code_segments() {
     assert!(table.load_level_one("f\t发\n").is_empty());
     engine.set_shape(Some(table));
 
-    // 普通五笔单键有一级简码；特殊输入模式禁用一级简码，只按单字码查。
+    // 普通五笔单键有一级简码；逐字输入模式禁用一级简码，只按单字码查。
     engine.set_input("f");
     let normal = engine.query().unwrap().candidates.items[0].clone();
     assert_eq!(normal.text, "发");
     assert_eq!(normal.auxiliary.as_deref(), Some("①"));
-    engine.set_special_input(true);
-    let special = engine.query().unwrap().candidates.items;
+    engine.set_character_input(true);
+    let character = engine.query().unwrap().candidates.items;
     assert!(
-        special.iter().all(|candidate| {
+        character.iter().all(|candidate| {
             candidate.kind == CandidateKind::Chinese
                 && candidate.text.chars().count() == 1
                 && candidate.auxiliary.as_deref() != Some("①")
         }),
-        "特殊输入模式只出单字且禁用一级简码：{special:?}"
+        "逐字输入模式只出单字且禁用一级简码：{character:?}"
     );
 
     // 多字词被过滤：`fc` 只出单字，不出 `fcms 云彩`。
@@ -996,11 +996,11 @@ fn shape_special_input_walks_one_character_code_segments() {
         items
             .iter()
             .all(|candidate| candidate.text.chars().count() == 1),
-        "特殊输入模式不出多字词：{items:?}"
+        "逐字输入模式不出多字词：{items:?}"
     );
 
     // 3 码字用 `;` 补空码：`fcu;msu;` → 云 + 朵；空格逐字选，整段上屏并造形码用户词。
-    engine.set_special_input_word(true);
+    engine.set_character_input_word(true);
     engine.set_input("fcu;msu;");
     assert_eq!(engine.composition().scope(), "fcu;msu;");
     let yun = engine.query().unwrap().candidates.items[0].clone();
@@ -1016,11 +1016,11 @@ fn shape_special_input_walks_one_character_code_segments() {
     assert_eq!(
         words.weight_of("fcms", "云朵"),
         Some(3456),
-        "特殊输入模式造词权重取 Z 模式自动造词权重"
+        "逐字输入模式造词权重取 Z 模式自动造词权重"
     );
 
     // 满 4 码自动进入下一个字：`abcdfcu;` → 天 + 云。
-    engine.set_special_input_word(false);
+    engine.set_character_input_word(false);
     engine.set_input("abcdfcu;");
     let tian = engine.query().unwrap().candidates.items[0].clone();
     assert_eq!(tian.text, "天");

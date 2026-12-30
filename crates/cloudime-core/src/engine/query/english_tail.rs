@@ -109,10 +109,7 @@ impl Engine {
         })?;
         // 拼写纠错能把整段纠成通顺的拼音（`shiide` → 是的，`yingagi` → 应该）：纠错胜出时不当英文；
         // 但 4+ 字母或全大写缩写英文尾与整段纠错按静态分竞争，句末英文足够合理时仍按混输读。
-        if self.has_correction(scope) {
-            let correction = self
-                .best_correction_score(scope)
-                .unwrap_or(f64::NEG_INFINITY);
+        if let Some(correction) = self.best_correction_score(scope) {
             let mixed = self
                 .mixed_score_against_correction(scope, &tail)
                 .unwrap_or(f64::NEG_INFINITY);
@@ -130,7 +127,7 @@ impl Engine {
         }
         let segmentations =
             parser::segment_with(&scope[..tail.head_len], self.use_jian_pin).ok()?;
-        let head = self.convert_sentence_with(&segmentations.first()?.patterns(), false)?;
+        let head = self.convert_sentence_with_cached(&segmentations.first()?.patterns(), false)?;
         if head.has_placeholder() {
             return None;
         }
@@ -170,7 +167,7 @@ impl Engine {
         let convert = |text: &str, whole: bool| {
             let segmentations = parser::segment_with(text, self.use_jian_pin).ok()?;
             let segmentation = segmentations.first()?.clone();
-            let conversion = self.convert_sentence_with(&segmentation.patterns(), whole)?;
+            let conversion = self.convert_sentence_with_cached(&segmentation.patterns(), whole)?;
             Some((segmentation, conversion))
         };
         let (Some((_, head)), Some((plain_segmentation, plain))) = (

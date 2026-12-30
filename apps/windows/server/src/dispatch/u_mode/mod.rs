@@ -479,9 +479,11 @@ impl Router {
             self.update_u_aux();
             return Some(Effect::Changed(None));
         }
-        // 同样只在裸 `u` 时：Tab 起特殊字符输入器（候选窗的提示行里写着）。
+        // 同样只在裸 `u` 时：Tab 起特殊字符输入器（候选窗的提示行里写着），同时退出 u 模式、
+        // 清掉组句，让候选窗口随空帧一起收掉（否则特殊字符窗口会和候选窗叠在一起）。
         if event.virtual_key == 0x09 && self.engine.composition().text() == "u" {
             self.candidates.open_special_symbols();
+            self.exit_u_mode();
             return Some(Effect::Changed(None));
         }
         None

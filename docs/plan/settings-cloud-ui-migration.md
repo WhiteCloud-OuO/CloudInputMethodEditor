@@ -60,11 +60,11 @@ CloudUI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\Cl
 | `windows_reactor::View` | **现在**设置程序（WinUI 3）用的元素类型；`pages/input.rs` 里的 `fn view(...) -> View` 返回的是它，迁移后会被删掉 / 改写 | `apps/windows/settings/src/panel/pages/*` |
 | `ViewContext<Settings>` | 现在 windows-reactor 的回调上下文；迁移后换成 cloud-ui 的 `Context` + `AppEvent` | `apps/windows/settings/src/panel/*` |
 
-因此计划里的「`View` 能力缺口」统一指 **cloud-ui 的 JSON 节点 / 控件构建器缺哪些能力**，例如：
+因此计划里的“`View` 能力缺口”统一指 **cloud-ui 的 JSON 节点 / 控件构建器缺哪些能力**，例如：
 
-- 「JSON 没有给任意节点设置显隐的字段」= 当时只有 `scrollable_page` 有 `visible`；2026-12 已补成通用 `visible`；
-- 「JSON 没有图片节点」= 当时 `cloud-ui-render` 有 `Element::StaticImage`，但 `View` 没有 `image()`、`AppLayout` 也没有 `image` 节点；2026-12 已补齐；
-- 「`View` 每次重建」= `Application::view` 每帧重新搭一棵树，与现在 `page_content` 的做法一致。
+- “JSON 没有给任意节点设置显隐的字段”= 当时只有 `scrollable_page` 有 `visible`；2026-12 已补成通用 `visible`；
+- “JSON 没有图片节点”= 当时 `cloud-ui-render` 有 `Element::StaticImage`，但 `View` 没有 `image()`、`AppLayout` 也没有 `image` 节点；2026-12 已补齐；
+- “`View` 每次重建”= `Application::view` 每帧重新搭一棵树，与现在 `page_content` 的做法一致。
 
 ## 1. 目标与边界
 
@@ -109,7 +109,7 @@ CloudUI 是主仓库：第 5 节的库改动先提交到 `D:\Programming\RUST\Cl
 - `radio_row`：横排单选（`RadioButton` 组）；
 - `slider_field` / `slider_field_showing`：`Slider`（260 点、步长 1）+ 右侧数值文本；
 - `scroll_list`：`ListView`（无选中、最多 5 行、内部滚动）装勾选项 / 名单行；
-- `bank_row`：词库行的「名称 + 移除」；
+- `bank_row`：词库行的“名称 + 移除”；
 - `entry_title`：词库行摘要文本。
 
 CloudUI 另外已有两个可复用的复合控件（已进 `cloud-ui` 库）：
@@ -188,9 +188,9 @@ CloudUI 另外已有两个可复用的复合控件（已进 `cloud-ui` 库）：
 
 - ✅ 开关、单选、滑轨（`numeric_slide_rail` 整数、可禁用；右侧数值用 `label` 拼）。
 - ✅ 下拉（本地模型 / 序号样式 / 鼠标选词 / 拼音位置）：`combo_box`；固定项目直接写 JSON，动态项目用 `items: "{{path}}"` 绑定。
-- ✅ 字体按钮（4 + 2）：JSON `font_box` 节点 + `QuickFontBox`（系统字体枚举、字号 / 字型、示例预览、`LayoutEvent::FontChanged`）。按钮上「字族 + 字号」的长文本支持 `{{...}}` 绑定，超长省略仍需自己截断。
+- ✅ 字体按钮（4 + 2）：JSON `font_box` 节点 + `QuickFontBox`（系统字体枚举、字号 / 字型、示例预览、`LayoutEvent::FontChanged`）。按钮上“字族 + 字号”的长文本支持 `{{...}}` 绑定，超长省略仍需自己截断。
 - ✅ 数字输入：`text_edit` + `integer_range`，候选框最小宽度 / 展开后最大宽度按页接 `text_edit` + 提交 clamp。
-- ✅ 程序名单：输入框 + 添加 + 每行「名称 / 删除」+ 最多 5 行滚动；行用 `table.rows` 绑定，操作列用单元格嵌套按钮。
+- ✅ 程序名单：输入框 + 添加 + 每行“名称 / 删除”+ 最多 5 行滚动；行用 `table.rows` 绑定，操作列用单元格嵌套按钮。
 - ✅ 条件禁用：`switch` / `check_box` / `radio_button` / `numeric_slide_rail` / `drop_down_button` / `combo_box` / `calendar_box` 的 `enabled` 已支持 `{{...}}`。
 - ✅ 缺模型红字说明：JSON `label` / `text_block` 支持 `color: "danger"` / hex、`weight`、`size`。
 
@@ -209,7 +209,7 @@ CloudUI 另外已有两个可复用的复合控件（已进 `cloud-ui` 库）：
 - ✅ 短语表格分页：每页最多 50 条，带上一页 / 下一页与总数提示；增删改后自动回到对应页。
 - ✅ 候选位置：`text_edit` + `integer_range`，1–9 的 clamp 在页面层接 NumberBox 封装。
 - ✅ placeholder：`text_edit` / `text_box` 均有 `placeholder`。
-- ✅ 表单「编辑中」状态切换按钮（保存 / 取消）：按钮文案可绑定，节点显隐用通用 `visible`。
+- ✅ 表单“编辑中”状态切换按钮（保存 / 取消）：按钮文案可绑定，节点显隐用通用 `visible`。
 
 ### 4.5 翻译（translate）
 
@@ -229,7 +229,7 @@ CloudUI 另外已有两个可复用的复合控件（已进 `cloud-ui` 库）：
 
 - ✅ 开关、按钮、状态行、免责声明文字。
 - ✅ 红色加粗免责声明：JSON `text_block` 支持 `color` / `weight` / `size` / `line_spacing`。
-- ✅ 3 列表格 + 每行「开关 + 删除 + 编辑」：JSON 表格单元格支持嵌套节点，开关 / 按钮直接放单元格。
+- ✅ 3 列表格 + 每行“开关 + 删除 + 编辑”：JSON 表格单元格支持嵌套节点，开关 / 按钮直接放单元格。
 - 🟡 在线脚本：后台线程拉取 `index.json` / 安装，用 `Dispatcher` 把结果投递回 UI 线程（CloudUI 已提供）；设置页需要接事件与安装状态。
 - ✅ 窄窗口按钮行溢出：同 4.6。
 
@@ -382,7 +382,7 @@ P0 / P1 / P2 已清零。
 
 ### 6.2 阶段 1：壳与表单零件（已完成，2026-12-09）
 
-- 设置程序换 `run_native`：标题「云朵输入法 设置」、最小 680×580、自绘标题栏、图标 `Resource(1)`、位置 / 尺寸记忆、单实例。
+- 设置程序换 `run_native`：标题“云朵输入法 设置”、最小 680×580、自绘标题栏、图标 `Resource(1)`、位置 / 尺寸记忆、单实例。
 - `app.json` + `pages/*.json`：顶部横向导航 + 8 个 `scrollable_page`（`subpage`）；除词库页外都是占位页。
 - 表单零件以 JSON 形式落地：词库页用了字段行（`label` + `hint_box` + 控件）、说明（`text_block` muted）、表格（`table`）、操作按钮与状态行（`label` 绑定）；`radio_row` / `slider_field` / `scroll_list` 在逐页迁移时按同样形状使用。
 - 系统文件对话框：`src/file_dialog.rs` 封装 `IFileOpenDialog` / `IFileSaveDialog`，owner = `Context::hwnd()`，`Selected` / `Cancelled` / `Failed` 分开返回；词库页两个按钮分别验证多选导入与另存。
@@ -398,7 +398,7 @@ P0 / P1 / P2 已清零。
 2. **翻译**（已完成 2026-12-09）：下拉 + 滑轨 + 换行段落；`[translate]` 的 enabled / dictionary / need_times，重置写 `reset_counter`。
 3. **调试**（已完成 2026-12-09）：统计表 + 7 个开关 + 线程数滑轨 + 日志 / 数据目录操作；日志打包走 PowerShell `Compress-Archive`。
 4. **短语**（已完成 2026-12-09）：5 列表格 + 分页 + 增删改表单；写 `Phrases\Phrase.db` 的 `user` 表，自带短语开关写 `[phrase] use_default_phrases`。
-5. **候选**（已完成 2026-12-09）：4 个主字体 `font_box` + 2 个补充字体、排布 / 序号样式 / 鼠标选词 / 拼音显示位置下拉、程序名单、本地模型与缺文件提示；非全键拼音时「展示更多候选项 / 鼠标选词 / 展开宽度」按配置置灰。
+5. **候选**（已完成 2026-12-09）：4 个主字体 `font_box` + 2 个补充字体、排布 / 序号样式 / 鼠标选词 / 拼音显示位置下拉、程序名单、本地模型与缺文件提示；非全键拼音时“展示更多候选项 / 鼠标选词 / 展开宽度”按配置置灰。
 6. **输入**（已完成 2026-12-09）：三套动态面板 + 模糊音 / 符号映射 / 成对补全勾选列表 + 下拉；双键 / 形码的方案、辅助码、键位映射写各自目录的 `use_input_scheme.cfg`，改完把 `input_schemes` 原样再写一次触发 Server 重读，应用方案额外重启服务。
 7. **主题**（已完成 2026-12-09）：三块真渲染预览（同一套 `cloud-ui-render`，字体取候选页配置）+ 21 个 `color_box`（含 alpha）+ 新建 / 保存 / 刷新 / 应用 / 导入 / 导出；应用写 `[theme] curr_theme` 并重启服务。
 8. **脚本**（已完成 2026-12-09）：表格行内开关 / 删除 / 编辑 + 在线脚本获取与安装 + 全局热键；在线列表与安装在后台线程，用 `Dispatcher` 投回 UI 线程；删除走 `MessageDialog` 确认。
@@ -449,8 +449,8 @@ P0 / P1 / P2 已清零。
 - 8 页全部接真实数据：输入 / 候选 / 词库 / 短语 / 翻译 / 主题 / 脚本 / 调试；写回 `config.toml` 保留注释。
 - 壳：680×580 最小客户区页面不溢出；单实例第二次启动只保留一个进程；几何写回 `settings-window.json`。
 - 文件对话框：打开（多选）/ 另存、取消与失败分开返回。
-- 主题：三块真渲染预览随颜色草稿变化；「应用主题」真机点击成功：`curr_theme` 保持 `Default.json`，输入法服务进程从 `22888` 换成 `27460`，状态行提示“已应用并重启”。
-- 脚本：在线列表获取成功（3 个）；安装「在线查询（有道+汉典）」生成 `Scripts\online-search\`（验证后已删除）；删除确认框可取消；开关写 `[script] disabled`。
+- 主题：三块真渲染预览随颜色草稿变化；“应用主题”真机点击成功：`curr_theme` 保持 `Default.json`，输入法服务进程从 `22888` 换成 `27460`，状态行提示“已应用并重启”。
+- 脚本：在线列表获取成功（3 个）；安装“在线查询（有道+汉典）”生成 `Scripts\online-search\`（验证后已删除）；删除确认框可取消；开关写 `[script] disabled`。
 - 脚本失败与空列表：把 `CLOUDIME_SCRIPT_INDEX` 指向关闭端口 → 红字“网络请求失败”；本地 HTTP 返回 `{"version":2,"scripts":[]}` → 显示“线上仓库暂时没有脚本。”。
 - Server 热加载：Server 运行期间把 `candidate_count` 9→8→9，日志两次出现 `配置已热加载`，间隔约 0.8 秒。
 - 测试 29 个；两个仓库 `fmt` / `clippy` / `test` 全绿。
@@ -660,7 +660,7 @@ P1 四组能力（P1.1 后台投递、P1.2 文本样式 / 语义色、P1.3 焦�
 - 相对位移：`WindowId::move_by(delta)` / `Context::move_by(delta)`。
 - 锚定其它窗口：`WindowId::set_position_relative_to(&target, anchor, offset)` / `Context::set_position_relative_to(...)`；`WindowTarget` 支持窗口句柄、进程 ID、进程名（不区分大小写、可省略 `.exe`），`AnchorPoint` 支持四角与中心对齐；两边都按可见界面计算（外部窗口用 DWM 可见边界，本进程 CloudUI 窗口再扣自绘阴影）。
 - `cloudime_ui::placement::load` / `save` / `restore`：位置文件读写的公开接口；文件只存 `{"x":…,"y":…}`。
-- 单测覆盖显式坐标 / 居中、位置文件往返、损坏文件、离屏坐标、四角 / 中心对齐与进程名匹配；`hello` 示例加了位置记忆、「移到左上角」、「右移 40」、「锚定自身」按钮，`settings-demo` 启动时也读取 / 保存 `%LOCALAPPDATA%\CloudUI\settings-demo-window.json`。
+- 单测覆盖显式坐标 / 居中、位置文件往返、损坏文件、离屏坐标、四角 / 中心对齐与进程名匹配；`hello` 示例加了位置记忆、“移到左上角”、“右移 40”、“锚定自身”按钮，`settings-demo` 启动时也读取 / 保存 `%LOCALAPPDATA%\CloudUI\settings-demo-window.json`。
 
 验收：设置程序启动能恢复上次位置；拔掉副屏后仍落在可见工作区；运行时可绝对移动、相对位移、按进程名 / 进程 ID / 句柄锚定其它窗口。
 

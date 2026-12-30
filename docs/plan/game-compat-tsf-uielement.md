@@ -18,7 +18,7 @@ P1（UI-less）：
 
 P2（安装方式 + 系统目录）：
 
-- 签名构建的安装向导提供「推荐安装（缺省）/ 完整安装」；
+- 签名构建的安装向导提供“推荐安装（缺省）/ 完整安装”；
 - 只有完整安装写 `System32\IME\CloudIME` / `SysWOW64\IME\CloudIME` 并注册系统副本；
 - 未签名构建只装 Program Files，不出现安装方式选择；
 - 升级/卸载能正确处理两处副本与模式切换；
@@ -38,7 +38,7 @@ Requirement Ready Check：`ready`。依据是已定稿的
 - 代码组织、注释、提交信息按 `docs/contributing.md`；改动前后跑
   `cargo fmt --all`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、
   `CLOUDIME_UIACCESS=0 cargo test --workspace --locked`；
-- **签名门槛**：未签名构建不启用系统目录部署，也不出现「完整安装」；
+- **签名门槛**：未签名构建不启用系统目录部署，也不出现“完整安装”；
 - 不做：Dota 2 兼容名、`ITfIntegratableCandidateListUIElement`、`ITfReadingInformationUIElement`、
   跨进程隐藏 `CiceroUIWndFrame`。
 

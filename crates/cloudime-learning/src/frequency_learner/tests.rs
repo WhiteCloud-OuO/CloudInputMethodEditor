@@ -25,11 +25,61 @@ fn auto_words_are_layered_and_promoted_after_three_uses() {
         learner.record(&candidate("云朵"));
     }
     assert!(!learner.is_auto_user_word("云朵"), "复用满 3 次应转正");
+    let promoted = learner.bank.get("云朵").expect("自造词库");
+    assert!(
+        promoted.weight() > 9000.0,
+        "转正后应恢复真实初始权重继续增长，实际 {}",
+        promoted.weight()
+    );
 
     // 手动造词不会被自动造词降级为低意图。
     learner.learn_word("开发", &["kai".into(), "fa".into()], 9000.0);
     learner.learn_auto_word("开发", &["kai".into(), "fa".into()], 9000.0);
     assert!(!learner.is_auto_user_word("开发"));
+}
+
+#[test]
+fn reusing_an_auto_word_through_composition_promotes_it() {
+    let mut learner = FrequencyLearner::default();
+    let syllables = vec!["yun".to_owned(), "duo".to_owned()];
+    learner.learn_auto_word("云朵", &syllables, 9000.0);
+    for _ in 0..3 {
+        learner.reuse_user_word("云朵");
+    }
+    assert!(!learner.is_auto_user_word("云朵"));
+    assert!(learner.bank["云朵"].weight() > 9000.0);
+
+    // 不在自造词库里的词调用复用不会产生记录
+    learner.reuse_user_word("没有");
+    assert_eq!(learner.bank_count(), 1);
+}
+
+#[test]
+fn promoting_a_legacy_auto_word_lifts_its_clamped_weight() {
+    let mut learner = FrequencyLearner::default();
+    let syllables = vec!["jiu".to_owned(), "ci".to_owned()];
+    // 旧库里自动造词的 base 只存过压到 20 的值
+    learner.learn_auto_word("旧词", &syllables, 20.0);
+    assert_eq!(learner.bank["旧词"].weight(), 20.0);
+    for _ in 0..3 {
+        learner.record(&candidate("旧词"));
+    }
+    assert!(!learner.is_auto_user_word("旧词"));
+    assert!(
+        learner.bank["旧词"].weight() >= 2000.0,
+        "旧库自动词转正也要抬到正常权重，实际 {}",
+        learner.bank["旧词"].weight()
+    );
+}
+
+#[test]
+fn setting_an_auto_word_weight_promotes_it() {
+    let mut learner = FrequencyLearner::default();
+    let syllables = vec!["yun".to_owned(), "duo".to_owned()];
+    learner.learn_auto_word("云朵", &syllables, 9000.0);
+    assert!(learner.set_user_word_weight("云朵", 500.0));
+    assert!(!learner.is_auto_user_word("云朵"));
+    assert_eq!(learner.bank["云朵"].weight(), 500.0);
 }
 
 fn maybe_assert_low_weight(learner: &FrequencyLearner) {

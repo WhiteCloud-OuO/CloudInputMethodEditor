@@ -129,6 +129,7 @@ impl Router {
     ) -> Option<String> {
         let candidate = self.layout_candidate(index)?;
         let commit = self.engine.commit_translation(&candidate, text);
+        let commit = commit.map(|commit| self.apply_chinese_western_space(&candidate, commit));
         if record {
             self.translate
                 .record(word, self.config.translate_need_times);
