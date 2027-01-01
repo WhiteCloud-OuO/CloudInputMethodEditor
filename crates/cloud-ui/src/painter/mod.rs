@@ -125,17 +125,20 @@ impl Painter {
         );
         let mut theme = Theme::new();
         theme.set_fonts(
-            (family(&settings.pinyin_font.0), settings.pinyin_font.1),
             (
-                family(&settings.candidate_font.0),
+                usable_family(&library, &settings.pinyin_font.0),
+                settings.pinyin_font.1,
+            ),
+            (
+                usable_family(&library, &settings.candidate_font.0),
                 settings.candidate_font.1,
             ),
             (
-                family(&settings.item_number_font.0),
+                usable_family(&library, &settings.item_number_font.0),
                 settings.item_number_font.1,
             ),
             (
-                family(&settings.translate_font.0),
+                usable_family(&library, &settings.translate_font.0),
                 settings.translate_font.1,
             ),
         );
@@ -606,10 +609,10 @@ fn push_font(fonts: &mut Vec<UiFont>, family: &str) {
     });
 }
 
-/// 配置里的字族名 → 渲染器要的「有就用、空就没有」。
-fn family(name: &str) -> Option<String> {
+/// 配置里的字族名 → 渲染器要的「有就用、空就没有」；加载不到的字族退回字体库的默认界面字体链（更纱黑体 → 微软雅黑）。
+fn usable_family(library: &FontLibrary, name: &str) -> Option<String> {
     let name = name.trim();
-    (!name.is_empty()).then(|| name.to_owned())
+    (!name.is_empty() && library.has_family(name)).then(|| name.to_owned())
 }
 
 /// 点 → 像素的倍数。候选窗把滚轮缩放也折进这个 DPI 里，所以这里不能再拿 96 当下限

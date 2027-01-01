@@ -101,13 +101,13 @@ pub use view::{
     BasketFont, BasketFontStyle, BasketStyle, ButtonSlideRailStyle, ButtonStyle, CLOSE_ACTION,
     CalendarBox, CalendarDate, CalendarStyle, CheckBoxStyle, ComboBox, ComboBoxStyle,
     DropDownButtonStyle, FontSelection, GridStyle, IconButtonStyle, LabelStyle, ListBoxState,
-    ListBoxStyle, ListItem, MAXIMIZE_ACTION, MINIMIZE_ACTION, NumericSlideRailStyle, PanelStyle,
-    QuickColorBox, QuickFontBox, RadioButtonStyle, Rgba, ScrollablePageMetrics,
-    ScrollablePageState, ScrollablePageStyle, SelfDrawingPanelContext, SelfDrawingPanelStyle,
-    SelfDrawingPanelStyledText, SelfDrawingPanelText, StackStyle, SwitchStyle, Table, TableRow,
-    TableStyle, TextAccessibility, TextBlockStyle, TextEditStyle, TextListState, Theme,
-    TileGridStyle, TileItem, TileKind, TileSlot, TitleBarButtons, TitleBarIcons, TitleBarStyle,
-    View, Weekday, format_date_iso, format_month_zh, format_year_zh,
+    ListBoxStyle, ListItem, LoadingBarStyle, MAXIMIZE_ACTION, MINIMIZE_ACTION,
+    NumericSlideRailStyle, PanelStyle, QuickColorBox, QuickFontBox, RadioButtonStyle, Rgba,
+    ScrollablePageMetrics, ScrollablePageState, ScrollablePageStyle, SelfDrawingPanelContext,
+    SelfDrawingPanelStyle, SelfDrawingPanelStyledText, SelfDrawingPanelText, StackStyle,
+    SwitchStyle, Table, TableRow, TableStyle, TextAccessibility, TextBlockStyle, TextEditStyle,
+    TextListState, Theme, TileGridStyle, TileItem, TileKind, TileSlot, TitleBarButtons,
+    TitleBarIcons, TitleBarStyle, View, Weekday, format_date_iso, format_month_zh, format_year_zh,
 };
 #[cfg(windows)]
 pub use window_anchor::{AnchorPoint, WindowRect, WindowTarget};

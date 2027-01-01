@@ -127,6 +127,17 @@ impl FontLibrary {
         &self.ui_family
     }
 
+    /// 这个字族是否已经从字体文件里加载进字库。
+    pub fn has_family(&self, family: &str) -> bool {
+        let family = family.trim();
+        !family.is_empty()
+            && self.db.faces().any(|face| {
+                face.families
+                    .iter()
+                    .any(|(name, _)| name.eq_ignore_ascii_case(family))
+            })
+    }
+
     /// 交给 cosmic-text。
     pub(crate) fn into_font_system(self) -> FontSystem {
         let mut db = self.db;

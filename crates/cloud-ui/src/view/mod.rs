@@ -36,6 +36,7 @@ mod button_slide_rail;
 mod calendar;
 mod combo;
 mod list_box;
+mod loading_bar;
 mod quick_color_box;
 mod quick_font_box;
 mod scrollable_page;
@@ -60,6 +61,7 @@ pub use calendar::{
 pub use combo::{ComboBox, ComboBoxStyle};
 pub(crate) use list_box::PrebuiltRow;
 pub use list_box::{ListBoxState, ListBoxStyle, ListItem};
+pub use loading_bar::LoadingBarStyle;
 pub use quick_color_box::{QuickColorBox, Rgba};
 pub use quick_font_box::{FontSelection, QuickFontBox};
 pub use scrollable_page::{ScrollablePageMetrics, ScrollablePageState, ScrollablePageStyle};
@@ -1040,6 +1042,11 @@ enum Widget {
     NumericSlideRail {
         name: String,
         style: NumericSlideRailStyle,
+    },
+    /// 静态加载条：只有轨道与滑块两个胶囊，无命中区域。
+    LoadingBar {
+        style: LoadingBarStyle,
+        value: u8,
     },
     ButtonSlideRail {
         name: String,
@@ -2401,6 +2408,9 @@ impl View {
                 style,
                 self.scale,
             ),
+            Some(Widget::LoadingBar { style, value }) => {
+                loading_bar::add(target.elements, local, *style, *value)
+            }
             Some(Widget::ButtonSlideRail {
                 name,
                 style,
@@ -2848,6 +2858,10 @@ impl Measure for MeasureAdapter<'_> {
             Widget::NumericSlideRail { style, .. } => Size::new(
                 (style.width / self.scale).min(constraints.max_width),
                 (SLIDE_RAIL_THUMB_SIZE / self.scale).min(constraints.max_height),
+            ),
+            Widget::LoadingBar { .. } => Size::new(
+                loading_bar::DEFAULT_WIDTH.min(constraints.max_width),
+                loading_bar::DEFAULT_HEIGHT.min(constraints.max_height),
             ),
             Widget::ButtonSlideRail { style, .. } => Size::new(
                 style.width.min(constraints.max_width),

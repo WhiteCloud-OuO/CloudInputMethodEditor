@@ -11,9 +11,9 @@
 //! 这是**应用侧布局文件**的一个稳定子集，不是完整的 v2 页面树引擎：当前支持
 //! `page` / `stem` / `panel` / `text` / `label` / `text_block` / `text_button` / `button` /
 //! `text_edit` / `text_box` / `radio_button` / `check_box` / `switch` / `numeric_slide_rail` /
-//! `drop_down_button` / `list_box` / `scrollable_page` / `combo_box` / `calendar_box` /
-//! `color_box` / `font_box` / `table` / `image` / `active_panel` / `flex_spacer` / `custom` /
-//! `spacer`，布局支持 `flex` 的横 / 纵方向、`gap` 与统一 `padding`。
+//! `loading_bar` / `drop_down_button` / `list_box` / `scrollable_page` / `combo_box` /
+//! `calendar_box` / `color_box` / `font_box` / `table` / `image` / `active_panel` /
+//! `flex_spacer` / `custom` / `spacer`，布局支持 `flex` 的横 / 纵方向、`gap` 与统一 `padding`。
 //! 未识别的节点类型 / 不支持的字段值直接报错，不会静默丢掉界面。完整页面树契约见
 //! `docs/design/ui-layout.md`。
 //!
@@ -55,7 +55,7 @@ use crate::view::{
     ActivePanelStyle, BasketFont, BasketFontStyle, BasketStyle, COLLAPSE_BUTTON, COLLAPSED_HEIGHT,
     COLLAPSED_WIDTH, CalendarBox, CalendarDate, CalendarStyle, ComboBox, ComboBoxStyle,
     DRAG_THRESHOLD, FontSelection, GridStyle, HEADER_HEIGHT, LabelStyle, ListBoxState, ListItem,
-    PrebuiltRow, QuickColorBox, QuickFontBox, RESIZE_BORDER, RESIZE_CORNER, Rgba,
+    LoadingBarStyle, PrebuiltRow, QuickColorBox, QuickFontBox, RESIZE_BORDER, RESIZE_CORNER, Rgba,
     ScrollablePageState, StackStyle, TableStyle, TextAccessibility, TextBlockStyle, TextEditStyle,
     Theme, TileGridGeometry, TileItem, TileKind, TileSlot, TitleBarButtons, View,
 };
@@ -109,6 +109,7 @@ enum BindingKind {
     Number,
     Color,
     Accessibility,
+    LoadingBarStyle,
     ListItems,
     ComboItems,
     TableCells,
@@ -125,6 +126,7 @@ impl BindingKind {
             Self::Number => "number",
             Self::Color => "color",
             Self::Accessibility => "accessibility",
+            Self::LoadingBarStyle => "loading_bar style (progress / bounce)",
             Self::ListItems => "list items",
             Self::ComboItems => "string array",
             Self::TableCells => "table cells",
@@ -1329,6 +1331,11 @@ enum Node {
         value: NumberSpec,
         enabled: BoolSpec,
     },
+    /// 静态加载条：没有 name、焦点和事件，外观与进度由 data 绑定控制。
+    LoadingBar {
+        style: LoadingBarStyleSpec,
+        value: NumberSpec,
+    },
     ButtonSlideRail {
         name: String,
         list: Vec<String>,
@@ -1674,6 +1681,31 @@ impl AccessibilitySpec {
                     TextAccessibility::Full
                 })
             }
+        }
+    }
+}
+
+/// `loading_bar.style`：固定枚举或 `{{path}}` 字符串绑定。
+#[derive(Debug, Clone)]
+enum LoadingBarStyleSpec {
+    Fixed(LoadingBarStyle),
+    Binding(String),
+}
+
+impl LoadingBarStyleSpec {
+    fn resolve(&self, data: &Value) -> LoadingBarStyle {
+        match self {
+            Self::Fixed(style) => *style,
+            Self::Binding(path) => lookup_value(data, path)
+                .and_then(Value::as_str)
+                .and_then(LoadingBarStyle::from_name)
+                .unwrap_or_else(|| {
+                    tracing::warn!(
+                        path,
+                        "loading_bar.style 只能是 progress / bounce，按 progress 处理"
+                    );
+                    LoadingBarStyle::Progress
+                }),
         }
     }
 }
@@ -4888,6 +4920,10 @@ impl AppLayout {
                     .as_str()
                     .and_then(TextAccessibility::from_name)
                     .is_some(),
+                BindingKind::LoadingBarStyle => value
+                    .as_str()
+                    .and_then(LoadingBarStyle::from_name)
+                    .is_some(),
                 BindingKind::ListItems => list_items_value_is_valid(value),
                 BindingKind::ComboItems => string_array_value_is_valid(value),
                 BindingKind::TableCells => table_cells_value_is_valid(value),
@@ -6106,6 +6142,15 @@ fn build_node(
             style.value = value.resolve(data).unwrap_or(*minimum as f32).round() as i64;
             style.enabled = enabled.resolve(data);
             view.numeric_slide_rail(name, style)
+        }
+        Node::LoadingBar { style, value } => {
+            let value = value.resolve(data).unwrap_or(0.0);
+            let value = if value.is_finite() {
+                value.round().clamp(0.0, 100.0) as u8
+            } else {
+                0
+            };
+            view.loading_bar(style.resolve(data), value)
         }
         Node::ButtonSlideRail {
             name,
@@ -7669,6 +7714,16 @@ fn collect_bindings(node: &ParsedNode, bindings: &mut Vec<Binding>) {
                 bindings,
             );
         }
+        Node::LoadingBar { style, value } => {
+            if let LoadingBarStyleSpec::Binding(path) = style {
+                bindings.push(Binding {
+                    path: path.clone(),
+                    kind: BindingKind::LoadingBarStyle,
+                    location: "loading_bar.style".to_owned(),
+                });
+            }
+            collect_number_binding(value, "loading_bar.value".to_owned(), bindings);
+        }
         Node::DropDownButton {
             name,
             text,
@@ -7999,10 +8054,11 @@ fn validate_static_template(node: &ParsedNode, path: &str) -> Result<(), LayoutE
         Node::Text { .. }
         | Node::TextBlock { .. }
         | Node::Image { .. }
+        | Node::LoadingBar { .. }
         | Node::FlexSpacer
         | Node::Spacer => Ok(()),
         other => Err(LayoutError::new(format!(
-            "{path} 只允许静态节点（label / text_block / image / panel / stem / spacer / flex_spacer），发现 {}；行内控件请改用 table，或把行直接放进 scrollable_page",
+            "{path} 只允许静态节点（label / text_block / image / loading_bar / panel / stem / spacer / flex_spacer），发现 {}；行内控件请改用 table，或把行直接放进 scrollable_page",
             node_type_name(other)
         ))),
     }
@@ -8026,6 +8082,7 @@ fn node_type_name(node: &Node) -> &'static str {
         Node::RadioButtonWithLabel { .. } => "radio_button_with_label",
         Node::SwitchWithLabel { .. } => "switch_with_label",
         Node::NumericSlideRail { .. } => "numeric_slide_rail",
+        Node::LoadingBar { .. } => "loading_bar",
         Node::ButtonSlideRail { .. } => "button_slide_rail",
         Node::DropDownButton { .. } => "drop_down_button",
         Node::FlexSpacer => "flex_spacer",
@@ -8429,6 +8486,7 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
         "numeric_slide_rail" | "slide_rail" => Some(&[
             "type", "name", "width", "minimum", "maximum", "value", "enabled",
         ]),
+        "loading_bar" => Some(&["type", "style", "value"]),
         "button_slide_rail" => Some(&[
             "type",
             "name",
@@ -8641,6 +8699,7 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
         "switch" => parse_switch(object),
         "switch_with_label" => parse_switch_with_label(object),
         "numeric_slide_rail" | "slide_rail" => parse_slide_rail(object),
+        "loading_bar" => parse_loading_bar(object),
         "button_slide_rail" => parse_button_slide_rail(object),
         "tile_grid" => parse_tile_grid(object),
         "hint_box" => parse_hint_box(object),
@@ -8652,7 +8711,7 @@ fn parse_node(value: &Value) -> Result<ParsedNode, LayoutError> {
         }
         "spacer" => Ok(Node::Spacer),
         other => Err(LayoutError::new(format!(
-            "不支持的节点类型 {other}（支持 page / stem / panel / text / label / text_block / text_button / button / text_edit / text_box / radio_button / check_box / switch / check_box_with_label / radio_button_with_label / switch_with_label / numeric_slide_rail / button_slide_rail / tile_grid / hint_box / drop_down_button / basket / list_box / scrollable_page / combo_box / calendar_box / color_box / font_box / table / image / active_panel / flex_spacer / custom / spacer）"
+            "不支持的节点类型 {other}（支持 page / stem / panel / text / label / text_block / text_button / button / text_edit / text_box / radio_button / check_box / switch / check_box_with_label / radio_button_with_label / switch_with_label / numeric_slide_rail / loading_bar / button_slide_rail / tile_grid / hint_box / drop_down_button / basket / list_box / scrollable_page / combo_box / calendar_box / color_box / font_box / table / image / active_panel / flex_spacer / custom / spacer）"
         ))),
     }?;
     Ok(ParsedNode {
@@ -9696,6 +9755,40 @@ fn parse_slide_rail(object: &serde_json::Map<String, Value>) -> Result<Node, Lay
         value,
         enabled,
     })
+}
+
+fn parse_loading_bar(object: &serde_json::Map<String, Value>) -> Result<Node, LayoutError> {
+    let style = match object.get("style") {
+        None => LoadingBarStyleSpec::Fixed(LoadingBarStyle::Progress),
+        Some(Value::String(text)) => {
+            if let Some(path) = binding_path(text) {
+                LoadingBarStyleSpec::Binding(path.to_owned())
+            } else {
+                let style = LoadingBarStyle::from_name(text).ok_or_else(|| {
+                    LayoutError::new(format!(
+                        "loading_bar.style 只支持 progress / bounce，读到 {text}"
+                    ))
+                })?;
+                LoadingBarStyleSpec::Fixed(style)
+            }
+        }
+        Some(_) => {
+            return Err(LayoutError::new(
+                "loading_bar.style 必须是 progress / bounce 或 {{path}} 绑定",
+            ));
+        }
+    };
+    let value = object
+        .get("value")
+        .map(|value| parse_number_spec(value, "loading_bar.value"))
+        .transpose()?
+        .unwrap_or(NumberSpec::Fixed(0.0));
+    if let NumberSpec::Fixed(value) = &value
+        && (!value.is_finite() || *value < 0.0 || value.fract() != 0.0)
+    {
+        return Err(LayoutError::new("loading_bar.value 必须是非负整数"));
+    }
+    Ok(Node::LoadingBar { style, value })
 }
 
 fn parse_hint_font(value: &Value) -> Result<crate::hint_box::HintFont, LayoutError> {
@@ -15859,6 +15952,259 @@ mod tests {
                 }))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn loading_bar_json_progress_draws_track_and_clamped_thumb() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": {
+                    "scroll": false,
+                    "layout": { "direction": "column", "gap": 0 },
+                    "children": [
+                        { "type": "loading_bar", "value": 50, "width": 200, "height": 8 },
+                        { "type": "loading_bar", "style": "progress", "value": 150, "width": 200 }
+                    ]
+                }
+            }"#,
+        )
+        .expect("loading_bar");
+        let document = build_document(&mut layout, 400.0, 120.0);
+        let bars: Vec<_> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                cloud_ui_render::Element::Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                    radius,
+                    color,
+                } if *color == cloud_ui_render::SCROLLBAR_TRACK_COLOR
+                    || *color == cloud_ui_render::SCROLLBAR_THUMB_COLOR =>
+                {
+                    Some((*x, *y, *width, *height, *radius, *color))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(bars.len(), 4, "两根加载条各画轨道与滑块");
+        // 缺省标题栏高 36 点，根页面从标题栏下方开始排布。
+        assert_eq!(
+            bars[0],
+            (
+                0.0,
+                36.0,
+                200.0,
+                8.0,
+                4.0,
+                cloud_ui_render::SCROLLBAR_TRACK_COLOR
+            )
+        );
+        assert_eq!(
+            bars[1],
+            (
+                0.0,
+                36.0,
+                100.0,
+                8.0,
+                4.0,
+                cloud_ui_render::SCROLLBAR_THUMB_COLOR
+            )
+        );
+        assert_eq!(
+            bars[2],
+            (
+                0.0,
+                44.0,
+                200.0,
+                6.0,
+                3.0,
+                cloud_ui_render::SCROLLBAR_TRACK_COLOR
+            )
+        );
+        assert_eq!(
+            bars[3],
+            (
+                0.0,
+                44.0,
+                200.0,
+                6.0,
+                3.0,
+                cloud_ui_render::SCROLLBAR_THUMB_COLOR
+            ),
+            "150 自动按 100 处理"
+        );
+        assert!(!document.animating);
+        assert!(
+            document
+                .regions
+                .iter()
+                .all(|region| region.name.starts_with("window.")),
+            "静态控件不产生命中区域：{:?}",
+            document
+                .regions
+                .iter()
+                .map(|region| region.name.as_str())
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            layout.state.focus_order.is_empty(),
+            "静态控件不进入焦点顺序"
+        );
+    }
+
+    #[test]
+    fn loading_bar_bounce_animates_until_full_and_binds_style_and_value() {
+        let mut layout = AppLayout::parse(
+            r#"{
+                "page": {
+                    "scroll": false,
+                    "layout": { "direction": "column", "gap": 4 },
+                    "children": [
+                        { "type": "loading_bar", "style": "bounce", "value": 40, "width": 200 },
+                        { "type": "loading_bar", "style": "bounce", "value": 100, "width": 200 }
+                    ]
+                }
+            }"#,
+        )
+        .expect("bounce");
+        let document = build_document(&mut layout, 400.0, 120.0);
+        assert!(document.animating, "未完成的 bounce 要持续重绘");
+        let thumbs: Vec<_> = document
+            .elements
+            .iter()
+            .filter_map(|element| match element {
+                cloud_ui_render::Element::Rect {
+                    x, width, color, ..
+                } if *color == cloud_ui_render::SCROLLBAR_THUMB_COLOR => Some((*x, *width)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(thumbs.len(), 2);
+        assert!((thumbs[0].1 - 50.0).abs() < 0.001, "固定 1/4 轨道宽");
+        assert!(
+            thumbs[0].0 >= 0.0 && thumbs[0].0 <= 150.0 + 0.001,
+            "滑块在轨道行程内：{}",
+            thumbs[0].0
+        );
+        assert_eq!(thumbs[1], (0.0, 200.0), "100 时停成满条");
+
+        let mut bound = AppLayout::parse(
+            r#"{
+                "page": {
+                    "scroll": false,
+                    "children": [{
+                        "type": "loading_bar",
+                        "style": "{{mode}}",
+                        "value": "{{progress}}",
+                        "width": 100
+                    }]
+                }
+            }"#,
+        )
+        .expect("绑定");
+        assert!(
+            bound
+                .validate_data(&serde_json::json!({ "mode": "bounce", "progress": 120 }))
+                .is_ok()
+        );
+        let errors = bound
+            .validate_data(&serde_json::json!({ "mode": "spin", "progress": 10 }))
+            .expect_err("非法 style 绑定要报错");
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.path == "mode" && error.expected.contains("loading_bar style"))
+        );
+        let document = build_document_with_data(
+            &mut bound,
+            &serde_json::json!({ "mode": "bounce", "progress": 120 }),
+            300.0,
+            80.0,
+        );
+        assert!(!document.animating, "绑定值 120 夹到 100");
+        let thumb = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                cloud_ui_render::Element::Rect {
+                    x, width, color, ..
+                } if *color == cloud_ui_render::SCROLLBAR_THUMB_COLOR => Some((*x, *width)),
+                _ => None,
+            })
+            .expect("滑块");
+        assert_eq!(thumb, (0.0, 100.0), "满条");
+
+        let document = build_document_with_data(
+            &mut bound,
+            &serde_json::json!({ "mode": "progress", "progress": 25 }),
+            300.0,
+            80.0,
+        );
+        assert!(!document.animating);
+        let thumb = document
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                cloud_ui_render::Element::Rect {
+                    x, width, color, ..
+                } if *color == cloud_ui_render::SCROLLBAR_THUMB_COLOR => Some((*x, *width)),
+                _ => None,
+            })
+            .expect("滑块");
+        assert_eq!(thumb, (0.0, 25.0));
+    }
+
+    #[test]
+    fn loading_bar_rejects_invalid_fields_and_allows_static_row_template() {
+        for (json, expected) in [
+            (
+                r#"{ "page": { "children": [{ "type": "loading_bar", "style": "spin" }] } }"#,
+                "progress / bounce",
+            ),
+            (
+                r#"{ "page": { "children": [{ "type": "loading_bar", "value": -1 }] } }"#,
+                "非负整数",
+            ),
+            (
+                r#"{ "page": { "children": [{ "type": "loading_bar", "value": 1.5 }] } }"#,
+                "非负整数",
+            ),
+            (
+                r#"{ "page": { "children": [{ "type": "loading_bar", "name": "bar" }] } }"#,
+                "不支持字段 name",
+            ),
+        ] {
+            let error = AppLayout::parse(json).expect_err("非法加载条字段");
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+
+        AppLayout::parse_with_sources(
+            r#"{
+                "page": { "scroll": false, "children": [{
+                    "type": "list_box",
+                    "name": "list",
+                    "height": 80,
+                    "items": [{ "title": "下载中" }],
+                    "subpage": "row.json"
+                }] }
+            }"#,
+            &[(
+                "row.json",
+                r#"{
+                    "page": {
+                        "layout": { "direction": "column", "gap": 4 },
+                        "children": [
+                            { "type": "label", "text": "{{title}}" },
+                            { "type": "loading_bar", "value": 40, "width": 80 }
+                        ]
+                    }
+                }"#,
+            )],
+        )
+        .expect("静态行模板允许 loading_bar");
     }
 
     #[test]
