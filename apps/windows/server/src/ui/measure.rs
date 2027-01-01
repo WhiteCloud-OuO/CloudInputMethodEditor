@@ -61,17 +61,20 @@ impl Measurer {
         let library = library.ok()?;
         let mut theme = Theme::new();
         theme.set_fonts(
-            (family(&settings.pinyin_font.0), settings.pinyin_font.1),
             (
-                family(&settings.candidate_font.0),
+                family(&library, &settings.pinyin_font.0),
+                settings.pinyin_font.1,
+            ),
+            (
+                family(&library, &settings.candidate_font.0),
                 settings.candidate_font.1,
             ),
             (
-                family(&settings.item_number_font.0),
+                family(&library, &settings.item_number_font.0),
                 settings.item_number_font.1,
             ),
             (
-                family(&settings.translate_font.0),
+                family(&library, &settings.translate_font.0),
                 settings.translate_font.1,
             ),
         );
@@ -107,10 +110,10 @@ impl Measurer {
     }
 }
 
-/// 字族名：空白当没写（用系统界面字体）。
-fn family(name: &str) -> Option<String> {
+/// 字族名：空白或字库没加载到的字体用系统界面字体回退。
+fn family(library: &FontLibrary, name: &str) -> Option<String> {
     let name = name.trim();
-    (!name.is_empty()).then(|| name.to_owned())
+    (!name.is_empty() && library.has_family(name)).then(|| name.to_owned())
 }
 
 /// 量尺的句柄：懒加载 + 字体设置变了自动重建。Server 把它装进脚本运行时（`cloudime.ui.measure`）。

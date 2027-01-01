@@ -237,22 +237,22 @@ symbol_font = "Segoe UI Symbol"
 # u 模式日文假名的补充字体：日文假名优先用它（只写字体名）
 japanese_font = "Yu Gothic UI"
 
-# 三个字体：字族名 + 字号（点）。字族空表示用系统界面字体；没装这个字族时自动回到系统字体
+# 四个字体：字族名 + 字号（点）。默认更纱黑体 UI SC；没装这个字族时回退微软雅黑，字族空表示用系统界面字体
 [candidate.pinyin_font]
-family = "微软雅黑"
+family = "Sarasa UI SC"
 size = 11
 
 [candidate.candidate_font]
-family = "微软雅黑"
+family = "Sarasa UI SC"
 size = 13
 
 [candidate.item_number_font]
-family = "微软雅黑"
+family = "Sarasa UI SC"
 size = 11
 
 # 翻译 Tip 的字体：候选窗底部那一行的左侧显示高亮候选在本地词典里的释义
 [candidate.translate_font]
-family = "微软雅黑"
+family = "Sarasa UI SC"
 size = 11
 
 [general]
@@ -562,7 +562,11 @@ mod tests {
         assert_eq!(config.input.input_schemes, InputScheme::FullPinyin);
         // 中 / 英切换缺省两侧 Shift 都认
         assert_eq!(config.input.switch_shift_side, SwitchShiftSide::Both);
-        // 字体：候选 13pt、序号 11pt
+        // 字体：默认更纱黑体，候选 13pt、序号 11pt
+        assert_eq!(config.candidate.pinyin_font.family, DEFAULT_FAMILY);
+        assert_eq!(config.candidate.candidate_font.family, DEFAULT_FAMILY);
+        assert_eq!(config.candidate.item_number_font.family, DEFAULT_FAMILY);
+        assert_eq!(config.candidate.translate_font.family, DEFAULT_FAMILY);
         assert_eq!(config.candidate.candidate_font.size, 13.0);
         assert_eq!(config.candidate.item_number_font.size, 11.0);
         // 全屏时不自动收起悬浮工具栏；翻译 Tip 默认选英文词典，重置计数从 0 开始

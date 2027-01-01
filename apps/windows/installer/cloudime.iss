@@ -5,6 +5,7 @@
 ; 设置——才能加载 DLL）；② regsvr32 注册文本服务，64 位与 32 位各注册一次（图标落到 %ProgramData%\CloudIME）；
 ; ③ 在「启动」文件夹放 Server 快捷方式（登录时由 Explorer 走 ShellExecute 拉起，uiAccess 才生效——
 ;    计划任务直接拉起拿不到 uiAccess）；④ 装完点 Finish 立即以原用户 ShellExecute 起一次 Server，免得先注销。
+; 可选组件：任务页可勾选安装更纱黑体 UI SC（缺省不勾选；已安装则跳过），字体与许可证见 assets\fonts 与 assets\documents。
 ; 卸载反向：删旧任务（若有）、杀 Server、反注册 DLL，删文件与用户数据（%APPDATA%\CloudIME、%LOCALAPPDATA%\CloudIME）；
 ; DLL 被应用占用时登记成重启后删并提示重启；启动快捷方式 Inno 自动删。
 ;
@@ -95,19 +96,26 @@ InfoBeforeLabel=请先阅读下面的安装说明，然后点击“下一步”�
 InfoBeforeClickLabel=准备好后，点击“下一步”继续安装。
 ; 目录页的说明：改目录会让 uiAccess 失效（候选窗盖不住系统界面），在选目录这一步就讲清楚。
 SelectDirLabel3=云朵输入法 将被安装到下面指定的文件夹中。
-; 安装方式页（只有签名版才有「完整安装」）。
-WizardSelectTasks=选择安装方式
-SelectTasksDesc=推荐安装只写入 Program Files；完整安装还会把输入法模块写入系统目录并注册（用于 CS2 等游戏）。
-SelectTasksLabel2=请选择云朵输入法的安装方式，然后点击下一步。
+; 任务页：签名版有安装方式，另有可选的更纱黑体字体。
+#if SystemDeploy
+WizardSelectTasks=选择安装方式与附加任务
+SelectTasksDesc=推荐安装只写入 Program Files；完整安装还会把输入法模块写入系统目录并注册（用于 CS2 等游戏）。更纱黑体为可选项，缺省不勾选。
+SelectTasksLabel2=请选择云朵输入法的安装方式和附加任务，然后点击下一步。
+#else
+WizardSelectTasks=选择附加任务
+SelectTasksDesc=可选择安装更纱黑体 UI SC 字体（推荐，缺省不勾选）；不安装时设置页与候选窗口回退使用微软雅黑。
+SelectTasksLabel2=请选择要安装的附加任务，然后点击下一步。
+#endif
 ; 完成页：DLL 会装进每个应用进程，装之前就开着的应用要用新版必须重启（见文件头「升级」）。
 ; 这是最容易被误解成「设置/新版没生效」的一点，所以放在完成页明说。
 FinishedLabel=云朵输入法 已安装在你的计算机上。建议重新启动计算机以便 云朵输入法 的服务程序正常运行。如果是覆盖升级，请关闭并重新打开正在使用输入法的应用（浏览器、编辑器、Office 等）；这些应用仍在使用旧版输入法模块，重启后才能完整生效。
-#if SystemDeploy
 [Tasks]
+#if SystemDeploy
 ; 两个互斥项：缺省推荐安装；完整安装才会写系统目录并注册（用于 CS2 等需要 Trusted Mode 的游戏）。
 Name: "recommended"; Description: "推荐安装（缺省）：只安装到 Program Files，不修改系统目录"; GroupDescription: "安装方式"; Flags: exclusive
 Name: "full"; Description: "完整安装：同时写入系统目录（System32 / SysWOW64 的 IME 目录）并注册，用于 CS2 等游戏"; GroupDescription: "安装方式"; Flags: exclusive unchecked
 #endif
+Name: "sarasa"; Description: "推荐：安装更纱黑体 UI SC 字体（设置页与候选窗口默认使用更纱黑体）"; GroupDescription: "可选字体"; Flags: unchecked
 [Files]
 ; —— 二进制 ——
 ; DLL 按版本起名并排装；卸载时若仍被占用，登记成重启后删。
@@ -169,6 +177,13 @@ Source: "{#Repo}\data\local_models\hanzhang-zhiwei-small.qjm"; DestDir: "{app}\M
 ; 文档统一放在安装目录 assets\documents\ 下，随版本覆盖。
 Source: "{#Repo}\assets\documents\tutorial.md"; DestDir: "{app}\assets\documents"; Flags: ignoreversion
 Source: "{#Repo}\assets\documents\thanks.md"; DestDir: "{app}\assets\documents"; Flags: ignoreversion
+; 更纱黑体 UI SC 的许可证：无论是否勾选安装字体都随包放到 assets\documents。
+Source: "{#Repo}\assets\documents\SarasaGothic-LICENSE.txt"; DestDir: "{app}\assets\documents"; Flags: ignoreversion
+; 可选安装更纱黑体 UI SC 字体：勾选后复制到 Windows 字体目录并注册；缺省不勾选，已安装则跳过。
+Source: "{#Repo}\assets\fonts\sarasa-ui-sc\sarasa-ui-sc-regular.ttf"; DestDir: "{win}\Fonts"; Flags: onlyifdoesntexist; Tasks: sarasa; Check: ShouldInstallSarasaFont
+Source: "{#Repo}\assets\fonts\sarasa-ui-sc\sarasa-ui-sc-bold.ttf"; DestDir: "{win}\Fonts"; Flags: onlyifdoesntexist; Tasks: sarasa; Check: ShouldInstallSarasaFont
+Source: "{#Repo}\assets\fonts\sarasa-ui-sc\sarasa-ui-sc-italic.ttf"; DestDir: "{win}\Fonts"; Flags: onlyifdoesntexist; Tasks: sarasa; Check: ShouldInstallSarasaFont
+Source: "{#Repo}\assets\fonts\sarasa-ui-sc\sarasa-ui-sc-bolditalic.ttf"; DestDir: "{win}\Fonts"; Flags: onlyifdoesntexist; Tasks: sarasa; Check: ShouldInstallSarasaFont
 ; 键位引导（guidance.md 及配图 SVG）一起装进 assets\documents\Guidance\。
 Source: "{#Repo}\Guidance\*"; DestDir: "{app}\assets\documents\Guidance"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Repo}\lua.md"; DestDir: "{app}"; Flags: ignoreversion
@@ -253,6 +268,16 @@ Name: "{app}\InputSchemes"
 ; 安装目录：DLL 在系统目录时靠它找 Server。64 位与 32 位（WOW6432Node）各一份，32 位 DLL 才读得到。
 Root: HKLM; Subkey: "Software\CloudIME"; ValueType: string; ValueName: "InstallDir"; ValueData: "{app}"; Flags: uninsdeletevalue
 Root: HKLM32; Subkey: "Software\CloudIME"; ValueType: string; ValueName: "InstallDir"; ValueData: "{app}"; Flags: uninsdeletevalue
+; 可选安装的更纱黑体 UI SC：字体登记（64 / 32 位注册表视图）与本次安装标记。
+Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts"; ValueType: string; ValueName: "更纱黑体 UI SC (TrueType)"; ValueData: "sarasa-ui-sc-regular.ttf"; Tasks: sarasa; Check: ShouldInstallSarasaFont; Flags: uninsdeletevalue
+Root: HKLM32; Subkey: "SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts"; ValueType: string; ValueName: "更纱黑体 UI SC (TrueType)"; ValueData: "sarasa-ui-sc-regular.ttf"; Tasks: sarasa; Check: ShouldInstallSarasaFont; Flags: uninsdeletevalue
+Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts"; ValueType: string; ValueName: "更纱黑体 UI SC Bold (TrueType)"; ValueData: "sarasa-ui-sc-bold.ttf"; Tasks: sarasa; Check: ShouldInstallSarasaFont; Flags: uninsdeletevalue
+Root: HKLM32; Subkey: "SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts"; ValueType: string; ValueName: "更纱黑体 UI SC Bold (TrueType)"; ValueData: "sarasa-ui-sc-bold.ttf"; Tasks: sarasa; Check: ShouldInstallSarasaFont; Flags: uninsdeletevalue
+Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts"; ValueType: string; ValueName: "更纱黑体 UI SC Italic (TrueType)"; ValueData: "sarasa-ui-sc-italic.ttf"; Tasks: sarasa; Check: ShouldInstallSarasaFont; Flags: uninsdeletevalue
+Root: HKLM32; Subkey: "SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts"; ValueType: string; ValueName: "更纱黑体 UI SC Italic (TrueType)"; ValueData: "sarasa-ui-sc-italic.ttf"; Tasks: sarasa; Check: ShouldInstallSarasaFont; Flags: uninsdeletevalue
+Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts"; ValueType: string; ValueName: "更纱黑体 UI SC Bold Italic (TrueType)"; ValueData: "sarasa-ui-sc-bolditalic.ttf"; Tasks: sarasa; Check: ShouldInstallSarasaFont; Flags: uninsdeletevalue
+Root: HKLM32; Subkey: "SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts"; ValueType: string; ValueName: "更纱黑体 UI SC Bold Italic (TrueType)"; ValueData: "sarasa-ui-sc-bolditalic.ttf"; Tasks: sarasa; Check: ShouldInstallSarasaFont; Flags: uninsdeletevalue
+Root: HKLM; Subkey: "Software\CloudIME"; ValueType: string; ValueName: "SarasaFont"; ValueData: "1"; Tasks: sarasa; Check: ShouldInstallSarasaFont; Flags: uninsdeletevalue
 
 [Icons]
 Name: "{group}\云朵输入法 设置"; Filename: "{app}\cloudime-settings.exe"; IconFilename: "{app}\cloudime.ico"
@@ -407,9 +432,17 @@ var
   { 本次是否选了「完整安装」；以及安装前注册表里上一次的选择。 }
   FullInstall: Boolean;
   PreviousSystemDeploy: Boolean;
+  { 本次是否需要安装更纱黑体字体。 }
+  InstallSarasa: Boolean;
 
 function CreateMutex(Attributes: Longint; InitialOwner: BOOL; Name: String): THandle;
   external 'CreateMutexW@kernel32.dll stdcall';
+
+function AddFontResourceW(FileName: String): Integer;
+  external 'AddFontResourceW@gdi32.dll stdcall';
+
+function RemoveFontResourceW(FileName: String): Integer;
+  external 'RemoveFontResourceW@gdi32.dll stdcall';
 
 { 安装 / 卸载期间持有的互斥体，名字与 tsf 的 launch.rs 一致；句柄不关，进程退出时系统收回。 }
 procedure HoldInstallerMutex;
@@ -544,12 +577,44 @@ begin
       ExpandConstant('{syswow64}\IME\CloudIME\{#TsfDll32}'));
 end;
 
+{ 目标机器是否已有更纱黑体 UI SC（系统或用户字体）；已有时勾选安装任务也不覆盖用户现有字体。 }
+function SarasaFontAlreadyInstalled: Boolean;
+var
+  Value: String;
+begin
+  Result := False;
+  if RegQueryStringValue(HKEY_LOCAL_MACHINE, 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts',
+      '更纱黑体 UI SC (TrueType)', Value) then
+    Result := True
+  else if RegQueryStringValue(HKEY_LOCAL_MACHINE, 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts',
+      'Sarasa UI SC (TrueType)', Value) then
+    Result := True
+  else if RegQueryStringValue(HKEY_CURRENT_USER, 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts',
+      '更纱黑体 UI SC (TrueType)', Value) then
+    Result := True
+  else if RegQueryStringValue(HKEY_CURRENT_USER, 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts',
+      'Sarasa UI SC (TrueType)', Value) then
+    Result := True
+  else if FileExists(ExpandConstant('{win}\Fonts\sarasa-ui-sc-regular.ttf')) then
+    Result := True
+  else if FileExists(ExpandConstant('{localappdata}\Microsoft\Windows\Fonts\sarasa-ui-sc-regular.ttf')) then
+    Result := True;
+end;
+
+function ShouldInstallSarasaFont: Boolean;
+begin
+  Result := InstallSarasa;
+end;
+
 { 覆盖前先结束 Server 与设置程序（只有这两个 exe 要覆盖；DLL 按版本并排装，不用关应用）。
   没在跑时 taskkill 返回非 0，忽略。 }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   FullInstall := WizardIsTaskSelected('full');
   PreviousSystemDeploy := ReadSystemDeploy;
+  InstallSarasa := WizardIsTaskSelected('sarasa') and (not SarasaFontAlreadyInstalled);
+  if WizardIsTaskSelected('sarasa') and (not InstallSarasa) then
+    Log('检测到已安装更纱黑体 UI SC，跳过字体安装');
   RetireServerExe;
   KillProcess('cloudime-server.exe');
   KillProcess('cloudime-mcp-client.exe');
@@ -680,6 +745,14 @@ begin
     end
     else
       RegWriteDWordValue(HKEY_LOCAL_MACHINE, 'Software\CloudIME', 'SystemDeploy', 0);
+    if InstallSarasa then
+    begin
+      AddFontResourceW(ExpandConstant('{win}\Fonts\sarasa-ui-sc-regular.ttf'));
+      AddFontResourceW(ExpandConstant('{win}\Fonts\sarasa-ui-sc-bold.ttf'));
+      AddFontResourceW(ExpandConstant('{win}\Fonts\sarasa-ui-sc-italic.ttf'));
+      AddFontResourceW(ExpandConstant('{win}\Fonts\sarasa-ui-sc-bolditalic.ttf'));
+      SendBroadcastMessage($001D, 0, 0);
+    end;
     { 覆盖安装时安装前会先杀掉 Server（PrepareToInstall），完成页那步又可能被静默安装 / 提前关窗跳过，
       所以文件一落位就先无条件起一次，保证装完立刻能用。 }
     StartServerOnce;
@@ -731,9 +804,22 @@ end;
 { 卸载：改名旧 Server（[UninstallRun] 的 taskkill 与 regsvr32 /u 都排在后面，不能先把 DLL 删掉，
   否则反注册找不到文件）；文件都处理完再登记占用中的 DLL，最后提示重启。 }
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  SarasaMarker: String;
 begin
   if CurUninstallStep = usUninstall then
-    RetireServerExe
+  begin
+    RetireServerExe;
+    if RegQueryStringValue(HKEY_LOCAL_MACHINE, 'Software\CloudIME', 'SarasaFont', SarasaMarker) and
+        (SarasaMarker = '1') then
+    begin
+      RemoveFontResourceW(ExpandConstant('{win}\Fonts\sarasa-ui-sc-regular.ttf'));
+      RemoveFontResourceW(ExpandConstant('{win}\Fonts\sarasa-ui-sc-bold.ttf'));
+      RemoveFontResourceW(ExpandConstant('{win}\Fonts\sarasa-ui-sc-italic.ttf'));
+      RemoveFontResourceW(ExpandConstant('{win}\Fonts\sarasa-ui-sc-bolditalic.ttf'));
+      SendBroadcastMessage($001D, 0, 0);
+    end;
+  end
   else if CurUninstallStep = usPostUninstall then
   begin
     RestartNeededForDlls := RetireLockedDlls;

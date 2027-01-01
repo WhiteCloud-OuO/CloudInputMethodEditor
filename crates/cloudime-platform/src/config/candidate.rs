@@ -84,8 +84,8 @@ impl Default for FontChoice {
     }
 }
 
-/// 三个字体的缺省字族（CSV 给的默认值）。
-pub const DEFAULT_FAMILY: &str = "微软雅黑";
+/// 候选窗口四个字体的缺省字族；未安装时渲染器回退到微软雅黑。
+pub const DEFAULT_FAMILY: &str = "Sarasa UI SC";
 
 /// u 模式符号窗口缺字时补用的字体。
 pub const DEFAULT_SYMBOL_FONT: &str = "Segoe UI Symbol";

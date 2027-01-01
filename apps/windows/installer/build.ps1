@@ -136,6 +136,18 @@ if (-not (Test-Path $ssiExe)) {
 $zhiyiModel = Join-Path $Repo 'Models\laya-zhen-long-l12-int8g\laya.int8g.onnx'
 if (-not (Test-Path $zhiyiModel)) { throw "缺知意模型：$zhiyiModel（增强档随安装包提供）" }
 
+# 可选安装的更纱黑体 UI SC 字体与许可证（缺文件 .iss 会编译失败）。
+$sarasaFonts = @(
+    'assets\fonts\sarasa-ui-sc\sarasa-ui-sc-regular.ttf',
+    'assets\fonts\sarasa-ui-sc\sarasa-ui-sc-bold.ttf',
+    'assets\fonts\sarasa-ui-sc\sarasa-ui-sc-italic.ttf',
+    'assets\fonts\sarasa-ui-sc\sarasa-ui-sc-bolditalic.ttf',
+    'assets\documents\SarasaGothic-LICENSE.txt'
+)
+foreach ($rel in $sarasaFonts) {
+    if (-not (Test-Path -LiteralPath (Join-Path $Repo $rel))) { throw "缺更纱黑体文件：$rel" }
+}
+
 # 1.1) 知意（ONNX）运行库：取不到不阻塞打包，安装包里对应文件是 skipifsourcedoesntexist。
 try {
     & (Join-Path $PSScriptRoot '..\scripts\fetch-onnxruntime.ps1')

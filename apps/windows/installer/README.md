@@ -76,9 +76,13 @@ C:\Program Files\CloudIME\
                               use_input_scheme.cfg / wubi\config.toml / shengbi\config.toml 只在没有时铺一份，保住用户选项）
     assets\                   sample\（兜底样例词库）、auxiliary\（README.md、墨奇码.tsv、万象自然码.tsv 与 licenses\ 许可原文；
                               首次运行把 *.tsv 播种到 InputSchemes\DoubleKeysPinyin\AuxiliaryCodes\）、
-                              documents\（tutorial.md 使用手册、thanks.md 致谢清单，随仓库 assets\documents\；
-                              documents\Guidance\ 键位引导 guidance.md 与配图 SVG，随仓库根 Guidance\）
+                              documents\（tutorial.md 使用手册、thanks.md 致谢清单、SarasaGothic-LICENSE.txt 更纱黑体许可，
+                              随仓库 assets\documents\；documents\Guidance\ 键位引导 guidance.md 与配图 SVG，随仓库根 Guidance\）
 ```
+
+更纱黑体 UI SC 四种字重（Regular / Bold / Italic / Bold Italic）在仓库 `assets\fonts\sarasa-ui-sc\`，
+不预装到 `{app}`：任务页勾选「安装更纱黑体 UI SC 字体」（推荐，缺省不勾选）才复制到 `{win}\Fonts` 并写字体注册表，
+目标机器已安装（系统或用户字体）时跳过；卸载只清理本次安装的字体。许可证始终装到 `{app}\assets\documents\SarasaGothic-LICENSE.txt`。
 
 完整安装（仅签名版可选用，见下文“安装方式”）另外在这两处各放一份同样的 DLL，`InprocServer32` 指向它们；
 推荐安装不碰系统目录：
@@ -136,6 +140,9 @@ Server 与设置程序按 **exe 相对**定位随包资源（`cloudime_platform:
 | `HKLM\Software\CloudIME` | `SystemDeploy=0` | `SystemDeploy=1` |
 | 用于 | 日常使用 | CS2 等要求输入法模块在系统目录的游戏 |
 
+签名版与非签名版的任务页都有可选的**安装更纱黑体 UI SC 字体**复选框（推荐，缺省不勾选）；
+勾选后把仓库 `assets\fonts\sarasa-ui-sc\` 的四种字重装进系统字体目录并注册。已安装更纱黑体时自动跳过。
+
 - 系统目录那份是**唯一**被注册的，`{app}` 那份留着兜底：注册失效时安装程序会退回 `{app}` 并写 `SystemDeploy=0`（日志里 `系统目录注册未生效`）。
 - **切换模式**：完整 → 推荐会反注册并删掉系统副本（删不掉就登记重启后删），推荐 → 完整直接写系统副本并重注册。
 - **为什么要求签名**：系统目录里的 DLL 会被 Trusted Mode / 反作弊在内的各种宿主加载，未签名的模块会被拦；`build.ps1` 里
@@ -158,6 +165,7 @@ Server 与设置程序按 **exe 相对**定位随包资源（`cloudime_platform:
 4. **清旧 DLL**：装完删历次版本留下的 `cloudime_tsf*.dll`，仍被应用占用的登记成重启后删（`RestartReplace`）。
 5. **登录自启**：“启动”文件夹放 Server 快捷方式（Explorer 走 ShellExecute 拉起才拿到 uiAccess；计划任务拿不到）。
 6. **立即启动**：完成页以当前非提升用户 ShellExecute 起一次 Server，装完就能用，不必先注销；完成页另有“阅读键位引导”“查看帮助手册”（缺省勾选）与“打开设置”（缺省不勾选），均以原用户身份打开。
+7. **可选更纱黑体**：任务页勾选后把四种字重复制到 `{win}\Fonts`、写字体注册并通知刷新；许可证放在 `{app}\assets\documents\SarasaGothic-LICENSE.txt`。
 
 卸载反向：杀 Server / 设置程序 → 反注册当前版本 DLL（DLL 自己删掉 `%ProgramData%\CloudIME\cloudime.ico`）→ 删文件。
 输入法 DLL 被加载在**每个用过输入法的进程**里（连 explorer.exe 都在内），文件锁着删不掉：卸载器对删不掉的

@@ -85,12 +85,13 @@ pub(crate) fn migrate_inner(config_path: &Path, bundled_root: Option<&Path>) -> 
                         "配置版本比当前输入法新，跳过配置迁移"
                     );
                 } else {
+                    let mut config_changed = false;
                     // 旧标点键先改名，后面的旧键搬迁读到的就是新键的值。
                     if migrate_punctuation_key(config_path) {
-                        migration.config = true;
+                        config_changed = true;
                     }
                     if migrate_character_input_key(config_path) {
-                        migration.config = true;
+                        config_changed = true;
                     }
                     if has_legacy_keys(&document) {
                         let backup = config_path.with_extension("toml.bak");
@@ -111,19 +112,27 @@ pub(crate) fn migrate_inner(config_path: &Path, bundled_root: Option<&Path>) -> 
                             config.input.punctuation_mode();
                         match write_with_template(config_path, &config) {
                             Ok(()) => {
-                                migration.config = true;
+                                config_changed = true;
                                 tracing::info!(path = %config_path.display(), "配置已按新格式重写");
                             }
                             Err(error) => {
                                 tracing::error!(%error, "重写配置失败，旧配置保持原样")
                             }
                         }
-                    } else if repair_corrupted_comments(config_path)
-                        || (version.unwrap_or(0) < CONFIG_VERSION
-                            && ensure_config_version(config_path))
-                    {
-                        migration.config = true;
+                    } else {
+                        if repair_corrupted_comments(config_path) {
+                            config_changed = true;
+                        }
+                        if version.unwrap_or(0) < CONFIG_VERSION
+                            && ensure_config_version(config_path)
+                        {
+                            config_changed = true;
+                        }
                     }
+                    if migrate_default_candidate_font(config_path) {
+                        config_changed = true;
+                    }
+                    migration.config = config_changed;
                 }
             }
             Err(error) => {
@@ -172,6 +181,56 @@ fn repair_corrupted_comments(config_path: &Path) -> bool {
         }
         Err(error) => {
             tracing::error!(%error, path = %config_path.display(), "修复配置注释失败");
+            false
+        }
+    }
+}
+
+/// 候选窗口默认字体从微软雅黑改为更纱黑体：只替换仍是旧默认值的四项。
+fn migrate_default_candidate_font(config_path: &Path) -> bool {
+    const OLD_FAMILY: &str = "微软雅黑";
+    const NEW_FAMILY: &str = "Sarasa UI SC";
+    let Ok(source) = std::fs::read_to_string(config_path) else {
+        return false;
+    };
+    let Ok(mut document) = source.parse::<DocumentMut>() else {
+        return false;
+    };
+    let Some(candidate) = document.get_mut("candidate").and_then(Item::as_table_mut) else {
+        return false;
+    };
+    let mut changed = false;
+    for font in [
+        "pinyin_font",
+        "candidate_font",
+        "item_number_font",
+        "translate_font",
+    ] {
+        let Some(table) = candidate.get_mut(font).and_then(Item::as_table_mut) else {
+            continue;
+        };
+        let Some(Item::Value(value)) = table.get_mut("family") else {
+            continue;
+        };
+        if value.as_str() != Some(OLD_FAMILY) {
+            continue;
+        }
+        let decor = value.decor().clone();
+        let mut replacement = toml_edit::Value::from(NEW_FAMILY);
+        *replacement.decor_mut() = decor;
+        *value = replacement;
+        changed = true;
+    }
+    if !changed {
+        return false;
+    }
+    match cloudime_core::storage::write_atomic_str(config_path, &document.to_string()) {
+        Ok(()) => {
+            tracing::info!(path = %config_path.display(), "候选窗口默认字体已切换为更纱黑体");
+            true
+        }
+        Err(error) => {
+            tracing::warn!(%error, path = %config_path.display(), "迁移候选窗口默认字体失败");
             false
         }
     }
@@ -761,6 +820,28 @@ enabled = false
         let before = std::fs::read_to_string(&path).unwrap();
         assert!(migrate_inner(&path, None).is_empty());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrates_default_candidate_font_but_keeps_custom_families() {
+        let dir = scratch("default-font");
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            "config_version = 1\n[candidate.pinyin_font]\nfamily = \"微软雅黑\"\nsize = 11\n\
+             [candidate.candidate_font]\nfamily = \"微软雅黑\"\nsize = 13\n\
+             [candidate.item_number_font]\nfamily = \"微软雅黑\"\nsize = 11\n\
+             [candidate.translate_font]\nfamily = \"LXGW WenKai\"\nsize = 11\n",
+        )
+        .unwrap();
+        assert!(migrate_inner(&path, None).config);
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.candidate.pinyin_font.family, "Sarasa UI SC");
+        assert_eq!(config.candidate.candidate_font.family, "Sarasa UI SC");
+        assert_eq!(config.candidate.item_number_font.family, "Sarasa UI SC");
+        assert_eq!(config.candidate.translate_font.family, "LXGW WenKai");
+        assert!(migrate_inner(&path, None).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

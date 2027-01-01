@@ -42,7 +42,7 @@
 ## 字体
 
 - **更纱黑体 Sarasa Gothic**（[be5invis/Sarasa-Gothic](https://github.com/be5invis/Sarasa-Gothic)，OFL 1.1）：
-  字根字体 `zigen.ttf` 由它的子集裁剪而来，许可见 `InputSchemes/ShapeCode/wubi/OFL.txt`。
+  字根字体 `zigen.ttf` 由它的子集裁剪而来，许可见 `InputSchemes/ShapeCode/wubi/OFL.txt`；安装包内的更纱黑体 UI SC 字体可在安装时可选安装，许可全文见 `assets/documents/SarasaGothic-LICENSE.txt`。
 
 ## 本地模型
 

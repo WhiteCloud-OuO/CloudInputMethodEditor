@@ -209,10 +209,10 @@ fn renderer(config: &CandidateConfig) -> Option<Renderer> {
     }
 }
 
-/// 配置里的字族 → 渲染器要的「有就用、空就没有」。
+/// 配置里的字族 → 渲染器要的「有就用、空就没有」；没装的字体退回系统界面字体链。
 fn family(name: &str) -> Option<String> {
     let name = name.trim();
-    (!name.is_empty()).then(|| name.to_owned())
+    (!name.is_empty() && !system_fonts::family_files(name).is_empty()).then(|| name.to_owned())
 }
 
 /// 主题文件的 21 个颜色 → 渲染配色。
