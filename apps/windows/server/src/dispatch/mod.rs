@@ -11,6 +11,7 @@ mod foreground;
 mod i_mode;
 mod key;
 pub(crate) mod keyboard;
+mod menu_shortcut;
 mod message;
 mod reload;
 mod rescore;

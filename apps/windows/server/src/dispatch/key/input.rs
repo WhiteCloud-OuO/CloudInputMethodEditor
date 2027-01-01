@@ -39,6 +39,7 @@ fn is_speak_key(event: &KeyEvent) -> bool {
         && !modifiers.ctrl
         && !modifiers.alt
         && !modifiers.win
+        && !modifiers.menu
         && event.virtual_key == codes::BACKQUOTE
 }
 
@@ -126,6 +127,11 @@ impl Router {
         }
         // u / i / v 面板里不显示「键位映射参考」（字根面板）：进入时收起，退出后恢复用户配置。
         self.sync_panel_auxiliary();
+        // 候选窗口显示时的 Menu 辅助快捷键：快速定位 / 快速以词定字。不适用模式里也由它吃掉按键，
+        // 免得 Menu 已被 TSF 吞掉后字母 / 数字漏进应用。
+        if event.modifiers.menu && event.modifiers.is_menu_only() {
+            return self.apply_menu_shortcut(event);
+        }
         // 以词定字模式：除 Ctrl + / 与 Esc 外由它接管全部按键，候选窗保持显示。
         if self.word_locate.is_some() {
             return self.word_locate_key(event);
@@ -237,7 +243,8 @@ impl Router {
     /// 展开「更多候选项」时候选上没有序号、数字键改成跳页，这里不再杀词。
     fn ctrl_digit(&mut self, event: &KeyEvent) -> Option<Effect> {
         let modifiers = event.modifiers;
-        if !modifiers.ctrl || modifiers.alt || modifiers.win || !self.composing() {
+        if !modifiers.ctrl || modifiers.alt || modifiers.win || modifiers.menu || !self.composing()
+        {
             return None;
         }
         if self.show_more {
@@ -291,6 +298,7 @@ impl Router {
         if !modifiers.ctrl
             || modifiers.alt
             || modifiers.win
+            || modifiers.menu
             || event.virtual_key != codes::RETURN
             || !self.composing()
         {
@@ -307,6 +315,7 @@ impl Router {
         if !modifiers.ctrl
             || modifiers.alt
             || modifiers.win
+            || modifiers.menu
             || event.virtual_key != codes::BACKQUOTE
             || !self.composing()
         {

@@ -449,6 +449,38 @@ impl Composition {
         true
     }
 
+    /// 把光标移到 `letter`（ASCII 字母，不区分大小写）之后：先从光标往后找，到末尾没找到再从
+    /// 开头找；都没有或本来就在它后面返回 `false`。重复按同一字母可在多个同字母之间循环。
+    pub fn move_after_letter(&mut self, letter: char) -> bool {
+        if !letter.is_ascii_alphabetic() {
+            return false;
+        }
+        let target = letter.to_ascii_lowercase();
+        let mut found = None;
+        for (offset, c) in self.buffer[self.cursor..].char_indices() {
+            if c.eq_ignore_ascii_case(&target) {
+                found = Some(self.cursor + offset + c.len_utf8());
+                break;
+            }
+        }
+        if found.is_none() {
+            for (offset, c) in self.buffer[..self.cursor].char_indices() {
+                if c.eq_ignore_ascii_case(&target) {
+                    found = Some(offset + c.len_utf8());
+                    break;
+                }
+            }
+        }
+        let Some(position) = found else {
+            return false;
+        };
+        if position == self.cursor {
+            return false;
+        }
+        self.cursor = position;
+        true
+    }
+
     /// 删掉光标前 `len` 个字节（不够就删到开头）。光标在开头或 `len` 为零时返回 `false`。
     pub fn delete_before_cursor(&mut self, len: usize) -> bool {
         let len = len.min(self.cursor);

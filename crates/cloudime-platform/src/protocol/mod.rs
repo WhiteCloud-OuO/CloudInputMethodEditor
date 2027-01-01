@@ -112,7 +112,10 @@ mod session;
 /// [`ServerMessage::LearningReset`]；枚举变了，按规矩 +1 并同源重装。
 /// 同一周期后续给 [`InputSettings`] 加了可选字段 `switch_shift_side`（带 `serde(default)`，缺省 `both`）：
 /// 老 DLL 忽略该字段、仍按两侧 Shift 切换；新 DLL 读不到也回退两侧，两边仍能对话，不另升版本。
-pub const PROTOCOL_VERSION: u32 = 32;
+/// v33 给 [`KeyModifiers`] 加了 `menu`（候选窗口显示期间的 Menu 键 `VK_APPS` 辅助修饰键）：
+/// 老 DLL 不带这个字段、读成 `false`，快速定位与快速以词定字在新 DLL / 老 Server 或不匹配时静默失效；
+/// 新 DLL 还会在组句里吞掉 `VK_APPS`，老 Server 不认识它带来的按键语义，必须 +1 并同源重装 DLL。
+pub const PROTOCOL_VERSION: u32 = 33;
 
 /// 从哪个协议版本起 DLL 会在 `OpenSession` 后阻塞读一条 [`ServerMessage::SessionOpened`]。
 /// 门槛是固定值而不是当前版本：以后版本再升，没重启的应用里那些旧 DLL 仍在等这条回包，

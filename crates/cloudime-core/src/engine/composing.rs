@@ -365,6 +365,11 @@ impl Engine {
         self.composition.move_end();
     }
 
+    /// 把输入字母串光标移到指定 ASCII 字母之后（不区分大小写；找不到或已在原位返回 `false`）。
+    pub fn move_cursor_after_letter(&mut self, letter: char) -> bool {
+        self.composition.move_after_letter(letter)
+    }
+
     /// 是否处在表达式模式（缓冲区以固定前缀 `v` 开头）。此时壳应把数字和运算符也交给 [`Self::push`]，而不是当选词键。
     ///
     /// **`v` / `u` / `i` 三种模式仅全键拼音可用**：挂着双键拼音表或形码码表时 `v` 只是一个普通编码键，

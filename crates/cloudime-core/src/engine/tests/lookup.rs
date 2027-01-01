@@ -896,6 +896,32 @@ fn cursor_moves_by_syllable() {
     assert_eq!(engine.composition().cursor(), "hello".len());
 }
 
+#[test]
+fn cursor_jumps_after_matching_letter_and_cycles_duplicates() {
+    let mut engine = engine();
+    engine.set_input("yun'duo'shu'ru'fa");
+    // 光标在末尾时从开头找，跳到唯一 y 后面
+    assert!(engine.move_cursor_after_letter('y'));
+    assert_eq!(engine.composition().cursor(), 1);
+    // 已经在这个 y 后面，再按 y 没有下一个也不动
+    assert!(!engine.move_cursor_after_letter('y'));
+    assert_eq!(engine.composition().cursor(), 1);
+    // 多个 u：从当前光标往后找，重复按依次经过每一个 u
+    assert!(engine.move_cursor_after_letter('u'));
+    assert_eq!(engine.composition().cursor(), 2);
+    assert!(engine.move_cursor_after_letter('u'));
+    assert_eq!(engine.composition().cursor(), 6);
+    assert!(engine.move_cursor_after_letter('u'));
+    assert_eq!(engine.composition().cursor(), "yun'duo'shu".len());
+    // 找不到的字母不动
+    assert!(!engine.move_cursor_after_letter('z'));
+    assert_eq!(engine.composition().cursor(), "yun'duo'shu".len());
+    // 光标移到开头后从开头找
+    engine.move_cursor_home();
+    assert!(engine.move_cursor_after_letter('d'));
+    assert_eq!(engine.composition().cursor(), "yun'd".len());
+}
+
 /// 脚本给的加权 / 降权：同一个结构档里按系数重排，跨档的仍听 Core（覆盖少的 开 不会因此跑到最前）。
 #[test]
 fn word_adjustments_boost_and_demote_within_the_tier() {

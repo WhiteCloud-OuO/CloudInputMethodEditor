@@ -5,7 +5,7 @@
 
 use windows::Win32::Foundation::{FALSE, LPARAM, TRUE, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VK_BACK, VK_CAPITAL, VK_ESCAPE, VK_INSERT, VK_SPACE,
+    VK_APPS, VK_BACK, VK_CAPITAL, VK_ESCAPE, VK_INSERT, VK_SPACE,
 };
 use windows::Win32::UI::TextServices::{ITfContext, ITfKeyEventSink_Impl};
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, GetMessageTime};
@@ -32,6 +32,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
     fn OnSetFocus(&self, fforeground: BOOL) -> Result<()> {
         let foreground = fforeground.as_bool();
         if !foreground {
+            self.menu_key_swallowed.set(false);
             self.commit_pending();
         }
         self.set_thread_focus(foreground);
@@ -53,6 +54,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         self.note_key_down(vk, lparam);
         if self.keyboard_disabled(&pic) {
             return Ok(FALSE);
+        }
+        if vk == u32::from(VK_APPS.0) && self.menu_key_swallow_active() {
+            self.menu_key_swallowed.set(true);
+            return Ok(TRUE);
         }
         if self.char_width_hotkey(vk) {
             return Ok(TRUE);
@@ -114,6 +119,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         if self.keyboard_disabled(&pic) {
             return Ok(FALSE);
         }
+        if vk == u32::from(VK_APPS.0) && self.menu_key_swallow_active() {
+            self.menu_key_swallowed.set(true);
+            return Ok(TRUE);
+        }
         if self.char_width_hotkey(vk) {
             self.send_indicator(IndicatorCommand::ToggleCharWidthType);
             return Ok(TRUE);
@@ -164,6 +173,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         self.note_key_up(vk, lparam);
         // 成对补全的方向键如果被修饰键挡住，等键抬起再发（`Shift + 9` 打 `(` 的常见路径）。
         flush_pending_caret_shift(&self.shared);
+        if vk == u32::from(VK_APPS.0) && self.menu_key_swallowed.get() {
+            return Ok(TRUE);
+        }
         // TSF 只在 `OnTestKeyUp` 答「吃」时才继续调 `OnKeyUp`：智能符号空格必须在这里认领，
         // 否则按下被吃掉、松开没人处理，空格就彻底没反应（真机踩过）。
         if vk == u32::from(VK_SPACE.0)
@@ -181,6 +193,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         self.last_passthrough_key.set(None);
         self.note_key_up(vk, lparam);
         flush_pending_caret_shift(&self.shared);
+        if vk == u32::from(VK_APPS.0) && self.menu_key_swallowed.take() {
+            return Ok(TRUE);
+        }
         if vk == u32::from(VK_SPACE.0)
             && !self.raw_input()
             && !self.mode_state.disabled()
@@ -279,6 +294,12 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 }
 
 impl TextService_Impl {
+    /// 候选窗口显示时把 Menu 键当辅助修饰键：吞掉它自己的按下 / 抬起，应用就不会弹出上下文菜单。
+    /// 不在输入法接管状态（隐藏候选窗名单 / 禁用）时仍原样交给应用。
+    fn menu_key_swallow_active(&self) -> bool {
+        self.shared.composing() && !self.raw_input() && !self.mode_state.disabled()
+    }
+
     /// 没在组句时看上下文有没有禁键盘（密码框）：禁了整键放行、不组句。组句中不看——那段组句是我们自己的，
     /// 应用要禁会先终止它。每键两次 compartment 读取，微秒级。
     fn keyboard_disabled(&self, pic: &Ref<ITfContext>) -> bool {
@@ -364,6 +385,11 @@ impl TextService_Impl {
         if is_modifier_key(event.virtual_key) {
             return false;
         }
+        // 候选窗口显示时只按 Menu 的组合键由输入法接管：快速定位 / 快速以词定字（Server 再分派）。
+        // Menu 本身已在 OnTestKeyDown / OnKeyDown 吞掉，应用看不到它按下，所以它带的键也不能漏给应用。
+        if self.shared.composing() && event.modifiers.is_menu_only() {
+            return true;
+        }
         let settings = self.input_settings.borrow();
         let input = settings.as_ref();
         if smart_space_key(
@@ -415,7 +441,7 @@ impl TextService_Impl {
     fn replay_to_app(&self, event: &KeyEvent) {
         self.replaying.set(Some(event.virtual_key));
         let m = event.modifiers;
-        if m.ctrl || m.alt || m.shift || m.win {
+        if m.ctrl || m.alt || m.shift || m.win || m.menu {
             // 按住修饰键的组合：**立刻**注入 —— 延后的话用户多半已经松开修饰键，应用只看到光秃秃的
             // 那个键（`Ctrl+C` 变成 `c`，复制失效）；组合键在 Chromium 里也不受「自动重复」影响。
             crate::com::key::event::send_key(event.virtual_key);
@@ -774,12 +800,12 @@ fn eats_without_server(event: &KeyEvent) -> bool {
 /// 带 Ctrl（不带 Alt / Win）的组合：输入法自己占的那几个（`Ctrl+数字` / `Ctrl+回车` / `Ctrl+反引号`）
 /// 也在内 —— 送上去由 Server 那套「谁先定义谁优先」的规则处理。
 fn ctrl_combo(event: &KeyEvent) -> bool {
-    event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.win
+    event.modifiers.ctrl && !event.modifiers.alt && !event.modifiers.win && !event.modifiers.menu
 }
 
-/// 事件修饰键的位图：bit0 ctrl / bit1 alt / bit2 shift / bit3 win（没有修饰键时是 `0`）。
+/// 事件修饰键的位图：bit0 ctrl / bit1 alt / bit2 shift / bit3 win / bit4 menu（没有修饰键时是 `0`）。
 /// 位数在 `KeyModifiers::mask` 那边（跨进程约定：清单 `combination_modifiers`、
-/// `InputSettings` 的两处组合键、键位映射参考那套都用它）。
+/// `InputSettings` 的两处组合键、键位映射参考那套用低四位；menu 只给内置快速功能用）。
 fn modifier_mask(event: &KeyEvent) -> u8 {
     event.modifiers.mask() as u8
 }
@@ -815,6 +841,7 @@ fn smart_space_key(event: &KeyEvent, composing: bool, smart_symbols: bool) -> bo
         && !event.modifiers.alt
         && !event.modifiers.win
         && !event.modifiers.shift
+        && !event.modifiers.menu
         && event.virtual_key == u32::from(VK_SPACE.0)
 }
 
@@ -849,11 +876,18 @@ fn wants_declared_key(event: &KeyEvent, keys: [u64; 4]) -> bool {
 /// `combination_modifiers`；第 N 位置位 = 「位图 N」那一套）。组句与否都一样 ——
 /// 声明的是哪一套，就只有哪一套送上来，脚本不必自己再筛修饰键。
 fn wants_script_key(event: &KeyEvent, wanted: u16) -> bool {
+    // 脚本 `combination_modifiers` 只认低四位（ctrl / alt / shift / win），menu 位不参与脚本组合键。
+    if event.modifiers.menu {
+        return false;
+    }
     wanted & (1u16 << modifier_mask(event)) != 0
 }
 
 /// 这个键是不是某个 `cloud_input` 脚本声明的上屏快捷键（修饰键 + 键精确匹配）。
 fn wants_cloud_commit_key(event: &KeyEvent, hotkeys: &[ScriptHotkey]) -> bool {
+    if event.modifiers.menu {
+        return false;
+    }
     let modifiers = u16::from(modifier_mask(event));
     hotkeys.iter().any(|hotkey| {
         hotkey.key != 0 && hotkey.key == event.virtual_key && hotkey.modifiers == modifiers
@@ -871,6 +905,9 @@ fn is_replay(replaying: &std::cell::Cell<Option<u32>>, vk: u32) -> bool {
 /// 这条很关键：`OnTestKeyDown` 一旦吃了 `Ctrl` 的 key-down，**后面那个键在 TSF 与应用眼里就没有
 /// 修饰键了**（`modifiers.ctrl` 变 false），表现成 `Ctrl+A` 打出一个 `a`、全选失效 —— 而 Ctrl 组合
 /// 该不该吃是「按 A 那一拍」的事，与按 Ctrl 这一拍无关。
+///
+/// Menu（`VK_APPS` = 0x5D）不在这里：它不是系统修饰键，只在候选窗口显示时由
+/// `OnTestKeyDown` / `OnKeyDown` 专门吞掉，避免应用弹出上下文菜单。
 fn is_modifier_key(vk: u32) -> bool {
     // VK_SHIFT / VK_CONTROL / VK_MENU / VK_LWIN / VK_RWIN
     matches!(vk, 0x10 | 0x11 | 0x12 | 0x5B | 0x5C)
@@ -909,6 +946,11 @@ fn eats_key(
         return false;
     }
     let modifiers = event.modifiers;
+    // 候选窗口显示时只按 Menu 的组合键由输入法接管（快速定位 / 快速以词定字），应用看不到 Menu 按下，
+    // 所以它带的键也不能放回应用。
+    if composing && modifiers.is_menu_only() {
+        return true;
+    }
     // u / i / v 面板的固定热键（Ctrl + Alt + U / I / V，**不带 Shift**）：保留键在个别应用里
     // 到不了 TSF，这里再兜一层，直接吃掉送给 Server（Server 端有对应处理）。
     if modifiers.ctrl
@@ -1734,5 +1776,103 @@ mod tests {
             skip_update: true,
         };
         assert!(!passthrough_native(&consumed));
+    }
+
+    /// 候选窗口显示时只按 Menu 的组合键都由输入法吃掉；不在组句时放行（Menu 保持普通上下文菜单键）。
+    #[test]
+    fn menu_combinations_are_eaten_only_while_composing() {
+        let menu = KeyModifiers {
+            menu: true,
+            ..KeyModifiers::default()
+        };
+        assert_eq!(menu.mask(), 0b10000);
+        assert!(menu.is_menu_only());
+        assert!(menu.has_command_key());
+        for event in [
+            with_modifiers(0x59, 'y', menu),
+            with_modifiers(0x32, '2', menu),
+            with_modifiers(0x61, '1', menu),
+            with_modifiers(0xDB, '[', menu),
+            with_modifiers(0xDD, ']', menu),
+        ] {
+            assert!(eats(&event, true, false, false));
+            assert!(!eats(&event, false, false, false));
+        }
+        // 再带其他修饰键不是「只按 Menu」，仍按原来的组合键规则（不在输入法接管之列）
+        let shift_menu = KeyModifiers {
+            menu: true,
+            shift: true,
+            ..KeyModifiers::default()
+        };
+        assert!(!shift_menu.is_menu_only());
+        assert!(!eats(
+            &with_modifiers(0x59, 'Y', shift_menu),
+            true,
+            false,
+            false
+        ));
+        // Menu+空格 也不是智能符号
+        assert!(!smart_space_key(
+            &with_modifiers(0x20, ' ', menu),
+            false,
+            true
+        ));
+    }
+
+    /// 脚本组合键 / 云输入快捷键只认低四位修饰键：Menu 位不匹配，也不能在移位时溢出。
+    #[test]
+    fn menu_does_not_match_script_or_cloud_hotkeys() {
+        let menu = KeyModifiers {
+            menu: true,
+            ..KeyModifiers::default()
+        };
+        let event = with_modifiers(0x41, 'a', menu);
+        assert!(!wants_script_key(&event, u16::MAX));
+        let hotkey = ScriptHotkey {
+            modifiers: 0b10000,
+            key: 0x41,
+        };
+        assert!(!wants_cloud_commit_key(&event, &[hotkey]));
+    }
+
+    /// TSF 在候选窗口显示时吞掉 Menu 自身（按下与抬起）；候选窗口收起后放行给应用。
+    #[test]
+    fn tsf_swallows_menu_key_only_while_composing() {
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::UI::TextServices::ITfKeyEventSink;
+        use windows::core::ComObject;
+
+        use crate::com::service::TextService;
+
+        let service = ComObject::new(TextService::new());
+        let sink: ITfKeyEventSink = service.to_interface();
+        service.shared.set_composing(true);
+        assert!(
+            unsafe { sink.OnTestKeyDown(None, WPARAM(0x5D), LPARAM(0)) }
+                .unwrap()
+                .as_bool()
+        );
+        assert!(
+            unsafe { sink.OnKeyDown(None, WPARAM(0x5D), LPARAM(0)) }
+                .unwrap()
+                .as_bool()
+        );
+        assert!(
+            unsafe { sink.OnTestKeyUp(None, WPARAM(0x5D), LPARAM(0)) }
+                .unwrap()
+                .as_bool()
+        );
+        assert!(
+            unsafe { sink.OnKeyUp(None, WPARAM(0x5D), LPARAM(0)) }
+                .unwrap()
+                .as_bool()
+        );
+        // 没在组句（候选窗口收起）：Menu 原样交给应用，不吞。
+        service.shared.set_composing(false);
+        assert!(
+            !unsafe { sink.OnTestKeyDown(None, WPARAM(0x5D), LPARAM(0)) }
+                .unwrap()
+                .as_bool()
+        );
     }
 }

@@ -47,6 +47,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             let _ = client.close();
         }
         self.shared.reset();
+        self.menu_key_swallowed.set(false);
         self.shared.take_server_stale();
         self.shared.set_foreground(false);
         log("云朵输入法 TSF 已停用");

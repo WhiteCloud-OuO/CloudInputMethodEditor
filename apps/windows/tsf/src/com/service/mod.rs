@@ -95,6 +95,9 @@ pub struct TextService {
     /// `Pending` = 还没到 1000ms；`Fired` = 已经由轮询定时器补了普通空格，等真正的 key up 来收尾。
     space_hold: Cell<Option<SpaceHold>>,
 
+    /// 候选窗口显示时吞掉的 Menu 键（VK_APPS）按下：松开那一拍也要吞掉，避免应用弹出上下文菜单。
+    menu_key_swallowed: Cell<bool>,
+
     /// 中 / 英模式（单击选中的切换键翻转，见 `InputSettings`），与语言栏按钮共用。
     mode_state: Rc<ModeState>,
 
@@ -268,6 +271,7 @@ impl TextService {
             last_connect_failure: Cell::new(None),
             replaying: Cell::new(None),
             space_hold: Cell::new(None),
+            menu_key_swallowed: Cell::new(false),
             mode_state: ModeState::new(),
             mode_button: RefCell::new(None),
             mode_sinks: RefCell::new(Vec::new()),

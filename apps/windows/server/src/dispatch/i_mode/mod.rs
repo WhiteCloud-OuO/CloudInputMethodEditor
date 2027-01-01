@@ -68,6 +68,7 @@ impl Router {
             || !event.modifiers.alt
             || event.modifiers.win
             || event.modifiers.shift
+            || event.modifiers.menu
             || event.virtual_key != u32::from(b'I')
         {
             return None;

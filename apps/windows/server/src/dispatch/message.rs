@@ -371,6 +371,7 @@ impl Router {
         let actions = if self.u_mode.is_some()
             || self.word_locate.is_some()
             || self.i_mode
+            || event.modifiers.menu
             || reserved_combo(&event)
             || self.is_key_map_hotkey(&event)
         {

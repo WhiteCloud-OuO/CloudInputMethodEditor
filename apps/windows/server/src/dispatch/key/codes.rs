@@ -36,6 +36,10 @@ pub(crate) const OEM_PLUS: u32 = 0xBB;
 /// 主键盘的反引号（VK_OEM_3）：`Ctrl + 反引号` 上屏翻译 Tip 的译文。
 pub(crate) const BACKQUOTE: u32 = 0xC0;
 
+/// 主键盘 `[`（VK_OEM_4）与 `]`（VK_OEM_6）：Menu + 这两个键快速取当前候选首字 / 尾字。
+pub(crate) const LEFT_BRACKET: u32 = 0xDB;
+pub(crate) const RIGHT_BRACKET: u32 = 0xDD;
+
 /// 固定的翻页键：主键盘 `-` 上一页、`=` 下一页；返回 -1 / +1。
 /// 只认**没按 Shift 的裸键**：`Shift + =` 是 `+`、`Shift + -` 是 `_`，属上档符号，不翻页。
 /// 小键盘的 `-` / `=` 不算，PageUp / PageDown 由功能键分派（`input::apply_function_key`）处理。

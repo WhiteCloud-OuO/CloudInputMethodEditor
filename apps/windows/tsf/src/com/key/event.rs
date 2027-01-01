@@ -1,8 +1,9 @@
 //! 把 TSF 送来的虚拟键码翻成协议的 [`KeyEvent`]，以及「组句中哪些键要吃」的判定。
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_INSERT,
-    VK_LSHIFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB,
+    GetKeyState, VIRTUAL_KEY, VK_APPS, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_DELETE, VK_ESCAPE,
+    VK_INSERT, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE,
+    VK_TAB,
 };
 
 use cloudime_platform::SwitchShiftSide;
@@ -46,6 +47,7 @@ fn current_modifiers(english_mode: bool) -> KeyModifiers {
         shift: key_down(VK_SHIFT),
         alt: key_down(VK_MENU),
         win: key_down(VK_LWIN) || key_down(VK_RWIN),
+        menu: key_down(VK_APPS),
         caps: key_toggled(VK_CAPITAL),
         english_mode,
     }

@@ -31,7 +31,7 @@ fn is_han(c: char) -> bool {
 }
 
 /// 纯中文候选：非空且每个字符都是汉字。
-fn is_pure_chinese(text: &str) -> bool {
+pub(super) fn is_pure_chinese(text: &str) -> bool {
     !text.is_empty() && text.chars().all(is_han)
 }
 
@@ -42,6 +42,7 @@ fn is_ctrl_slash(event: &KeyEvent) -> bool {
         && !event.modifiers.alt
         && !event.modifiers.win
         && !event.modifiers.shift
+        && !event.modifiers.menu
 }
 
 impl Router {

@@ -55,13 +55,24 @@ impl Engine {
         self.commit_with(candidate, InputSource::Translation, Some(translation), true)
     }
 
+    /// 上屏候选里截出的文本（快速以词定字）：拼音消耗、学习、个人 n-gram 与自动造词按**候选**本身，
+    /// 落进文档的文本换成 `text`。
+    pub fn commit_excerpt(&mut self, candidate: &Candidate, text: &str) -> Option<String> {
+        self.commit_with(
+            candidate,
+            InputSource::from(candidate.kind),
+            Some(text),
+            true,
+        )
+    }
+
     /// [`Self::commit`] 的内部形式：`source` 写进输入日志（来源不同时的记录字段），
-    /// `translation` 是「落进文档的文本」与候选不同的那一档（翻译 Tip），普通上屏传 `None`。
+    /// `output` 是「落进文档的文本」与候选不同的那一档（翻译 Tip / 截取首尾字），普通上屏传 `None`。
     pub(super) fn commit_with(
         &mut self,
         candidate: &Candidate,
         source: InputSource,
-        translation: Option<&str>,
+        output: Option<&str>,
         retract: bool,
     ) -> Option<String> {
         // 逐字输入模式里选过字：这段组句上屏前尝试造词（设置项在 Engine 上）。
@@ -112,8 +123,8 @@ impl Engine {
             && !self.name_selection_keeps_composing(&candidate.text)
             && !self.private)
             .then(|| candidate.text.clone());
-        // 落进文档的文本：普通上屏就是候选（含简体 / 繁体映射），翻译上屏是词典给的那条译文
-        let text = translation.unwrap_or(&traditional_text);
+        // 落进文档的文本：普通上屏就是候选（含简体 / 繁体映射），翻译 / 截取时是传入的那段文本
+        let text = output.unwrap_or(&traditional_text);
         // 整句不是一个词，不记词频；按路径上的词逐条记转移（喂个人 n-gram），路径要在拼音消耗前重算
         let sentence_words = (candidate.kind == CandidateKind::Sentence)
             .then(|| self.sentence_words(candidate))
@@ -310,7 +321,7 @@ impl Engine {
         let commit = if learned {
             LastCommit {
                 text: text.to_owned(),
-                chars: traditional_text.chars().count(),
+                chars: text.chars().count(),
                 input,
                 syllables: candidate.syllables.clone(),
                 chosen: (candidate.kind == CandidateKind::Chinese && !proofread)
@@ -326,7 +337,7 @@ impl Engine {
             }
         } else {
             let mut plain = LastCommit::plain(text);
-            plain.chars = traditional_text.chars().count();
+            plain.chars = text.chars().count();
             plain
         };
         self.remember_commit(commit);

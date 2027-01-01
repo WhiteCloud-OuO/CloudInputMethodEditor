@@ -20,6 +20,7 @@ pub const CAPS: KeyModifiers = KeyModifiers {
     shift: false,
     alt: false,
     win: false,
+    menu: false,
     caps: true,
     english_mode: false,
 };
@@ -30,6 +31,7 @@ pub const ENGLISH: KeyModifiers = KeyModifiers {
     shift: false,
     alt: false,
     win: false,
+    menu: false,
     caps: false,
     english_mode: true,
 };
@@ -124,6 +126,7 @@ pub const ALT_OFF: KeyModifiers = KeyModifiers {
     shift: false,
     alt: false,
     win: false,
+    menu: false,
     caps: false,
     english_mode: false,
 };

@@ -30,6 +30,17 @@ fn custom_phrases_land_on_their_positions() {
 }
 
 #[test]
+fn commit_excerpt_consumes_the_candidate_and_outputs_the_extract() {
+    let mut e = Engine::new(Dictionary::parse("云朵\tyun duo\t9000\n").unwrap());
+    e.set_input("yunduo");
+    let candidate = e.query().unwrap().candidates.items[0].clone();
+    assert_eq!(candidate.text, "云朵");
+    assert_eq!(e.commit_excerpt(&candidate, "云").as_deref(), Some("云"));
+    assert!(e.composition().is_empty());
+    assert_eq!(e.raw_preedit().text, "");
+}
+
+#[test]
 fn custom_phrase_title_shows_in_the_candidate_but_commits_the_text() {
     let mut e = engine();
     e.set_custom_phrases(vec![CustomPhrase {
