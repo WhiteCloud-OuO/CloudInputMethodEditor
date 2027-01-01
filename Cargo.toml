@@ -97,7 +97,7 @@ mlua = { version = "0.12.2", features = ["luajit", "vendored"] }
 # 本地神经语言模型推理（字级 Transformer，权重 safetensors）
 candle-core = "0.11.0"
 candle-nn = "0.11.0"
-ort = { version = "=2.0.0-rc.13", default-features = false, features = ["load-dynamic", "api-24"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "api-24"] }
 
 # 外部 AI 客户端的 Model Context Protocol：stdio server + 工具 schema
 rmcp = { version = "3.8.0", default-features = false, features = ["server", "macros", "transport-io"] }
