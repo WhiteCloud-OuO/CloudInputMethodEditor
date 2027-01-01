@@ -339,6 +339,7 @@ Server 是一个进程、一条工人线程服务所有应用，所以脚本卡�
 - **阴影**：`create{ shadow = true }`（缺省）与候选窗同一套阴影；面板底色 / 圆角由 AppLayout `window` 与 CloudUI 主题决定。
 - **输入法自己的组合键优先**：`Ctrl + 数字`（主键盘 / 小键盘）、`Ctrl + Enter`、`Ctrl + 反引号`、
   `Ctrl + 主键盘 /`（以词定字模式）、`Shift + 反引号`、`Ctrl + Alt + 空格`（中英切换的可选组合）、`Ctrl + Alt + ,` `.`（TSF 保留键），
+  候选窗口显示时只按 `Menu` 的组合键（快速定位 / 快速以词定字；脚本 `combination_modifiers` 不接受 `menu`），
   以及**预留给非全拼 v/u/i 模式**的 `Ctrl + Alt + V` / `U` / `I`（2026-10-17 起，带不带 Shift 都保留）——
   **这些组合不派发给脚本**（谁先定义谁优先，脚本抢不走），清单里声明它们的脚本直接**判无效**
   （规则在 `cloudime_script::is_reserved_combination`，Server 的 `reserved_combo` 与清单解析共用同一份）。

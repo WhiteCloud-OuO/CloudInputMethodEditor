@@ -19,7 +19,7 @@
 cargo run -p cloudime-uiless-host -- --auto
 ```
 
-`--auto` 会在窗口出现 1.2 秒后自动敲 `nihao` + 空格。`--text <按键串>` 可以换成自定义 ASCII 按键（例如 `--text "u@mumu "` 验证拆字上屏、`--text "u#20113 "` 验证码点；`\n` 回车、`\x08` 退格、`\x1b` Esc）。去掉 `--auto` 则手动点一下窗口再打字：
+`--auto` 会在窗口出现 1.2 秒后自动敲 `nihao` + 空格。`--text <按键串>` 可以换成自定义 ASCII 按键（例如 `--text "u@mumu "` 验证拆字上屏、`--text "u#20113 "` 或 `--text "u#0x4e91 "` 验证十进制 / 十六进制码点；`\n` 回车、`\x08` 退格、`\x1b` Esc）。去掉 `--auto` 则手动点一下窗口再打字：
 
 ```powershell
 cargo run -p cloudime-uiless-host

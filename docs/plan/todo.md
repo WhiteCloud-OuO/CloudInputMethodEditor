@@ -46,6 +46,14 @@
 - [ ] 闲时训练：门禁包括接电源、温度、空闲时长；训练数据来自本地输入历史；模型与数据都可一键清除。
 - [ ] 本地模型评测门槛：留出用户文本上比 n-gram 的困惑度与 top-1 命中率，赢了才默认启用；每次按键推理延迟有上限；
   模型文件的版本与迁移。
+- [ ] 青简官方词库在线下载（**待定，暂不实现**）：2026-12-31 已调研青简 `qingjian-download` 的方案，之后再决定要不要做。
+  若实现：拉 `qingjian-dicts` 的 `main/index.json`（Gitee / GitHub raw 并发，缓存兜底），筛 `kind = "extra" && official`
+  （当前 10 本领域词库：动物 / 汽车 / 财经 / 饮食 / 历史人物 / IT 与计算机 / 法律 / 医学 / 地名 / 诗词名句，许可
+  `MIT AND CC-BY-SA-4.0`），按 Release 的 `manifest.json` 分块下载 `.qjz` 并逐块 + 整包核对 SHA-256，
+  解压校验后原子安装（临时目录 / `.qj.part` 改名、目录穿越与解压上限防护、可取消排队）；设置页词库页增“获取更多词库”入口。
+  云朵现状：只有 `cloudime-glossary-store` 下载释义表；`WordBank` 只扫 `.db` / `.tsv`，导入 `.qj` 走
+  `cloudime-dict-convert import` 转 `.db`。`cloudime-format` 已兼容 `QINGJIAN` 魔数，`Dictionary` 能直接读 `.qj`；
+  落地前需决定下载的 `.qj` 是直接纳入 `WordBank` 扫描，还是转成 `.db` 放进 `WordBank/`。方案记录见上轮调研（未落文档）。
 
 ## 三、Windows
 
