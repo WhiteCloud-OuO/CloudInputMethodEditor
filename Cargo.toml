@@ -76,7 +76,7 @@ toml_edit = "0.25"
 # 智能符号的自定义触发规则（`intelligent-symbol.json` 里是正则）
 regex = "1.13.1"
 # 快捷候选的日期 / 时间（本地时区）
-jiff = "0.2.35"
+jiff = "1.1.1"
 calamine = "0.38.0"
 # 第三方词库文本的编码识别（搜狗导出的文本常是 GBK / UTF-16）
 encoding_rs = "0.8.44"
