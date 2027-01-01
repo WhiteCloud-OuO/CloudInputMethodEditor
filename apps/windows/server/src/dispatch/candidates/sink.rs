@@ -21,7 +21,7 @@ pub enum UModeHelp {
     Letter,
     /// `u@` 拆字。
     Chaizi,
-    /// `u#` 十进制 Unicode 码点。
+    /// `u#` Unicode 码点（十进制或 `0x` 十六进制）。
     Unicode,
 }
 

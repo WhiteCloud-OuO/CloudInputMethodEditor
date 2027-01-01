@@ -61,13 +61,13 @@ const HELP_U_LETTER: [&str; 4] = [
     "按空格进入快速符号输入",
     "按Tab打开特殊字符输入器",
     "输入@进入拆字，按部件读音或笔顺找字（例如“u@mumu”可以匹配到“林”）。",
-    "输入#进入十进制 Unicode 码点输入（例如“u#20113”可以匹配到“云”）。",
+    "输入#进入十进制或 0x 十六进制 Unicode 码点输入（例如“u#20113”或“u#0x4e91”可以匹配到“云”）。",
 ];
 const HELP_U_CHAIZI: [&str; 2] = [
     "输入笔画（横和提h / 竖和竖勾s / 撇p / 捺和点n / 折z），如“u@hhzn”",
     "输入部件，如“u@ji'mu”",
 ];
-const HELP_U_UNICODE: [&str; 1] = ["输入十进制 Unicode 码点，空格上屏"];
+const HELP_U_UNICODE: [&str; 1] = ["输入十进制或 0x 十六进制 Unicode 码点，空格上屏"];
 
 const CALC_TITLE: &str = "高级数学计算界面";
 const CALC_HELP: [&str; 7] = [
@@ -368,6 +368,7 @@ mod tests {
         assert_eq!(letter[1], "按Tab打开特殊字符输入器");
         assert!(letter[2].contains("u@mumu"));
         assert!(letter[3].contains("u#20113"));
+        assert!(letter[3].contains("u#0x4e91"));
         assert!(footer.is_none());
 
         let (title, chaizi, footer) = help_content(HelpMode::UChaizi, VModeScheme::Shape);
@@ -383,7 +384,7 @@ mod tests {
 
         let (title, unicode, footer) = help_content(HelpMode::UUnicode, VModeScheme::DoublePinyin);
         assert_eq!(title, U_TITLE);
-        assert_eq!(unicode, ["输入十进制 Unicode 码点，空格上屏"]);
+        assert_eq!(unicode, ["输入十进制或 0x 十六进制 Unicode 码点，空格上屏"]);
         assert!(footer.is_none());
     }
 }

@@ -1,11 +1,12 @@
-//! u 模式：符号快速输入、`u@` 拆字与 `u#` 十进制 Unicode 码点输入。
+//! u 模式：符号快速输入、`u@` 拆字与 `u#` Unicode 码点输入（十进制或 `0x` 十六进制）。
 //!
 //! 进入后默认是字母输入（兼容混输）或符号输入：符号输入时候选窗口固定六类符号，
 //! 旁边挂一张四排键盘格子（复用候选窗的辅助窗口资产）；第二个键是字母时退出符号窗口，
 //! 接回普通拼音 / 中英混输；其余按键按符号表上屏。具体映射在 [`mapping`] 里。
 //!
-//! 裸 `u` 紧跟 `@` 进入拆字模式（`u@mumu` → 林），紧跟 `#` 进入十进制 Unicode 码点模式
-//! （`u#20113` → 云）。两种模式都由这里维护查询串并直接生成候选，不改变 Core 的学习逻辑。
+//! 裸 `u` 紧跟 `@` 进入拆字模式（`u@mumu` → 林），紧跟 `#` 进入 Unicode 码点模式
+//! （十进制 `u#20113` 或 `0x` 十六进制 `u#0x4e91` → 云）。两种模式都由这里维护查询串并直接生成候选，
+//! 不改变 Core 的学习逻辑。
 
 mod mapping;
 
@@ -31,7 +32,7 @@ pub(super) enum UModeKind {
     /// `u@` 拆字输入态。
     Chaizi,
 
-    /// `u#` 十进制 Unicode 码点输入态。
+    /// `u#` Unicode 码点输入态（十进制或 `0x` 十六进制）。
     Unicode,
 }
 
@@ -73,8 +74,31 @@ pub(super) const CHAIZI_LIMIT: usize = 50;
 /// 拆字查询串上限，避免长串在每次按键时重扫全表。
 const CHAIZI_QUERY_MAX: usize = 64;
 
-/// 十进制码点串上限（`unicode_decimal` 最多接受 8 位）。
-const UNICODE_QUERY_MAX: usize = 8;
+/// 十进制码点串上限（`unicode_code_point` 最多接受 8 位）。
+const UNICODE_DECIMAL_MAX: usize = 8;
+
+/// `0x` 后面的十六进制位数上限（与十进制一样最多 8 位）。
+const UNICODE_HEX_DIGITS_MAX: usize = 8;
+
+/// `u#` 查询串追加一个字符：十进制数字或 `0` 开头的 `0x` / `0X` 十六进制。
+fn push_unicode_query(query: &mut String, c: char) -> bool {
+    if query.starts_with("0x") || query.starts_with("0X") {
+        if !c.is_ascii_hexdigit() || query.len() >= 2 + UNICODE_HEX_DIGITS_MAX {
+            return false;
+        }
+        query.push(c);
+        return true;
+    }
+    if query == "0" && matches!(c, 'x' | 'X') {
+        query.push(c);
+        return true;
+    }
+    if c.is_ascii_digit() && query.len() < UNICODE_DECIMAL_MAX {
+        query.push(c);
+        return true;
+    }
+    false
+}
 
 impl UMode {
     pub(super) fn kind(&self) -> UModeKind {
@@ -120,13 +144,7 @@ impl UMode {
                 self.query.push(c);
                 true
             }
-            UModeKind::Unicode => {
-                if !c.is_ascii_digit() || self.query.len() >= UNICODE_QUERY_MAX {
-                    return false;
-                }
-                self.query.push(c);
-                true
-            }
+            UModeKind::Unicode => push_unicode_query(&mut self.query, c),
             UModeKind::Letter | UModeKind::Symbol => false,
         }
     }
@@ -333,9 +351,9 @@ fn chaizi_candidates(body: &str) -> Vec<Candidate> {
         .collect()
 }
 
-/// 十进制 Unicode 码点：只出单个候选，`display` 带 `U+XXXX` 提示。
+/// Unicode 码点：只出单个候选，`display` 带 `U+XXXX` 提示。
 fn unicode_candidates(body: &str) -> Vec<Candidate> {
-    cloudime_core::shortcut::unicode_decimal(body)
+    cloudime_core::shortcut::unicode_code_point(body)
         .map(|ch| {
             let text = ch.to_string();
             let hint = format!("U+{:04X}", ch as u32);
@@ -413,6 +431,7 @@ impl Router {
             || !event.modifiers.alt
             || event.modifiers.win
             || event.modifiers.shift
+            || event.modifiers.menu
             || event.virtual_key != u32::from(b'U')
         {
             return None;
@@ -429,6 +448,7 @@ impl Router {
             || !event.modifiers.alt
             || event.modifiers.win
             || event.modifiers.shift
+            || event.modifiers.menu
             || event.virtual_key != u32::from(b'V')
         {
             return None;
@@ -600,7 +620,7 @@ impl Router {
         Effect::Navigated
     }
 
-    /// `u@` 拆字与 `u#` 十进制码点的按键：编辑查询串、选字、分页。
+    /// `u@` 拆字与 `u#` 码点的按键：编辑查询串、选字、分页。
     fn u_mode_input_key(&mut self, mut u: UMode, event: &KeyEvent) -> Effect {
         let kind = u.kind();
         match event.virtual_key {
